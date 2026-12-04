@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -27,8 +27,6 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      # GitHub-hosted Ubuntu runners already include Android command-line tools.
-      # Do not use setup-android here: its default "tools" package is obsolete.
       - name: Install Android DEX tools
         shell: bash
         run: |
@@ -48,7 +46,7 @@ jobs:
           set -euo pipefail
           D8="$ANDROID_HOME/build-tools/35.0.0/d8"
           mkdir -p build/dex
-          "$D8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.1.0.jar
+          "$D8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.2.0.jar
           test -s build/dex/classes.dex
 
       - name: Upload DEX artifact
@@ -58,3 +56,19 @@ jobs:
           path: build/dex/classes.dex
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish base64 DEX for plugin embedding
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p generated
+          base64 -w 0 build/dex/classes.dex > generated/ChatWallCore.dex.b64
+          printf '\n' >> generated/ChatWallCore.dex.b64
+
+      - name: Commit generated DEX
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "build: publish ChatWallCore DEX 0.2.0"
+          file_pattern: generated/ChatWallCore.dex.b64
