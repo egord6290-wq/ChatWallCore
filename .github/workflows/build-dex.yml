@@ -1,0 +1,54 @@
+name: Build ChatWallCore DEX
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android DEX tools
+        run: sdkmanager "build-tools;35.0.0"
+
+      - name: Compile Java
+        run: gradle --no-daemon clean jar
+
+      - name: Convert JAR to DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          D8="$ANDROID_HOME/build-tools/35.0.0/d8"
+          mkdir -p build/dex
+          "$D8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.1.0.jar
+          test -s build/dex/classes.dex
+
+      - name: Upload DEX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallCore-dex
+          path: build/dex/classes.dex
+          if-no-files-found: error
+          retention-days: 30
