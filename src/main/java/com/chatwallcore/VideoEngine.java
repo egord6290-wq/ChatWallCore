@@ -1,7 +1,8 @@
 package com.chatwallcore;
 
-import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 /** Creates and owns Android MediaPlayer + Surface without compile-time Android dependencies. */
 public final class VideoEngine {
@@ -10,6 +11,29 @@ public final class VideoEngine {
     private boolean active=true, prepared, rendering;
     private int state=IDLE, videoWidth, videoHeight;
     private long generation;
+
+    private synchronized boolean isCurrentCallback(long token, Object expectedPlayer) {
+        return generation == token && player == expectedPlayer && state != RELEASED;
+    }
+
+    private Object guardedListener(String type, final Object delegate,
+            final long token, final Object expectedPlayer) throws Exception {
+        if (delegate == null) return null;
+        final Class<?> listenerClass = Class.forName(type);
+        return Proxy.newProxyInstance(listenerClass.getClassLoader(),
+                new Class<?>[]{listenerClass}, new InvocationHandler() {
+            public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+                if (!isCurrentCallback(token, expectedPlayer)) {
+                    return method.getReturnType() == boolean.class ? Boolean.TRUE : null;
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException e) {
+                    throw e.getCause();
+                }
+            }
+        });
+    }
 
     public synchronized boolean createSession(String path,Object texture,Object preparedListener,
             Object sizeListener,Object errorListener,float volume) {
@@ -25,11 +49,15 @@ public final class VideoEngine {
             invoke(mp,"setLooping",new Class<?>[]{boolean.class},new Object[]{Boolean.TRUE});
             invoke(mp,"setVolume",new Class<?>[]{float.class,float.class},
                     new Object[]{Float.valueOf(volume),Float.valueOf(volume)});
-            setListener(mp,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",preparedListener);
-            setListener(mp,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",sizeListener);
-            setListener(mp,"setOnErrorListener","android.media.MediaPlayer$OnErrorListener",errorListener);
             player=mp; surface=newSurface; active=true; prepared=false; rendering=false;
-            videoWidth=videoHeight=0; state=PREPARING; generation++;
+            videoWidth=videoHeight=0; state=PREPARING;
+            final long callbackGeneration = ++generation;
+            setListener(mp,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",
+                    guardedListener("android.media.MediaPlayer$OnPreparedListener", preparedListener, callbackGeneration, mp));
+            setListener(mp,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",
+                    guardedListener("android.media.MediaPlayer$OnVideoSizeChangedListener", sizeListener, callbackGeneration, mp));
+            setListener(mp,"setOnErrorListener","android.media.MediaPlayer$OnErrorListener",
+                    guardedListener("android.media.MediaPlayer$OnErrorListener", errorListener, callbackGeneration, mp));
             invoke(mp,"prepareAsync",new Class<?>[0],new Object[0]);
             return true;
         } catch(Throwable failure) {
@@ -44,7 +72,7 @@ public final class VideoEngine {
     public synchronized Object getSurface(){return surface;}
     public synchronized long getGeneration(){return generation;}
     public synchronized boolean onPrepared(int w,int h){
-        if(player==null)return false; videoWidth=Math.max(0,w); videoHeight=Math.max(0,h);
+        if(player==null || state==RELEASED || state==ERROR)return false; videoWidth=Math.max(0,w); videoHeight=Math.max(0,h);
         prepared=true; state=READY; return !active || start();
     }
     public synchronized boolean start(){
@@ -63,7 +91,7 @@ public final class VideoEngine {
         rendering=false;if(state!=RELEASED)state=PAUSED;
     }
     public synchronized boolean resume(){active=true;return start();}
-    public synchronized void markError(){rendering=false;prepared=false;state=ERROR;}
+    public synchronized void markError(){rendering=false;prepared=false;active=false;state=ERROR;}
     public synchronized void release(){
         generation++;releaseObjects();prepared=false;rendering=false;active=false;state=RELEASED;
     }
