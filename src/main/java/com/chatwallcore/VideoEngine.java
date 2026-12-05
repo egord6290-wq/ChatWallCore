@@ -13,7 +13,7 @@ public final class VideoEngine {
     private long generation;
 
     private synchronized boolean isCurrentCallback(long token, Object expectedPlayer) {
-        return generation == token && player == expectedPlayer && state != RELEASED;
+        return generation == token && player == expectedPlayer && state != RELEASED && state != ERROR;
     }
 
     private Object guardedListener(String type, final Object delegate,
