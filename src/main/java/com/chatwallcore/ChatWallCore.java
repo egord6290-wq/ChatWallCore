@@ -1,9 +1,19 @@
 package com.chatwallcore;
 
-/** Stable Object-only bridge for Python runtimes that cannot proxy classes from a child DexClassLoader. */
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Static integer-handle bridge for embedded Python runtimes.
+ * No object whose class was loaded by the secondary DexClassLoader crosses
+ * the Python/Java boundary.
+ */
 public final class ChatWallCore {
     public static final String VERSION = "0.4.0";
     private static volatile boolean initialized;
+    private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
+    private static int nextVideoId = 1;
+
     private ChatWallCore() {}
 
     public static synchronized boolean initialize() {
@@ -13,41 +23,55 @@ public final class ChatWallCore {
 
     public static boolean isInitialized() { return initialized; }
 
-    // Deliberately return java.lang.Object: some embedded Python bridges cannot
-    // wrap an instance whose concrete class was loaded by a secondary DexClassLoader.
-    public static Object createVideoEngine() {
-        if (!initialized) initialize();
-        return new VideoEngine();
+    private static synchronized VideoEngine findVideoEngine(int id) {
+        return VIDEO_ENGINES.get(Integer.valueOf(id));
     }
 
-    public static boolean videoCreateSession(Object engine, String path, Object texture,
+    public static synchronized int createVideoEngine() {
+        if (!initialized) initialize();
+        int id = nextVideoId++;
+        if (nextVideoId <= 0) nextVideoId = 1;
+        VIDEO_ENGINES.put(Integer.valueOf(id), new VideoEngine());
+        return id;
+    }
+
+    public static boolean videoCreateSession(int id, String path, Object texture,
             Object preparedListener, Object sizeListener, Object errorListener, float volume) {
-        return ((VideoEngine) engine).createSession(path, texture, preparedListener,
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.createSession(path, texture, preparedListener,
                 sizeListener, errorListener, volume);
     }
-    public static Object videoGetPlayer(Object engine) {
-        return ((VideoEngine) engine).getPlayer();
+    public static boolean videoStart(int id) {
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.start();
     }
-    public static Object videoGetSurface(Object engine) {
-        return ((VideoEngine) engine).getSurface();
+    public static boolean videoOnPrepared(int id, int width, int height) {
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.onPrepared(width, height);
     }
-    public static boolean videoStart(Object engine) {
-        return ((VideoEngine) engine).start();
+    public static void videoMarkError(int id) {
+        VideoEngine engine = findVideoEngine(id);
+        if (engine != null) engine.markError();
     }
-    public static boolean videoOnPrepared(Object engine, int width, int height) {
-        return ((VideoEngine) engine).onPrepared(width, height);
+    public static void videoRelease(int id) {
+        VideoEngine engine = findVideoEngine(id);
+        if (engine != null) engine.release();
     }
-    public static void videoMarkError(Object engine) {
-        ((VideoEngine) engine).markError();
+    public static void videoPause(int id) {
+        VideoEngine engine = findVideoEngine(id);
+        if (engine != null) engine.pause();
     }
-    public static void videoRelease(Object engine) {
-        ((VideoEngine) engine).release();
+    public static boolean videoResume(int id) {
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.resume();
     }
-    public static void videoPause(Object engine) {
-        ((VideoEngine) engine).pause();
+    public static synchronized void videoDestroy(int id) {
+        VideoEngine engine = VIDEO_ENGINES.remove(Integer.valueOf(id));
+        if (engine != null) engine.release();
     }
-    public static boolean videoResume(Object engine) {
-        return ((VideoEngine) engine).resume();
+    public static synchronized void shutdown() {
+        for (VideoEngine engine : VIDEO_ENGINES.values()) engine.release();
+        VIDEO_ENGINES.clear();
+        initialized = false;
     }
-    public static synchronized void shutdown() { initialized = false; }
 }
