@@ -9,7 +9,7 @@ the existing Java/Dex build and does not change the current VideoEngine.
 - Expose a reusable, versioned C ABI plus an optional JNI facade.
 - Create an EGL window context from an Android `Surface`.
 - Clear and present a diagnostic frame.
-- Upload RGBA8 textures, compile a minimal shader program, and draw a full-screen textured quad.
+- Upload RGBA8 textures from native memory or a Java direct ByteBuffer, compile a minimal shader program, and draw a full-screen textured quad.
 - Release EGL and the acquired `ANativeWindow` reference deterministically.
 - Report the number of registered EGL sessions for leak diagnostics.
 - Keep native loading optional: the Java/Dex core remains usable without the
@@ -101,7 +101,11 @@ a temporary `SurfaceView`, attaches EGL, uploads a generated RGBA checkerboard,
 compiles/uses the texture shader, and draws a full-screen quad. Closing the
 dialog destroys the renderer, texture, VBO and shader program, then detaches
 the Surface. The public C API also exposes `wlc_graphics_render_rgba()` for
-caller-owned RGBA8 pixel buffers (maximum 64 MiB per upload).
+caller-owned RGBA8 pixel buffers (maximum 64 MiB per upload). Java exposes
+`Renderer.renderRgba(ByteBuffer, width, height)`: it validates and copies the
+remaining direct-buffer bytes before queueing work, then JNI passes the direct
+buffer address to the C API on the renderer thread. The 0.4.0 diagnostic plugin
+generates its checkerboard in Java and exercises this full upload path.
 
 Install the generated `.py` file as a normal ExteraGram plugin. This is a
 runtime diagnostic only; it does not replace or modify the live-wallpaper
