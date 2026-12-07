@@ -377,8 +377,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
         def attach_and_render():
             renderer_id = 0
             try:
-                # A new Surface must not race the previous EGL detach/destroy.
-                previous_cleanup = self._cleanup_thread
+                # Snapshot cleanup under the same lock used by Surface teardown.
+                # This prevents a new Surface callback from missing a just-created cleanup worker.
+                with self._lock:
+                    previous_cleanup = self._cleanup_thread
                 if previous_cleanup is not None and previous_cleanup.is_alive():
                     self.log("Lifecycle: жду завершения предыдущего EGL cleanup.")
                     previous_cleanup.join()
