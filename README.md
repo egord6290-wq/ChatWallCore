@@ -20,7 +20,7 @@ Components will be ported incrementally against the actual exteraGram/Telegram r
 
 ## Experimental native graphics
 
-The isolated `native/` module builds an optional Android library, `libwlc_graphics.so`, with a reusable C ABI and a Java/JNI facade. It currently provides EGL Surface setup and a diagnostic clear frame. It is not yet integrated into the wallpaper plugin or the existing `VideoEngine`; device/runtime validation is still required. See [`native/README.md`](native/README.md) for the API, thread contract and CI artifacts.
+The isolated `native/` module builds an optional Android library, `libwlc_graphics.so`, with a reusable C ABI and a Java/JNI facade. It currently provides EGL Surface setup and a diagnostic clear frame. It is not yet integrated into the wallpaper plugin or the existing `VideoEngine`; device/runtime validation is still required. `ChatWallCore` exposes it through integer handles for the embedded-Python bridge. See [`native/README.md`](native/README.md) for the API, thread contract and CI artifacts.
 
 ## Build
 
