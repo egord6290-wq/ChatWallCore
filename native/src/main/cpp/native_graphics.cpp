@@ -631,6 +631,36 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderTestTexture(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRenderRgba(
+        JNIEnv* env, jclass /* clazz */, jlong id, jobject buffer,
+        jint width, jint height) {
+    if (buffer == nullptr || width <= 0 || height <= 0
+            || width > 8192 || height > 8192) {
+        setLastError("Invalid direct RGBA buffer or dimensions");
+        return JNI_FALSE;
+    }
+    const uint64_t required = static_cast<uint64_t>(width)
+            * static_cast<uint64_t>(height) * 4U;
+    if (required > 64U * 1024U * 1024U) {
+        setLastError("RGBA buffer exceeds the 64 MiB upload limit");
+        return JNI_FALSE;
+    }
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) {
+        setLastError("RGBA upload requires a direct ByteBuffer with sufficient capacity");
+        return JNI_FALSE;
+    }
+    auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (pixels == nullptr) {
+        setLastError("Unable to access direct RGBA ByteBuffer memory");
+        return JNI_FALSE;
+    }
+    return wlc_graphics_render_rgba(static_cast<WlcSessionId>(id), pixels,
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height))
+            ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
         JNIEnv* /* env */, jclass /* clazz */, jlong id) {
     return wlc_graphics_detach_surface(static_cast<WlcSessionId>(id))
