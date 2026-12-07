@@ -134,6 +134,43 @@ public final class NativeGraphics {
     }
 
     /**
+     * Fills a software ARGB_8888 Bitmap with a diagnostic checkerboard.
+     * Reflection selects Bitmap.setPixels(int[], ...) exactly, avoiding
+     * Chaquopy overload resolution for Android Canvas/Paint color methods.
+     */
+    public static void prepareTestBitmap(Object bitmap) {
+        if (bitmap == null) throw new IllegalArgumentException("Bitmap must not be null");
+        try {
+            Class<?> type = bitmap.getClass();
+            int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
+            int height = ((Number) type.getMethod("getHeight").invoke(bitmap)).intValue();
+            if (width <= 0 || height <= 0 || (long) width * height > 4L * 1024L * 1024L) {
+                throw new IllegalArgumentException("Invalid diagnostic Bitmap dimensions");
+            }
+            int[] pixels = new int[width * height];
+            final int background = 0xff121a26;
+            final int accent = 0xff14bedc;
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    pixels[y * width + x] =
+                            ((((x / 32) + (y / 32)) & 1) == 0) ? accent : background;
+                }
+            }
+            Method setPixels = type.getMethod("setPixels", int[].class,
+                    int.class, int.class, int.class, int.class, int.class, int.class);
+            setPixels.invoke(bitmap, new Object[] {
+                    pixels, Integer.valueOf(0), Integer.valueOf(width),
+                    Integer.valueOf(0), Integer.valueOf(0),
+                    Integer.valueOf(width), Integer.valueOf(height)
+            });
+        } catch (IllegalArgumentException failure) {
+            throw failure;
+        } catch (Exception failure) {
+            throw new IllegalArgumentException("Unable to populate diagnostic Bitmap", failure);
+        }
+    }
+
+    /**
      * Creates a managed renderer whose EGL calls are serialized on its own
      * single render thread. Returns null when the native library is unavailable.
      */

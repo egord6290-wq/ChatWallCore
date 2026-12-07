@@ -140,6 +140,11 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.renderTestBuffer();
     }
 
+    /** Populates a diagnostic Bitmap using an exact Java reflection signature. */
+    public static void nativePrepareTestBitmap(Object bitmap) {
+        NativeGraphics.prepareTestBitmap(bitmap);
+    }
+
     /** Converts an Android Bitmap to RGBA8 and uploads it through JNI to GLES. */
     public static synchronized Future<Boolean> nativeRenderBitmap(int id, Object bitmap) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);

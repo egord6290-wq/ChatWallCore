@@ -8,7 +8,7 @@ import traceback
 import zipfile
 
 from android.content import ClipData
-from android.graphics import Bitmap, Canvas, Color, Paint
+from android.graphics import Bitmap
 from android.os import Build
 from android.util import Log
 from android.view import SurfaceHolder, SurfaceView, View
@@ -432,23 +432,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
                 bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
                 try:
-                    canvas = Canvas(bitmap)
-                    paint = Paint()
-                    paint.setAntiAlias(False)
-                    # Box packed ARGB colors explicitly. Chaquopy otherwise
-                    # may resolve Paint.setColor(int) as setColor(long) on
-                    # Android 16, interpreting the value as a ColorSpace color.
-                    paint.setColor(Integer.valueOf(Color.rgb(18, 26, 38)))
-                    canvas.drawRect(0.0, 0.0, 256.0, 256.0, paint)
-                    paint.setColor(Integer.valueOf(Color.rgb(20, 190, 220)))
-                    for row in range(8):
-                        for column in range(8):
-                            if ((row + column) & 1) == 0:
-                                left = float(column * 32)
-                                top = float(row * 32)
-                                canvas.drawRect(
-                                    left, top, left + 32.0, top + 32.0, paint
-                                )
+                    self._call(
+                        "nativePrepareTestBitmap",
+                        (bitmap,),
+                        (OBJECT_CLASS,),
+                    )
                     bitmap_future = self._call(
                         "nativeRenderBitmap",
                         (Integer(renderer_id), bitmap),
