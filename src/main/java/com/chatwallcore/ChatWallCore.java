@@ -134,6 +134,12 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.renderTestTexture();
     }
 
+    /** Exercises Java direct ByteBuffer -> JNI -> C ABI -> GLES texture upload. */
+    public static synchronized Future<Boolean> nativeRenderTestBuffer(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.renderTestBuffer();
+    }
+
     public static synchronized Future<Boolean> nativeDetachSurface(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.detachSurface();
