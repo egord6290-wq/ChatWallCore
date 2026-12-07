@@ -31,8 +31,9 @@ cmake --build native/build --config Release
 The first implementation is deliberately synchronous. The thread that calls
 `attachSurface` owns the EGL context and must also call
 `renderTestFrame` and `detachSurface`. Calls from another thread are rejected.
-A later milestone will move this ownership into a dedicated native render
-thread and command queue.
+The current Java facade does not create that thread automatically; its caller
+must keep all three operations on one dedicated render thread. A later
+milestone will provide managed render-thread ownership and a command queue.
 
 The Java facade accepts `Object` rather than importing Android classes, so
 the existing Java-only DEX build does not gain an Android SDK dependency.
@@ -44,7 +45,7 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 
 ## Next steps
 
-1. Build and inspect the shared library in CI.
-2. Verify loading in the actual ExteraGram plugin runtime.
-3. Add a dedicated render thread and command queue.
+1. Keep the ABI build and JNI export checks green in CI.
+2. Verify loading and EGL surface lifecycle in the actual ExteraGram runtime.
+3. Add managed render-thread ownership and a command queue.
 4. Add textured quads, shader management and resource handles.
