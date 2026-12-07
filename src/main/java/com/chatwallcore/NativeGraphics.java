@@ -158,6 +158,20 @@ public final class NativeGraphics {
                         rotationRadians, opacity, u0, v0, u1, v1);
     }
 
+    /** Draws a full texture layer with GPU-side RGBA tint modulation. */
+    public static boolean textureDrawRegionTint(long sessionId, long textureId, float x, float y,
+            float width, float height, float rotationRadians, float opacity,
+            float red, float green, float blue, float tintAlpha) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && isUnit(red) && isUnit(green) && isUnit(blue) && isUnit(tintAlpha)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && nativeTextureDrawRegionTint(sessionId, textureId, x, y, width, height,
+                        rotationRadians, opacity, red, green, blue, tintAlpha);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -446,6 +460,19 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues one GPU-tinted compositor layer draw on the render thread. */
+        public synchronized Future<Boolean> drawTextureRegionTint(final long textureId, final float x, final float y,
+                final float width, final float height, final float rotationRadians, final float opacity,
+                final float red, final float green, final float blue, final float tintAlpha) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionTint(
+                            sessionId, textureId, x, y, width, height, rotationRadians, opacity,
+                            red, green, blue, tintAlpha));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
@@ -605,6 +632,9 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionUv(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float u0, float v0, float u1, float v1);
+    private static native boolean nativeTextureDrawRegionTint(long sessionId, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float red, float green, float blue, float tintAlpha);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);

@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.12.0: atlas alpha and UV bleed diagnostic"
+__description__ = "ChatWall Native 0.13.0: GPU per-layer RGBA tint diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.12.0"
+__version__ = "0.13.0-build1"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.12.0-build1 | atlas-alpha-bleed | Native core 0.13.0")
+            self.log("Plugin build: 0.13.0-build1 | layer-color-modulation | Native core 0.14.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -559,6 +559,39 @@ class ChatWallNativeTestPlugin(BasePlugin):
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
                 if not bool(atlas_draw.get()):
                     raise RuntimeError("Atlas alpha UV cell draw failed: " + str(self._call("nativeGraphicsLastError")))
+            # GPU-side color modulation: one atlas texture, distinct layer tints, no pixel rewrite.
+            atlas_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            tint_layers = [
+                (0.03, 0.58, 1.0, 0.28, 0.28, 1.0),
+                (0.22, 0.58, 0.28, 1.0, 0.42, 1.0),
+                (0.41, 0.58, 0.30, 0.48, 1.0, 1.0),
+                (0.60, 0.58, 1.0, 0.82, 0.30, 0.72),
+            ]
+            for x, y, red, green, blue, tint_alpha in tint_layers:
+                tinted = self._call("nativeDrawTextureRegionTint",
+                    (Integer(renderer_id), Long(atlas_handle), Float(x), Float(y),
+                     Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                     Float(red), Float(green), Float(blue), Float(tint_alpha)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(tinted.get()):
+                    raise RuntimeError("GPU layer tint draw failed: " + str(self._call("nativeGraphicsLastError")))
+            invalid_tint = self._call("nativeDrawTextureRegionTint",
+                (Integer(renderer_id), Long(atlas_handle), Float(0.80), Float(0.58),
+                 Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                 Float(1.2), Float(1.0), Float(1.0), Float(1.0)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if bool(invalid_tint.get()):
+                raise RuntimeError("Native compositor accepted an out-of-range tint channel.")
+            atlas_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            if atlas_stats_before != atlas_stats_after:
+                raise RuntimeError("GPU tint unexpectedly changed texture allocation/update stats: "
+                                   + atlas_stats_before + " -> " + atlas_stats_after)
+            self.log("GPU color modulation: four independent RGBA tints rendered from one atlas texture; invalid tint rejected; no texture upload/allocation/update.")
+
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
@@ -573,7 +606,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas alpha/UV — прозрачность, linear sampling, inset UV, один present."
+            self._status = "Успех: compositor + atlas alpha/UV + GPU per-layer RGBA tint; без дополнительных texture uploads."
             self.log(self._status)
         finally:
             if frame_started:

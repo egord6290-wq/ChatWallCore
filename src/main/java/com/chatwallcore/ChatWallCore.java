@@ -188,6 +188,15 @@ public final class ChatWallCore {
                 rotationRadians, opacity, u0, v0, u1, v1);
     }
 
+    /** Queues per-layer RGBA modulation in the native GPU shader. */
+    public static synchronized Future<Boolean> nativeDrawTextureRegionTint(int id, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float red, float green, float blue, float tintAlpha) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionTint(textureId, x, y, width, height,
+                rotationRadians, opacity, red, green, blue, tintAlpha);
+    }
+
     public static synchronized Future<Boolean> nativeFrameEnd(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.frameEnd();
