@@ -40,7 +40,8 @@ may move command ownership fully into C++ if profiling justifies it.
 
 The C API is declared in `native/include/wlc_graphics.h`; it accepts a borrowed
 `ANativeWindow*` and manages its own reference. The JNI layer is now a thin
-adapter over that C API. CI verifies both the JNI and C ABI exports.
+adapter over that C API. CI verifies both the JNI and C ABI exports and also
+compiles the public header from a C11 translation unit.
 
 The Java facade accepts `Object` rather than importing Android classes, so
 the existing Java-only DEX build does not gain an Android SDK dependency.
