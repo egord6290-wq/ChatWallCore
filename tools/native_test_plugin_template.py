@@ -26,7 +26,7 @@ __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
 __description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -419,15 +419,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         self.log("Lifecycle: Surface сменился во время attach; кадр не отправляю.")
                         return
                     frame = self._call(
-                        "nativeRenderTestTexture",
+                        "nativeRenderTestBuffer",
                         (Integer(renderer_id),),
                         (INT_CLASS,),
                     )
-                self.log("Тестовая RGBA-текстура отправлена в OpenGL ES; проверяю шейдер и quad.")
+                self.log("Java direct ByteBuffer с RGBA8 отправлен через JNI в OpenGL ES; проверяю upload, shader и quad.")
                 if not bool(frame.get()):
                     native_error = str(self._call("nativeGraphicsLastError"))
                     raise RuntimeError("OpenGL ES diagnostic frame failed: " + native_error)
-                self._status = "Успех: EGL Surface создан, RGBA-текстура загружена и отрисована шейдером."
+                self._status = "Успех: Java ByteBuffer передан через JNI, RGBA-текстура загружена и отрисована шейдером."
                 self.log(self._status)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
