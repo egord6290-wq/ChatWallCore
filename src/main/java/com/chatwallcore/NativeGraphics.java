@@ -396,9 +396,8 @@ public final class NativeGraphics {
         /** Sets per-texture min/mag filters (0 nearest, 1 linear) and wrap modes (0 clamp, 1 repeat, 2 mirrored repeat). */
         public synchronized Future<Boolean> setTextureSampling(final long textureId, final int minFilter,
                 final int magFilter, final int wrapS, final int wrapT) {
-            if (textureId == 0L || minFilter < 0 || minFilter > 1 || magFilter < 0 || magFilter > 1
-                    || wrapS < 0 || wrapS > 2 || wrapT < 0 || wrapT > 2) {
-                throw new IllegalArgumentException("Invalid texture sampling parameters");
+            if (textureId == 0L) {
+                throw new IllegalArgumentException("Texture handle must not be zero");
             }
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() {
