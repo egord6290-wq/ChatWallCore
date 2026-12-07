@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.11.0: texture atlas UV diagnostic"
+__description__ = "ChatWall Native 0.12.0: atlas alpha and UV bleed diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.11.0"
+__version__ = "0.12.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.11.0-build1 | atlas-uv | Native core 0.13.0")
+            self.log("Plugin build: 0.12.0-build1 | atlas-alpha-bleed | Native core 0.13.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -476,15 +476,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Atlas texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
             handles.append(atlas_handle)
             atlas_pixels = self._call("nativeCreateTestRgbaBuffer",
-                (Integer(128), Integer(128), Integer(3)),
+                (Integer(256), Integer(256), Integer(4)),
                 (INT_CLASS, INT_CLASS, INT_CLASS))
             atlas_upload = self._call("nativeUploadTexture",
-                (Integer(renderer_id), Long(atlas_handle), atlas_pixels, Integer(128), Integer(128)),
+                (Integer(renderer_id), Long(atlas_handle), atlas_pixels, Integer(256), Integer(256)),
                 (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
             if not bool(atlas_upload.get()):
                 raise RuntimeError("Atlas texture upload failed: " + str(self._call("nativeGraphicsLastError")))
             atlas_sampling = self._call("nativeSetTextureSampling",
-                (Integer(renderer_id), Long(atlas_handle), Integer(0), Integer(0), Integer(0), Integer(0)),
+                (Integer(renderer_id), Long(atlas_handle), Integer(1), Integer(1), Integer(0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
             if not bool(atlas_sampling.get()):
                 raise RuntimeError("Atlas sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
@@ -543,11 +543,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(invalid_uv.get()):
                 raise RuntimeError("Atlas renderer accepted an out-of-range UV rectangle.")
 
+            # Transparent RGBA patterns use linear filtering and four-texel inset UVs.
             atlas_cells = [
-                (0.03, 0.78, 0.0, 0.0, 0.5, 0.5),
-                (0.22, 0.78, 0.5, 0.0, 1.0, 0.5),
-                (0.41, 0.78, 0.0, 0.5, 0.5, 1.0),
-                (0.60, 0.78, 0.5, 0.5, 1.0, 1.0),
+                (0.03, 0.78, 0.015625, 0.015625, 0.484375, 0.484375),
+                (0.22, 0.78, 0.515625, 0.015625, 0.984375, 0.484375),
+                (0.41, 0.78, 0.015625, 0.515625, 0.484375, 0.984375),
+                (0.60, 0.78, 0.515625, 0.515625, 0.984375, 0.984375),
             ]
             for x, y, u0, v0, u1, v1 in atlas_cells:
                 atlas_draw = self._call("nativeDrawTextureRegionUv",
@@ -557,8 +558,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
                 if not bool(atlas_draw.get()):
-                    raise RuntimeError("Atlas UV cell draw failed: " + str(self._call("nativeGraphicsLastError")))
-            self.log("Texture atlas verified: one 128x128 GPU texture, four independent UV quadrants, invalid UV bounds rejected.")
+                    raise RuntimeError("Atlas alpha UV cell draw failed: " + str(self._call("nativeGraphicsLastError")))
+            self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
             if not bool(end.get()):
@@ -572,7 +573,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas UV — 3 слоя, 4 UV-ячейки, один present."
+            self._status = "Успех: compositor + atlas alpha/UV — прозрачность, linear sampling, inset UV, один present."
             self.log(self._status)
         finally:
             if frame_started:

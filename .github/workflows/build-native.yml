@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'

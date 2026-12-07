@@ -222,7 +222,7 @@ public final class NativeGraphics {
 
     /** Creates deterministic direct RGBA8 test pixels for independent texture diagnostics. */
     public static ByteBuffer createTestRgbaBuffer(int width, int height, int variant) {
-        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 3) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 4) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
         long bytes = (long) width * (long) height * 4L;
         if (bytes > 64L * 1024L * 1024L) throw new IllegalArgumentException("Test texture exceeds 64 MiB");
         ByteBuffer pixels = ByteBuffer.allocateDirect((int) bytes);
@@ -230,6 +230,9 @@ public final class NativeGraphics {
         int[] color = colors[variant < 3 ? variant : 0];
         final int[][] atlasColors = new int[][] {
             {235, 70, 55}, {55, 190, 95}, {55, 115, 235}, {245, 195, 55}
+        };
+        final int[][] alphaAtlasColors = new int[][] {
+            {255, 92, 72}, {54, 220, 180}, {100, 145, 255}, {255, 205, 72}
         };
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
@@ -239,13 +242,37 @@ public final class NativeGraphics {
                     pixels.put((byte) tile[0]);
                     pixels.put((byte) tile[1]);
                     pixels.put((byte) tile[2]);
+                    pixels.put((byte) 255);
+                } else if (variant == 4) {
+                    int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
+                    int localX = x % (width / 2), localY = y % (height / 2);
+                    int dx = localX - width / 4, dy = localY - height / 4;
+                    int radiusSquared = dx * dx + dy * dy;
+                    int alpha = 0;
+                    if (localX < 3 || localY < 3 || localX >= width / 2 - 3 || localY >= height / 2 - 3) {
+                        alpha = 255;
+                    } else if (quadrant == 0) {
+                        alpha = radiusSquared < 26 * 26 ? 255 : (radiusSquared < 39 * 39 ? 128 : 0);
+                    } else if (quadrant == 1) {
+                        int stripe = (localX + localY) % 40;
+                        alpha = stripe < 14 ? 220 : (localY > 54 && localY < 74 ? 96 : 0);
+                    } else if (quadrant == 2) {
+                        alpha = (localX >= 45 && localX <= 83) || (localY >= 45 && localY <= 83) ? 255 : 0;
+                        if (radiusSquared < 14 * 14) alpha = 128;
+                    } else {
+                        alpha = radiusSquared >= 25 * 25 && radiusSquared <= 45 * 45
+                                ? 255 : (radiusSquared < 18 * 18 ? 96 : 0);
+                    }
+                    int[] tile = alphaAtlasColors[quadrant];
+                    pixels.put((byte) tile[0]); pixels.put((byte) tile[1]); pixels.put((byte) tile[2]);
+                    pixels.put((byte) alpha);
                 } else {
                     boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
                     pixels.put((byte) (accent ? color[0] : color[0] / 2));
                     pixels.put((byte) (accent ? color[1] : color[1] / 2));
                     pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                    pixels.put((byte) 255);
                 }
-                pixels.put((byte) 255);
             }
         }
         pixels.flip();

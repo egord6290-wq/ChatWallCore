@@ -106,6 +106,16 @@ rotation, opacity, and per-texture sampling state. The diagnostic uses a
 four-color 2x2 atlas, draws each quadrant separately, and rejects invalid UV
 bounds.
 
+## Atlas alpha and sampling diagnostic (native core 0.13.0)
+
+The follow-up diagnostic uploads one 256x256 RGBA atlas with four distinct
+alpha patterns. The atlas uses linear minification/magnification and each UV
+cell is inset by four texels on all sides. Transparent regions reveal the
+underlying compositor layers; semi-transparent regions exercise source-alpha
+blending. High-contrast opaque cell borders make accidental sampling across
+neighboring atlas cells easier to spot. This is a visual device test: CI verifies
+the Java/DEX and native packaging, while the user confirms the rendered result.
+
 ## Next steps
 
 1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.

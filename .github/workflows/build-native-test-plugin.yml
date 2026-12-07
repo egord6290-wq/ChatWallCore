@@ -2,7 +2,7 @@ name: Build ChatWall Native Test Plugin
 
 on:
   push:
-    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas ]
+    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -109,7 +109,7 @@ jobs:
           set -euo pipefail
           gradle --no-daemon clean jar
           mkdir -p build/dex
-          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.13.0.jar
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.14.0.jar
           test -s build/dex/classes.dex
       - name: Download ABI libraries
         uses: actions/download-artifact@v4
@@ -136,7 +136,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.11.0-build1-atlas-uv
+          name: ChatWallNativeTest-0.12.0-build1-atlas-alpha-bleed
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
