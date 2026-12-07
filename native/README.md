@@ -6,7 +6,7 @@ the existing Java/Dex build and does not change the current VideoEngine.
 ## Current milestone
 
 - Build a shared Android library named `libwlc_graphics.so`.
-- Expose an optional JNI facade and version probe.
+- Expose a reusable, versioned C ABI plus an optional JNI facade.
 - Create an EGL window context from an Android `Surface`.
 - Clear and present a diagnostic frame.
 - Release EGL and the acquired `ANativeWindow` reference deterministically.
@@ -37,6 +37,10 @@ executor and returns `Future` objects for attach/render/detach operations.
 `Renderer.close()` queues final cleanup before shutting the executor down.
 Do not call `Future.get()` from Android's UI thread. A later native milestone
 may move command ownership fully into C++ if profiling justifies it.
+
+The C API is declared in `native/include/wlc_graphics.h`; it accepts a borrowed
+`ANativeWindow*` and manages its own reference. The JNI layer is now a thin
+adapter over that C API. CI verifies both the JNI and C ABI exports.
 
 The Java facade accepts `Object` rather than importing Android classes, so
 the existing Java-only DEX build does not gain an Android SDK dependency.
