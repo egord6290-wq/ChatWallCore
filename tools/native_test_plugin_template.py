@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.7.0: independent GPU texture handles diagnostic"
+__description__ = "ChatWall Native 0.8.0: texture lifecycle and limit stress diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.7.0-build1 | independent-texture-handles | Native core 0.9.0")
+            self.log("Plugin build: 0.8.0-build1 | texture-lifecycle-stress | Native core 0.10.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -455,6 +455,69 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 except Exception:
                     pass
 
+    def _run_texture_lifecycle_stress_test(self, renderer_id):
+        self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
+        handles = []
+        keep_for_teardown = False
+        baseline = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+        try:
+            for index in range(16):
+                future = self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,))
+                handle = int(future.get())
+                if handle <= 0:
+                    raise RuntimeError("Texture allocation stopped before the 16-handle limit at index " + str(index))
+                handles.append(handle)
+
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            live = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 16 or live != baseline + 16:
+                raise RuntimeError("16-handle accounting mismatch: session=" + str(count) + " global=" + str(live))
+            self.log("Texture handle limit: 16/16; global live handles=" + str(live))
+
+            rejected = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            error = str(self._call("nativeGraphicsLastError"))
+            if rejected != 0 or "limit reached" not in error.lower():
+                raise RuntimeError("17th texture was not rejected by the 16-handle limit; handle=" + str(rejected) + " error=" + error)
+            self.log("Texture handle limit verified: 17th create rejected.")
+
+            stale = handles.pop(0)
+            deleted = bool(self._call("nativeDeleteTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
+            if not deleted:
+                raise RuntimeError("Unable to delete texture to test handle reuse.")
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 15:
+                raise RuntimeError("Texture count did not drop after delete: " + str(count))
+
+            double_delete = bool(self._call("nativeDeleteTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
+            stale_draw = bool(self._call("nativeDrawTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
+            if double_delete or stale_draw:
+                raise RuntimeError("Deleted texture handle remained usable.")
+            self.log("Stale handle rejected: double-delete and draw-after-delete both fail safely.")
+
+            replacement = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if replacement <= 0 or replacement == stale:
+                raise RuntimeError("Texture handle was not safely recreated after deletion.")
+            handles.append(replacement)
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 16:
+                raise RuntimeError("Texture count after replacement is not 16: " + str(count))
+
+            live = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if live != baseline + 16:
+                raise RuntimeError("Global texture counter mismatch before teardown: " + str(live))
+            self._expected_live_texture_count_after_cleanup = baseline
+            keep_for_teardown = True
+            self._status = "Успех: лимит 16 handle, отказ 17-го, stale-handle защита и подготовка автоочистки проверены."
+            self.log("Leaving 16 live GPU texture handles for EGL session teardown; automatic cleanup will be checked after detach.")
+            self.log(self._status)
+        finally:
+            if not keep_for_teardown:
+                for handle in list(handles):
+                    try:
+                        self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
+                    except Exception:
+                        pass
+
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
@@ -562,6 +625,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 finally:
                     bitmap.recycle()
                 self._run_independent_texture_test(renderer_id)
+                self._run_texture_lifecycle_stress_test(renderer_id)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
                 self.log_exception("Surface attach/render failed", exception)
@@ -599,6 +663,16 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 detached = bool(future.get())
                 if detached:
                     self.log("Renderer cleanup: EGL detach подтверждён native API.")
+                    expected_live = getattr(self, "_expected_live_texture_count_after_cleanup", None)
+                    if expected_live is not None:
+                        live_future = self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,))
+                        live_after = int(live_future.get())
+                        self.log("Native independent texture handles after session teardown: " + str(live_after))
+                        if live_after != int(expected_live):
+                            self.log("Renderer cleanup WARNING: expected " + str(expected_live) + " live handles after detach.")
+                        else:
+                            self.log("Renderer cleanup: all session-owned GPU texture handles released.")
+                        self._expected_live_texture_count_after_cleanup = None
                 else:
                     native_error = str(self._call("nativeGraphicsLastError"))
                     self.log(

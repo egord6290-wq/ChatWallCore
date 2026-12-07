@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.9.0";
+constexpr char kVersion[] = "0.10.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -63,6 +63,7 @@ struct RenderSession {
 std::mutex gSessionsMutex;
 std::unordered_map<WlcSessionId, RenderSession*> gSessions;
 std::atomic<WlcSessionId> gNextSessionId{1};
+std::atomic<uint64_t> gLiveIndependentTextures{0};
 std::mutex gErrorMutex;
 std::string gLastError;
 
@@ -93,6 +94,7 @@ void clearLastError() {
 
 void destroySession(RenderSession* session) {
     if (session == nullptr) return;
+    const uint64_t remainingTextures = static_cast<uint64_t>(session->textures.size());
 
     if (session->display != EGL_NO_DISPLAY) {
         if (session->eglInitialized) {
@@ -140,6 +142,7 @@ void destroySession(RenderSession* session) {
         session->window = nullptr;
     }
 
+    if (remainingTextures != 0) gLiveIndependentTextures.fetch_sub(remainingTextures);
     delete session;
 }
 
@@ -627,6 +630,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (!handle || !session->nextTextureId) { glDeleteTextures(1, &glId); setLastError("Texture handle space exhausted"); return 0; }
     TextureResource resource; resource.glId = glId;
     try { session->textures.emplace(handle, resource); } catch (const std::bad_alloc&) { glDeleteTextures(1, &glId); setLastError("Unable to register independent texture"); return 0; }
+    gLiveIndependentTextures.fetch_add(1);
     return handle;
 }
 
@@ -680,7 +684,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     }
     session->textureBytes -= it->second.bytes;
     session->textures.erase(it);
+    gLiveIndependentTextures.fetch_sub(1);
     return true;
+}
+
+extern "C" WLC_GRAPHICS_API uint64_t wlc_graphics_live_texture_count(void) {
+    return gLiveIndependentTextures.load();
 }
 
 extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_texture_count(WlcSessionId id) {
@@ -854,6 +863,10 @@ Java_com_chatwallcore_NativeGraphics_nativeDrawTexture(JNIEnv*, jclass, jlong id
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong id, jlong handle) {
     return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetLiveTextureCount(JNIEnv*, jclass) {
+    return static_cast<jlong>(wlc_graphics_live_texture_count());
 }
 extern "C" JNIEXPORT jint JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong id) {
