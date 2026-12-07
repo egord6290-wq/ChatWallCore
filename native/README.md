@@ -35,8 +35,10 @@ The low-level Java methods do not create that thread automatically. The
 higher-level `NativeGraphics.createRenderer()` API now owns a single-thread
 executor and returns `Future` objects for attach/render/detach operations.
 `Renderer.close()` queues final cleanup before shutting the executor down.
-Do not call `Future.get()` from Android's UI thread. A later native milestone
-may move command ownership fully into C++ if profiling justifies it.
+Do not call `Future.get()` from Android's UI thread. If the plugin extracts the
+`.so` into its private files directory instead of the app library path, call
+`NativeGraphics.loadFromPath(absolutePath)` before `createRenderer()`. A later
+native milestone may move command ownership fully into C++ if profiling justifies it.
 
 The C API is declared in `native/include/wlc_graphics.h`; it accepts a borrowed
 `ANativeWindow*` and manages its own reference. The JNI layer is now a thin
