@@ -119,6 +119,20 @@ bool initializeEgl(RenderSession* session) {
         return false;
     }
 
+    EGLint nativeVisualId = 0;
+    if (eglGetConfigAttrib(session->display, config, EGL_NATIVE_VISUAL_ID,
+                           &nativeVisualId) != EGL_TRUE) {
+        WLC_LOGE("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed: 0x%x",
+                 eglGetError());
+        return false;
+    }
+
+    if (ANativeWindow_setBuffersGeometry(session->window, 0, 0,
+                                         nativeVisualId) != 0) {
+        WLC_LOGE("ANativeWindow_setBuffersGeometry failed");
+        return false;
+    }
+
     session->surface = eglCreateWindowSurface(session->display, config,
                                                session->window, nullptr);
     if (session->surface == EGL_NO_SURFACE) {
