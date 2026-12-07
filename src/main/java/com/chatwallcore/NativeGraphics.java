@@ -1,5 +1,11 @@
 package com.chatwallcore;
 
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
  *
@@ -67,6 +73,92 @@ public final class NativeGraphics {
     public static boolean detachSurface(long sessionId) {
         if (!AVAILABLE || sessionId == 0L) return false;
         return nativeDetachSurface(sessionId);
+    }
+
+    /**
+     * Creates a managed renderer whose EGL calls are serialized on its own
+     * single render thread. Returns null when the native library is unavailable.
+     */
+    public static Renderer createRenderer() {
+        return AVAILABLE ? new Renderer() : null;
+    }
+
+    /**
+     * High-level renderer API. Futures complete on the render thread; callers
+     * should not wait on them from Android's UI thread.
+     */
+    public static final class Renderer implements AutoCloseable {
+        private final ExecutorService executor;
+        private long sessionId;
+        private boolean closed;
+
+        private Renderer() {
+            executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "ChatWallNativeRender");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+
+        public synchronized Future<Long> attachSurface(final Object surface) {
+            return executor.submit(new Callable<Long>() {
+                @Override
+                public Long call() {
+                    if (closed || sessionId != 0L) return Long.valueOf(0L);
+                    sessionId = NativeGraphics.attachSurface(surface);
+                    return Long.valueOf(sessionId);
+                }
+            });
+        }
+
+        public synchronized Future<Boolean> renderTestFrame(
+                final float red, final float green, final float blue,
+                final float alpha) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.renderTestFrame(
+                                    sessionId, red, green, blue, alpha));
+                }
+            });
+        }
+
+        public synchronized Future<Boolean> detachSurface() {
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    boolean detached = NativeGraphics.detachSurface(sessionId);
+                    if (detached) sessionId = 0L;
+                    return Boolean.valueOf(detached);
+                }
+            });
+        }
+
+        /**
+         * Queues cleanup after already-submitted work and shuts down the thread.
+         * This method is non-blocking; wait for prior operation Futures if the
+         * caller needs to observe their results before closing.
+         */
+        @Override
+        public synchronized void close() {
+            if (closed) return;
+            closed = true;
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (sessionId != 0L) {
+                        NativeGraphics.detachSurface(sessionId);
+                        sessionId = 0L;
+                    }
+                }
+            });
+            executor.shutdown();
+        }
     }
 
     private static boolean isUnit(float value) {
