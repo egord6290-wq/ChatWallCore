@@ -94,13 +94,25 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 
 The native compositor exposes explicit begin/draw/end frame operations. A frame begins by clearing the target, then accepts multiple independent texture layers in normalized top-left coordinates. Each layer supports a normalized rectangle, center rotation in radians, and opacity with standard source-alpha blending. Layer draws do not swap the window; `frame_end` presents the complete composition once. The existing full-screen texture draw API remains available for compatibility.
 
+## Texture atlas regions (0.13.0)
+
+The compositor can draw a normalized UV sub-rectangle from an existing texture
+into any normalized destination rectangle. UV coordinates use a top-left
+origin and are validated as finite, ordered values within [0,1]. The original
+full-texture region API remains source- and ABI-compatible by forwarding to
+the new UV API with the full [0,1] range. Atlas cells therefore share one GPU
+texture handle and one upload while retaining independent destination bounds,
+rotation, opacity, and per-texture sampling state. The diagnostic uses a
+four-color 2x2 atlas, draws each quadrant separately, and rejects invalid UV
+bounds.
+
 ## Next steps
 
 1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.
 2. Verify texture allocations and same-size updates on-device, including repeated Surface teardown.
 3. Add explicit texture handles for multiple simultaneous images, per-texture deletion, and bounded resource ownership.
 4. Add image scaling/fit modes and pixel-format handling.
-5. Add texture sampling controls, format descriptors and robust resource budget/failure handling.
+5. Add explicit texture formats, pixel conversion paths and robust resource budget/failure handling.
 6. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 
 ## ExteraGram diagnostic plugin
