@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.11.0";
+constexpr char kVersion[] = "0.12.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
