@@ -3,6 +3,7 @@ package com.chatwallcore;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Future;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Static integer-handle bridge for embedded Python runtimes.
@@ -119,6 +120,26 @@ public final class ChatWallCore {
     public static synchronized Future<Boolean> nativeDetachSurface(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.detachSurface();
+    }
+
+    public static boolean nativeFutureIsDone(Future<?> future) {
+        return future != null && future.isDone();
+    }
+
+    /**
+     * Returns the completed Future value, or null while pending/on failure.
+     * This never blocks the calling thread.
+     */
+    public static Object nativeFutureGet(Future<?> future) {
+        if (future == null || !future.isDone()) return null;
+        try {
+            return future.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException | RuntimeException failure) {
+            return null;
+        }
     }
 
     public static synchronized void nativeDestroyRenderer(int id) {
