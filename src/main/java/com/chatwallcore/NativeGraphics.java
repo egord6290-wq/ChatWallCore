@@ -96,6 +96,11 @@ public final class NativeGraphics {
         return nativeRenderTestFrame(sessionId, red, green, blue, alpha);
     }
 
+    /** Draws a generated RGBA checkerboard through the GLES texture pipeline. */
+    public static boolean renderTestTexture(long sessionId) {
+        return AVAILABLE && sessionId != 0L && nativeRenderTestTexture(sessionId);
+    }
+
     /**
      * Releases EGL and the acquired ANativeWindow reference.
      * Must be called on the same thread used by attachSurface.
@@ -157,6 +162,16 @@ public final class NativeGraphics {
             });
         }
 
+        public synchronized Future<Boolean> renderTestTexture() {
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.renderTestTexture(sessionId));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> detachSurface() {
             return executor.submit(new Callable<Boolean>() {
                 @Override
@@ -202,5 +217,6 @@ public final class NativeGraphics {
     private static native long nativeAttachSurface(Object surface);
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
+    private static native boolean nativeRenderTestTexture(long sessionId);
     private static native boolean nativeDetachSurface(long sessionId);
 }
