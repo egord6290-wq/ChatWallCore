@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.10.0: texture sampling diagnostic"
+__description__ = "ChatWall Native 0.11.0: texture atlas UV diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.10.0-build2 | sampler-validation | Native core 0.12.0")
+            self.log("Plugin build: 0.11.0-build1 | atlas-uv | Native core 0.13.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -471,6 +471,24 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if not bool(uploaded.get()):
                     raise RuntimeError("Compositor texture upload failed: " + str(self._call("nativeGraphicsLastError")))
 
+            atlas_handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if atlas_handle <= 0:
+                raise RuntimeError("Atlas texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+            handles.append(atlas_handle)
+            atlas_pixels = self._call("nativeCreateTestRgbaBuffer",
+                (Integer(128), Integer(128), Integer(3)),
+                (INT_CLASS, INT_CLASS, INT_CLASS))
+            atlas_upload = self._call("nativeUploadTexture",
+                (Integer(renderer_id), Long(atlas_handle), atlas_pixels, Integer(128), Integer(128)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(atlas_upload.get()):
+                raise RuntimeError("Atlas texture upload failed: " + str(self._call("nativeGraphicsLastError")))
+            atlas_sampling = self._call("nativeSetTextureSampling",
+                (Integer(renderer_id), Long(atlas_handle), Integer(0), Integer(0), Integer(0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(atlas_sampling.get()):
+                raise RuntimeError("Atlas sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
+
             sampling = [
                 (handles[0], 0, 0, 1, 2),  # nearest + repeat/mirrored repeat on POT texture
                 (handles[1], 1, 1, 0, 0),  # linear + clamp on NPOT texture
@@ -516,6 +534,32 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if not bool(drawn.get()):
                     raise RuntimeError("Compositor layer draw failed: " + str(self._call("nativeGraphicsLastError")))
 
+            invalid_uv = self._call("nativeDrawTextureRegionUv",
+                (Integer(renderer_id), Long(atlas_handle), Float(0.03), Float(0.78),
+                 Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                 Float(-0.1), Float(0.0), Float(0.5), Float(0.5)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if bool(invalid_uv.get()):
+                raise RuntimeError("Atlas renderer accepted an out-of-range UV rectangle.")
+
+            atlas_cells = [
+                (0.03, 0.78, 0.0, 0.0, 0.5, 0.5),
+                (0.22, 0.78, 0.5, 0.0, 1.0, 0.5),
+                (0.41, 0.78, 0.0, 0.5, 0.5, 1.0),
+                (0.60, 0.78, 0.5, 0.5, 1.0, 1.0),
+            ]
+            for x, y, u0, v0, u1, v1 in atlas_cells:
+                atlas_draw = self._call("nativeDrawTextureRegionUv",
+                    (Integer(renderer_id), Long(atlas_handle),
+                     Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                     Float(u0), Float(v0), Float(u1), Float(v1)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(atlas_draw.get()):
+                    raise RuntimeError("Atlas UV cell draw failed: " + str(self._call("nativeGraphicsLastError")))
+            self.log("Texture atlas verified: one 128x128 GPU texture, four independent UV quadrants, invalid UV bounds rejected.")
+
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
             if not bool(end.get()):
                 raise RuntimeError("Compositor frame present failed: " + str(self._call("nativeGraphicsLastError")))
@@ -528,7 +572,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: multi-layer compositor — 3 текстуры, transform, alpha blend, один present."
+            self._status = "Успех: compositor + atlas UV — 3 слоя, 4 UV-ячейки, один present."
             self.log(self._status)
         finally:
             if frame_started:

@@ -142,6 +142,22 @@ public final class NativeGraphics {
                 && nativeTextureDrawRegion(sessionId, textureId, x, y, width, height, rotationRadians, opacity);
     }
 
+    /** Draws a normalized atlas UV rectangle into a compositor layer. UV origin is top-left. */
+    public static boolean textureDrawRegionUv(long sessionId, long textureId, float x, float y,
+            float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && isFinite(u0) && isFinite(v0) && isFinite(u1) && isFinite(v1)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && u0 >= 0.0f && v0 >= 0.0f && u1 <= 1.0f && v1 <= 1.0f
+                && u1 > u0 && v1 > v0
+                && nativeTextureDrawRegionUv(sessionId, textureId, x, y, width, height,
+                        rotationRadians, opacity, u0, v0, u1, v1);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -206,18 +222,29 @@ public final class NativeGraphics {
 
     /** Creates deterministic direct RGBA8 test pixels for independent texture diagnostics. */
     public static ByteBuffer createTestRgbaBuffer(int width, int height, int variant) {
-        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 2) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 3) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
         long bytes = (long) width * (long) height * 4L;
         if (bytes > 64L * 1024L * 1024L) throw new IllegalArgumentException("Test texture exceeds 64 MiB");
         ByteBuffer pixels = ByteBuffer.allocateDirect((int) bytes);
         final int[][] colors = new int[][] { {24, 72, 112}, {112, 48, 24}, {40, 104, 56} };
-        int[] color = colors[variant];
+        int[] color = colors[variant < 3 ? variant : 0];
+        final int[][] atlasColors = new int[][] {
+            {235, 70, 55}, {55, 190, 95}, {55, 115, 235}, {245, 195, 55}
+        };
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
-                pixels.put((byte) (accent ? color[0] : color[0] / 2));
-                pixels.put((byte) (accent ? color[1] : color[1] / 2));
-                pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                if (variant == 3) {
+                    int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
+                    int[] tile = atlasColors[quadrant];
+                    pixels.put((byte) tile[0]);
+                    pixels.put((byte) tile[1]);
+                    pixels.put((byte) tile[2]);
+                } else {
+                    boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
+                    pixels.put((byte) (accent ? color[0] : color[0] / 2));
+                    pixels.put((byte) (accent ? color[1] : color[1] / 2));
+                    pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                }
                 pixels.put((byte) 255);
             }
         }
@@ -379,6 +406,19 @@ public final class NativeGraphics {
             });
         }
 
+        /** Draws a sub-rectangle of a shared texture atlas. */
+        public synchronized Future<Boolean> drawTextureRegionUv(final long textureId, final float x, final float y,
+                final float width, final float height, final float rotationRadians, final float opacity,
+                final float u0, final float v0, final float u1, final float v1) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionUv(
+                            sessionId, textureId, x, y, width, height, rotationRadians, opacity,
+                            u0, v0, u1, v1));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
@@ -535,6 +575,9 @@ public final class NativeGraphics {
     private static native boolean nativeSetTextureSampling(long sessionId, long textureId, int minFilter, int magFilter, int wrapS, int wrapT);
     private static native boolean nativeFrameBegin(long sessionId, float red, float green, float blue, float alpha);
     private static native boolean nativeTextureDrawRegion(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity);
+    private static native boolean nativeTextureDrawRegionUv(long sessionId, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);

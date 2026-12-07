@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.12.0";
+    public static final String VERSION = "0.13.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -177,6 +177,15 @@ public final class ChatWallCore {
             float x, float y, float width, float height, float rotationRadians, float opacity) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.drawTextureRegion(textureId, x, y, width, height, rotationRadians, opacity);
+    }
+
+    /** Draws a selected normalized UV cell from a shared texture atlas. */
+    public static synchronized Future<Boolean> nativeDrawTextureRegionUv(int id, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionUv(textureId, x, y, width, height,
+                rotationRadians, opacity, u0, v0, u1, v1);
     }
 
     public static synchronized Future<Boolean> nativeFrameEnd(int id) {

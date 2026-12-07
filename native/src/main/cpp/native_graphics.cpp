@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.12.0";
+constexpr char kVersion[] = "0.13.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -773,12 +773,22 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
         WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
         float rotationRadians, float opacity) {
+    return wlc_graphics_texture_draw_region_uv(id, handle, x, y, width, height,
+            rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
     clearLastError();
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
             !std::isfinite(height) || !std::isfinite(rotationRadians) ||
-            !validChannel(opacity) || x < 0.0f || y < 0.0f ||
-            width <= 0.0f || height <= 0.0f || x + width > 1.0f || y + height > 1.0f) {
-        setLastError("Invalid normalized compositor layer bounds, rotation, or opacity");
+            !validChannel(opacity) || !std::isfinite(u0) || !std::isfinite(v0) ||
+            !std::isfinite(u1) || !std::isfinite(v1) || u0 < 0.0f || v0 < 0.0f ||
+            u1 > 1.0f || v1 > 1.0f || u1 <= u0 || v1 <= v0 ||
+            x < 0.0f || y < 0.0f || width <= 0.0f || height <= 0.0f ||
+            x + width > 1.0f || y + height > 1.0f) {
+        setLastError("Invalid compositor bounds, rotation, opacity, or normalized atlas UV rectangle");
         return false;
     }
     std::lock_guard<std::mutex> lock(gSessionsMutex);
@@ -813,7 +823,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
     const float corners[8] = {
         left, bottom, right, bottom, left, top, right, top
     };
-    const float uv[8] = { 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    const float uv[8] = { u0, v1, u1, v1, u0, v0, u1, v0 };
     GLfloat vertices[16];
     for (int i = 0; i < 4; ++i) {
         const float dx = corners[i * 2] - centerX;
@@ -1089,6 +1099,14 @@ Java_com_chatwallcore_NativeGraphics_nativeFrameBegin(JNIEnv*, jclass, jlong id,
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegion(JNIEnv*, jclass, jlong id, jlong handle, jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity) {
     return wlc_graphics_texture_draw_region(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionUv(JNIEnv*, jclass, jlong id, jlong handle,
+        jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity,
+        jfloat u0, jfloat v0, jfloat u1, jfloat v1) {
+    return wlc_graphics_texture_draw_region_uv(static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity,
+            u0, v0, u1, v1) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
