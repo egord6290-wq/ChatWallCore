@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.15.0";
+constexpr char kVersion[] = "0.16.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -795,22 +795,24 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
             rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
+static bool drawTextureRegionUvTintMaskPivot(
         WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode,
         float x, float y, float width, float height,
-        float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
+        float rotationRadians, float pivotX, float pivotY, float opacity,
+        float red, float green, float blue, float tintAlpha,
         float u0, float v0, float u1, float v1) {
     clearLastError();
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
             !std::isfinite(height) || !std::isfinite(rotationRadians) ||
-            !validChannel(opacity) || !validChannel(red) || !validChannel(green) ||
+            !std::isfinite(pivotX) || !std::isfinite(pivotY) || pivotX < 0.0f || pivotX > 1.0f ||
+            pivotY < 0.0f || pivotY > 1.0f || !validChannel(opacity) || !validChannel(red) || !validChannel(green) ||
             !validChannel(blue) || !validChannel(tintAlpha) || maskMode < 0 || maskMode > 1 ||
             !std::isfinite(u0) || !std::isfinite(v0) ||
             !std::isfinite(u1) || !std::isfinite(v1) || u0 < 0.0f || v0 < 0.0f ||
             u1 > 1.0f || v1 > 1.0f || u1 <= u0 || v1 <= v0 ||
             x < 0.0f || y < 0.0f || width <= 0.0f || height <= 0.0f ||
             x + width > 1.0f || y + height > 1.0f) {
-        setLastError("Invalid compositor bounds, rotation, opacity, or normalized atlas UV rectangle");
+        setLastError("Invalid compositor bounds, rotation, pivot, opacity, or normalized atlas UV rectangle");
         return false;
     }
     std::lock_guard<std::mutex> lock(gSessionsMutex);
@@ -846,8 +848,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
     const float right = -1.0f + 2.0f * (x + width);
     const float top = 1.0f - 2.0f * y;
     const float bottom = 1.0f - 2.0f * (y + height);
-    const float centerX = (left + right) * 0.5f;
-    const float centerY = (top + bottom) * 0.5f;
+    const float centerX = left + (right - left) * pivotX;
+    const float centerY = top + (bottom - top) * pivotY;
     const float cosine = std::cos(rotationRadians);
     const float sine = std::sin(rotationRadians);
     const float corners[8] = {
@@ -917,6 +919,25 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     return checkGlError("Compositor layer draw failed");
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
+        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode,
+        float x, float y, float width, float height,
+        float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
+        float u0, float v0, float u1, float v1) {
+    return drawTextureRegionUvTintMaskPivot(id, handle, maskHandle, maskMode,
+            x, y, width, height, rotationRadians, 0.5f, 0.5f, opacity,
+            red, green, blue, tintAlpha, u0, v0, u1, v1);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_pivot(
+        WlcSessionId id, WlcTextureId textureHandle,
+        float x, float y, float width, float height, float rotationRadians,
+        float opacity, float pivotX, float pivotY) {
+    return drawTextureRegionUvTintMaskPivot(id, textureHandle, 0, 0,
+            x, y, width, height, rotationRadians, pivotX, pivotY, opacity,
+            1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint(
@@ -1200,6 +1221,14 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMask(JNIEnv*, jclass
     return wlc_graphics_texture_draw_region_mask(static_cast<WlcSessionId>(id),
             static_cast<WlcTextureId>(textureHandle), static_cast<WlcTextureId>(maskHandle),
             x, y, width, height, rotation, opacity, u0, v0, u1, v1, static_cast<int>(maskMode)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionPivot(JNIEnv*, jclass, jlong id, jlong textureHandle,
+        jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity,
+        jfloat pivotX, jfloat pivotY) {
+    return wlc_graphics_texture_draw_region_pivot(static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(textureHandle), x, y, width, height,
+            rotation, opacity, pivotX, pivotY) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
