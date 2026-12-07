@@ -631,6 +631,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
             self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
 
+            # Pivot draws must only update geometry/uniforms, never texture storage.
+            pivot_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
             # Custom rotation pivots: corners and center are independent per layer.
             pivot_cases = [
                 (0.03, 0.36, 0.0, 0.0),
@@ -655,6 +658,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if bool(invalid_pivot.get()):
                 raise RuntimeError("Native compositor accepted an out-of-range rotation pivot.")
+            pivot_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
+            if pivot_stats_before != pivot_stats_after:
+                raise RuntimeError("GPU pivot transform unexpectedly changed texture allocation/update stats.")
             self.log("GPU transform pivot: four corner pivots and center pivot rendered; invalid pivot rejected; no texture upload/allocation/update.")
 
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
