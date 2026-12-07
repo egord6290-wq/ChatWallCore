@@ -606,7 +606,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas alpha/UV — прозрачность, linear sampling, inset UV, один present."
+            self._status = "Успех: compositor + atlas alpha/UV + GPU per-layer RGBA tint; без дополнительных texture uploads."
             self.log(self._status)
         finally:
             if frame_started:
