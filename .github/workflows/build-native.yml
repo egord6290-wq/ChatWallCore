@@ -99,12 +99,12 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.5.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.6.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.5.0-all-abis
-          path: build/ChatWallNative-0.5.0-all-abis.zip
+          name: ChatWallNative-0.6.0-all-abis
+          path: build/ChatWallNative-0.6.0-all-abis.zip
           if-no-files-found: error
           retention-days: 30
