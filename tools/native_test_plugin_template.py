@@ -337,7 +337,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
     def _copy_logs(self, context):
         try:
             with self._lock:
-                content = "\\n".join(self._log_lines)
+                content = "\n".join(self._log_lines)
             if not content:
                 content = "ChatWall Native Test: лог пуст."
             clipboard = context.getSystemService(String("clipboard"))
