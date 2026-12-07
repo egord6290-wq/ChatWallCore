@@ -128,3 +128,8 @@ plugin and does not yet test chat-window integration.
 ## Independent GPU texture handles (0.9.0)
 
 The native session can own up to 16 independent texture handles, with a 64 MiB per-texture limit and 128 MiB aggregate independent-texture budget. Each handle supports RGBA8 upload, same-size `glTexSubImage2D` updates, dimension-change reallocation, drawing, per-handle allocation/update statistics, and explicit deletion. Session teardown releases every remaining handle. All operations are serialized on the renderer thread.
+
+
+## Texture lifecycle diagnostics (0.10.0)
+
+The native API exposes a process-wide live independent-texture handle counter. It increments only after successful handle registration, decrements on explicit deletion, and releases the remaining count when an EGL session is destroyed. The diagnostic build verifies the 16-handle session limit, rejection of a 17th handle, stale-handle rejection, safe replacement after deletion, and automatic release of all still-live handles during session teardown. The stress test creates empty texture objects only; it does not allocate large GPU image storage.

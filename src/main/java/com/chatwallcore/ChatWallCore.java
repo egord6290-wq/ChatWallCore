@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.9.0";
+    public static final String VERSION = "0.10.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -193,6 +193,12 @@ public final class ChatWallCore {
     public static synchronized Future<Integer> nativeTextureCount(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.getTextureCount();
+    }
+
+    /** Global native texture count, including after EGL detach, for leak diagnostics. */
+    public static synchronized Future<Long> nativeLiveTextureCount(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getLiveTextureCount();
     }
 
     public static synchronized Future<String> nativeTextureResourceStats(int id, long textureId) {

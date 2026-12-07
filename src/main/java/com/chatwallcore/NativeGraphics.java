@@ -379,6 +379,13 @@ public final class NativeGraphics {
             });
         }
 
+        /** Global count remains readable after detach for teardown diagnostics. */
+        public synchronized Future<Long> getLiveTextureCount() {
+            return executor.submit(new Callable<Long>() {
+                @Override public Long call() { return Long.valueOf(NativeGraphics.nativeGetLiveTextureCount()); }
+            });
+        }
+
         public synchronized Future<String> getTextureResourceStats(final long textureId) {
             return executor.submit(new Callable<String>() {
                 @Override public String call() { return sessionId == 0L ? "unavailable" : NativeGraphics.nativeTextureResourceStats(sessionId, textureId); }
@@ -467,6 +474,7 @@ public final class NativeGraphics {
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
     private static native int nativeTextureCount(long sessionId);
+    private static native long nativeGetLiveTextureCount();
     private static native String nativeTextureResourceStats(long sessionId, long textureId);
     private static native boolean nativeDetachSurface(long sessionId);
 }

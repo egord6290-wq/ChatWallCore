@@ -25,6 +25,8 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTe
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId session_id, WlcTextureId texture_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId session_id, WlcTextureId texture_id);
 WLC_GRAPHICS_API uint32_t wlc_graphics_texture_count(WlcSessionId session_id);
+/** Returns independent GPU texture handles alive across all EGL sessions. */
+WLC_GRAPHICS_API uint64_t wlc_graphics_live_texture_count(void);
 WLC_GRAPHICS_API bool wlc_graphics_texture_get_stats(WlcSessionId session_id, WlcTextureId texture_id, uint32_t* width, uint32_t* height, uint64_t* allocations, uint64_t* updates);
 
 
