@@ -47,6 +47,9 @@ compiles the public header from a C11 translation unit.
 
 The Java facade accepts `Object` rather than importing Android classes, so
 the existing Java-only DEX build does not gain an Android SDK dependency.
+`ChatWallCore` exposes the renderer through integer handles and platform
+`Future` return values, preserving the existing embedded-Python bridge rule
+that objects defined by the secondary DEX must not cross that boundary.
 
 ## ABI policy
 
