@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -100,7 +100,7 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.6.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.7.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
