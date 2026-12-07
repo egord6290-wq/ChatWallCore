@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.3.0";
+constexpr char kVersion[] = "0.4.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 
@@ -355,6 +355,17 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
 
     destroySession(session);
     return true;
+}
+
+extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    return static_cast<uint32_t>(gSessions.size());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount(
+        JNIEnv* /* env */, jclass /* clazz */) {
+    return static_cast<jint>(wlc_graphics_active_session_count());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
