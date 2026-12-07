@@ -238,6 +238,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 icon="msg_settings",
                 on_click=lambda _: self._open_surface_test(),
             ),
+            Text(
+                text="Скопировать диагностические логи",
+                icon="msg_copy",
+                on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
+            ),
         ]
 
     def _refresh_status(self):
