@@ -134,9 +134,9 @@ public final class NativeGraphics {
     /** Draws a texture in a normalized rectangle; rotation is radians, opacity is [0,1]. */
     public static boolean textureDrawRegion(long sessionId, long textureId, float x, float y,
             float width, float height, float rotationRadians, float opacity) {
-        return AVAILABLE && sessionId != 0L && textureId != 0L && Float.isFinite(x)
-                && Float.isFinite(y) && Float.isFinite(width) && Float.isFinite(height)
-                && Float.isFinite(rotationRadians) && isUnit(opacity)
+        return AVAILABLE && sessionId != 0L && textureId != 0L && isFinite(x)
+                && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
                 && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
                 && x + width <= 1.0f && y + height <= 1.0f
                 && nativeTextureDrawRegion(sessionId, textureId, x, y, width, height, rotationRadians, opacity);
@@ -495,6 +495,10 @@ public final class NativeGraphics {
             });
             executor.shutdown();
         }
+    }
+
+    private static boolean isFinite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
     private static boolean isUnit(float value) {
