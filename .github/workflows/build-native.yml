@@ -46,8 +46,15 @@ jobs:
       - name: Build native library
         run: cmake --build build/native --config Release --parallel 2
 
-      - name: Verify output
-        run: test -s build/native/libwlc_graphics.so
+      - name: Verify output and JNI exports
+        run: |
+          test -s build/native/libwlc_graphics.so
+          LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
 
       - name: Upload native library
         uses: actions/upload-artifact@v4
