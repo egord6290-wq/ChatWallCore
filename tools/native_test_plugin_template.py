@@ -25,10 +25,10 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.13.0: GPU per-layer RGBA tint diagnostic"
+__description__ = "ChatWall Native 0.14.0: GPU alpha/luminance mask diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.13.0-build1"
-__min_version__ = "13.2.2"
+__version__ = "0.14.0-build1"
+__min_version__ = "13.1.1"
 
 LOG_TAG = __id__
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.13.0-build1 | layer-color-modulation | Native core 0.14.0")
+            self.log("Plugin build: 0.14.0-build1 | alpha-mask-composition | Native core 0.15.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -592,6 +592,45 @@ class ChatWallNativeTestPlugin(BasePlugin):
                                    + atlas_stats_before + " -> " + atlas_stats_after)
             self.log("GPU color modulation: four independent RGBA tints rendered from one atlas texture; invalid tint rejected; no texture upload/allocation/update.")
 
+            # GPU mask composition: source and mask textures stay resident on the GPU.
+            source_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
+            mask_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            mask_modes = [0, 1, 0, 1]  # alpha, luminance, alpha, luminance
+            for index, (x, y, u0, v0, u1, v1) in enumerate(atlas_cells):
+                masked = self._call("nativeDrawTextureRegionMask",
+                    (Integer(renderer_id), Long(handles[0]), Long(atlas_handle),
+                     Float(x), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                     Float(u0), Float(v0), Float(u1), Float(v1), Integer(mask_modes[index])),
+                    (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+                if not bool(masked.get()):
+                    raise RuntimeError("GPU alpha-mask draw failed: " + str(self._call("nativeGraphicsLastError")))
+            invalid_mask_mode = self._call("nativeDrawTextureRegionMask",
+                (Integer(renderer_id), Long(handles[0]), Long(atlas_handle),
+                 Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                 Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(2)),
+                (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+            if bool(invalid_mask_mode.get()):
+                raise RuntimeError("Native compositor accepted an invalid mask mode.")
+            invalid_mask_handle = self._call("nativeDrawTextureRegionMask",
+                (Integer(renderer_id), Long(handles[0]), Long(999999),
+                 Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                 Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+            if bool(invalid_mask_handle.get()):
+                raise RuntimeError("Native compositor accepted an unknown mask texture handle.")
+            source_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
+            mask_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            if source_stats_before != source_stats_after or mask_stats_before != mask_stats_after:
+                raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
+            self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
+
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
@@ -606,7 +645,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas alpha/UV + GPU per-layer RGBA tint; без дополнительных texture uploads."
+            self._status = "Успех: compositor + atlas alpha/UV + RGBA tint + GPU alpha/luminance masks; без дополнительных texture uploads."
             self.log(self._status)
         finally:
             if frame_started:

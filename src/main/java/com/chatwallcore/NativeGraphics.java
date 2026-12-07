@@ -172,6 +172,22 @@ public final class NativeGraphics {
                         rotationRadians, opacity, red, green, blue, tintAlpha);
     }
 
+    /** Draws a texture through a GPU alpha (0) or luminance (1) mask. */
+    public static boolean textureDrawRegionMask(long sessionId, long textureId, long maskTextureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1, int maskMode) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L && maskTextureId != 0L
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity) && (maskMode == 0 || maskMode == 1)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && isFinite(u0) && isFinite(v0) && isFinite(u1) && isFinite(v1)
+                && u0 >= 0.0f && v0 >= 0.0f && u1 <= 1.0f && v1 <= 1.0f
+                && u1 > u0 && v1 > v0
+                && nativeTextureDrawRegionMask(sessionId, textureId, maskTextureId,
+                        x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1, maskMode);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -473,6 +489,20 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a GPU alpha/luminance mask draw on the render thread. */
+        public synchronized Future<Boolean> drawTextureRegionMask(final long textureId, final long maskTextureId,
+                final float x, final float y, final float width, final float height,
+                final float rotationRadians, final float opacity, final float u0, final float v0,
+                final float u1, final float v1, final int maskMode) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionMask(
+                            sessionId, textureId, maskTextureId, x, y, width, height,
+                            rotationRadians, opacity, u0, v0, u1, v1, maskMode));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
@@ -635,6 +665,9 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionTint(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float red, float green, float blue, float tintAlpha);
+    private static native boolean nativeTextureDrawRegionMask(long sessionId, long textureId, long maskTextureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1, int maskMode);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
