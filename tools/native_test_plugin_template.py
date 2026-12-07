@@ -257,7 +257,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
             pass
 
     def _open_surface_test(self):
+        self.log("UI: нажата кнопка запуска EGL Surface test.")
         if self._core_class is None or "загружен" not in self._status:
+            self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
             self._refresh_status()
             return
 
