@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.6.0";
+constexpr char kVersion[] = "0.7.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 

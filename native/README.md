@@ -9,7 +9,7 @@ the existing Java/Dex build and does not change the current VideoEngine.
 - Expose a reusable, versioned C ABI plus an optional JNI facade.
 - Create an EGL window context from an Android `Surface`.
 - Clear and present a diagnostic frame.
-- Upload RGBA8 textures from native memory or a Java direct ByteBuffer, compile a minimal shader program, and draw a full-screen textured quad.
+- Upload RGBA8 textures from native memory, Java direct ByteBuffers, or Android Bitmap pixels; compile a minimal shader program and draw a full-screen textured quad.
 - Release EGL and the acquired `ANativeWindow` reference deterministically.
 - Report the number of registered EGL sessions for leak diagnostics.
 - Keep native loading optional: the Java/Dex core remains usable without the
@@ -69,8 +69,10 @@ The static `ChatWallCore` bridge keeps custom DEX objects inside Java:
 4. Poll the returned platform `Future` with `nativeFutureIsDone(future)`,
    then read it using `nativeFutureGet(future)`. A positive `Long` means the
    Surface attached successfully.
-5. Queue `nativeRenderTestFrame(id, r, g, b, a)`; the same executor preserves
-   operation order. Poll its `Future` the same way.
+5. Queue `nativeRenderTestFrame(id, r, g, b, a)` or
+   `nativeRenderBitmap(id, bitmap)`; the same executor preserves operation
+   order. Bitmap pixels are read and converted to RGBA8 before the Future is
+   returned. Poll its `Future` the same way.
 6. Queue `nativeDetachSurface(id)`, wait for its result, then call
    `nativeDestroyRenderer(id)`. `shutdown()` also closes all registered
    native renderers.
@@ -103,9 +105,12 @@ dialog destroys the renderer, texture, VBO and shader program, then detaches
 the Surface. The public C API also exposes `wlc_graphics_render_rgba()` for
 caller-owned RGBA8 pixel buffers (maximum 64 MiB per upload). Java exposes
 `Renderer.renderRgba(ByteBuffer, width, height)`: it validates and copies the
-remaining direct-buffer bytes before queueing work, then JNI passes the direct
-buffer address to the C API on the renderer thread. The 0.4.0 diagnostic plugin
-generates its checkerboard in Java and exercises this full upload path.
+remaining direct-buffer bytes before queueing work. `Renderer.renderBitmap(Object)`
+reads Android Bitmap pixels through the public Bitmap API, converts ARGB pixels
+to tightly packed RGBA8 in a direct ByteBuffer, and queues that owned buffer
+without an extra copy. JNI passes the direct buffer address to the C API on the
+renderer thread. The 0.5.0 diagnostic plugin exercises both the Java-generated
+ByteBuffer path and an Android ARGB_8888 Bitmap-to-GLES upload.
 
 Install the generated `.py` file as a normal ExteraGram plugin. This is a
 runtime diagnostic only; it does not replace or modify the live-wallpaper
