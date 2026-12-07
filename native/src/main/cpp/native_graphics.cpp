@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.11.0";
+constexpr char kVersion[] = "0.12.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -36,6 +36,10 @@ struct TextureResource {
     uint64_t allocations = 0;
     uint64_t updates = 0;
     uint64_t bytes = 0;
+    GLint minFilter = GL_LINEAR;
+    GLint magFilter = GL_LINEAR;
+    GLint wrapS = GL_CLAMP_TO_EDGE;
+    GLint wrapT = GL_CLAMP_TO_EDGE;
 };
 
 struct RenderSession {
@@ -651,6 +655,40 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     return handle;
 }
 
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(
+        WlcSessionId id, WlcTextureId handle, int32_t minFilter,
+        int32_t magFilter, int32_t wrapS, int32_t wrapT) {
+    clearLastError();
+    if ((minFilter != 0 && minFilter != 1) ||
+            (magFilter != 0 && magFilter != 1) ||
+            wrapS < 0 || wrapS > 2 || wrapT < 0 || wrapT > 2) {
+        setLastError("Invalid texture sampling mode; filters must be 0..1 and wraps 0..2");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for texture sampling update");
+        return false;
+    }
+    if (session->frameActive) {
+        setLastError("Texture sampling cannot change during an active compositor frame");
+        return false;
+    }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end()) {
+        setLastError("Unknown independent texture handle for sampling update");
+        return false;
+    }
+    static const GLint filters[] = {GL_NEAREST, GL_LINEAR};
+    static const GLint wraps[] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT};
+    it->second.minFilter = filters[minFilter];
+    it->second.magFilter = filters[magFilter];
+    it->second.wrapS = wraps[wrapS];
+    it->second.wrapT = wraps[wrapT];
+    return true;
+}
+
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height) {
     clearLastError();
     const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
@@ -687,6 +725,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
+    glBindTexture(GL_TEXTURE_2D, it->second.glId);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    if (!checkGlError("Independent texture sampling setup failed")) return false;
     return drawTextureOnSession(session, it->second.glId);
 }
 
@@ -783,6 +827,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
     glUseProgram(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    if (!checkGlError("Compositor texture sampling setup failed")) return false;
     glUniform1i(session->samplerUniform, 0);
     glUniform1f(session->alphaUniform, opacity);
     glEnable(GL_BLEND);
@@ -1013,6 +1062,10 @@ Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats(
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeCreateTexture(JNIEnv*, jclass, jlong id) {
     return static_cast<jlong>(wlc_graphics_texture_create(static_cast<WlcSessionId>(id)));
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeSetTextureSampling(JNIEnv*, jclass, jlong id, jlong handle, jint minFilter, jint magFilter, jint wrapS, jint wrapT) {
+    return wlc_graphics_texture_set_sampling(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), minFilter, magFilter, wrapS, wrapT) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height) {

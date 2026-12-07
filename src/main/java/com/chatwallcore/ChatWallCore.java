@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.11.0";
+    public static final String VERSION = "0.12.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -188,6 +188,13 @@ public final class ChatWallCore {
     public static synchronized Future<Long> nativeCreateTexture(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.createTexture();
+    }
+
+    /** Configures filtering and wrapping for an independent GPU texture. */
+    public static synchronized Future<Boolean> nativeSetTextureSampling(int id, long textureId,
+            int minFilter, int magFilter, int wrapS, int wrapT) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.setTextureSampling(textureId, minFilter, magFilter, wrapS, wrapT);
     }
 
     /** Uploads RGBA8 pixels to one independent texture handle. */

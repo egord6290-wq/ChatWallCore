@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.9.0: multi-layer compositor diagnostic"
+__description__ = "ChatWall Native 0.10.0: texture sampling diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.9.0-build1 | compositor-core | Native core 0.11.0")
+            self.log("Plugin build: 0.10.0-build2 | sampler-validation | Native core 0.12.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -471,12 +471,38 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if not bool(uploaded.get()):
                     raise RuntimeError("Compositor texture upload failed: " + str(self._call("nativeGraphicsLastError")))
 
+            sampling = [
+                (handles[0], 0, 0, 1, 2),  # nearest + repeat/mirrored repeat on POT texture
+                (handles[1], 1, 1, 0, 0),  # linear + clamp on NPOT texture
+                (handles[2], 0, 1, 0, 0),  # nearest minification, linear magnification
+            ]
+            for handle, min_filter, mag_filter, wrap_s, wrap_t in sampling:
+                configured = self._call("nativeSetTextureSampling",
+                    (Integer(renderer_id), Long(handle), Integer(min_filter), Integer(mag_filter), Integer(wrap_s), Integer(wrap_t)),
+                    (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+                if not bool(configured.get()):
+                    raise RuntimeError("Texture sampling configuration failed: " + str(self._call("nativeGraphicsLastError")))
+
+            invalid_sampling = self._call("nativeSetTextureSampling",
+                (Integer(renderer_id), Long(handles[0]), Integer(2), Integer(0), Integer(0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+            if bool(invalid_sampling.get()):
+                raise RuntimeError("Native texture sampler accepted an invalid filter enum.")
+            self.log("Texture sampling verified: nearest/linear filters and clamp/repeat/mirrored-repeat wrap modes; invalid enums rejected.")
+
             begin = self._call("nativeFrameBegin",
                 (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if not bool(begin.get()):
                 raise RuntimeError("Compositor frame begin failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = True
+
+            mid_frame_sampling = self._call("nativeSetTextureSampling",
+                (Integer(renderer_id), Long(handles[0]), Integer(1), Integer(1), Integer(0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+            if bool(mid_frame_sampling.get()):
+                raise RuntimeError("Texture sampling changed during an active compositor frame.")
+            self.log("Texture sampling state verified: sampler changes are rejected during an active frame.")
 
             layers = [
                 (handles[0], 0.0, 0.0, 1.0, 1.0, 0.0, 1.0),

@@ -2,7 +2,7 @@ name: Build ChatWall Native Test Plugin
 
 on:
   push:
-    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core ]
+    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -63,12 +63,14 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats' build/native/exports.txt
           grep -q 'wlc_graphics_texture_create' build/native/exports.txt
           grep -q 'wlc_graphics_texture_upload' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_set_sampling' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw' build/native/exports.txt
           grep -q 'wlc_graphics_texture_delete' build/native/exports.txt
           grep -q 'wlc_graphics_live_texture_count' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLiveTextureCount' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeCreateTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTexture' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeSetTextureSampling' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats' build/native/exports.txt
       - uses: actions/upload-artifact@v4
@@ -105,7 +107,7 @@ jobs:
           set -euo pipefail
           gradle --no-daemon clean jar
           mkdir -p build/dex
-          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.11.0.jar
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.12.0.jar
           test -s build/dex/classes.dex
       - name: Download ABI libraries
         uses: actions/download-artifact@v4
@@ -132,7 +134,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.9.0-build1-compositor-core
+          name: ChatWallNativeTest-0.10.0-build1-texture-sampling
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
