@@ -631,38 +631,20 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
             self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
 
-            # Pivot draws must only update geometry/uniforms, never texture storage.
+            # Validate the pivot API while the main compositor frame is active.
             pivot_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
-            # Custom rotation pivots: corners and center are independent per layer.
-            pivot_cases = [
-                (0.03, 0.36, 0.0, 0.0),
-                (0.22, 0.36, 1.0, 0.0),
-                (0.41, 0.36, 0.0, 1.0),
-                (0.60, 0.36, 1.0, 1.0),
-                (0.79, 0.36, 0.5, 0.5),
-            ]
-            for x, y, pivot_x, pivot_y in pivot_cases:
-                pivot_draw = self._call("nativeDrawTextureRegionPivot",
-                    (Integer(renderer_id), Long(handles[0]), Float(x), Float(y),
-                     Float(0.16), Float(0.16), Float(0.65), Float(1.0),
-                     Float(pivot_x), Float(pivot_y)),
-                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(pivot_draw.get()):
-                    raise RuntimeError("Custom compositor pivot draw failed: " + str(self._call("nativeGraphicsLastError")))
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
             invalid_pivot = self._call("nativeDrawTextureRegionPivot",
-                (Integer(renderer_id), Long(handles[0]), Float(0.79), Float(0.36),
-                 Float(0.16), Float(0.16), Float(0.65), Float(1.0), Float(1.2), Float(0.5)),
+                (Integer(renderer_id), Long(handles[1]), Float(0.79), Float(0.36),
+                 Float(0.16), Float(0.10), Float(0.95), Float(1.0), Float(1.2), Float(0.5)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if bool(invalid_pivot.get()):
                 raise RuntimeError("Native compositor accepted an out-of-range rotation pivot.")
             pivot_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
             if pivot_stats_before != pivot_stats_after:
                 raise RuntimeError("GPU pivot transform unexpectedly changed texture allocation/update stats.")
-            self.log("GPU transform pivot: four corner pivots and center pivot rendered; invalid pivot rejected; no texture upload/allocation/update.")
 
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
@@ -677,8 +659,48 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
+            # Dedicated final frame: keep the pivot result on screen instead of letting
+            # later diagnostics overwrite it. Use a non-square checker texture and a large angle.
+            pivot_begin = self._call("nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(pivot_begin.get()):
+                raise RuntimeError("Pivot visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = True
+
+            baseline = self._call("nativeDrawTextureRegionPivot",
+                (Integer(renderer_id), Long(handles[1]), Float(0.04), Float(0.12),
+                 Float(0.20), Float(0.10), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(baseline.get()):
+                raise RuntimeError("Unrotated pivot reference draw failed: " + str(self._call("nativeGraphicsLastError")))
+
+            pivot_cases = [
+                (0.03, 0.48, 0.0, 0.0),
+                (0.22, 0.48, 1.0, 0.0),
+                (0.41, 0.48, 0.0, 1.0),
+                (0.60, 0.48, 1.0, 1.0),
+                (0.79, 0.48, 0.5, 0.5),
+            ]
+            for x, y, pivot_x, pivot_y in pivot_cases:
+                pivot_draw = self._call("nativeDrawTextureRegionPivot",
+                    (Integer(renderer_id), Long(handles[1]), Float(x), Float(y),
+                     Float(0.14), Float(0.09), Float(0.95), Float(1.0),
+                     Float(pivot_x), Float(pivot_y)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(pivot_draw.get()):
+                    raise RuntimeError("Visible custom-pivot draw failed: " + str(self._call("nativeGraphicsLastError")))
+
+            pivot_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(pivot_present.get()):
+                raise RuntimeError("Pivot visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = False
+            self.log("GPU transform visual frame presented: unrotated rectangular reference + five 0.95-rad layers (four corner pivots and center); dedicated final frame.")
+
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; без дополнительных texture uploads."
+            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; отдельный pivot-кадр выведен на экран."
             self.log(self._status)
         finally:
             if frame_started:
