@@ -10,6 +10,7 @@ import zipfile
 from android.os import Build
 from android.util import Log
 from android.view import SurfaceHolder, SurfaceView, ViewGroup
+from android.widget import LinearLayout, ScrollView, TextView
 from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
@@ -78,6 +79,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._surface_callback = None
         self._dialog = None
         self._unloading = False
+        self._log_lines = []
+        self._log_view = None
+        self._log_scroll = None
 
     def log(self, message):
         text = str(message)
@@ -87,6 +91,35 @@ class ChatWallNativeTestPlugin(BasePlugin):
             pass
         try:
             Log.i(String(LOG_TAG), String(text))
+        except Exception:
+            pass
+        try:
+            with self._lock:
+                self._log_lines.append(text)
+                if len(self._log_lines) > 160:
+                    self._log_lines = self._log_lines[-160:]
+            self._refresh_log_view()
+        except Exception:
+            pass
+
+    def _refresh_log_view(self):
+        log_view = self._log_view
+        if log_view is None:
+            return
+        content = "\\n".join(self._log_lines)
+
+        def update():
+            try:
+                if self._log_view is not None:
+                    self._log_view.setText(String(content))
+                    if self._log_scroll is not None:
+                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+            except Exception:
+                pass
+
+        try:
+            from android_utils import run_on_ui_thread
+            run_on_ui_thread(update)
         except Exception:
             pass
 
@@ -209,8 +242,30 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 context = fragment.getContext()
                 view = SurfaceView(context)
                 height = int(220 * context.getResources().getDisplayMetrics().density)
-                view.setLayoutParams(ViewGroup.LayoutParams(-1, height))
+                view.setLayoutParams(LinearLayout.LayoutParams(-1, height))
                 plugin = self
+                root = LinearLayout(context)
+                root.setOrientation(1)
+                root.setPadding(0, 0, 0, 0)
+                root.addView(view)
+
+                log_scroll = ScrollView(context)
+                log_height = int(180 * context.getResources().getDisplayMetrics().density)
+                log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
+                log_text = TextView(context)
+                log_text.setTextSize(12)
+                log_text.setTextIsSelectable(True)
+                log_text.setPadding(
+                    int(12 * context.getResources().getDisplayMetrics().density),
+                    int(8 * context.getResources().getDisplayMetrics().density),
+                    int(12 * context.getResources().getDisplayMetrics().density),
+                    int(8 * context.getResources().getDisplayMetrics().density),
+                )
+                log_scroll.addView(log_text)
+                root.addView(log_scroll)
+                self._log_view = log_text
+                self._log_scroll = log_scroll
+                self._log_view.setText(String("Ожидание событий Surface…"))
 
                 class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
                     def surfaceCreated(self, holder):
@@ -227,13 +282,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 dialog = (
                     AlertDialog.Builder(context)
                     .setTitle(String("ChatWall EGL test"))
-                    .setView(view)
+                    .setView(root)
                     .setPositiveButton(String("Закрыть"), None)
                     .create()
                 )
                 self._surface_view = view
                 self._surface_callback = callback
                 self._dialog = dialog
+                self.log("Диагностическое окно открыто; лог ниже обновляется в реальном времени.")
+                self._refresh_log_view()
                 dialog.show()
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
@@ -243,14 +300,17 @@ class ChatWallNativeTestPlugin(BasePlugin):
         run_on_ui_thread(show_dialog)
 
     def _surface_created(self, surface):
+        self.log("Surface: surfaceCreated")
         with self._lock:
             if self._unloading or self._renderer_id:
+                self.log("Surface: создание пропущено (плагин выгружается или renderer уже существует).")
                 return
             try:
                 self._renderer_id = int(self._call("createNativeRenderer"))
             except Exception as exception:
                 self.log_exception("Renderer creation failed", exception)
                 self._status = "Не удалось создать renderer: " + str(exception)
+                self.log(self._status)
                 return
             renderer_id = self._renderer_id
 
@@ -261,7 +321,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id), surface),
                     (INT_CLASS, OBJECT_CLASS),
                 )
+                self.log("Renderer создан; отправляю Surface в EGL.")
                 session_id = int(future.get())
+                self.log("EGL attach вернул session id: " + str(session_id))
                 if session_id <= 0:
                     raise RuntimeError("EGL Surface attach failed; see ExteraGram log")
                 with self._lock:
@@ -275,6 +337,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         ),
                         (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
                     )
+                self.log("Кадр отправлен в OpenGL ES; проверяю результат.")
                 if not bool(frame.get()):
                     raise RuntimeError("OpenGL ES diagnostic frame failed")
                 self._status = "Успех: EGL Surface создан, кадр отрисован."
@@ -291,6 +354,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         ).start()
 
     def _surface_destroyed(self):
+        self.log("Surface: surfaceDestroyed; освобождаю EGL.")
         self._destroy_renderer_async()
 
     def _destroy_renderer_async(self):
@@ -299,6 +363,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self._renderer_id = 0
         if not renderer_id or self._core_class is None:
             return
+        self.log("Renderer cleanup запрошен: " + str(renderer_id))
 
         def detach():
             try:
