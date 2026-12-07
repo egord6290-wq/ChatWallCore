@@ -9,6 +9,7 @@ the existing Java/Dex build and does not change the current VideoEngine.
 - Expose a reusable, versioned C ABI plus an optional JNI facade.
 - Create an EGL window context from an Android `Surface`.
 - Clear and present a diagnostic frame.
+- Upload RGBA8 textures, compile a minimal shader program, and draw a full-screen textured quad.
 - Release EGL and the acquired `ANativeWindow` reference deterministically.
 - Report the number of registered EGL sessions for leak diagnostics.
 - Keep native loading optional: the Java/Dex core remains usable without the
@@ -88,7 +89,7 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.
 2. Verify session counts return to zero after repeated Surface destruction in the actual ExteraGram runtime.
 3. Profile the Java-managed render executor and decide whether a native command queue is warranted.
-4. Add textured quads, shader management and resource handles.
+4. Add reusable texture handles, shader caching and resource lifecycle APIs.
 
 ## ExteraGram diagnostic plugin
 
@@ -96,8 +97,11 @@ The `ChatWallNativeTest.py` workflow artifact is a self-contained test plugin.
 It embeds the DEX and all three ABI builds, extracts the matching
 `libwlc_graphics.so` into the app's private files directory, loads it by
 absolute path, and exposes an EGL test in the plugin settings. The test opens
-a temporary `SurfaceView`, attaches EGL, and clears it to a cyan diagnostic
-frame. Closing the dialog destroys the renderer and detaches the Surface.
+a temporary `SurfaceView`, attaches EGL, uploads a generated RGBA checkerboard,
+compiles/uses the texture shader, and draws a full-screen quad. Closing the
+dialog destroys the renderer, texture, VBO and shader program, then detaches
+the Surface. The public C API also exposes `wlc_graphics_render_rgba()` for
+caller-owned RGBA8 pixel buffers (maximum 64 MiB per upload).
 
 Install the generated `.py` file as a normal ExteraGram plugin. This is a
 runtime diagnostic only; it does not replace or modify the live-wallpaper
