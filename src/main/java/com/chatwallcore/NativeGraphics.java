@@ -1,5 +1,6 @@
 package com.chatwallcore;
 
+import java.nio.ByteBuffer;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -102,6 +103,26 @@ public final class NativeGraphics {
     }
 
     /**
+     * Uploads caller-provided RGBA8 pixels from a direct ByteBuffer and draws them.
+     * The buffer is copied before the asynchronous render is queued.
+     */
+    public static boolean renderRgba(long sessionId, ByteBuffer pixels,
+            int width, int height) {
+        if (!AVAILABLE || sessionId == 0L || pixels == null || !pixels.isDirect()
+                || width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+            return false;
+        }
+        long required = (long) width * (long) height * 4L;
+        if (required > 64L * 1024L * 1024L || pixels.remaining() < required) return false;
+        ByteBuffer source = pixels.slice();
+        source.limit((int) required);
+        ByteBuffer stableCopy = ByteBuffer.allocateDirect((int) required);
+        stableCopy.put(source);
+        stableCopy.flip();
+        return nativeRenderRgba(sessionId, stableCopy, width, height);
+    }
+
+    /**
      * Releases EGL and the acquired ANativeWindow reference.
      * Must be called on the same thread used by attachSurface.
      */
@@ -172,6 +193,50 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues an upload of caller-owned RGBA8 pixels. */
+        public synchronized Future<Boolean> renderRgba(
+                final ByteBuffer pixels, final int width, final int height) {
+            if (pixels == null || !pixels.isDirect() || width <= 0 || height <= 0
+                    || width > 8192 || height > 8192) {
+                throw new IllegalArgumentException("Expected direct RGBA ByteBuffer and valid dimensions");
+            }
+            final long required = (long) width * (long) height * 4L;
+            if (required > 64L * 1024L * 1024L || pixels.remaining() < required) {
+                throw new IllegalArgumentException("RGBA ByteBuffer too small or exceeds 64 MiB");
+            }
+            final ByteBuffer source = pixels.slice();
+            source.limit((int) required);
+            final ByteBuffer stableCopy = ByteBuffer.allocateDirect((int) required);
+            stableCopy.put(source);
+            stableCopy.flip();
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.nativeRenderRgba(
+                                    sessionId, stableCopy, width, height));
+                }
+            });
+        }
+
+        /** Generates a Java-side checkerboard and uploads it through direct ByteBuffer JNI. */
+        public synchronized Future<Boolean> renderTestBuffer() {
+            final int width = 128;
+            final int height = 128;
+            ByteBuffer pixels = ByteBuffer.allocateDirect(width * height * 4);
+            for (int y = 0; y < height; y++) {
+                for (int x = 0; x < width; x++) {
+                    boolean bright = (((x / 16) + (y / 16)) & 1) == 0;
+                    pixels.put((byte) (bright ? 20 : 235));
+                    pixels.put((byte) (bright ? 190 : 55));
+                    pixels.put((byte) (bright ? 220 : 90));
+                    pixels.put((byte) 255);
+                }
+            }
+            pixels.flip();
+            return renderRgba(pixels, width, height);
+        }
+
         public synchronized Future<Boolean> detachSurface() {
             return executor.submit(new Callable<Boolean>() {
                 @Override
@@ -218,5 +283,7 @@ public final class NativeGraphics {
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
     private static native boolean nativeRenderTestTexture(long sessionId);
+    private static native boolean nativeRenderRgba(
+            long sessionId, ByteBuffer pixels, int width, int height);
     private static native boolean nativeDetachSurface(long sessionId);
 }
