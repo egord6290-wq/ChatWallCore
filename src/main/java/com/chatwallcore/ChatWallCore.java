@@ -103,6 +103,10 @@ public final class ChatWallCore {
         return NativeGraphics.getLastError();
     }
 
+    public static String nativeGraphicsLoadError() {
+        return NativeGraphics.getLoadError();
+    }
+
     public static boolean nativeGraphicsLoadFromPath(String absolutePath) {
         return NativeGraphics.loadFromPath(absolutePath);
     }
