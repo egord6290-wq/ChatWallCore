@@ -1,5 +1,7 @@
 #include <jni.h>
 
+#include "wlc_graphics.h"
+
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <android/native_window.h>
@@ -7,14 +9,16 @@
 #include <android/log.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <mutex>
+#include <new>
 #include <thread>
 #include <unordered_map>
 
 namespace {
 
-constexpr char kVersion[] = "0.2.0";
+constexpr char kVersion[] = "0.3.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 
@@ -30,8 +34,8 @@ struct RenderSession {
 };
 
 std::mutex gSessionsMutex;
-std::unordered_map<jlong, RenderSession*> gSessions;
-std::atomic<jlong> gNextSessionId{1};
+std::unordered_map<WlcSessionId, RenderSession*> gSessions;
+std::atomic<WlcSessionId> gNextSessionId{1};
 
 void destroySession(RenderSession* session) {
     if (session == nullptr) return;
@@ -169,17 +173,112 @@ bool initializeEgl(RenderSession* session) {
     return true;
 }
 
-RenderSession* findSessionLocked(jlong id) {
+RenderSession* findSessionLocked(WlcSessionId id) {
     const auto it = gSessions.find(id);
     return it == gSessions.end() ? nullptr : it->second;
 }
 
+bool validChannel(float value) {
+    return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
+
 }  // namespace
+
+extern "C" WLC_GRAPHICS_API const char* wlc_graphics_version(void) {
+    return kVersion;
+}
+
+extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
+        ANativeWindow* window) {
+    if (window == nullptr) {
+        WLC_LOGE("attach_window received null ANativeWindow");
+        return 0;
+    }
+
+    RenderSession* session = new (std::nothrow) RenderSession();
+    if (session == nullptr) {
+        WLC_LOGE("Unable to allocate render session");
+        return 0;
+    }
+
+    ANativeWindow_acquire(window);
+    session->window = window;
+    session->ownerThread = std::this_thread::get_id();
+
+    if (!initializeEgl(session)) {
+        destroySession(session);
+        return 0;
+    }
+
+    const WlcSessionId id = gNextSessionId.fetch_add(1);
+    if (id == 0) {
+        destroySession(session);
+        WLC_LOGE("Render session ID space exhausted");
+        return 0;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        gSessions.emplace(id, session);
+    }
+    return id;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
+        WlcSessionId id, float red, float green, float blue, float alpha) {
+    if (!validChannel(red) || !validChannel(green)
+            || !validChannel(blue) || !validChannel(alpha)) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr ||
+        session->ownerThread != std::this_thread::get_id()) {
+        WLC_LOGE("render called with invalid session or wrong thread");
+        return false;
+    }
+
+    if (eglMakeCurrent(session->display, session->surface, session->surface,
+                       session->context) != EGL_TRUE) {
+        WLC_LOGE("eglMakeCurrent during render failed: 0x%x", eglGetError());
+        return false;
+    }
+
+    glViewport(0, 0, ANativeWindow_getWidth(session->window),
+               ANativeWindow_getHeight(session->window));
+    glClearColor(red, green, blue, alpha);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
+        WLC_LOGE("eglSwapBuffers failed: 0x%x", eglGetError());
+        return false;
+    }
+    return true;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
+        WlcSessionId id) {
+    RenderSession* session = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        session = findSessionLocked(id);
+        if (session == nullptr) return false;
+        if (session->ownerThread != std::this_thread::get_id()) {
+            WLC_LOGE("detach called from a different thread");
+            return false;
+        }
+        gSessions.erase(id);
+    }
+
+    destroySession(session);
+    return true;
+}
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetVersion(
         JNIEnv* env, jclass /* clazz */) {
-    return env->NewStringUTF(kVersion);
+    return env->NewStringUTF(wlc_graphics_version());
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -190,73 +289,29 @@ Java_com_chatwallcore_NativeGraphics_nativeAttachSurface(
         return 0;
     }
 
-    RenderSession* session = new RenderSession();
-    session->ownerThread = std::this_thread::get_id();
-    session->window = ANativeWindow_fromSurface(env, surfaceObject);
-    if (session->window == nullptr) {
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surfaceObject);
+    if (window == nullptr) {
         WLC_LOGE("ANativeWindow_fromSurface failed");
-        delete session;
         return 0;
     }
 
-    if (!initializeEgl(session)) {
-        destroySession(session);
-        return 0;
-    }
-
-    const jlong id = gNextSessionId.fetch_add(1);
-    {
-        std::lock_guard<std::mutex> lock(gSessionsMutex);
-        gSessions.emplace(id, session);
-    }
-    return id;
+    const WlcSessionId id = wlc_graphics_attach_window(window);
+    ANativeWindow_release(window);
+    return static_cast<jlong>(id);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame(
         JNIEnv* /* env */, jclass /* clazz */, jlong id,
         jfloat red, jfloat green, jfloat blue, jfloat alpha) {
-    std::lock_guard<std::mutex> lock(gSessionsMutex);
-    RenderSession* session = findSessionLocked(id);
-    if (session == nullptr ||
-        session->ownerThread != std::this_thread::get_id()) {
-        WLC_LOGE("render called with invalid session or wrong thread");
-        return JNI_FALSE;
-    }
-
-    if (eglMakeCurrent(session->display, session->surface, session->surface,
-                       session->context) != EGL_TRUE) {
-        WLC_LOGE("eglMakeCurrent during render failed: 0x%x", eglGetError());
-        return JNI_FALSE;
-    }
-
-    glViewport(0, 0, ANativeWindow_getWidth(session->window),
-               ANativeWindow_getHeight(session->window));
-    glClearColor(red, green, blue, alpha);
-    glClear(GL_COLOR_BUFFER_BIT);
-
-    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
-        WLC_LOGE("eglSwapBuffers failed: 0x%x", eglGetError());
-        return JNI_FALSE;
-    }
-    return JNI_TRUE;
+    return wlc_graphics_render_clear(
+            static_cast<WlcSessionId>(id), red, green, blue, alpha)
+            ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
         JNIEnv* /* env */, jclass /* clazz */, jlong id) {
-    RenderSession* session = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(gSessionsMutex);
-        session = findSessionLocked(id);
-        if (session == nullptr) return JNI_FALSE;
-        if (session->ownerThread != std::this_thread::get_id()) {
-            WLC_LOGE("detach called from a different thread");
-            return JNI_FALSE;
-        }
-        gSessions.erase(id);
-    }
-
-    destroySession(session);
-    return JNI_TRUE;
+    return wlc_graphics_detach_surface(static_cast<WlcSessionId>(id))
+            ? JNI_TRUE : JNI_FALSE;
 }
