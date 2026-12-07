@@ -776,16 +776,29 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
     glUniform1f(session->alphaUniform, opacity);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    if (!checkGlError("Compositor vertex upload failed")) {
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return false;
+    }
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
     glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
-            4 * sizeof(GLfloat), vertices);
+            4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
     glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-            4 * sizeof(GLfloat), vertices + 2);
+            4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    static const GLfloat fullScreenVertices[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         1.0f, -1.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 0.0f
+    };
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     return checkGlError("Compositor layer draw failed");
 }
