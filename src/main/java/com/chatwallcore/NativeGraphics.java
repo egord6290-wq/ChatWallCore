@@ -181,6 +181,26 @@ public final class NativeGraphics {
         }
     }
 
+    /** Creates deterministic direct RGBA8 test pixels for independent texture diagnostics. */
+    public static ByteBuffer createTestRgbaBuffer(int width, int height, int variant) {
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 2) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
+        long bytes = (long) width * (long) height * 4L;
+        if (bytes > 64L * 1024L * 1024L) throw new IllegalArgumentException("Test texture exceeds 64 MiB");
+        ByteBuffer pixels = ByteBuffer.allocateDirect((int) bytes);
+        final int[][] colors = new int[][] { {24, 72, 112}, {112, 48, 24}, {40, 104, 56} };
+        int[] color = colors[variant];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
+                pixels.put((byte) (accent ? color[0] : color[0] / 2));
+                pixels.put((byte) (accent ? color[1] : color[1] / 2));
+                pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                pixels.put((byte) 255);
+            }
+        }
+        pixels.flip();
+        return pixels;
+    }
     /**
      * Creates a managed renderer whose EGL calls are serialized on its own
      * single render thread. Returns null when the native library is unavailable.
@@ -322,6 +342,48 @@ public final class NativeGraphics {
             });
         }
 
+        /** Creates an independently owned GPU texture and returns its opaque handle. */
+        public synchronized Future<Long> createTexture() {
+            return executor.submit(new Callable<Long>() {
+                @Override public Long call() { return Long.valueOf(sessionId == 0L ? 0L : NativeGraphics.nativeCreateTexture(sessionId)); }
+            });
+        }
+
+        /** Uploads RGBA8 pixels to one independent texture handle. */
+        public synchronized Future<Boolean> uploadTexture(final long textureId, final ByteBuffer pixels, final int width, final int height) {
+            if (pixels == null || !pixels.isDirect() || textureId == 0L || width <= 0 || height <= 0 || width > 8192 || height > 8192) throw new IllegalArgumentException("Invalid independent texture upload arguments");
+            final long required = (long) width * (long) height * 4L;
+            if (required > 64L * 1024L * 1024L || pixels.remaining() < required) throw new IllegalArgumentException("Texture ByteBuffer too small or exceeds 64 MiB");
+            ByteBuffer source = pixels.slice(); source.limit((int) required);
+            final ByteBuffer owned = ByteBuffer.allocateDirect((int) required); owned.put(source); owned.flip();
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.nativeUploadTexture(sessionId, textureId, owned, width, height)); }
+            });
+        }
+
+        public synchronized Future<Boolean> drawTexture(final long textureId) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDrawTexture(sessionId, textureId)); }
+            });
+        }
+
+        public synchronized Future<Boolean> deleteTexture(final long textureId) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDeleteTexture(sessionId, textureId)); }
+            });
+        }
+
+        public synchronized Future<Integer> getTextureCount() {
+            return executor.submit(new Callable<Integer>() {
+                @Override public Integer call() { return Integer.valueOf(sessionId == 0L ? 0 : NativeGraphics.nativeTextureCount(sessionId)); }
+            });
+        }
+
+        public synchronized Future<String> getTextureResourceStats(final long textureId) {
+            return executor.submit(new Callable<String>() {
+                @Override public String call() { return sessionId == 0L ? "unavailable" : NativeGraphics.nativeTextureResourceStats(sessionId, textureId); }
+            });
+        }
         /** Queues a read-only snapshot of this session's GPU texture reuse counters. */
         public synchronized Future<String> getTextureStats() {
             return executor.submit(new Callable<String>() {
@@ -400,5 +462,11 @@ public final class NativeGraphics {
     private static native boolean nativeRenderRgba(
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
+    private static native long nativeCreateTexture(long sessionId);
+    private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
+    private static native boolean nativeDrawTexture(long sessionId, long textureId);
+    private static native boolean nativeDeleteTexture(long sessionId, long textureId);
+    private static native int nativeTextureCount(long sessionId);
+    private static native String nativeTextureResourceStats(long sessionId, long textureId);
     private static native boolean nativeDetachSurface(long sessionId);
 }

@@ -17,7 +17,7 @@ from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Float, Integer, String
+from java.lang import Class, Float, Integer, Long, String
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui.ActionBar import AlertDialog
@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.6.0: Bitmap texture reuse/update diagnostic"
+__description__ = "ChatWall Native 0.7.0: independent GPU texture handles diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.0"
+__version__ = "0.7.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -40,6 +40,8 @@ OBJECT_CLASS = Class.forName(String("java.lang.Object"))
 STRING_CLASS = String.getClass()
 INT_CLASS = Integer.TYPE
 FLOAT_CLASS = Float.TYPE
+LONG_CLASS = Long.TYPE
+BYTEBUFFER_CLASS = Class.forName(String("java.nio.ByteBuffer"))
 
 
 def _read_payload(begin_marker, end_marker):
@@ -142,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.6.0-build1 | texture-reuse-update | Bitmap colors: cyan/navy → amber/purple")
+            self.log("Plugin build: 0.7.0-build1 | independent-texture-handles | Native core 0.9.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -374,6 +376,85 @@ class ChatWallNativeTestPlugin(BasePlugin):
         except Exception as exception:
             self.log_exception("Не удалось скопировать логи", exception)
 
+    def _run_independent_texture_test(self, renderer_id):
+        self.log("Independent GPU textures: creating three separate handles.")
+        handles = []
+        try:
+            for index in range(3):
+                future = self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,))
+                handle = int(future.get())
+                if handle <= 0:
+                    raise RuntimeError("Native texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+                handles.append(handle)
+                self.log("Texture handle created: " + str(handle))
+
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 3:
+                raise RuntimeError("Expected 3 independent textures, got " + str(count))
+            self.log("Independent texture count: 3")
+
+            dimensions = [(128, 128), (96, 64), (64, 96)]
+            for index, handle in enumerate(handles):
+                width, height = dimensions[index]
+                pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(width), Integer(height), Integer(index)), (INT_CLASS, INT_CLASS, INT_CLASS))
+                uploaded = self._call("nativeUploadTexture", (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+                if not bool(uploaded.get()):
+                    raise RuntimeError("Texture upload failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
+                drawn = self._call("nativeDrawTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                if not bool(drawn.get()):
+                    raise RuntimeError("Texture draw failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
+                stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get())
+                self.log("Texture " + str(handle) + " initial stats: " + stats)
+                if "allocations=1" not in stats or "updates=0" not in stats:
+                    raise RuntimeError("Unexpected initial texture stats: " + stats)
+
+            update_handle = handles[1]
+            pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(96), Integer(64), Integer(2)), (INT_CLASS, INT_CLASS, INT_CLASS))
+            updated = self._call("nativeUploadTexture", (Integer(renderer_id), Long(update_handle), pixels, Integer(96), Integer(64)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(updated.get()):
+                raise RuntimeError("Same-size independent texture update failed")
+            stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(update_handle)), (INT_CLASS, LONG_CLASS)).get())
+            self.log("Same-size texture update: " + stats)
+            if "allocations=1" not in stats or "updates=1" not in stats:
+                raise RuntimeError("Same-size update did not reuse GPU storage: " + stats)
+
+            resize_handle = handles[2]
+            pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(128), Integer(96), Integer(0)), (INT_CLASS, INT_CLASS, INT_CLASS))
+            resized = self._call("nativeUploadTexture", (Integer(renderer_id), Long(resize_handle), pixels, Integer(128), Integer(96)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(resized.get()):
+                raise RuntimeError("Independent texture resize failed")
+            stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(resize_handle)), (INT_CLASS, LONG_CLASS)).get())
+            self.log("Dimension-change reallocation: " + stats)
+            if "allocations=2" not in stats or "updates=0" not in stats or "size=128x96" not in stats:
+                raise RuntimeError("Dimension change did not reallocate storage: " + stats)
+
+            removed = handles[1]
+            deleted = self._call("nativeDeleteTexture", (Integer(renderer_id), Long(removed)), (INT_CLASS, LONG_CLASS))
+            if not bool(deleted.get()):
+                raise RuntimeError("Independent texture delete failed for handle " + str(removed))
+            handles.remove(removed)
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 2:
+                raise RuntimeError("Expected 2 textures after deleting one, got " + str(count))
+            self.log("Texture deletion verified; remaining handles: 2")
+
+            for handle in list(handles):
+                deleted = self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                if not bool(deleted.get()):
+                    raise RuntimeError("Final texture deletion failed for handle " + str(handle))
+                handles.remove(handle)
+            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if count != 0:
+                raise RuntimeError("Texture registry is not empty after cleanup: " + str(count))
+            self._status = "Успех: 3 независимые GPU-текстуры; upload/update/reallocate/draw/delete проверены."
+            self.log(self._status)
+        finally:
+            for handle in list(handles):
+                try:
+                    self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
+                except Exception:
+                    pass
+
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
@@ -480,6 +561,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
+                self._run_independent_texture_test(renderer_id)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
                 self.log_exception("Surface attach/render failed", exception)

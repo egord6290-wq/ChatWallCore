@@ -123,3 +123,8 @@ Bitmap upload with changed pixels. It expects two GPU allocations total
 Install the generated `.py` file as a normal ExteraGram plugin. This is a
 runtime diagnostic only; it does not replace or modify the live-wallpaper
 plugin and does not yet test chat-window integration.
+
+
+## Independent GPU texture handles (0.9.0)
+
+The native session can own up to 16 independent texture handles, with a 64 MiB per-texture limit and 128 MiB aggregate independent-texture budget. Each handle supports RGBA8 upload, same-size `glTexSubImage2D` updates, dimension-change reallocation, drawing, per-handle allocation/update statistics, and explicit deletion. Session teardown releases every remaining handle. All operations are serialized on the renderer thread.

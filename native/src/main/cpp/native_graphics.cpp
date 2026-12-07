@@ -20,11 +20,23 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.8.0";
+constexpr char kVersion[] = "0.9.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
+constexpr size_t kMaxSessionTextures = 16;
+constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
 
 #define WLC_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kLogTag, __VA_ARGS__)
+
+struct TextureResource {
+    GLuint glId = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint64_t allocations = 0;
+    uint64_t updates = 0;
+    uint64_t bytes = 0;
+};
 
 struct RenderSession {
     ANativeWindow* window = nullptr;
@@ -43,6 +55,9 @@ struct RenderSession {
     GLint positionAttribute = -1;
     GLint texCoordAttribute = -1;
     GLint samplerUniform = -1;
+    std::unordered_map<WlcTextureId, TextureResource> textures;
+    WlcTextureId nextTextureId = 1;
+    uint64_t textureBytes = 0;
 };
 
 std::mutex gSessionsMutex;
@@ -87,6 +102,11 @@ void destroySession(RenderSession* session) {
                     glDeleteBuffers(1, &session->vertexBuffer);
                     session->vertexBuffer = 0;
                 }
+                for (auto& entry : session->textures) {
+                    if (entry.second.glId != 0) glDeleteTextures(1, &entry.second.glId);
+                }
+                session->textures.clear();
+                session->textureBytes = 0;
                 if (session->texture != 0) {
                     glDeleteTextures(1, &session->texture);
                     session->texture = 0;
@@ -415,6 +435,29 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     return true;
 }
 
+bool drawTextureOnSession(RenderSession* session, GLuint texture) {
+    const int32_t width = ANativeWindow_getWidth(session->window);
+    const int32_t height = ANativeWindow_getHeight(session->window);
+    if (width <= 0 || height <= 0) { setLastError("Native window has invalid dimensions"); return false; }
+    glViewport(0, 0, width, height);
+    glUseProgram(session->shaderProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glUniform1i(session->samplerUniform, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
+    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUseProgram(0);
+    if (!checkGlError("Independent texture draw failed")) return false;
+    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) { setEglError("eglSwapBuffers after independent texture draw failed"); return false; }
+    return true;
+}
 bool validChannel(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
 }
@@ -565,6 +608,100 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_test_texture(
     return wlc_graphics_render_rgba(id, pixels, kWidth, kHeight);
 }
 
+extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId id) {
+    clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
+    if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
+    if (!ensureTexturePipeline(session)) return 0;
+    GLuint glId = 0; glGenTextures(1, &glId);
+    if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
+    glBindTexture(GL_TEXTURE_2D, glId);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (!checkGlError("Independent texture initialization failed")) { glDeleteTextures(1, &glId); return 0; }
+    const WlcTextureId handle = session->nextTextureId++;
+    if (!handle || !session->nextTextureId) { glDeleteTextures(1, &glId); setLastError("Texture handle space exhausted"); return 0; }
+    TextureResource resource; resource.glId = glId;
+    try { session->textures.emplace(handle, resource); } catch (const std::bad_alloc&) { glDeleteTextures(1, &glId); setLastError("Unable to register independent texture"); return 0; }
+    return handle;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height) {
+    clearLastError();
+    const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
+    if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) { setLastError("Invalid independent texture dimensions or RGBA byte size"); return false; }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture upload"); return false; }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
+    TextureResource& texture = it->second;
+    const bool sameSize = texture.width == width && texture.height == height;
+    const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
+    if (!sameSize && newTotal > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB)"); return false; }
+    glBindTexture(GL_TEXTURE_2D, texture.glId); glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    if (sameSize) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (!checkGlError("Independent texture update failed")) return false; ++texture.updates;
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (!checkGlError("Independent texture allocation failed")) return false;
+        session->textureBytes = newTotal; texture.bytes = bytes; texture.width = width; texture.height = height; ++texture.allocations;
+    }
+    return true;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcTextureId handle) {
+    clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture draw"); return false; }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
+    if (!ensureTexturePipeline(session)) return false;
+    return drawTextureOnSession(session, it->second.glId);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, WlcTextureId handle) {
+    clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture delete"); return false; }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
+    if (it->second.glId) {
+        glDeleteTextures(1, &it->second.glId);
+        if (!checkGlError("Independent texture deletion failed")) return false;
+    }
+    session->textureBytes -= it->second.bytes;
+    session->textures.erase(it);
+    return true;
+}
+
+extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_texture_count(WlcSessionId id) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) return 0;
+    return static_cast<uint32_t>(session->textures.size());
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_get_stats(WlcSessionId id, WlcTextureId handle, uint32_t* width, uint32_t* height, uint64_t* allocations, uint64_t* updates) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture stats"); return false; }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
+    if (width) *width = it->second.width;
+    if (height) *height = it->second.height;
+    if (allocations) *allocations = it->second.allocations;
+    if (updates) *updates = it->second.updates;
+    return true;
+}
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
         WlcSessionId id) {
     RenderSession* session = nullptr;
@@ -695,6 +832,41 @@ Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats(
     return env->NewStringUTF(stats);
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeCreateTexture(JNIEnv*, jclass, jlong id) {
+    return static_cast<jlong>(wlc_graphics_texture_create(static_cast<WlcSessionId>(id)));
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height) {
+    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192) { setLastError("Invalid independent texture upload arguments"); return JNI_FALSE; }
+    const uint64_t required = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
+    if (required > kMaxTextureBytes) { setLastError("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { setLastError("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
+    const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (!pixels) { setLastError("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
+    return wlc_graphics_texture_upload(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeDrawTexture(JNIEnv*, jclass, jlong id, jlong handle) {
+    return wlc_graphics_texture_draw(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong id, jlong handle) {
+    return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong id) {
+    return static_cast<jint>(wlc_graphics_texture_count(static_cast<WlcSessionId>(id)));
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(JNIEnv* env, jclass, jlong id, jlong handle) {
+    uint32_t width = 0, height = 0; uint64_t allocations = 0, updates = 0;
+    if (!wlc_graphics_texture_get_stats(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), &width, &height, &allocations, &updates)) return env->NewStringUTF("unavailable");
+    char stats[160];
+    std::snprintf(stats, sizeof(stats), "texture=%llu size=%ux%u allocations=%llu updates=%llu", static_cast<unsigned long long>(handle), width, height, static_cast<unsigned long long>(allocations), static_cast<unsigned long long>(updates));
+    return env->NewStringUTF(stats);
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
         JNIEnv* /* env */, jclass /* clazz */, jlong id) {
