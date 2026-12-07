@@ -31,9 +31,12 @@ cmake --build native/build --config Release
 The first implementation is deliberately synchronous. The thread that calls
 `attachSurface` owns the EGL context and must also call
 `renderTestFrame` and `detachSurface`. Calls from another thread are rejected.
-The current Java facade does not create that thread automatically; its caller
-must keep all three operations on one dedicated render thread. A later
-milestone will provide managed render-thread ownership and a command queue.
+The low-level Java methods do not create that thread automatically. The
+higher-level `NativeGraphics.createRenderer()` API now owns a single-thread
+executor and returns `Future` objects for attach/render/detach operations.
+`Renderer.close()` queues final cleanup before shutting the executor down.
+Do not call `Future.get()` from Android's UI thread. A later native milestone
+may move command ownership fully into C++ if profiling justifies it.
 
 The Java facade accepts `Object` rather than importing Android classes, so
 the existing Java-only DEX build does not gain an Android SDK dependency.
@@ -47,5 +50,5 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 
 1. Keep the ABI build and JNI export checks green in CI.
 2. Verify loading and EGL surface lifecycle in the actual ExteraGram runtime.
-3. Add managed render-thread ownership and a command queue.
+3. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 4. Add textured quads, shader management and resource handles.
