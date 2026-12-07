@@ -453,6 +453,8 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1i(session->samplerUniform, 0);
+    glUniform1f(session->alphaUniform, 1.0f);
+    glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
