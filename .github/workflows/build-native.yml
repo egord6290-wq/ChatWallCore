@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap ]
+    branches: [ main, native/bootstrap, native/session-diagnostics ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -53,6 +53,7 @@ jobs:
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
@@ -60,6 +61,7 @@ jobs:
           grep -q 'wlc_graphics_attach_window' build/native/exports.txt
           grep -q 'wlc_graphics_render_clear' build/native/exports.txt
           grep -q 'wlc_graphics_detach_surface' build/native/exports.txt
+          grep -q 'wlc_graphics_active_session_count' build/native/exports.txt
 
       - name: Upload native library
         uses: actions/upload-artifact@v4
@@ -94,7 +96,7 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.3.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.4.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
