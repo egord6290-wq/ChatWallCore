@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -82,6 +82,8 @@ jobs:
           grep -q 'wlc_graphics_frame_end' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeFrameBegin' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegion' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionUv' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_draw_region_uv' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeFrameEnd' build/native/exports.txt
           grep -q 'wlc_graphics_live_texture_count' build/native/exports.txt
           grep -q 'wlc_graphics_texture_count' build/native/exports.txt
@@ -122,12 +124,12 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.12.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.13.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.12.0-all-abis
+          name: ChatWallNative-0.13.0-all-abis
           path: build/ChatWallNative-0.12.0-all-abis.zip
           if-no-files-found: error
           retention-days: 30
