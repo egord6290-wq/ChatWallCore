@@ -264,14 +264,17 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 session_id = int(future.get())
                 if session_id <= 0:
                     raise RuntimeError("EGL Surface attach failed; see ExteraGram log")
-                frame = self._call(
-                    "nativeRenderTestFrame",
-                    (
-                        Integer(renderer_id),
-                        Float(0.10), Float(0.62), Float(0.82), Float(1.0),
-                    ),
-                    (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
-                )
+                with self._lock:
+                    if self._renderer_id != renderer_id or self._unloading:
+                        return
+                    frame = self._call(
+                        "nativeRenderTestFrame",
+                        (
+                            Integer(renderer_id),
+                            Float(0.10), Float(0.62), Float(0.82), Float(1.0),
+                        ),
+                        (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+                    )
                 if not bool(frame.get()):
                     raise RuntimeError("OpenGL ES diagnostic frame failed")
                 self._status = "Успех: EGL Surface создан, кадр отрисован."
