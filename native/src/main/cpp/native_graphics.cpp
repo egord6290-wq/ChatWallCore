@@ -624,6 +624,13 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRenderTestTexture(
+        JNIEnv* /* env */, jclass /* clazz */, jlong id) {
+    return wlc_graphics_render_test_texture(static_cast<WlcSessionId>(id))
+            ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
         JNIEnv* /* env */, jclass /* clazz */, jlong id) {
     return wlc_graphics_detach_surface(static_cast<WlcSessionId>(id))
