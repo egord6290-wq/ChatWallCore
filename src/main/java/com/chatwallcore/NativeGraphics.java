@@ -39,6 +39,10 @@ public final class NativeGraphics {
         return VERSION;
     }
 
+    public static String getLastError() {
+        return AVAILABLE ? nativeGetLastError() : "Native library unavailable";
+    }
+
     /**
      * Loads a native library extracted to an absolute filesystem path.
      * This supports plugin bundles that cannot use Android's library search path.
@@ -180,6 +184,7 @@ public final class NativeGraphics {
     }
 
     private static native String nativeGetVersion();
+    private static native String nativeGetLastError();
     private static native long nativeAttachSurface(Object surface);
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
