@@ -23,6 +23,12 @@ typedef uint64_t WlcTextureId;
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId session_id, WlcTextureId texture_id);
+/** Starts a composited frame and clears its target. Coordinates for layer draws are normalized top-left viewport coordinates. */
+WLC_GRAPHICS_API bool wlc_graphics_frame_begin(WlcSessionId session_id, float red, float green, float blue, float alpha);
+/** Draws one texture into a normalized rectangle, rotated around its center; rotation is radians, opacity is [0,1]. Does not present. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity);
+/** Presents the composed frame with eglSwapBuffers. */
+WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId session_id, WlcTextureId texture_id);
 WLC_GRAPHICS_API uint32_t wlc_graphics_texture_count(WlcSessionId session_id);
 /** Returns independent GPU texture handles alive across all EGL sessions. */
