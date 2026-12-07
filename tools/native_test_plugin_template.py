@@ -7,10 +7,11 @@ import threading
 import traceback
 import zipfile
 
+from android.content import ClipData
 from android.os import Build
 from android.util import Log
-from android.view import SurfaceHolder, SurfaceView, ViewGroup
-from android.widget import LinearLayout, ScrollView, TextView
+from android.view import SurfaceHolder, SurfaceView, View
+from android.widget import Button, LinearLayout, ScrollView, TextView
 from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
@@ -282,6 +283,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 )
                 log_scroll.addView(log_text)
                 root.addView(log_scroll)
+
+                copy_button = Button(context)
+                copy_button.setText(String("Скопировать логи"))
+                copy_button.setAllCaps(False)
+                copy_button.setLayoutParams(LinearLayout.LayoutParams(-1, -2))
+
+                class CopyLogsClickListener(dynamic_proxy(View.OnClickListener)):
+                    def onClick(self, clicked_view):
+                        plugin._copy_logs(context)
+
+                copy_listener = CopyLogsClickListener()
+                copy_button.setOnClickListener(copy_listener)
+                root.addView(copy_button)
+                self._copy_logs_listener = copy_listener
+
                 self._log_view = log_text
                 self._log_scroll = log_scroll
                 self._log_view.setText(String("Ожидание событий Surface…"))
@@ -317,6 +333,28 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
         from android_utils import run_on_ui_thread
         run_on_ui_thread(show_dialog)
+
+    def _copy_logs(self, context):
+        try:
+            with self._lock:
+                content = "\\n".join(self._log_lines)
+            if not content:
+                content = "ChatWall Native Test: лог пуст."
+            clipboard = context.getSystemService(String("clipboard"))
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(
+                    String("ChatWall Native Test logs"),
+                    String(content),
+                )
+            )
+            self.log("Логи скопированы в буфер обмена (" + str(len(content)) + " символов).")
+            try:
+                from ui.bulletin import BulletinHelper
+                BulletinHelper.show_success("Логи скопированы")
+            except Exception:
+                pass
+        except Exception as exception:
+            self.log_exception("Не удалось скопировать логи", exception)
 
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
