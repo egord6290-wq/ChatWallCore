@@ -23,6 +23,7 @@ constexpr EGLint kEglEs3Bit = 0x0040;
 struct RenderSession {
     ANativeWindow* window = nullptr;
     EGLDisplay display = EGL_NO_DISPLAY;
+    bool eglInitialized = false;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
     std::thread::id ownerThread;
@@ -36,20 +37,23 @@ void destroySession(RenderSession* session) {
     if (session == nullptr) return;
 
     if (session->display != EGL_NO_DISPLAY) {
-        eglMakeCurrent(session->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
-                       EGL_NO_CONTEXT);
+        if (session->eglInitialized) {
+            eglMakeCurrent(session->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                           EGL_NO_CONTEXT);
 
-        if (session->surface != EGL_NO_SURFACE) {
-            eglDestroySurface(session->display, session->surface);
-            session->surface = EGL_NO_SURFACE;
+            if (session->surface != EGL_NO_SURFACE) {
+                eglDestroySurface(session->display, session->surface);
+                session->surface = EGL_NO_SURFACE;
+            }
+
+            if (session->context != EGL_NO_CONTEXT) {
+                eglDestroyContext(session->display, session->context);
+                session->context = EGL_NO_CONTEXT;
+            }
+
+            eglTerminate(session->display);
+            session->eglInitialized = false;
         }
-
-        if (session->context != EGL_NO_CONTEXT) {
-            eglDestroyContext(session->display, session->context);
-            session->context = EGL_NO_CONTEXT;
-        }
-
-        eglTerminate(session->display);
         session->display = EGL_NO_DISPLAY;
     }
 
@@ -74,10 +78,20 @@ bool initializeEgl(RenderSession* session) {
         WLC_LOGE("eglInitialize failed: 0x%x", eglGetError());
         return false;
     }
+    session->eglInitialized = true;
 
-    const EGLint configAttributes[] = {
+    const EGLint es3Attributes[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RENDERABLE_TYPE, kEglEs3Bit,
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_NONE
+    };
+    const EGLint es2Attributes[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
@@ -88,35 +102,43 @@ bool initializeEgl(RenderSession* session) {
     EGLConfig config = nullptr;
     EGLint configCount = 0;
     EGLint clientVersion = 3;
+    const bool hasEs3Config =
+        eglChooseConfig(session->display, es3Attributes, &config, 1,
+                        &configCount) == EGL_TRUE && configCount > 0;
 
-    if (eglChooseConfig(session->display, configAttributes, &config, 1,
-                        &configCount) != EGL_TRUE || configCount == 0) {
-        const EGLint es2Attributes[] = {
-            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-            EGL_RED_SIZE, 8,
-            EGL_GREEN_SIZE, 8,
-            EGL_BLUE_SIZE, 8,
-            EGL_ALPHA_SIZE, 8,
+    if (hasEs3Config) {
+        const EGLint es3ContextAttributes[] = {
+            EGL_CONTEXT_CLIENT_VERSION, 3,
             EGL_NONE
         };
+        session->context = eglCreateContext(
+            session->display, config, EGL_NO_CONTEXT, es3ContextAttributes);
+        if (session->context == EGL_NO_CONTEXT) {
+            WLC_LOGE("ES3 context creation failed; trying ES2: 0x%x",
+                     eglGetError());
+        }
+    }
+
+    if (session->context == EGL_NO_CONTEXT) {
+        config = nullptr;
+        configCount = 0;
         if (eglChooseConfig(session->display, es2Attributes, &config, 1,
                             &configCount) != EGL_TRUE || configCount == 0) {
-            WLC_LOGE("No compatible EGL config: 0x%x", eglGetError());
+            WLC_LOGE("No compatible ES2 EGL config: 0x%x", eglGetError());
+            return false;
+        }
+
+        const EGLint es2ContextAttributes[] = {
+            EGL_CONTEXT_CLIENT_VERSION, 2,
+            EGL_NONE
+        };
+        session->context = eglCreateContext(
+            session->display, config, EGL_NO_CONTEXT, es2ContextAttributes);
+        if (session->context == EGL_NO_CONTEXT) {
+            WLC_LOGE("ES2 context creation failed: 0x%x", eglGetError());
             return false;
         }
         clientVersion = 2;
-    }
-
-    const EGLint contextAttributes[] = {
-        EGL_CONTEXT_CLIENT_VERSION, clientVersion,
-        EGL_NONE
-    };
-    session->context = eglCreateContext(session->display, config,
-                                        EGL_NO_CONTEXT, contextAttributes);
-    if (session->context == EGL_NO_CONTEXT) {
-        WLC_LOGE("eglCreateContext failed: 0x%x", eglGetError());
-        return false;
     }
 
     EGLint nativeVisualId = 0;
