@@ -22,6 +22,8 @@ typedef uint64_t WlcTextureId;
 /** Creates an independently owned GPU texture (max 16 handles, 128 MiB/session). */
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
+/** min/mag filter: 0 nearest, 1 linear. wrap S/T: 0 clamp, 1 repeat, 2 mirrored repeat. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(WlcSessionId session_id, WlcTextureId texture_id, int32_t min_filter, int32_t mag_filter, int32_t wrap_s, int32_t wrap_t);
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId session_id, WlcTextureId texture_id);
 /** Starts a composited frame and clears its target. Coordinates for layer draws are normalized top-left viewport coordinates. */
 WLC_GRAPHICS_API bool wlc_graphics_frame_begin(WlcSessionId session_id, float red, float green, float blue, float alpha);
