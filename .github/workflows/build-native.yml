@@ -56,10 +56,13 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
           grep -q 'wlc_graphics_version' build/native/exports.txt
           grep -q 'wlc_graphics_attach_window' build/native/exports.txt
           grep -q 'wlc_graphics_render_clear' build/native/exports.txt
+          grep -q 'wlc_graphics_render_rgba' build/native/exports.txt
+          grep -q 'wlc_graphics_render_test_texture' build/native/exports.txt
           grep -q 'wlc_graphics_detach_surface' build/native/exports.txt
           grep -q 'wlc_graphics_active_session_count' build/native/exports.txt
 
@@ -96,12 +99,12 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.4.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.5.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.4.0-all-abis
+          name: ChatWallNative-0.5.0-all-abis
           path: build/ChatWallNative-0.4.0-all-abis.zip
           if-no-files-found: error
           retention-days: 30
