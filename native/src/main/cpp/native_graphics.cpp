@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.3.0";
+constexpr char kVersion[] = "0.6.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 
@@ -33,6 +33,12 @@ struct RenderSession {
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
     std::thread::id ownerThread;
+    GLuint texture = 0;
+    GLuint shaderProgram = 0;
+    GLuint vertexBuffer = 0;
+    GLint positionAttribute = -1;
+    GLint texCoordAttribute = -1;
+    GLint samplerUniform = -1;
 };
 
 std::mutex gSessionsMutex;
@@ -71,6 +77,21 @@ void destroySession(RenderSession* session) {
 
     if (session->display != EGL_NO_DISPLAY) {
         if (session->eglInitialized) {
+            if (eglMakeCurrent(session->display, session->surface,
+                               session->surface, session->context) == EGL_TRUE) {
+                if (session->vertexBuffer != 0) {
+                    glDeleteBuffers(1, &session->vertexBuffer);
+                    session->vertexBuffer = 0;
+                }
+                if (session->texture != 0) {
+                    glDeleteTextures(1, &session->texture);
+                    session->texture = 0;
+                }
+                if (session->shaderProgram != 0) {
+                    glDeleteProgram(session->shaderProgram);
+                    session->shaderProgram = 0;
+                }
+            }
             eglMakeCurrent(session->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
                            EGL_NO_CONTEXT);
 
@@ -223,6 +244,160 @@ bool checkGlError(const char* operation) {
     return false;
 }
 
+GLuint compileShader(GLenum type, const char* source) {
+    const GLuint shader = glCreateShader(type);
+    if (shader == 0) {
+        setLastError("glCreateShader failed");
+        return 0;
+    }
+    glShaderSource(shader, 1, &source, nullptr);
+    glCompileShader(shader);
+    GLint compiled = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    if (compiled != GL_TRUE) {
+        GLint length = 0;
+        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
+        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
+        glGetShaderInfoLog(shader, length, nullptr, &log[0]);
+        setLastError(("Shader compilation failed: " + log).c_str());
+        WLC_LOGE("Shader compilation failed: %s", log.c_str());
+        glDeleteShader(shader);
+        return 0;
+    }
+    return shader;
+}
+
+bool ensureTexturePipeline(RenderSession* session) {
+    if (session->shaderProgram != 0 && session->texture != 0
+            && session->vertexBuffer != 0) return true;
+
+    static const char* vertexSource =
+        "attribute vec2 aPosition;\n"
+        "attribute vec2 aTexCoord;\n"
+        "varying vec2 vTexCoord;\n"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const char* fragmentSource =
+        "precision mediump float;\n"
+        "varying vec2 vTexCoord;\n"
+        "uniform sampler2D uTexture;\n"
+        "void main(){ gl_FragColor=texture2D(uTexture,vTexCoord); }";
+
+    const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
+    if (vertexShader == 0) return false;
+    const GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
+    if (fragmentShader == 0) {
+        glDeleteShader(vertexShader);
+        return false;
+    }
+    const GLuint program = glCreateProgram();
+    if (program == 0) {
+        glDeleteShader(vertexShader);
+        glDeleteShader(fragmentShader);
+        setLastError("glCreateProgram failed");
+        return false;
+    }
+    glAttachShader(program, vertexShader);
+    glAttachShader(program, fragmentShader);
+    glBindAttribLocation(program, 0, "aPosition");
+    glBindAttribLocation(program, 1, "aTexCoord");
+    glLinkProgram(program);
+    glDeleteShader(vertexShader);
+    glDeleteShader(fragmentShader);
+    GLint linked = GL_FALSE;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (linked != GL_TRUE) {
+        GLint length = 0;
+        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
+        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
+        glGetProgramInfoLog(program, length, nullptr, &log[0]);
+        setLastError(("Shader link failed: " + log).c_str());
+        WLC_LOGE("Shader link failed: %s", log.c_str());
+        glDeleteProgram(program);
+        return false;
+    }
+
+    session->shaderProgram = program;
+    session->positionAttribute = glGetAttribLocation(program, "aPosition");
+    session->texCoordAttribute = glGetAttribLocation(program, "aTexCoord");
+    session->samplerUniform = glGetUniformLocation(program, "uTexture");
+    if (session->positionAttribute < 0 || session->texCoordAttribute < 0
+            || session->samplerUniform < 0) {
+        setLastError("Required texture shader attributes are unavailable");
+        return false;
+    }
+
+    static const GLfloat vertices[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         1.0f, -1.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 0.0f
+    };
+    glGenBuffers(1, &session->vertexBuffer);
+    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    glGenTextures(1, &session->texture);
+    if (session->vertexBuffer == 0 || session->texture == 0) {
+        setLastError("Unable to allocate texture pipeline resources");
+        return false;
+    }
+    glBindTexture(GL_TEXTURE_2D, session->texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return checkGlError("Texture pipeline initialization failed");
+}
+
+bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
+                         uint32_t width, uint32_t height) {
+    if (pixels == nullptr || width == 0 || height == 0
+            || width > 8192 || height > 8192
+            || static_cast<uint64_t>(width) * height * 4U > 64U * 1024U * 1024U) {
+        setLastError("Invalid RGBA texture buffer dimensions or size");
+        return false;
+    }
+    if (!ensureTexturePipeline(session)) return false;
+
+    const int32_t windowWidth = ANativeWindow_getWidth(session->window);
+    const int32_t windowHeight = ANativeWindow_getHeight(session->window);
+    if (windowWidth <= 0 || windowHeight <= 0) {
+        setLastError("Native window has invalid dimensions");
+        return false;
+    }
+    glViewport(0, 0, windowWidth, windowHeight);
+    glBindTexture(GL_TEXTURE_2D, session->texture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                 static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    if (!checkGlError("RGBA texture upload failed")) return false;
+
+    glUseProgram(session->shaderProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, session->texture);
+    glUniform1i(session->samplerUniform, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute),
+                          2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat),
+                          reinterpret_cast<const void*>(0));
+    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute),
+                          2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat),
+                          reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUseProgram(0);
+    if (!checkGlError("Textured quad draw failed")) return false;
+    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
+        setEglError("eglSwapBuffers after texture render failed");
+        return false;
+    }
+    return true;
+}
+
 bool validChannel(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
 }
@@ -335,6 +510,44 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     return true;
 }
 
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
+        WlcSessionId id, const uint8_t* pixels, uint32_t width, uint32_t height) {
+    clearLastError();
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Texture render called with invalid session or wrong thread");
+        return false;
+    }
+    if (eglMakeCurrent(session->display, session->surface, session->surface,
+                       session->context) != EGL_TRUE) {
+        setEglError("eglMakeCurrent during texture render failed");
+        return false;
+    }
+    return renderRgbaOnSession(session, pixels, width, height);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_test_texture(
+        WlcSessionId id) {
+    static const uint32_t kWidth = 128;
+    static const uint32_t kHeight = 128;
+    static uint8_t pixels[kWidth * kHeight * 4];
+    static std::once_flag initialized;
+    std::call_once(initialized, []() {
+        for (uint32_t y = 0; y < kHeight; ++y) {
+            for (uint32_t x = 0; x < kWidth; ++x) {
+                const bool bright = ((x / 16) + (y / 16)) % 2 == 0;
+                const size_t offset = (static_cast<size_t>(y) * kWidth + x) * 4;
+                pixels[offset + 0] = bright ? 20 : 235;
+                pixels[offset + 1] = bright ? 190 : 55;
+                pixels[offset + 2] = bright ? 220 : 90;
+                pixels[offset + 3] = 255;
+            }
+        }
+    });
+    return wlc_graphics_render_rgba(id, pixels, kWidth, kHeight);
+}
+
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
         WlcSessionId id) {
     RenderSession* session = nullptr;
@@ -355,6 +568,17 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
 
     destroySession(session);
     return true;
+}
+
+extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    return static_cast<uint32_t>(gSessions.size());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount(
+        JNIEnv* /* env */, jclass /* clazz */) {
+    return static_cast<jint>(wlc_graphics_active_session_count());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -396,6 +620,43 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame(
         jfloat red, jfloat green, jfloat blue, jfloat alpha) {
     return wlc_graphics_render_clear(
             static_cast<WlcSessionId>(id), red, green, blue, alpha)
+            ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRenderTestTexture(
+        JNIEnv* /* env */, jclass /* clazz */, jlong id) {
+    return wlc_graphics_render_test_texture(static_cast<WlcSessionId>(id))
+            ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRenderRgba(
+        JNIEnv* env, jclass /* clazz */, jlong id, jobject buffer,
+        jint width, jint height) {
+    if (buffer == nullptr || width <= 0 || height <= 0
+            || width > 8192 || height > 8192) {
+        setLastError("Invalid direct RGBA buffer or dimensions");
+        return JNI_FALSE;
+    }
+    const uint64_t required = static_cast<uint64_t>(width)
+            * static_cast<uint64_t>(height) * 4U;
+    if (required > 64U * 1024U * 1024U) {
+        setLastError("RGBA buffer exceeds the 64 MiB upload limit");
+        return JNI_FALSE;
+    }
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) {
+        setLastError("RGBA upload requires a direct ByteBuffer with sufficient capacity");
+        return JNI_FALSE;
+    }
+    auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (pixels == nullptr) {
+        setLastError("Unable to access direct RGBA ByteBuffer memory");
+        return JNI_FALSE;
+    }
+    return wlc_graphics_render_rgba(static_cast<WlcSessionId>(id), pixels,
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height))
             ? JNI_TRUE : JNI_FALSE;
 }
 

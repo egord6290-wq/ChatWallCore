@@ -11,7 +11,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.4.1";
+    public static final String VERSION = "0.6.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -103,6 +103,10 @@ public final class ChatWallCore {
         return NativeGraphics.getLastError();
     }
 
+    public static int nativeGraphicsActiveSessionCount() {
+        return NativeGraphics.getActiveSessionCount();
+    }
+
     public static String nativeGraphicsLoadError() {
         return NativeGraphics.getLoadError();
     }
@@ -123,6 +127,17 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null
                 : renderer.renderTestFrame(red, green, blue, alpha);
+    }
+
+    public static synchronized Future<Boolean> nativeRenderTestTexture(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.renderTestTexture();
+    }
+
+    /** Exercises Java direct ByteBuffer -> JNI -> C ABI -> GLES texture upload. */
+    public static synchronized Future<Boolean> nativeRenderTestBuffer(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.renderTestBuffer();
     }
 
     public static synchronized Future<Boolean> nativeDetachSurface(int id) {

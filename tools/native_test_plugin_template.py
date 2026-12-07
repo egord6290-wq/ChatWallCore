@@ -26,7 +26,7 @@ __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
 __description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0"
+__version__ = "0.4.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -319,7 +319,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         plugin._surface_created(holder.getSurface())
 
                     def surfaceChanged(self, holder, fmt, width, height):
-                        pass
+                        plugin.log(
+                            "Surface: surfaceChanged "
+                            + str(width) + "x" + str(height)
+                            + " format=" + str(fmt)
+                        )
 
                     def surfaceDestroyed(self, holder):
                         plugin._surface_destroyed()
@@ -415,18 +419,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         self.log("Lifecycle: Surface сменился во время attach; кадр не отправляю.")
                         return
                     frame = self._call(
-                        "nativeRenderTestFrame",
-                        (
-                            Integer(renderer_id),
-                            Float(0.10), Float(0.62), Float(0.82), Float(1.0),
-                        ),
-                        (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+                        "nativeRenderTestBuffer",
+                        (Integer(renderer_id),),
+                        (INT_CLASS,),
                     )
-                self.log("Кадр отправлен в OpenGL ES; проверяю результат.")
+                self.log("Java direct ByteBuffer с RGBA8 отправлен через JNI в OpenGL ES; проверяю upload, shader и quad.")
                 if not bool(frame.get()):
                     native_error = str(self._call("nativeGraphicsLastError"))
                     raise RuntimeError("OpenGL ES diagnostic frame failed: " + native_error)
-                self._status = "Успех: EGL Surface создан, кадр отрисован."
+                self._status = "Успех: Java ByteBuffer передан через JNI, RGBA-текстура загружена и отрисована шейдером."
                 self.log(self._status)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
@@ -462,8 +463,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),),
                     (INT_CLASS,),
                 )
-                future.get()
-                self.log("Renderer cleanup: EGL detach завершён.")
+                detached = bool(future.get())
+                if detached:
+                    self.log("Renderer cleanup: EGL detach подтверждён native API.")
+                else:
+                    native_error = str(self._call("nativeGraphicsLastError"))
+                    self.log(
+                        "Renderer cleanup WARNING: EGL detach вернул false: "
+                        + native_error
+                    )
             except Exception as exception:
                 self.log_exception("Surface detach failed", exception)
             try:
@@ -472,7 +480,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),),
                     (INT_CLASS,),
                 )
-                self.log("Renderer cleanup: renderer уничтожен.")
+                self.log("Renderer cleanup: renderer закрыт; проверяю число EGL-сессий.")
+                remaining = -1
+                for attempt in range(10):
+                    remaining = int(self._call("nativeGraphicsActiveSessionCount"))
+                    if remaining == 0:
+                        self.log("Native diagnostics: активных EGL-сессий: 0 — утечек не обнаружено.")
+                        break
+                    threading.Event().wait(0.05)
+                if remaining > 0:
+                    self.log(
+                        "Native diagnostics WARNING: после cleanup осталось EGL-сессий: "
+                        + str(remaining)
+                    )
+                elif remaining < 0:
+                    self.log("Native diagnostics WARNING: не удалось получить число EGL-сессий.")
             except Exception as exception:
                 self.log_exception("Renderer destroy failed", exception)
 
