@@ -31,6 +31,8 @@ WLC_GRAPHICS_API bool wlc_graphics_frame_begin(WlcSessionId session_id, float re
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity);
 /** Draws a texture atlas sub-rectangle; UVs are normalized top-left coordinates in [0,1]. */
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float u0, float v0, float u1, float v1);
+/** Draws a texture layer with GPU-side RGBA modulation; tint channels are [0,1]. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_tint(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float red, float green, float blue, float tint_alpha);
 /** Presents the composed frame with eglSwapBuffers. */
 WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId session_id, WlcTextureId texture_id);
