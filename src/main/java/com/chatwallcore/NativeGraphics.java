@@ -104,7 +104,8 @@ public final class NativeGraphics {
 
     /**
      * Uploads caller-provided RGBA8 pixels from a direct ByteBuffer and draws them.
-     * The buffer is copied before the asynchronous render is queued.
+     * Must be called on the thread that attached the EGL Surface. The buffer is
+     * copied before the synchronous JNI upload begins.
      */
     public static boolean renderRgba(long sessionId, ByteBuffer pixels,
             int width, int height) {
