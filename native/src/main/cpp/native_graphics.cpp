@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.13.0";
+constexpr char kVersion[] = "0.14.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -60,6 +60,7 @@ struct RenderSession {
     GLint texCoordAttribute = -1;
     GLint samplerUniform = -1;
     GLint alphaUniform = -1;
+    GLint tintUniform = -1;
     bool frameActive = false;
     std::unordered_map<WlcTextureId, TextureResource> textures;
     WlcTextureId nextTextureId = 1;
@@ -314,7 +315,8 @@ bool ensureTexturePipeline(RenderSession* session) {
         "varying vec2 vTexCoord;\n"
         "uniform sampler2D uTexture;\n"
         "uniform float uAlpha;\n"
-        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); gl_FragColor=vec4(color.rgb,color.a*uAlpha); }";
+        "uniform vec4 uTint;\n"
+        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); gl_FragColor=vec4(color.rgb*uTint.rgb,color.a*uAlpha*uTint.a); }";
 
     const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
     if (vertexShader == 0) return false;
@@ -355,8 +357,10 @@ bool ensureTexturePipeline(RenderSession* session) {
     session->texCoordAttribute = glGetAttribLocation(program, "aTexCoord");
     session->samplerUniform = glGetUniformLocation(program, "uTexture");
     session->alphaUniform = glGetUniformLocation(program, "uAlpha");
+    session->tintUniform = glGetUniformLocation(program, "uTint");
     if (session->positionAttribute < 0 || session->texCoordAttribute < 0
-            || session->samplerUniform < 0 || session->alphaUniform < 0) {
+            || session->samplerUniform < 0 || session->alphaUniform < 0
+            || session->tintUniform < 0) {
         setLastError("Required texture shader attributes are unavailable");
         return false;
     }
@@ -425,6 +429,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glBindTexture(GL_TEXTURE_2D, session->texture);
     glUniform1i(session->samplerUniform, 0);
     glUniform1f(session->alphaUniform, 1.0f);
+    glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -458,6 +463,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1i(session->samplerUniform, 0);
     glUniform1f(session->alphaUniform, 1.0f);
+    glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -777,13 +783,16 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
             rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint(
         WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
-        float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
+        float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
+        float u0, float v0, float u1, float v1) {
     clearLastError();
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
             !std::isfinite(height) || !std::isfinite(rotationRadians) ||
-            !validChannel(opacity) || !std::isfinite(u0) || !std::isfinite(v0) ||
+            !validChannel(opacity) || !validChannel(red) || !validChannel(green) ||
+            !validChannel(blue) || !validChannel(tintAlpha) ||
+            !std::isfinite(u0) || !std::isfinite(v0) ||
             !std::isfinite(u1) || !std::isfinite(v1) || u0 < 0.0f || v0 < 0.0f ||
             u1 > 1.0f || v1 > 1.0f || u1 <= u0 || v1 <= v0 ||
             x < 0.0f || y < 0.0f || width <= 0.0f || height <= 0.0f ||
@@ -844,6 +853,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
     if (!checkGlError("Compositor texture sampling setup failed")) return false;
     glUniform1i(session->samplerUniform, 0);
     glUniform1f(session->alphaUniform, opacity);
+    glUniform4f(session->tintUniform, red, green, blue, tintAlpha);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
@@ -871,6 +881,20 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     return checkGlError("Compositor layer draw failed");
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
+    return wlc_graphics_texture_draw_region_uv_tint(id, handle, x, y, width, height,
+            rotationRadians, opacity, 1.0f, 1.0f, 1.0f, 1.0f, u0, v0, u1, v1);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_tint(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha) {
+    return wlc_graphics_texture_draw_region_uv_tint(id, handle, x, y, width, height,
+            rotationRadians, opacity, red, green, blue, tintAlpha, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
@@ -1107,6 +1131,14 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionUv(JNIEnv*, jclass, 
     return wlc_graphics_texture_draw_region_uv(static_cast<WlcSessionId>(id),
             static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity,
             u0, v0, u1, v1) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionTint(JNIEnv*, jclass, jlong id, jlong handle,
+        jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity,
+        jfloat red, jfloat green, jfloat blue, jfloat tintAlpha) {
+    return wlc_graphics_texture_draw_region_tint(static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity,
+            red, green, blue, tintAlpha) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
