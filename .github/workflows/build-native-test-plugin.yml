@@ -112,7 +112,7 @@ jobs:
           python3 tools/package_native_test_plugin.py \
             --dex build/dex/classes.dex \
             --native-zip build/native-test-libs.zip \
-            --output build/plugin/ChatWallNativeTest.py
+            --output build/plugin/ChatWallNativeTest.plugin
           python3 -m py_compile build/plugin/ChatWallNativeTest.py
       - uses: actions/upload-artifact@v4
         with:
