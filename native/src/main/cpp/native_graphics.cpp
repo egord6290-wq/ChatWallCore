@@ -257,7 +257,7 @@ GLuint compileShader(GLenum type, const char* source) {
     if (compiled != GL_TRUE) {
         GLint length = 0;
         glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
-        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\\0');
+        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
         glGetShaderInfoLog(shader, length, nullptr, &log[0]);
         setLastError(("Shader compilation failed: " + log).c_str());
         WLC_LOGE("Shader compilation failed: %s", log.c_str());
@@ -272,14 +272,14 @@ bool ensureTexturePipeline(RenderSession* session) {
             && session->vertexBuffer != 0) return true;
 
     static const char* vertexSource =
-        "attribute vec2 aPosition;\\n"
-        "attribute vec2 aTexCoord;\\n"
-        "varying vec2 vTexCoord;\\n"
+        "attribute vec2 aPosition;\n"
+        "attribute vec2 aTexCoord;\n"
+        "varying vec2 vTexCoord;\n"
         "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
     static const char* fragmentSource =
-        "precision mediump float;\\n"
-        "varying vec2 vTexCoord;\\n"
-        "uniform sampler2D uTexture;\\n"
+        "precision mediump float;\n"
+        "varying vec2 vTexCoord;\n"
+        "uniform sampler2D uTexture;\n"
         "void main(){ gl_FragColor=texture2D(uTexture,vTexCoord); }";
 
     const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
@@ -308,7 +308,7 @@ bool ensureTexturePipeline(RenderSession* session) {
     if (linked != GL_TRUE) {
         GLint length = 0;
         glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
-        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\\0');
+        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
         glGetProgramInfoLog(program, length, nullptr, &log[0]);
         setLastError(("Shader link failed: " + log).c_str());
         WLC_LOGE("Shader link failed: %s", log.c_str());
