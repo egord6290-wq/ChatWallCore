@@ -53,6 +53,29 @@ that objects defined by the secondary DEX must not cross that boundary.
 `nativeFutureIsDone()` and `nativeFutureGet()` let the plugin poll results
 without blocking the UI thread.
 
+## Embedded plugin integration
+
+The static `ChatWallCore` bridge keeps custom DEX objects inside Java:
+
+1. If the library was extracted from the ABI bundle, call
+   `nativeGraphicsLoadFromPath(absolutePath)`; then check
+   `nativeGraphicsAvailable()`.
+2. Call `createNativeRenderer()`. A return value of `0` means unavailable.
+3. Pass the renderer ID and a valid Android `Surface` to
+   `nativeAttachSurface(id, surface)`.
+4. Poll the returned platform `Future` with `nativeFutureIsDone(future)`,
+   then read it using `nativeFutureGet(future)`. A positive `Long` means the
+   Surface attached successfully.
+5. Queue `nativeRenderTestFrame(id, r, g, b, a)`; the same executor preserves
+   operation order. Poll its `Future` the same way.
+6. Queue `nativeDetachSurface(id)`, wait for its result, then call
+   `nativeDestroyRenderer(id)`. `shutdown()` also closes all registered
+   native renderers.
+
+These calls do not make a working wallpaper integration by themselves. The
+plugin must supply and manage the actual Surface lifecycle. Never wait on a
+Future from the Android UI thread.
+
 ## ABI policy
 
 The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
