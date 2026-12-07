@@ -2,7 +2,7 @@ name: Build ChatWall Native Test Plugin
 
 on:
   push:
-    branches: [ native/bootstrap ]
+    branches: [ native/bootstrap, native/session-diagnostics ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
