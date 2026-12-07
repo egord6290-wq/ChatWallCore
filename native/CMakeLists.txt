@@ -18,6 +18,12 @@ target_compile_options(wlc_graphics PRIVATE
     -fvisibility=hidden
 )
 
+# Android 15+ devices may use 16 KB memory pages. 16 KB-aligned PT_LOAD
+# segments remain compatible with devices using the traditional 4 KB pages.
+target_link_options(wlc_graphics PRIVATE
+    "-Wl,-z,max-page-size=16384"
+)
+
 find_library(log-lib log)
 find_library(android-lib android)
 find_library(egl-lib EGL)
