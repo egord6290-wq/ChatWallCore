@@ -433,9 +433,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
                 try:
                     canvas = Canvas(bitmap)
-                    canvas.drawColor(Color.rgb(18, 26, 38))
                     paint = Paint()
                     paint.setAntiAlias(False)
+                    # Draw the background with the int-color Paint overload.
+                    # Canvas.drawColor(int) can be widened by Chaquopy to
+                    # drawColor(long) on newer Android versions, where the
+                    # packed color is misread as a ColorSpace-tagged long.
+                    paint.setColor(Color.rgb(18, 26, 38))
+                    canvas.drawRect(0.0, 0.0, 256.0, 256.0, paint)
                     paint.setColor(Color.rgb(20, 190, 220))
                     for row in range(8):
                         for column in range(8):
