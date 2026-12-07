@@ -497,6 +497,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Compositor frame begin failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = True
 
+            mid_frame_sampling = self._call("nativeSetTextureSampling",
+                (Integer(renderer_id), Long(handles[0]), Integer(1), Integer(1), Integer(0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+            if bool(mid_frame_sampling.get()):
+                raise RuntimeError("Texture sampling changed during an active compositor frame.")
+            self.log("Texture sampling state verified: sampler changes are rejected during an active frame.")
+
             layers = [
                 (handles[0], 0.0, 0.0, 1.0, 1.0, 0.0, 1.0),
                 (handles[1], 0.10, 0.10, 0.56, 0.56, 0.12, 0.88),
