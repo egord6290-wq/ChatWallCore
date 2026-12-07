@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.10.0";
+constexpr char kVersion[] = "0.11.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -55,6 +55,8 @@ struct RenderSession {
     GLint positionAttribute = -1;
     GLint texCoordAttribute = -1;
     GLint samplerUniform = -1;
+    GLint alphaUniform = -1;
+    bool frameActive = false;
     std::unordered_map<WlcTextureId, TextureResource> textures;
     WlcTextureId nextTextureId = 1;
     uint64_t textureBytes = 0;
@@ -307,7 +309,8 @@ bool ensureTexturePipeline(RenderSession* session) {
         "precision mediump float;\n"
         "varying vec2 vTexCoord;\n"
         "uniform sampler2D uTexture;\n"
-        "void main(){ gl_FragColor=texture2D(uTexture,vTexCoord); }";
+        "uniform float uAlpha;\n"
+        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); gl_FragColor=vec4(color.rgb,color.a*uAlpha); }";
 
     const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
     if (vertexShader == 0) return false;
@@ -347,8 +350,9 @@ bool ensureTexturePipeline(RenderSession* session) {
     session->positionAttribute = glGetAttribLocation(program, "aPosition");
     session->texCoordAttribute = glGetAttribLocation(program, "aTexCoord");
     session->samplerUniform = glGetUniformLocation(program, "uTexture");
+    session->alphaUniform = glGetUniformLocation(program, "uAlpha");
     if (session->positionAttribute < 0 || session->texCoordAttribute < 0
-            || session->samplerUniform < 0) {
+            || session->samplerUniform < 0 || session->alphaUniform < 0) {
         setLastError("Required texture shader attributes are unavailable");
         return false;
     }
@@ -416,6 +420,8 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, session->texture);
     glUniform1i(session->samplerUniform, 0);
+    glUniform1f(session->alphaUniform, 1.0f);
+    glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
@@ -447,6 +453,8 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     glUniform1i(session->samplerUniform, 0);
+    glUniform1f(session->alphaUniform, 1.0f);
+    glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
@@ -541,6 +549,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         setLastError("Render called with invalid session or wrong thread");
         return false;
     }
+    if (session->frameActive) {
+        setLastError("Standalone clear is not allowed during an active compositor frame");
+        return false;
+    }
 
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
@@ -582,6 +594,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
         setLastError("Texture render called with invalid session or wrong thread");
         return false;
     }
+    if (session->frameActive) {
+        setLastError("Standalone texture render is not allowed during an active compositor frame");
+        return false;
+    }
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
         setEglError("eglMakeCurrent during texture render failed");
@@ -615,6 +631,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
+    if (session->frameActive) { setLastError("Texture creation is not allowed during an active compositor frame"); return 0; }
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
@@ -641,6 +658,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, Wl
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture upload"); return false; }
+    if (session->frameActive) { setLastError("Texture upload is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
@@ -664,6 +682,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture draw"); return false; }
+    if (session->frameActive) { setLastError("Fullscreen texture draw is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
@@ -671,10 +690,160 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     return drawTextureOnSession(session, it->second.glId);
 }
 
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
+        WlcSessionId id, float red, float green, float blue, float alpha) {
+    clearLastError();
+    if (!validChannel(red) || !validChannel(green) || !validChannel(blue) || !validChannel(alpha)) {
+        setLastError("Invalid compositor clear color");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for frame begin");
+        return false;
+    }
+    if (session->frameActive) {
+        setLastError("A compositor frame is already active");
+        return false;
+    }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+        setEglError("eglMakeCurrent during frame begin failed");
+        return false;
+    }
+    const int32_t width = ANativeWindow_getWidth(session->window);
+    const int32_t height = ANativeWindow_getHeight(session->window);
+    if (width <= 0 || height <= 0) {
+        setLastError("Native window has invalid dimensions");
+        return false;
+    }
+    glViewport(0, 0, width, height);
+    glDisable(GL_BLEND);
+    glClearColor(red, green, blue, alpha);
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (!checkGlError("Compositor frame begin failed")) return false;
+    session->frameActive = true;
+    return true;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity) {
+    clearLastError();
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) ||
+            !std::isfinite(height) || !std::isfinite(rotationRadians) ||
+            !validChannel(opacity) || x < 0.0f || y < 0.0f ||
+            width <= 0.0f || height <= 0.0f || x + width > 1.0f || y + height > 1.0f) {
+        setLastError("Invalid normalized compositor layer bounds, rotation, or opacity");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for compositor layer draw");
+        return false;
+    }
+    if (!session->frameActive) {
+        setLastError("Compositor layer draw requires an active frame");
+        return false;
+    }
+    auto it = session->textures.find(handle);
+    if (it == session->textures.end() || !it->second.width || !it->second.height) {
+        setLastError("Unknown or empty texture handle for compositor layer draw");
+        return false;
+    }
+    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+        setEglError("eglMakeCurrent during compositor layer draw failed");
+        return false;
+    }
+    if (!ensureTexturePipeline(session)) return false;
+
+    const float left = -1.0f + 2.0f * x;
+    const float right = -1.0f + 2.0f * (x + width);
+    const float top = 1.0f - 2.0f * y;
+    const float bottom = 1.0f - 2.0f * (y + height);
+    const float centerX = (left + right) * 0.5f;
+    const float centerY = (top + bottom) * 0.5f;
+    const float cosine = std::cos(rotationRadians);
+    const float sine = std::sin(rotationRadians);
+    const float corners[8] = {
+        left, bottom, right, bottom, left, top, right, top
+    };
+    const float uv[8] = { 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+    GLfloat vertices[16];
+    for (int i = 0; i < 4; ++i) {
+        const float dx = corners[i * 2] - centerX;
+        const float dy = corners[i * 2 + 1] - centerY;
+        vertices[i * 4] = centerX + dx * cosine - dy * sine;
+        vertices[i * 4 + 1] = centerY + dx * sine + dy * cosine;
+        vertices[i * 4 + 2] = uv[i * 2];
+        vertices[i * 4 + 3] = uv[i * 2 + 1];
+    }
+
+    glUseProgram(session->shaderProgram);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, it->second.glId);
+    glUniform1i(session->samplerUniform, 0);
+    glUniform1f(session->alphaUniform, opacity);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    if (!checkGlError("Compositor vertex upload failed")) {
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        return false;
+    }
+    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+            4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
+    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+            4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
+    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+    static const GLfloat fullScreenVertices[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         1.0f, -1.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 0.0f
+    };
+    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glUseProgram(0);
+    return checkGlError("Compositor layer draw failed");
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
+    clearLastError();
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for frame end");
+        return false;
+    }
+    if (!session->frameActive) {
+        setLastError("No active compositor frame to present");
+        return false;
+    }
+    glUseProgram(0);
+    glDisable(GL_BLEND);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    const bool swapped = eglSwapBuffers(session->display, session->surface) == EGL_TRUE;
+    session->frameActive = false;
+    if (!swapped) {
+        setEglError("eglSwapBuffers after compositor frame failed");
+        return false;
+    }
+    glDisable(GL_BLEND);
+    return true;
+}
+
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, WlcTextureId handle) {
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture delete"); return false; }
+    if (session->frameActive) { setLastError("Texture deletion is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
@@ -859,6 +1028,18 @@ Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jl
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDrawTexture(JNIEnv*, jclass, jlong id, jlong handle) {
     return wlc_graphics_texture_draw(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeFrameBegin(JNIEnv*, jclass, jlong id, jfloat red, jfloat green, jfloat blue, jfloat alpha) {
+    return wlc_graphics_frame_begin(static_cast<WlcSessionId>(id), red, green, blue, alpha) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegion(JNIEnv*, jclass, jlong id, jlong handle, jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity) {
+    return wlc_graphics_texture_draw_region(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
+    return wlc_graphics_frame_end(static_cast<WlcSessionId>(id)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong id, jlong handle) {

@@ -124,6 +124,29 @@ public final class NativeGraphics {
         return nativeRenderRgba(sessionId, stableCopy, width, height);
     }
 
+
+    /** Begins a composited frame and clears its background. */
+    public static boolean frameBegin(long sessionId, float red, float green, float blue, float alpha) {
+        return AVAILABLE && sessionId != 0L && isUnit(red) && isUnit(green) && isUnit(blue) && isUnit(alpha)
+                && nativeFrameBegin(sessionId, red, green, blue, alpha);
+    }
+
+    /** Draws a texture in a normalized rectangle; rotation is radians, opacity is [0,1]. */
+    public static boolean textureDrawRegion(long sessionId, long textureId, float x, float y,
+            float width, float height, float rotationRadians, float opacity) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L && isFinite(x)
+                && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && nativeTextureDrawRegion(sessionId, textureId, x, y, width, height, rotationRadians, opacity);
+    }
+
+    /** Presents the active composited frame. */
+    public static boolean frameEnd(long sessionId) {
+        return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
+    }
+
     /**
      * Releases EGL and the acquired ANativeWindow reference.
      * Must be called on the same thread used by attachSurface.
@@ -342,6 +365,26 @@ public final class NativeGraphics {
             });
         }
 
+
+        public synchronized Future<Boolean> frameBegin(final float red, final float green, final float blue, final float alpha) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameBegin(sessionId, red, green, blue, alpha)); }
+            });
+        }
+
+        public synchronized Future<Boolean> drawTextureRegion(final long textureId, final float x, final float y,
+                final float width, final float height, final float rotationRadians, final float opacity) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegion(sessionId, textureId, x, y, width, height, rotationRadians, opacity)); }
+            });
+        }
+
+        public synchronized Future<Boolean> frameEnd() {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
+            });
+        }
+
         /** Creates an independently owned GPU texture and returns its opaque handle. */
         public synchronized Future<Long> createTexture() {
             return executor.submit(new Callable<Long>() {
@@ -454,6 +497,10 @@ public final class NativeGraphics {
         }
     }
 
+    private static boolean isFinite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
+    }
+
     private static boolean isUnit(float value) {
         return value >= 0.0f && value <= 1.0f
                 && !Float.isNaN(value) && !Float.isInfinite(value);
@@ -471,6 +518,9 @@ public final class NativeGraphics {
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
     private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
+    private static native boolean nativeFrameBegin(long sessionId, float red, float green, float blue, float alpha);
+    private static native boolean nativeTextureDrawRegion(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity);
+    private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
     private static native int nativeTextureCount(long sessionId);

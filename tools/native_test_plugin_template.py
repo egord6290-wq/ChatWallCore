@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.8.0: texture lifecycle and limit stress diagnostic"
+__description__ = "ChatWall Native 0.9.0: multi-layer compositor diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.8.0"
+__version__ = "0.9.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.8.0-build1 | texture-lifecycle-stress | Native core 0.10.0")
+            self.log("Plugin build: 0.9.0-build1 | compositor-core | Native core 0.11.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -455,6 +455,67 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 except Exception:
                     pass
 
+    def _run_compositor_test(self, renderer_id):
+        self.log("Frame compositor: composing three overlapping GPU texture layers in one presented frame.")
+        handles = []
+        frame_started = False
+        try:
+            dimensions = [(128, 128), (96, 64), (64, 96)]
+            for index, (width, height) in enumerate(dimensions):
+                handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+                if handle <= 0:
+                    raise RuntimeError("Compositor texture creation failed: " + str(self._call("nativeGraphicsLastError")))
+                handles.append(handle)
+                pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(width), Integer(height), Integer(index)), (INT_CLASS, INT_CLASS, INT_CLASS))
+                uploaded = self._call("nativeUploadTexture", (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+                if not bool(uploaded.get()):
+                    raise RuntimeError("Compositor texture upload failed: " + str(self._call("nativeGraphicsLastError")))
+
+            begin = self._call("nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(begin.get()):
+                raise RuntimeError("Compositor frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = True
+
+            layers = [
+                (handles[0], 0.0, 0.0, 1.0, 1.0, 0.0, 1.0),
+                (handles[1], 0.10, 0.10, 0.56, 0.56, 0.12, 0.88),
+                (handles[2], 0.43, 0.34, 0.46, 0.46, -0.18, 0.76),
+            ]
+            for handle, x, y, width, height, rotation, opacity in layers:
+                drawn = self._call("nativeDrawTextureRegion",
+                    (Integer(renderer_id), Long(handle), Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(drawn.get()):
+                    raise RuntimeError("Compositor layer draw failed: " + str(self._call("nativeGraphicsLastError")))
+
+            end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(end.get()):
+                raise RuntimeError("Compositor frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = False
+            self.log("Compositor: 3 texture layers drawn with independent bounds, rotation and alpha; one eglSwapBuffers present.")
+
+            stale_draw = self._call("nativeDrawTextureRegion",
+                (Integer(renderer_id), Long(handles[0]), Float(0.0), Float(0.0), Float(1.0), Float(1.0), Float(0.0), Float(1.0)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if bool(stale_draw.get()):
+                raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
+            self.log("Compositor state verified: layer draws outside an active frame are rejected.")
+            self._status = "Успех: multi-layer compositor — 3 текстуры, transform, alpha blend, один present."
+            self.log(self._status)
+        finally:
+            if frame_started:
+                try:
+                    self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)).get()
+                except Exception:
+                    pass
+            for handle in list(handles):
+                try:
+                    self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
+                except Exception:
+                    pass
+
     def _run_texture_lifecycle_stress_test(self, renderer_id):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
         handles = []
@@ -625,6 +686,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 finally:
                     bitmap.recycle()
                 self._run_independent_texture_test(renderer_id)
+                self._run_compositor_test(renderer_id)
                 self._run_texture_lifecycle_stress_test(renderer_id)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)

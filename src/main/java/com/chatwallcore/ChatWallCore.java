@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.10.0";
+    public static final String VERSION = "0.11.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -166,6 +166,22 @@ public final class ChatWallCore {
     /** Creates direct RGBA8 diagnostic pixels without exposing native pointers. */
     public static ByteBuffer nativeCreateTestRgbaBuffer(int width, int height, int variant) {
         return NativeGraphics.createTestRgbaBuffer(width, height, variant);
+    }
+
+    public static synchronized Future<Boolean> nativeFrameBegin(int id, float red, float green, float blue, float alpha) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.frameBegin(red, green, blue, alpha);
+    }
+
+    public static synchronized Future<Boolean> nativeDrawTextureRegion(int id, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegion(textureId, x, y, width, height, rotationRadians, opacity);
+    }
+
+    public static synchronized Future<Boolean> nativeFrameEnd(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.frameEnd();
     }
 
     /** Creates an independently owned GPU texture and returns its opaque handle. */
