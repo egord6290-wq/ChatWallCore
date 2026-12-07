@@ -222,7 +222,7 @@ public final class NativeGraphics {
 
     /** Creates deterministic direct RGBA8 test pixels for independent texture diagnostics. */
     public static ByteBuffer createTestRgbaBuffer(int width, int height, int variant) {
-        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 2) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || variant < 0 || variant > 3) throw new IllegalArgumentException("Invalid test texture dimensions or variant");
         long bytes = (long) width * (long) height * 4L;
         if (bytes > 64L * 1024L * 1024L) throw new IllegalArgumentException("Test texture exceeds 64 MiB");
         ByteBuffer pixels = ByteBuffer.allocateDirect((int) bytes);
@@ -230,10 +230,21 @@ public final class NativeGraphics {
         int[] color = colors[variant];
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
-                boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
-                pixels.put((byte) (accent ? color[0] : color[0] / 2));
-                pixels.put((byte) (accent ? color[1] : color[1] / 2));
-                pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                if (variant == 3) {
+                    int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
+                    int[][] atlasColors = new int[][] {
+                        {235, 70, 55}, {55, 190, 95}, {55, 115, 235}, {245, 195, 55}
+                    };
+                    int[] tile = atlasColors[quadrant];
+                    pixels.put((byte) tile[0]);
+                    pixels.put((byte) tile[1]);
+                    pixels.put((byte) tile[2]);
+                } else {
+                    boolean accent = (((x / 16) + (y / 16)) & 1) == 0;
+                    pixels.put((byte) (accent ? color[0] : color[0] / 2));
+                    pixels.put((byte) (accent ? color[1] : color[1] / 2));
+                    pixels.put((byte) (accent ? color[2] : color[2] / 2));
+                }
                 pixels.put((byte) 255);
             }
         }
