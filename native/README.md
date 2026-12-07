@@ -10,6 +10,7 @@ the existing Java/Dex build and does not change the current VideoEngine.
 - Create an EGL window context from an Android `Surface`.
 - Clear and present a diagnostic frame.
 - Release EGL and the acquired `ANativeWindow` reference deterministically.
+- Report the number of registered EGL sessions for leak diagnostics.
 - Keep native loading optional: the Java/Dex core remains usable without the
   shared library.
 
@@ -42,7 +43,8 @@ native milestone may move command ownership fully into C++ if profiling justifie
 
 The C API is declared in `native/include/wlc_graphics.h`; it accepts a borrowed
 `ANativeWindow*` and manages its own reference. The JNI layer is now a thin
-adapter over that C API. CI verifies both the JNI and C ABI exports and also
+adapter over that C API. `wlc_graphics_active_session_count()` exposes a
+thread-safe count of registered sessions for lifecycle/leak diagnostics. CI verifies both the JNI and C ABI exports and also
 compiles the public header from a C11 translation unit.
 
 The Java facade accepts `Object` rather than importing Android classes, so
@@ -84,7 +86,7 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 ## Next steps
 
 1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.
-2. Verify loading and EGL surface lifecycle in the actual ExteraGram runtime.
+2. Verify session counts return to zero after repeated Surface destruction in the actual ExteraGram runtime.
 3. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 4. Add textured quads, shader management and resource handles.
 
