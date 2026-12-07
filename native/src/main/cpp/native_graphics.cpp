@@ -217,9 +217,20 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         return 0;
     }
 
-    {
+    bool inserted = false;
+    try {
         std::lock_guard<std::mutex> lock(gSessionsMutex);
-        gSessions.emplace(id, session);
+        inserted = gSessions.emplace(id, session).second;
+    } catch (const std::bad_alloc&) {
+        WLC_LOGE("Unable to register render session");
+        destroySession(session);
+        return 0;
+    }
+
+    if (!inserted) {
+        WLC_LOGE("Duplicate render session ID");
+        destroySession(session);
+        return 0;
     }
     return id;
 }
