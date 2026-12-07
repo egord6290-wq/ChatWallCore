@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.15.0: per-layer transform pivot diagnostic"
+__description__ = "ChatWall Native 0.15.0-build2: isolated per-layer transform pivot visual diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.15.0-build1"
+__version__ = "0.15.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
