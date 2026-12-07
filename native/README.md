@@ -55,7 +55,7 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 
 ## Next steps
 
-1. Keep the ABI build and JNI export checks green in CI.
+1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.
 2. Verify loading and EGL surface lifecycle in the actual ExteraGram runtime.
 3. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 4. Add textured quads, shader management and resource handles.
