@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
+__description__ = "ChatWall Native 0.6.0: Bitmap texture reuse/update diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -142,6 +142,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
+            self.log("Plugin build: 0.6.0-build1 | texture-reuse-update | Bitmap colors: cyan/navy → amber/purple")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -434,21 +435,47 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 try:
                     self._call(
                         "nativePrepareTestBitmap",
-                        (bitmap,),
-                        (OBJECT_CLASS,),
+                        (bitmap, Integer(0)),
+                        (OBJECT_CLASS, INT_CLASS),
                     )
                     bitmap_future = self._call(
                         "nativeRenderBitmap",
                         (Integer(renderer_id), bitmap),
                         (INT_CLASS, OBJECT_CLASS),
                     )
-                    self.log("Android Bitmap ARGB_8888 преобразуется в RGBA8 и отправляется через JNI.")
+                    self.log("Bitmap upload 1: ARGB_8888 → RGBA8; создаю GPU texture 256x256.")
                     if not bool(bitmap_future.get()):
                         native_error = str(self._call("nativeGraphicsLastError"))
-                        raise RuntimeError("Android Bitmap upload failed: " + native_error)
+                        raise RuntimeError("Android Bitmap allocation upload failed: " + native_error)
+                    self.log("Успех: Bitmap upload 1; texture storage allocated.")
+
+                    self._call(
+                        "nativePrepareTestBitmap",
+                        (bitmap, Integer(1)),
+                        (OBJECT_CLASS, INT_CLASS),
+                    )
+                    update_future = self._call(
+                        "nativeRenderBitmap",
+                        (Integer(renderer_id), bitmap),
+                        (INT_CLASS, OBJECT_CLASS),
+                    )
+                    self.log("Bitmap upload 2: те же 256x256, новые пиксели; проверяю обновление существующей GPU texture.")
+                    if not bool(update_future.get()):
+                        native_error = str(self._call("nativeGraphicsLastError"))
+                        raise RuntimeError("Android Bitmap texture update failed: " + native_error)
+
+                    stats_future = self._call(
+                        "nativeTextureStats",
+                        (Integer(renderer_id),),
+                        (INT_CLASS,),
+                    )
+                    stats = str(stats_future.get())
+                    self.log("GPU texture stats: " + stats)
+                    if "allocations=2" not in stats or "updates=1" not in stats or "size=256x256" not in stats:
+                        raise RuntimeError("Texture reuse counters mismatch; expected allocations=2 updates=1 size=256x256, got: " + stats)
                     self._status = (
-                        "Успех: Android Bitmap -> RGBA8 ByteBuffer -> JNI -> "
-                        "OpenGL ES; текстура отрисована шейдером."
+                        "Успех: Bitmap upload + повторное использование GPU texture; "
+                        "allocations=2, updates=1."
                     )
                     self.log(self._status)
                 finally:

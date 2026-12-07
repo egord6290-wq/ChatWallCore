@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.7.0";
+constexpr char kVersion[] = "0.8.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 
@@ -34,6 +34,10 @@ struct RenderSession {
     EGLSurface surface = EGL_NO_SURFACE;
     std::thread::id ownerThread;
     GLuint texture = 0;
+    uint32_t textureWidth = 0;
+    uint32_t textureHeight = 0;
+    uint64_t textureAllocations = 0;
+    uint64_t textureUpdates = 0;
     GLuint shaderProgram = 0;
     GLuint vertexBuffer = 0;
     GLint positionAttribute = -1;
@@ -367,10 +371,23 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glViewport(0, 0, windowWidth, windowHeight);
     glBindTexture(GL_TEXTURE_2D, session->texture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
-                 static_cast<GLsizei>(width), static_cast<GLsizei>(height),
-                 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    if (!checkGlError("RGBA texture upload failed")) return false;
+    if (session->textureWidth == width && session->textureHeight == height) {
+        // Keep the existing GPU allocation and replace only its pixel contents.
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
+                        static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                        GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (!checkGlError("RGBA texture update failed")) return false;
+        ++session->textureUpdates;
+    } else {
+        // Allocate/reallocate only when the incoming image dimensions change.
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
+                     static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        if (!checkGlError("RGBA texture allocation failed")) return false;
+        session->textureWidth = width;
+        session->textureHeight = height;
+        ++session->textureAllocations;
+    }
 
     glUseProgram(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
@@ -658,6 +675,24 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderRgba(
     return wlc_graphics_render_rgba(static_cast<WlcSessionId>(id), pixels,
             static_cast<uint32_t>(width), static_cast<uint32_t>(height))
             ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats(
+        JNIEnv* env, jclass /* clazz */, jlong id) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(static_cast<WlcSessionId>(id));
+    if (session == nullptr) {
+        setLastError("Texture stats requested for an unknown session");
+        return env->NewStringUTF("unavailable");
+    }
+    char stats[192];
+    std::snprintf(stats, sizeof(stats),
+            "allocations=%llu updates=%llu size=%ux%u",
+            static_cast<unsigned long long>(session->textureAllocations),
+            static_cast<unsigned long long>(session->textureUpdates),
+            session->textureWidth, session->textureHeight);
+    return env->NewStringUTF(stats);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

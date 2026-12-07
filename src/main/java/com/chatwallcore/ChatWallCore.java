@@ -11,7 +11,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.7.0";
+    public static final String VERSION = "0.8.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -145,10 +145,21 @@ public final class ChatWallCore {
         NativeGraphics.prepareTestBitmap(bitmap);
     }
 
+    /** Creates a visibly different pixel pattern for same-size texture update tests. */
+    public static void nativePrepareTestBitmap(Object bitmap, int variant) {
+        NativeGraphics.prepareTestBitmap(bitmap, variant);
+    }
+
     /** Converts an Android Bitmap to RGBA8 and uploads it through JNI to GLES. */
     public static synchronized Future<Boolean> nativeRenderBitmap(int id, Object bitmap) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.renderBitmap(bitmap);
+    }
+
+    /** Returns GPU texture allocation/update counters on the renderer thread. */
+    public static synchronized Future<String> nativeTextureStats(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getTextureStats();
     }
 
     public static synchronized Future<Boolean> nativeDetachSurface(int id) {

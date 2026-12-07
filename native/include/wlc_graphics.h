@@ -43,7 +43,9 @@ WLC_GRAPHICS_API bool wlc_graphics_render_clear(
 
 /**
  * Uploads an RGBA8 image to the session texture and draws it over the full
- * window. The pixel buffer is borrowed for the duration of this call.
+ * window. The GPU allocation is reused with glTexSubImage2D when dimensions
+ * match the previous upload; a dimension change reallocates the storage.
+ * The pixel buffer is borrowed for the duration of this call.
  * Must be called from the thread that attached the window.
  */
 WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
