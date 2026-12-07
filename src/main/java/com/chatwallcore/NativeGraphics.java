@@ -227,14 +227,14 @@ public final class NativeGraphics {
         if (bytes > 64L * 1024L * 1024L) throw new IllegalArgumentException("Test texture exceeds 64 MiB");
         ByteBuffer pixels = ByteBuffer.allocateDirect((int) bytes);
         final int[][] colors = new int[][] { {24, 72, 112}, {112, 48, 24}, {40, 104, 56} };
-        int[] color = colors[variant];
+        int[] color = colors[variant < 3 ? variant : 0];
+        final int[][] atlasColors = new int[][] {
+            {235, 70, 55}, {55, 190, 95}, {55, 115, 235}, {245, 195, 55}
+        };
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 if (variant == 3) {
                     int quadrant = (y >= height / 2 ? 2 : 0) + (x >= width / 2 ? 1 : 0);
-                    int[][] atlasColors = new int[][] {
-                        {235, 70, 55}, {55, 190, 95}, {55, 115, 235}, {245, 195, 55}
-                    };
                     int[] tile = atlasColors[quadrant];
                     pixels.put((byte) tile[0]);
                     pixels.put((byte) tile[1]);
