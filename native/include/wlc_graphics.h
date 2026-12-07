@@ -47,6 +47,9 @@ WLC_GRAPHICS_API bool wlc_graphics_render_clear(
  */
 WLC_GRAPHICS_API bool wlc_graphics_detach_surface(WlcSessionId session_id);
 
+/** Returns the number of currently registered EGL sessions. */
+WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif
