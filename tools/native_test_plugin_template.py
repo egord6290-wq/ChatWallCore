@@ -1,0 +1,344 @@
+# -*- coding: utf-8 -*-
+import base64
+import io
+import lzma
+import os
+import threading
+import traceback
+import zipfile
+
+from android.os import Build
+from android.util import Log
+from android.view import SurfaceHolder, SurfaceView, ViewGroup
+from base_plugin import BasePlugin
+from client_utils import get_last_fragment
+from dalvik.system import InMemoryDexClassLoader
+from java import dynamic_proxy
+from java.lang import Class, Float, Integer, String
+from java.nio import ByteBuffer
+from org.telegram.messenger import ApplicationLoader
+from org.telegram.ui.ActionBar import AlertDialog
+from ui.settings import Header, Text
+
+__id__ = "chatwall_native_test"
+__name__ = "ChatWall Native Test"
+__description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
+__author__ = "@DeathSpank17"
+__version__ = "0.1.0"
+__min_version__ = "13.2.2"
+
+LOG_TAG = __id__
+DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
+DEX_END = "# === CHATWALL DEX END ==="
+NATIVE_BEGIN = "# === CHATWALL NATIVE BEGIN ==="
+NATIVE_END = "# === CHATWALL NATIVE END ==="
+
+OBJECT_CLASS = Class.forName(String("java.lang.Object"))
+STRING_CLASS = String.getClass()
+INT_CLASS = Integer.TYPE
+FLOAT_CLASS = Float.TYPE
+
+
+def _read_payload(begin_marker, end_marker):
+    source_path = globals().get("__file__")
+    if not source_path:
+        return None
+    try:
+        with open(source_path, "r", encoding="utf-8") as source_file:
+            lines = source_file.readlines()
+        collecting = False
+        completed = False
+        encoded = bytearray()
+        for line in lines:
+            stripped = line.strip()
+            if not collecting:
+                collecting = stripped == begin_marker
+                continue
+            if stripped == end_marker:
+                completed = True
+                break
+            if stripped.startswith("#"):
+                encoded.extend(base64.b64decode(stripped[1:].strip()))
+        if not completed or not encoded:
+            return None
+        return lzma.decompress(bytes(encoded))
+    except Exception:
+        return None
+
+
+class ChatWallNativeTestPlugin(BasePlugin):
+    def __init__(self):
+        super().__init__()
+        self._lock = threading.RLock()
+        self._status = "Загружаю native core…"
+        self._core_class = None
+        self._dex_loader = None
+        self._renderer_id = 0
+        self._surface_view = None
+        self._surface_callback = None
+        self._dialog = None
+        self._unloading = False
+
+    def log(self, message):
+        text = str(message)
+        try:
+            super().log(text)
+        except Exception:
+            pass
+        try:
+            Log.i(String(LOG_TAG), String(text))
+        except Exception:
+            pass
+
+    def log_exception(self, message, exception):
+        self.log(message + ": " + str(exception))
+        self.log(traceback.format_exc())
+
+    def _call(self, name, args=(), types=()):
+        if self._core_class is None:
+            raise RuntimeError("ChatWallCore DEX is not loaded")
+        method = self._core_class.getDeclaredMethod(String(name), *types)
+        return method.invoke(None, *args)
+
+    def _load_engine(self):
+        try:
+            dex_data = _read_payload(DEX_BEGIN, DEX_END)
+            if not dex_data:
+                raise RuntimeError("Embedded ChatWallCore DEX is missing")
+            context = ApplicationLoader.applicationContext
+            self._dex_loader = InMemoryDexClassLoader(
+                ByteBuffer.wrap(dex_data), context.getClassLoader()
+            )
+            self._core_class = self._dex_loader.loadClass(
+                String("com.chatwallcore.ChatWallCore")
+            )
+
+            available = bool(self._call("nativeGraphicsAvailable"))
+            if not available:
+                native_data = _read_payload(NATIVE_BEGIN, NATIVE_END)
+                if not native_data:
+                    raise RuntimeError("Embedded native ABI bundle is missing")
+                library_path = self._extract_native_library(native_data, context)
+                loaded = bool(self._call(
+                    "nativeGraphicsLoadFromPath",
+                    (String(library_path),),
+                    (STRING_CLASS,),
+                ))
+                if not loaded:
+                    raise RuntimeError("System.load() rejected libwlc_graphics.so")
+
+            version = str(self._call("nativeGraphicsVersion"))
+            self._status = "Native core " + version + " загружен. Можно запускать EGL-тест."
+            self.log(self._status)
+        except Exception as exception:
+            self._status = "Ошибка загрузки native core: " + str(exception)
+            self.log_exception("Native bootstrap failed", exception)
+
+    def _extract_native_library(self, archive_data, context):
+        supported = []
+        try:
+            supported = [str(abi) for abi in Build.SUPPORTED_ABIS]
+        except Exception:
+            pass
+        if not supported:
+            machine = os.uname().machine.lower()
+            if "aarch64" in machine or "arm64" in machine:
+                supported = ["arm64-v8a"]
+            elif "arm" in machine:
+                supported = ["armeabi-v7a"]
+            elif "x86_64" in machine or "amd64" in machine:
+                supported = ["x86_64"]
+
+        with zipfile.ZipFile(io.BytesIO(archive_data), "r") as archive:
+            selected = None
+            for abi in supported:
+                candidate = "lib/" + abi + "/libwlc_graphics.so"
+                if candidate in archive.namelist():
+                    selected = candidate
+                    break
+            if selected is None:
+                raise RuntimeError("No native library for device ABIs: " + repr(supported))
+            binary = archive.read(selected)
+
+        directory = os.path.join(
+            str(context.getFilesDir().getAbsolutePath()), "chatwall_native_test"
+        )
+        if not os.path.isdir(directory):
+            os.makedirs(directory)
+        target = os.path.join(directory, "libwlc_graphics.so")
+        with open(target, "wb") as library_file:
+            library_file.write(binary)
+        return target
+
+    def create_settings(self):
+        return [
+            Header(text="ChatWall native diagnostics"),
+            Text(
+                text=self._status,
+                icon="msg_info",
+                on_click=lambda _: self._refresh_status(),
+            ),
+            Text(
+                text="Запустить EGL Surface test",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test(),
+            ),
+        ]
+
+    def _refresh_status(self):
+        self.log(self._status)
+        try:
+            from ui.bulletin import BulletinHelper
+            if "загружен" in self._status:
+                BulletinHelper.show_success(self._status)
+            else:
+                BulletinHelper.show_error(self._status)
+        except Exception:
+            pass
+
+    def _open_surface_test(self):
+        if self._core_class is None or "загружен" not in self._status:
+            self._refresh_status()
+            return
+
+        def show_dialog():
+            try:
+                fragment = get_last_fragment()
+                if fragment is None:
+                    raise RuntimeError("No active fragment to host SurfaceView")
+                context = fragment.getContext()
+                view = SurfaceView(context)
+                height = int(220 * context.getResources().getDisplayMetrics().density)
+                view.setLayoutParams(ViewGroup.LayoutParams(-1, height))
+                plugin = self
+
+                class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
+                    def surfaceCreated(self, holder):
+                        plugin._surface_created(holder.getSurface())
+
+                    def surfaceChanged(self, holder, fmt, width, height):
+                        pass
+
+                    def surfaceDestroyed(self, holder):
+                        plugin._surface_destroyed()
+
+                callback = HolderCallback()
+                view.getHolder().addCallback(callback)
+                dialog = (
+                    AlertDialog.Builder(context)
+                    .setTitle(String("ChatWall EGL test"))
+                    .setView(view)
+                    .setPositiveButton(String("Закрыть"), None)
+                    .create()
+                )
+                self._surface_view = view
+                self._surface_callback = callback
+                self._dialog = dialog
+                dialog.show()
+            except Exception as exception:
+                self._status = "Не удалось открыть SurfaceView: " + str(exception)
+                self.log_exception("Surface test UI failed", exception)
+
+        from android_utils import run_on_ui_thread
+        run_on_ui_thread(show_dialog)
+
+    def _surface_created(self, surface):
+        with self._lock:
+            if self._unloading or self._renderer_id:
+                return
+            try:
+                self._renderer_id = int(self._call("createNativeRenderer"))
+            except Exception as exception:
+                self.log_exception("Renderer creation failed", exception)
+                self._status = "Не удалось создать renderer: " + str(exception)
+                return
+            renderer_id = self._renderer_id
+
+        def attach_and_render():
+            try:
+                future = self._call(
+                    "nativeAttachSurface",
+                    (Integer(renderer_id), surface),
+                    (INT_CLASS, OBJECT_CLASS),
+                )
+                session_id = int(future.get())
+                if session_id <= 0:
+                    raise RuntimeError("EGL Surface attach failed; see ExteraGram log")
+                frame = self._call(
+                    "nativeRenderTestFrame",
+                    (
+                        Integer(renderer_id),
+                        Float(0.10), Float(0.62), Float(0.82), Float(1.0),
+                    ),
+                    (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+                )
+                if not bool(frame.get()):
+                    raise RuntimeError("OpenGL ES diagnostic frame failed")
+                self._status = "Успех: EGL Surface создан, кадр отрисован."
+                self.log(self._status)
+            except Exception as exception:
+                self._status = "EGL test failed: " + str(exception)
+                self.log_exception("Surface attach/render failed", exception)
+                self._destroy_renderer_async()
+
+        threading.Thread(
+            target=attach_and_render,
+            name="chatwall-native-surface-test",
+            daemon=True,
+        ).start()
+
+    def _surface_destroyed(self):
+        self._destroy_renderer_async()
+
+    def _destroy_renderer_async(self):
+        with self._lock:
+            renderer_id = self._renderer_id
+            self._renderer_id = 0
+        if not renderer_id or self._core_class is None:
+            return
+
+        def detach():
+            try:
+                future = self._call(
+                    "nativeDetachSurface",
+                    (Integer(renderer_id),),
+                    (INT_CLASS,),
+                )
+                future.get()
+            except Exception as exception:
+                self.log_exception("Surface detach failed", exception)
+            try:
+                self._call(
+                    "nativeDestroyRenderer",
+                    (Integer(renderer_id),),
+                    (INT_CLASS,),
+                )
+            except Exception as exception:
+                self.log_exception("Renderer destroy failed", exception)
+
+        threading.Thread(
+            target=detach,
+            name="chatwall-native-surface-cleanup",
+            daemon=True,
+        ).start()
+
+    def on_plugin_load(self):
+        self._unloading = False
+        thread = threading.Thread(
+            target=self._load_engine,
+            name="chatwall-native-bootstrap",
+            daemon=True,
+        )
+        thread.start()
+        return thread
+
+    def on_plugin_unload(self):
+        self._unloading = True
+        self._destroy_renderer_async()
+        dialog = self._dialog
+        self._dialog = None
+        if dialog is not None:
+            try:
+                dialog.dismiss()
+            except Exception:
+                pass
