@@ -8,6 +8,7 @@ import traceback
 import zipfile
 
 from android.content import ClipData
+from android.graphics import Bitmap, Canvas, Color, Paint
 from android.os import Build
 from android.util import Log
 from android.view import SurfaceHolder, SurfaceView, View
@@ -26,7 +27,7 @@ __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
 __description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
 __author__ = "@DeathSpank17"
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -426,9 +427,40 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self.log("Java direct ByteBuffer с RGBA8 отправлен через JNI в OpenGL ES; проверяю upload, shader и quad.")
                 if not bool(frame.get()):
                     native_error = str(self._call("nativeGraphicsLastError"))
-                    raise RuntimeError("OpenGL ES diagnostic frame failed: " + native_error)
-                self._status = "Успех: Java ByteBuffer передан через JNI, RGBA-текстура загружена и отрисована шейдером."
-                self.log(self._status)
+                    raise RuntimeError("OpenGL ES ByteBuffer frame failed: " + native_error)
+                self.log("Успех: Java ByteBuffer -> JNI -> OpenGL ES.")
+
+                bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+                try:
+                    canvas = Canvas(bitmap)
+                    canvas.drawColor(Color.rgb(18, 26, 38))
+                    paint = Paint()
+                    paint.setAntiAlias(False)
+                    paint.setColor(Color.rgb(20, 190, 220))
+                    for row in range(8):
+                        for column in range(8):
+                            if ((row + column) & 1) == 0:
+                                left = float(column * 32)
+                                top = float(row * 32)
+                                canvas.drawRect(
+                                    left, top, left + 32.0, top + 32.0, paint
+                                )
+                    bitmap_future = self._call(
+                        "nativeRenderBitmap",
+                        (Integer(renderer_id), bitmap),
+                        (INT_CLASS, OBJECT_CLASS),
+                    )
+                    self.log("Android Bitmap ARGB_8888 преобразуется в RGBA8 и отправляется через JNI.")
+                    if not bool(bitmap_future.get()):
+                        native_error = str(self._call("nativeGraphicsLastError"))
+                        raise RuntimeError("Android Bitmap upload failed: " + native_error)
+                    self._status = (
+                        "Успех: Android Bitmap -> RGBA8 ByteBuffer -> JNI -> "
+                        "OpenGL ES; текстура отрисована шейдером."
+                    )
+                    self.log(self._status)
+                finally:
+                    bitmap.recycle()
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
                 self.log_exception("Surface attach/render failed", exception)
