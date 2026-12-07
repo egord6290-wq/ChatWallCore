@@ -197,6 +197,15 @@ public final class ChatWallCore {
                 rotationRadians, opacity, red, green, blue, tintAlpha);
     }
 
+    /** Queues GPU alpha (0) or luminance (1) masking for one compositor layer. */
+    public static synchronized Future<Boolean> nativeDrawTextureRegionMask(int id, long textureId, long maskTextureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1, int maskMode) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionMask(textureId, maskTextureId,
+                x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1, maskMode);
+    }
+
     public static synchronized Future<Boolean> nativeFrameEnd(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.frameEnd();
