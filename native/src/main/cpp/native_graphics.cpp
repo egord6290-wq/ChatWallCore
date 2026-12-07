@@ -549,6 +549,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         setLastError("Render called with invalid session or wrong thread");
         return false;
     }
+    if (session->frameActive) {
+        setLastError("Standalone clear is not allowed during an active compositor frame");
+        return false;
+    }
 
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
@@ -590,6 +594,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
         setLastError("Texture render called with invalid session or wrong thread");
         return false;
     }
+    if (session->frameActive) {
+        setLastError("Standalone texture render is not allowed during an active compositor frame");
+        return false;
+    }
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
         setEglError("eglMakeCurrent during texture render failed");
@@ -623,6 +631,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
+    if (session->frameActive) { setLastError("Texture creation is not allowed during an active compositor frame"); return 0; }
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
@@ -649,6 +658,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, Wl
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture upload"); return false; }
+    if (session->frameActive) { setLastError("Texture upload is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
@@ -672,6 +682,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture draw"); return false; }
+    if (session->frameActive) { setLastError("Fullscreen texture draw is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
@@ -815,6 +826,9 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
         setLastError("No active compositor frame to present");
         return false;
     }
+    glUseProgram(0);
+    glDisable(GL_BLEND);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     const bool swapped = eglSwapBuffers(session->display, session->surface) == EGL_TRUE;
     session->frameActive = false;
     if (!swapped) {
@@ -829,6 +843,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture delete"); return false; }
+    if (session->frameActive) { setLastError("Texture deletion is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
