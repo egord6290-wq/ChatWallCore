@@ -3,8 +3,9 @@ package com.chatwallcore;
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
  *
- * The Java/Dex core remains usable when the native library is absent. Native
- * functionality is opt-in until the runtime integration has been verified.
+ * Surface attach/render/detach calls must all be made on the same dedicated
+ * render thread. The Surface argument is Object so this core keeps compiling
+ * without an Android SDK dependency; Android's native bridge validates it.
  */
 public final class NativeGraphics {
     private static final boolean AVAILABLE;
@@ -35,5 +36,46 @@ public final class NativeGraphics {
         return VERSION;
     }
 
+    /**
+     * Creates an EGL context and window surface for an Android Surface.
+     * Returns zero on failure. Must be called on the future render thread.
+     */
+    public static long attachSurface(Object surface) {
+        if (!AVAILABLE || surface == null) return 0L;
+        return nativeAttachSurface(surface);
+    }
+
+    /**
+     * Clears and presents one diagnostic frame.
+     * All color channels must be in the inclusive range [0, 1].
+     */
+    public static boolean renderTestFrame(
+            long sessionId, float red, float green, float blue, float alpha) {
+        if (!AVAILABLE || sessionId == 0L
+                || !isUnit(red) || !isUnit(green)
+                || !isUnit(blue) || !isUnit(alpha)) {
+            return false;
+        }
+        return nativeRenderTestFrame(sessionId, red, green, blue, alpha);
+    }
+
+    /**
+     * Releases EGL and the acquired ANativeWindow reference.
+     * Must be called on the same thread used by attachSurface.
+     */
+    public static boolean detachSurface(long sessionId) {
+        if (!AVAILABLE || sessionId == 0L) return false;
+        return nativeDetachSurface(sessionId);
+    }
+
+    private static boolean isUnit(float value) {
+        return value >= 0.0f && value <= 1.0f
+                && !Float.isNaN(value) && !Float.isInfinite(value);
+    }
+
     private static native String nativeGetVersion();
+    private static native long nativeAttachSurface(Object surface);
+    private static native boolean nativeRenderTestFrame(
+            long sessionId, float red, float green, float blue, float alpha);
+    private static native boolean nativeDetachSurface(long sessionId);
 }
