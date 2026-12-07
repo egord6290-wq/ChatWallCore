@@ -106,7 +106,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         log_view = self._log_view
         if log_view is None:
             return
-        content = "\\n".join(self._log_lines)
+        content = "\n".join(self._log_lines)
 
         def update():
             try:
