@@ -52,6 +52,7 @@ jobs:
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
