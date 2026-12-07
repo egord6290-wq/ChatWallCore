@@ -57,6 +57,7 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestTexture' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderRgba' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
           grep -q 'wlc_graphics_version' build/native/exports.txt
           grep -q 'wlc_graphics_attach_window' build/native/exports.txt
