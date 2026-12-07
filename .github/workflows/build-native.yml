@@ -55,6 +55,10 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
+          grep -q 'wlc_graphics_version' build/native/exports.txt
+          grep -q 'wlc_graphics_attach_window' build/native/exports.txt
+          grep -q 'wlc_graphics_render_clear' build/native/exports.txt
+          grep -q 'wlc_graphics_detach_surface' build/native/exports.txt
 
       - name: Upload native library
         uses: actions/upload-artifact@v4
