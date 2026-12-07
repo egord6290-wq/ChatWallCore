@@ -1,0 +1,58 @@
+name: Build ChatWall Native
+
+on:
+  push:
+    branches: [ main, native/bootstrap ]
+    paths:
+      - 'native/**'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - '.github/workflows/build-native.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - '.github/workflows/build-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [ arm64-v8a, armeabi-v7a, x86_64 ]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK and CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.2.12479018 cmake;3.22.1'
+
+      - name: Configure native library
+        run: |
+          cmake -S native -B build/native \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-23 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build native library
+        run: cmake --build build/native --config Release --parallel 2
+
+      - name: Verify output
+        run: test -s build/native/libwlc_graphics.so
+
+      - name: Upload native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallNative-${{ matrix.abi }}
+          path: build/native/libwlc_graphics.so
+          if-no-files-found: error
+          retention-days: 30
