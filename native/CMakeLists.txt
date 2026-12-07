@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project(wlc_graphics LANGUAGES CXX)
+project(wlc_graphics LANGUAGES C CXX)
 
 add_library(
     wlc_graphics
@@ -28,4 +28,17 @@ target_link_libraries(wlc_graphics PRIVATE
     ${android-lib}
     ${egl-lib}
     ${gles-lib}
+)
+
+# Compile the public header as C as well as C++; the object is a build-only
+# smoke test and is not linked into the shared library.
+add_library(wlc_c_api_header_smoke OBJECT
+    src/test/c_api_header_smoke.c
+)
+target_include_directories(wlc_c_api_header_smoke PRIVATE include)
+target_compile_features(wlc_c_api_header_smoke PRIVATE c_std_11)
+target_compile_options(wlc_c_api_header_smoke PRIVATE
+    -Wall
+    -Wextra
+    -Werror
 )
