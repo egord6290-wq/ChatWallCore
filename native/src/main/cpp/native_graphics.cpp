@@ -101,7 +101,6 @@ bool initializeEgl(RenderSession* session) {
 
     EGLConfig config = nullptr;
     EGLint configCount = 0;
-    EGLint clientVersion = 3;
     const bool hasEs3Config =
         eglChooseConfig(session->display, es3Attributes, &config, 1,
                         &configCount) == EGL_TRUE && configCount > 0;
@@ -138,7 +137,6 @@ bool initializeEgl(RenderSession* session) {
             WLC_LOGE("ES2 context creation failed: 0x%x", eglGetError());
             return false;
         }
-        clientVersion = 2;
     }
 
     EGLint nativeVisualId = 0;
