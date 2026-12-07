@@ -3,8 +3,9 @@ package com.chatwallcore;
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
  *
- * Surface attach/render/detach calls must all be made on the same dedicated
- * render thread. The Surface argument is Object so this core keeps compiling
+ * Surface attach/render/detach calls must all be made on the same caller
+ * thread. The caller is responsible for using a dedicated render thread.
+ * The Surface argument is Object so this core keeps compiling
  * without an Android SDK dependency; Android's native bridge validates it.
  */
 public final class NativeGraphics {
@@ -16,8 +17,8 @@ public final class NativeGraphics {
         String version = "unavailable";
         try {
             System.loadLibrary("wlc_graphics");
-            loaded = true;
             version = nativeGetVersion();
+            loaded = true;
         } catch (UnsatisfiedLinkError | SecurityException ignored) {
             // Keep the existing Java/Dex core operational without the .so.
         }
@@ -38,7 +39,7 @@ public final class NativeGraphics {
 
     /**
      * Creates an EGL context and window surface for an Android Surface.
-     * Returns zero on failure. Must be called on the future render thread.
+     * Returns zero on failure. Must be called on the dedicated caller thread.
      */
     public static long attachSurface(Object surface) {
         if (!AVAILABLE || surface == null) return 0L;
