@@ -1,6 +1,7 @@
 package com.chatwallcore;
 
 import java.nio.ByteBuffer;
+import java.lang.reflect.Method;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -210,12 +211,65 @@ public final class NativeGraphics {
             final ByteBuffer stableCopy = ByteBuffer.allocateDirect((int) required);
             stableCopy.put(source);
             stableCopy.flip();
+            return enqueueOwnedRgba(stableCopy, width, height);
+        }
+
+        /**
+         * Converts an Android Bitmap to tightly packed RGBA8 and queues it for
+         * upload. Object/reflection keeps this Java core independent of android.jar.
+         * The bitmap is read synchronously; it may be recycled after this method returns.
+         */
+        public synchronized Future<Boolean> renderBitmap(Object bitmap) {
+            if (bitmap == null) throw new IllegalArgumentException("Bitmap must not be null");
+            try {
+                Class<?> type = bitmap.getClass();
+                Method getWidth = type.getMethod("getWidth");
+                Method getHeight = type.getMethod("getHeight");
+                int width = ((Number) getWidth.invoke(bitmap)).intValue();
+                int height = ((Number) getHeight.invoke(bitmap)).intValue();
+                if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+                    throw new IllegalArgumentException("Bitmap dimensions are invalid");
+                }
+                long required = (long) width * (long) height * 4L;
+                if (required > 64L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                }
+
+                int[] argb = new int[(int) ((long) width * height)];
+                Method getPixels = type.getMethod("getPixels", int[].class,
+                        int.class, int.class, int.class, int.class, int.class, int.class);
+                getPixels.invoke(bitmap, new Object[] {
+                        argb, Integer.valueOf(0), Integer.valueOf(width),
+                        Integer.valueOf(0), Integer.valueOf(0),
+                        Integer.valueOf(width), Integer.valueOf(height)
+                });
+
+                ByteBuffer rgba = ByteBuffer.allocateDirect((int) required);
+                for (int color : argb) {
+                    rgba.put((byte) ((color >>> 16) & 0xff));
+                    rgba.put((byte) ((color >>> 8) & 0xff));
+                    rgba.put((byte) (color & 0xff));
+                    rgba.put((byte) ((color >>> 24) & 0xff));
+                }
+                rgba.flip();
+                return enqueueOwnedRgba(rgba, width, height);
+            } catch (IllegalArgumentException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new IllegalArgumentException(
+                        "Unable to read Bitmap pixels; use a software ARGB_8888 bitmap", failure);
+            }
+        }
+
+        /** Queues a buffer owned exclusively by this renderer. */
+        private Future<Boolean> enqueueOwnedRgba(
+                final ByteBuffer ownedPixels, final int width, final int height) {
             return executor.submit(new Callable<Boolean>() {
                 @Override
                 public Boolean call() {
                     return Boolean.valueOf(sessionId != 0L
                             && NativeGraphics.nativeRenderRgba(
-                                    sessionId, stableCopy, width, height));
+                                    sessionId, ownedPixels, width, height));
                 }
             });
         }
