@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.14.0: GPU alpha/luminance mask diagnostic"
+__description__ = "ChatWall Native 0.15.0: per-layer transform pivot diagnostic"
 __author__ = "@DeathSpank17"
-__version__ = "0.14.0-build1"
+__version__ = "0.15.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.14.0-build1 | alpha-mask-composition | Native core 0.15.0")
+            self.log("Plugin build: 0.15.0-build1 | layer-transform-pivot | Native core 0.16.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -631,6 +631,32 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
             self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
 
+            # Custom rotation pivots: corners and center are independent per layer.
+            pivot_cases = [
+                (0.03, 0.36, 0.0, 0.0),
+                (0.22, 0.36, 1.0, 0.0),
+                (0.41, 0.36, 0.0, 1.0),
+                (0.60, 0.36, 1.0, 1.0),
+                (0.79, 0.36, 0.5, 0.5),
+            ]
+            for x, y, pivot_x, pivot_y in pivot_cases:
+                pivot_draw = self._call("nativeDrawTextureRegionPivot",
+                    (Integer(renderer_id), Long(handles[0]), Float(x), Float(y),
+                     Float(0.16), Float(0.16), Float(0.65), Float(1.0),
+                     Float(pivot_x), Float(pivot_y)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(pivot_draw.get()):
+                    raise RuntimeError("Custom compositor pivot draw failed: " + str(self._call("nativeGraphicsLastError")))
+            invalid_pivot = self._call("nativeDrawTextureRegionPivot",
+                (Integer(renderer_id), Long(handles[0]), Float(0.79), Float(0.36),
+                 Float(0.16), Float(0.16), Float(0.65), Float(1.0), Float(1.2), Float(0.5)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if bool(invalid_pivot.get()):
+                raise RuntimeError("Native compositor accepted an out-of-range rotation pivot.")
+            self.log("GPU transform pivot: four corner pivots and center pivot rendered; invalid pivot rejected; no texture upload/allocation/update.")
+
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
@@ -645,7 +671,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas alpha/UV + RGBA tint + GPU alpha/luminance masks; без дополнительных texture uploads."
+            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; без дополнительных texture uploads."
             self.log(self._status)
         finally:
             if frame_started:
