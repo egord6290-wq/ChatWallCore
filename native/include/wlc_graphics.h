@@ -17,6 +17,16 @@ extern "C" {
 #endif
 
 typedef uint64_t WlcSessionId;
+typedef uint64_t WlcTextureId;
+
+/** Creates an independently owned GPU texture (max 16 handles, 128 MiB/session). */
+WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
+WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId session_id, WlcTextureId texture_id);
+WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId session_id, WlcTextureId texture_id);
+WLC_GRAPHICS_API uint32_t wlc_graphics_texture_count(WlcSessionId session_id);
+WLC_GRAPHICS_API bool wlc_graphics_texture_get_stats(WlcSessionId session_id, WlcTextureId texture_id, uint32_t* width, uint32_t* height, uint64_t* allocations, uint64_t* updates);
+
 
 /**
  * Returns the native graphics library version string.
