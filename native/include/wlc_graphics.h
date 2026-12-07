@@ -42,6 +42,18 @@ WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         WlcSessionId session_id, float red, float green, float blue, float alpha);
 
 /**
+ * Uploads an RGBA8 image to the session texture and draws it over the full
+ * window. The pixel buffer is borrowed for the duration of this call.
+ * Must be called from the thread that attached the window.
+ */
+WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
+        WlcSessionId session_id, const uint8_t* pixels,
+        uint32_t width, uint32_t height);
+
+/** Renders a generated checkerboard through the texture/shader pipeline. */
+WLC_GRAPHICS_API bool wlc_graphics_render_test_texture(WlcSessionId session_id);
+
+/**
  * Destroys an EGL session and releases its acquired native window reference.
  * Must be called from the thread that attached the window.
  */
