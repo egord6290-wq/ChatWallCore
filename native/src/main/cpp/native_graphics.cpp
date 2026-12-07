@@ -256,8 +256,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    glViewport(0, 0, ANativeWindow_getWidth(session->window),
-               ANativeWindow_getHeight(session->window));
+    const int32_t width = ANativeWindow_getWidth(session->window);
+    const int32_t height = ANativeWindow_getHeight(session->window);
+    if (width <= 0 || height <= 0) {
+        WLC_LOGE("Native window has invalid dimensions: %d x %d", width, height);
+        return false;
+    }
+
+    glViewport(0, 0, width, height);
     glClearColor(red, green, blue, alpha);
     glClear(GL_COLOR_BUFFER_BIT);
 
