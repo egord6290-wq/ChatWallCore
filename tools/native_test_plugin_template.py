@@ -78,6 +78,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._supported_abis = []
         self._selected_abi = "unknown"
         self._renderer_id = 0
+        self._surface_generation = 0
+        self._cleanup_thread = None
         self._surface_view = None
         self._surface_callback = None
         self._dialog = None
@@ -359,20 +361,30 @@ class ChatWallNativeTestPlugin(BasePlugin):
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
-            if self._unloading or self._renderer_id:
-                self.log("Surface: создание пропущено (плагин выгружается или renderer уже существует).")
+            if self._unloading:
+                self.log("Surface: создание пропущено — плагин выгружается.")
                 return
-            try:
-                self._renderer_id = int(self._call("createNativeRenderer"))
-            except Exception as exception:
-                self.log_exception("Renderer creation failed", exception)
-                self._status = "Не удалось создать renderer: " + str(exception)
-                self.log(self._status)
-                return
-            renderer_id = self._renderer_id
+            self._surface_generation += 1
+            generation = self._surface_generation
 
         def attach_and_render():
+            renderer_id = 0
             try:
+                # A new Surface must not race the previous EGL detach/destroy.
+                previous_cleanup = self._cleanup_thread
+                if previous_cleanup is not None and previous_cleanup.is_alive():
+                    self.log("Lifecycle: жду завершения предыдущего EGL cleanup.")
+                    previous_cleanup.join()
+
+                with self._lock:
+                    if self._unloading or generation != self._surface_generation:
+                        self.log("Lifecycle: устаревший Surface callback пропущен.")
+                        return
+                    renderer_id = int(self._call("createNativeRenderer"))
+                    if renderer_id <= 0:
+                        raise RuntimeError("ChatWallCore не создал renderer")
+                    self._renderer_id = renderer_id
+
                 future = self._call(
                     "nativeAttachSurface",
                     (Integer(renderer_id), surface),
@@ -384,8 +396,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if session_id <= 0:
                     native_error = str(self._call("nativeGraphicsLastError"))
                     raise RuntimeError("EGL Surface attach failed: " + native_error)
+
                 with self._lock:
-                    if self._renderer_id != renderer_id or self._unloading:
+                    if (self._renderer_id != renderer_id or self._unloading
+                            or generation != self._surface_generation):
+                        self.log("Lifecycle: Surface сменился во время attach; кадр не отправляю.")
                         return
                     frame = self._call(
                         "nativeRenderTestFrame",
@@ -404,7 +419,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
                 self.log_exception("Surface attach/render failed", exception)
-                self._destroy_renderer_async()
+                self._destroy_renderer_async(renderer_id)
 
         threading.Thread(
             target=attach_and_render,
@@ -414,11 +429,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _surface_destroyed(self):
         self.log("Surface: surfaceDestroyed; освобождаю EGL.")
+        with self._lock:
+            self._surface_generation += 1
         self._destroy_renderer_async()
 
-    def _destroy_renderer_async(self):
+    def _destroy_renderer_async(self, expected_renderer_id=None):
         with self._lock:
             renderer_id = self._renderer_id
+            if expected_renderer_id is not None and renderer_id != expected_renderer_id:
+                return
             self._renderer_id = 0
         if not renderer_id or self._core_class is None:
             return
@@ -432,6 +451,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (INT_CLASS,),
                 )
                 future.get()
+                self.log("Renderer cleanup: EGL detach завершён.")
             except Exception as exception:
                 self.log_exception("Surface detach failed", exception)
             try:
@@ -440,14 +460,18 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),),
                     (INT_CLASS,),
                 )
+                self.log("Renderer cleanup: renderer уничтожен.")
             except Exception as exception:
                 self.log_exception("Renderer destroy failed", exception)
 
-        threading.Thread(
+        cleanup = threading.Thread(
             target=detach,
             name="chatwall-native-surface-cleanup",
             daemon=True,
-        ).start()
+        )
+        with self._lock:
+            self._cleanup_thread = cleanup
+        cleanup.start()
 
     def on_plugin_load(self):
         self._unloading = False
