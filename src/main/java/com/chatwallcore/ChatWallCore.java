@@ -11,7 +11,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.4.2";
+    public static final String VERSION = "0.5.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -127,6 +127,11 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null
                 : renderer.renderTestFrame(red, green, blue, alpha);
+    }
+
+    public static synchronized Future<Boolean> nativeRenderTestTexture(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.renderTestTexture();
     }
 
     public static synchronized Future<Boolean> nativeDetachSurface(int id) {
