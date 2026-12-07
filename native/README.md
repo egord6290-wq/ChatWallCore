@@ -87,3 +87,16 @@ The primary target is `arm64-v8a`. CI also builds `armeabi-v7a` and
 2. Verify loading and EGL surface lifecycle in the actual ExteraGram runtime.
 3. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 4. Add textured quads, shader management and resource handles.
+
+## ExteraGram diagnostic plugin
+
+The `ChatWallNativeTest.py` workflow artifact is a self-contained test plugin.
+It embeds the DEX and all three ABI builds, extracts the matching
+`libwlc_graphics.so` into the app's private files directory, loads it by
+absolute path, and exposes an EGL test in the plugin settings. The test opens
+a temporary `SurfaceView`, attaches EGL, and clears it to a cyan diagnostic
+frame. Closing the dialog destroys the renderer and detaches the Surface.
+
+Install the generated `.py` file as a normal ExteraGram plugin. This is a
+runtime diagnostic only; it does not replace or modify the live-wallpaper
+plugin and does not yet test chat-window integration.
