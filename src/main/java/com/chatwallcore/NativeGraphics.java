@@ -45,6 +45,11 @@ public final class NativeGraphics {
         return AVAILABLE ? nativeGetLastError() : LOAD_ERROR;
     }
 
+    /** Returns the number of EGL sessions currently registered in native code. */
+    public static int getActiveSessionCount() {
+        return AVAILABLE ? nativeGetActiveSessionCount() : -1;
+    }
+
     /** Returns the exact Android linker failure from the most recent load attempt. */
     public static String getLoadError() {
         return LOAD_ERROR;
@@ -193,6 +198,7 @@ public final class NativeGraphics {
 
     private static native String nativeGetVersion();
     private static native String nativeGetLastError();
+    private static native int nativeGetActiveSessionCount();
     private static native long nativeAttachSurface(Object surface);
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
