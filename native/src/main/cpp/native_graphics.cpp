@@ -207,6 +207,22 @@ RenderSession* findSessionLocked(WlcSessionId id) {
     return it == gSessions.end() ? nullptr : it->second;
 }
 
+bool checkGlError(const char* operation) {
+    const GLenum error = glGetError();
+    if (error == GL_NO_ERROR) return true;
+    char message[192];
+    std::snprintf(message, sizeof(message), "%s (OpenGL ES error 0x%04x)",
+                  operation == nullptr ? "OpenGL ES operation failed" : operation,
+                  static_cast<unsigned int>(error));
+    setLastError(message);
+    WLC_LOGE("%s", message);
+    while (glGetError() != GL_NO_ERROR) {
+        // Drain the remaining GL error flags so they do not contaminate
+        // the next frame's diagnostics.
+    }
+    return false;
+}
+
 bool validChannel(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
 }
@@ -302,9 +318,15 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
+    // Discard any stale driver error before validating this frame.
+    while (glGetError() != GL_NO_ERROR) {
+    }
     glViewport(0, 0, width, height);
+    if (!checkGlError("glViewport failed")) return false;
     glClearColor(red, green, blue, alpha);
+    if (!checkGlError("glClearColor failed")) return false;
     glClear(GL_COLOR_BUFFER_BIT);
+    if (!checkGlError("glClear failed")) return false;
 
     if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
         setEglError("eglSwapBuffers failed");
