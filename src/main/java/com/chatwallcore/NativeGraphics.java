@@ -393,6 +393,21 @@ public final class NativeGraphics {
         }
 
         /** Uploads RGBA8 pixels to one independent texture handle. */
+        /** Sets per-texture min/mag filters (0 nearest, 1 linear) and wrap modes (0 clamp, 1 repeat, 2 mirrored repeat). */
+        public synchronized Future<Boolean> setTextureSampling(final long textureId, final int minFilter,
+                final int magFilter, final int wrapS, final int wrapT) {
+            if (textureId == 0L || minFilter < 0 || minFilter > 1 || magFilter < 0 || magFilter > 1
+                    || wrapS < 0 || wrapS > 2 || wrapT < 0 || wrapT > 2) {
+                throw new IllegalArgumentException("Invalid texture sampling parameters");
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.nativeSetTextureSampling(
+                            sessionId, textureId, minFilter, magFilter, wrapS, wrapT));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> uploadTexture(final long textureId, final ByteBuffer pixels, final int width, final int height) {
             if (pixels == null || !pixels.isDirect() || textureId == 0L || width <= 0 || height <= 0 || width > 8192 || height > 8192) throw new IllegalArgumentException("Invalid independent texture upload arguments");
             final long required = (long) width * (long) height * 4L;
@@ -518,6 +533,7 @@ public final class NativeGraphics {
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
     private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
+    private static native boolean nativeSetTextureSampling(long sessionId, long textureId, int minFilter, int magFilter, int wrapS, int wrapT);
     private static native boolean nativeFrameBegin(long sessionId, float red, float green, float blue, float alpha);
     private static native boolean nativeTextureDrawRegion(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity);
     private static native boolean nativeFrameEnd(long sessionId);
