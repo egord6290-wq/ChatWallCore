@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
 #include <mutex>
 #include <new>
@@ -43,6 +44,16 @@ std::string gLastError;
 void setLastError(const char* message) {
     std::lock_guard<std::mutex> lock(gErrorMutex);
     gLastError = message == nullptr ? "Unknown native error" : message;
+}
+
+void setEglError(const char* operation) {
+    const EGLint error = eglGetError();
+    char message[192];
+    std::snprintf(message, sizeof(message), "%s (EGL error 0x%04x)",
+                  operation == nullptr ? "EGL operation failed" : operation,
+                  static_cast<unsigned int>(error));
+    setLastError(message);
+    WLC_LOGE("%s", message);
 }
 
 std::string getLastError() {
@@ -90,16 +101,14 @@ void destroySession(RenderSession* session) {
 bool initializeEgl(RenderSession* session) {
     session->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (session->display == EGL_NO_DISPLAY) {
-        WLC_LOGE("eglGetDisplay failed: 0x%x", eglGetError());
-        setLastError("eglGetDisplay failed");
+        setEglError("eglGetDisplay failed");
         return false;
     }
 
     EGLint major = 0;
     EGLint minor = 0;
     if (eglInitialize(session->display, &major, &minor) != EGL_TRUE) {
-        WLC_LOGE("eglInitialize failed: 0x%x", eglGetError());
-        setLastError("eglInitialize failed");
+        setEglError("eglInitialize failed");
         return false;
     }
     session->eglInitialized = true;
@@ -147,8 +156,7 @@ bool initializeEgl(RenderSession* session) {
         configCount = 0;
         if (eglChooseConfig(session->display, es2Attributes, &config, 1,
                             &configCount) != EGL_TRUE || configCount == 0) {
-            WLC_LOGE("No compatible ES2 EGL config: 0x%x", eglGetError());
-            setLastError("No compatible EGL config for ES2/ES3");
+            setEglError("No compatible EGL config for ES2/ES3");
             return false;
         }
 
@@ -159,8 +167,7 @@ bool initializeEgl(RenderSession* session) {
         session->context = eglCreateContext(
             session->display, config, EGL_NO_CONTEXT, es2ContextAttributes);
         if (session->context == EGL_NO_CONTEXT) {
-            WLC_LOGE("ES2 context creation failed: 0x%x", eglGetError());
-            setLastError("eglCreateContext failed for ES2");
+            setEglError("eglCreateContext failed for ES2");
             return false;
         }
     }
@@ -168,9 +175,7 @@ bool initializeEgl(RenderSession* session) {
     EGLint nativeVisualId = 0;
     if (eglGetConfigAttrib(session->display, config, EGL_NATIVE_VISUAL_ID,
                            &nativeVisualId) != EGL_TRUE) {
-        WLC_LOGE("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed: 0x%x",
-                 eglGetError());
-        setLastError("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed");
+        setEglError("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed");
         return false;
     }
 
@@ -184,15 +189,13 @@ bool initializeEgl(RenderSession* session) {
     session->surface = eglCreateWindowSurface(session->display, config,
                                                session->window, nullptr);
     if (session->surface == EGL_NO_SURFACE) {
-        WLC_LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
-        setLastError("eglCreateWindowSurface failed");
+        setEglError("eglCreateWindowSurface failed");
         return false;
     }
 
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
-        WLC_LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
-        setLastError("eglMakeCurrent failed");
+        setEglError("eglMakeCurrent failed");
         return false;
     }
 
@@ -243,6 +246,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
     if (id == 0) {
         destroySession(session);
         WLC_LOGE("Render session ID space exhausted");
+        setLastError("Render session ID space exhausted");
         return 0;
     }
 
@@ -252,12 +256,14 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         inserted = gSessions.emplace(id, session).second;
     } catch (const std::bad_alloc&) {
         WLC_LOGE("Unable to register render session");
+        setLastError("Unable to register render session");
         destroySession(session);
         return 0;
     }
 
     if (!inserted) {
         WLC_LOGE("Duplicate render session ID");
+        setLastError("Duplicate render session ID");
         destroySession(session);
         return 0;
     }
@@ -269,6 +275,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     clearLastError();
     if (!validChannel(red) || !validChannel(green)
             || !validChannel(blue) || !validChannel(alpha)) {
+        setLastError("Render color channels must be finite values from 0.0 to 1.0");
         return false;
     }
 
@@ -277,13 +284,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     if (session == nullptr ||
         session->ownerThread != std::this_thread::get_id()) {
         WLC_LOGE("render called with invalid session or wrong thread");
+        setLastError("Render called with invalid session or wrong thread");
         return false;
     }
 
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
-        WLC_LOGE("eglMakeCurrent during render failed: 0x%x", eglGetError());
-        setLastError("eglMakeCurrent during render failed");
+        setEglError("eglMakeCurrent during render failed");
         return false;
     }
 
@@ -300,8 +307,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     glClear(GL_COLOR_BUFFER_BIT);
 
     if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
-        WLC_LOGE("eglSwapBuffers failed: 0x%x", eglGetError());
-        setLastError("eglSwapBuffers failed");
+        setEglError("eglSwapBuffers failed");
         return false;
     }
     return true;
@@ -313,9 +319,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
     {
         std::lock_guard<std::mutex> lock(gSessionsMutex);
         session = findSessionLocked(id);
-        if (session == nullptr) return false;
+        if (session == nullptr) {
+            setLastError("Detach called with unknown session ID");
+            return false;
+        }
         if (session->ownerThread != std::this_thread::get_id()) {
             WLC_LOGE("detach called from a different thread");
+            setLastError("Detach called from a different thread");
             return false;
         }
         gSessions.erase(id);
