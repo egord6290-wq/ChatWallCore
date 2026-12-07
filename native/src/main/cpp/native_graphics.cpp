@@ -14,6 +14,7 @@
 #include <mutex>
 #include <new>
 #include <thread>
+#include <string>
 #include <unordered_map>
 
 namespace {
@@ -36,6 +37,18 @@ struct RenderSession {
 std::mutex gSessionsMutex;
 std::unordered_map<WlcSessionId, RenderSession*> gSessions;
 std::atomic<WlcSessionId> gNextSessionId{1};
+std::mutex gErrorMutex;
+std::string gLastError;
+
+void setLastError(const char* message) {
+    std::lock_guard<std::mutex> lock(gErrorMutex);
+    gLastError = message == nullptr ? "Unknown native error" : message;
+}
+
+std::string getLastError() {
+    std::lock_guard<std::mutex> lock(gErrorMutex);
+    return gLastError;
+}
 
 void destroySession(RenderSession* session) {
     if (session == nullptr) return;
@@ -73,6 +86,7 @@ bool initializeEgl(RenderSession* session) {
     session->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (session->display == EGL_NO_DISPLAY) {
         WLC_LOGE("eglGetDisplay failed: 0x%x", eglGetError());
+        setLastError("eglGetDisplay failed");
         return false;
     }
 
@@ -80,6 +94,7 @@ bool initializeEgl(RenderSession* session) {
     EGLint minor = 0;
     if (eglInitialize(session->display, &major, &minor) != EGL_TRUE) {
         WLC_LOGE("eglInitialize failed: 0x%x", eglGetError());
+        setLastError("eglInitialize failed");
         return false;
     }
     session->eglInitialized = true;
@@ -128,6 +143,7 @@ bool initializeEgl(RenderSession* session) {
         if (eglChooseConfig(session->display, es2Attributes, &config, 1,
                             &configCount) != EGL_TRUE || configCount == 0) {
             WLC_LOGE("No compatible ES2 EGL config: 0x%x", eglGetError());
+            setLastError("No compatible EGL config for ES2/ES3");
             return false;
         }
 
@@ -139,6 +155,7 @@ bool initializeEgl(RenderSession* session) {
             session->display, config, EGL_NO_CONTEXT, es2ContextAttributes);
         if (session->context == EGL_NO_CONTEXT) {
             WLC_LOGE("ES2 context creation failed: 0x%x", eglGetError());
+            setLastError("eglCreateContext failed for ES2");
             return false;
         }
     }
@@ -161,12 +178,14 @@ bool initializeEgl(RenderSession* session) {
                                                session->window, nullptr);
     if (session->surface == EGL_NO_SURFACE) {
         WLC_LOGE("eglCreateWindowSurface failed: 0x%x", eglGetError());
+        setLastError("eglCreateWindowSurface failed");
         return false;
     }
 
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
         WLC_LOGE("eglMakeCurrent failed: 0x%x", eglGetError());
+        setLastError("eglMakeCurrent failed");
         return false;
     }
 
@@ -192,12 +211,14 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         ANativeWindow* window) {
     if (window == nullptr) {
         WLC_LOGE("attach_window received null ANativeWindow");
+        setLastError("attach_window received null ANativeWindow");
         return 0;
     }
 
     RenderSession* session = new (std::nothrow) RenderSession();
     if (session == nullptr) {
         WLC_LOGE("Unable to allocate render session");
+        setLastError("Unable to allocate render session");
         return 0;
     }
 
@@ -253,6 +274,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     if (eglMakeCurrent(session->display, session->surface, session->surface,
                        session->context) != EGL_TRUE) {
         WLC_LOGE("eglMakeCurrent during render failed: 0x%x", eglGetError());
+        setLastError("eglMakeCurrent during render failed");
         return false;
     }
 
@@ -269,6 +291,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
 
     if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
         WLC_LOGE("eglSwapBuffers failed: 0x%x", eglGetError());
+        setLastError("eglSwapBuffers failed");
         return false;
     }
     return true;
@@ -290,6 +313,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
 
     destroySession(session);
     return true;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetLastError(
+        JNIEnv* env, jclass /* clazz */) {
+    const std::string message = getLastError();
+    return env->NewStringUTF(message.c_str());
 }
 
 extern "C" JNIEXPORT jstring JNICALL
