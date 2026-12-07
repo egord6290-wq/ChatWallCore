@@ -27,7 +27,7 @@ __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
 __description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
