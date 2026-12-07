@@ -73,6 +73,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         super().__init__()
         self._lock = threading.RLock()
         self._status = "Загружаю native core…"
+        self._core_loaded = False
         self._core_class = None
         self._dex_loader = None
         self._supported_abis = []
@@ -172,9 +173,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     )
 
             version = str(self._call("nativeGraphicsVersion"))
+            self._core_loaded = True
             self._status = "Native core " + version + " загружен. Можно запускать EGL-тест."
             self.log(self._status)
         except Exception as exception:
+            self._core_loaded = False
             self._status = "Ошибка загрузки native core: " + str(exception)
             self.log_exception("Native bootstrap failed", exception)
 
@@ -249,7 +252,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self.log(self._status)
         try:
             from ui.bulletin import BulletinHelper
-            if "загружен" in self._status:
+            if self._core_loaded:
                 BulletinHelper.show_success(self._status)
             else:
                 BulletinHelper.show_error(self._status)
@@ -258,7 +261,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _open_surface_test(self):
         self.log("UI: нажата кнопка запуска EGL Surface test.")
-        if self._core_class is None or "загружен" not in self._status:
+        if not self._core_loaded or self._core_class is None:
             self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
             self._refresh_status()
             return
@@ -494,6 +497,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._unloading = True
+        self._core_loaded = False
         self._destroy_renderer_async()
         dialog = self._dialog
         self._dialog = None
