@@ -90,7 +90,7 @@ public final class NativeGraphics {
     public static final class Renderer implements AutoCloseable {
         private final ExecutorService executor;
         private long sessionId;
-        private boolean closed;
+        private volatile boolean closed;
 
         private Renderer() {
             executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
