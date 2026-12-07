@@ -50,6 +50,8 @@ the existing Java-only DEX build does not gain an Android SDK dependency.
 `ChatWallCore` exposes the renderer through integer handles and platform
 `Future` return values, preserving the existing embedded-Python bridge rule
 that objects defined by the secondary DEX must not cross that boundary.
+`nativeFutureIsDone()` and `nativeFutureGet()` let the plugin poll results
+without blocking the UI thread.
 
 ## ABI policy
 
