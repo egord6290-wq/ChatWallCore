@@ -1,0 +1,200 @@
+package com.chatwallcore;
+
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+
+/**
+ * Optional JNI entry point for the standalone ChatWall native graphics engine.
+ *
+ * Surface attach/render/detach calls must all be made on the same caller
+ * thread. The caller is responsible for using a dedicated render thread.
+ * The Surface argument is Object so this core keeps compiling
+ * without an Android SDK dependency; Android's native bridge validates it.
+ */
+public final class NativeGraphics {
+    private static volatile boolean AVAILABLE;
+    private static volatile String VERSION = "unavailable";
+    private static volatile String LOAD_ERROR = "Native library has not been loaded";
+
+    static {
+        try {
+            System.loadLibrary("wlc_graphics");
+            VERSION = nativeGetVersion();
+            AVAILABLE = true;
+        } catch (UnsatisfiedLinkError | SecurityException failure) {
+            LOAD_ERROR = failure.toString();
+            // The plugin may load an extracted .so later through loadFromPath.
+        }
+    }
+
+    private NativeGraphics() {
+    }
+
+    public static boolean isAvailable() {
+        return AVAILABLE;
+    }
+
+    public static String getVersion() {
+        return VERSION;
+    }
+
+    public static String getLastError() {
+        return AVAILABLE ? nativeGetLastError() : LOAD_ERROR;
+    }
+
+    /** Returns the exact Android linker failure from the most recent load attempt. */
+    public static String getLoadError() {
+        return LOAD_ERROR;
+    }
+
+    /**
+     * Loads a native library extracted to an absolute filesystem path.
+     * This supports plugin bundles that cannot use Android's library search path.
+     */
+    public static synchronized boolean loadFromPath(String absolutePath) {
+        if (AVAILABLE) return true;
+        if (absolutePath == null || absolutePath.length() == 0) return false;
+        try {
+            System.load(absolutePath);
+            VERSION = nativeGetVersion();
+            AVAILABLE = true;
+            return true;
+        } catch (UnsatisfiedLinkError | SecurityException failure) {
+            LOAD_ERROR = failure.toString();
+            return false;
+        }
+    }
+
+    /**
+     * Creates an EGL context and window surface for an Android Surface.
+     * Returns zero on failure. Must be called on the dedicated caller thread.
+     */
+    public static long attachSurface(Object surface) {
+        if (!AVAILABLE || surface == null) return 0L;
+        return nativeAttachSurface(surface);
+    }
+
+    /**
+     * Clears and presents one diagnostic frame.
+     * All color channels must be in the inclusive range [0, 1].
+     */
+    public static boolean renderTestFrame(
+            long sessionId, float red, float green, float blue, float alpha) {
+        if (!AVAILABLE || sessionId == 0L
+                || !isUnit(red) || !isUnit(green)
+                || !isUnit(blue) || !isUnit(alpha)) {
+            return false;
+        }
+        return nativeRenderTestFrame(sessionId, red, green, blue, alpha);
+    }
+
+    /**
+     * Releases EGL and the acquired ANativeWindow reference.
+     * Must be called on the same thread used by attachSurface.
+     */
+    public static boolean detachSurface(long sessionId) {
+        if (!AVAILABLE || sessionId == 0L) return false;
+        return nativeDetachSurface(sessionId);
+    }
+
+    /**
+     * Creates a managed renderer whose EGL calls are serialized on its own
+     * single render thread. Returns null when the native library is unavailable.
+     */
+    public static Renderer createRenderer() {
+        return AVAILABLE ? new Renderer() : null;
+    }
+
+    /**
+     * High-level renderer API. Futures complete on the render thread; callers
+     * should not wait on them from Android's UI thread.
+     */
+    public static final class Renderer implements AutoCloseable {
+        private final ExecutorService executor;
+        private long sessionId;
+        private volatile boolean closed;
+
+        private Renderer() {
+            executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "ChatWallNativeRender");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+        }
+
+        public synchronized Future<Long> attachSurface(final Object surface) {
+            return executor.submit(new Callable<Long>() {
+                @Override
+                public Long call() {
+                    if (closed || sessionId != 0L) return Long.valueOf(0L);
+                    sessionId = NativeGraphics.attachSurface(surface);
+                    return Long.valueOf(sessionId);
+                }
+            });
+        }
+
+        public synchronized Future<Boolean> renderTestFrame(
+                final float red, final float green, final float blue,
+                final float alpha) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.renderTestFrame(
+                                    sessionId, red, green, blue, alpha));
+                }
+            });
+        }
+
+        public synchronized Future<Boolean> detachSurface() {
+            return executor.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    boolean detached = NativeGraphics.detachSurface(sessionId);
+                    if (detached) sessionId = 0L;
+                    return Boolean.valueOf(detached);
+                }
+            });
+        }
+
+        /**
+         * Queues cleanup after already-submitted work and shuts down the thread.
+         * This method is non-blocking; wait for prior operation Futures if the
+         * caller needs to observe their results before closing.
+         */
+        @Override
+        public synchronized void close() {
+            if (closed) return;
+            closed = true;
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    if (sessionId != 0L) {
+                        NativeGraphics.detachSurface(sessionId);
+                        sessionId = 0L;
+                    }
+                }
+            });
+            executor.shutdown();
+        }
+    }
+
+    private static boolean isUnit(float value) {
+        return value >= 0.0f && value <= 1.0f
+                && !Float.isNaN(value) && !Float.isInfinite(value);
+    }
+
+    private static native String nativeGetVersion();
+    private static native String nativeGetLastError();
+    private static native long nativeAttachSurface(Object surface);
+    private static native boolean nativeRenderTestFrame(
+            long sessionId, float red, float green, float blue, float alpha);
+    private static native boolean nativeDetachSurface(long sessionId);
+}

@@ -1,0 +1,105 @@
+name: Build ChatWall Native
+
+on:
+  push:
+    branches: [ main, native/bootstrap ]
+    paths:
+      - 'native/**'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - '.github/workflows/build-native.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - '.github/workflows/build-native.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [ arm64-v8a, armeabi-v7a, x86_64 ]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Android NDK and CMake
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.2.12479018 cmake;3.22.1'
+
+      - name: Configure native library
+        run: |
+          cmake -S native -B build/native \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-23 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build native library
+        run: cmake --build build/native --config Release --parallel 2
+
+      - name: Verify output and JNI exports
+        run: |
+          test -s build/native/libwlc_graphics.so
+          LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTestFrame' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDetachSurface' build/native/exports.txt
+          grep -q 'wlc_graphics_version' build/native/exports.txt
+          grep -q 'wlc_graphics_attach_window' build/native/exports.txt
+          grep -q 'wlc_graphics_render_clear' build/native/exports.txt
+          grep -q 'wlc_graphics_detach_surface' build/native/exports.txt
+
+      - name: Upload native library
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallNative-${{ matrix.abi }}
+          path: build/native/libwlc_graphics.so
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Package all ABIs
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download ABI libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ChatWallNative-*
+          path: build/native-bundle/downloaded
+
+      - name: Assemble bundle
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            source="build/native-bundle/downloaded/ChatWallNative-${abi}/libwlc_graphics.so"
+            test -s "$source"
+            mkdir -p "build/native-bundle/lib/${abi}"
+            cp "$source" "build/native-bundle/lib/${abi}/libwlc_graphics.so"
+          done
+          cp native/README.md build/native-bundle/README.md
+          cd build/native-bundle
+          zip -qr ../ChatWallNative-0.3.0-all-abis.zip lib README.md
+
+      - name: Upload combined ABI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallNative-0.3.0-all-abis
+          path: build/ChatWallNative-0.3.0-all-abis.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -2,6 +2,8 @@ package com.chatwallcore;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Future;
+import java.util.concurrent.ExecutionException;
 
 /**
  * Static integer-handle bridge for embedded Python runtimes.
@@ -13,6 +15,9 @@ public final class ChatWallCore {
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
+    private static final Map<Integer, NativeGraphics.Renderer> NATIVE_RENDERERS =
+            new HashMap<Integer, NativeGraphics.Renderer>();
+    private static int nextNativeRendererId = 1;
 
     private ChatWallCore() {}
 
@@ -71,9 +76,93 @@ public final class ChatWallCore {
         VideoEngine engine = VIDEO_ENGINES.remove(Integer.valueOf(id));
         if (engine != null) engine.release();
     }
+    private static synchronized NativeGraphics.Renderer findNativeRenderer(int id) {
+        return NATIVE_RENDERERS.get(Integer.valueOf(id));
+    }
+
+    /** Returns zero when the optional native library is unavailable. */
+    public static synchronized int createNativeRenderer() {
+        if (!initialized) initialize();
+        NativeGraphics.Renderer renderer = NativeGraphics.createRenderer();
+        if (renderer == null) return 0;
+        int id = nextNativeRendererId++;
+        if (nextNativeRendererId <= 0) nextNativeRendererId = 1;
+        NATIVE_RENDERERS.put(Integer.valueOf(id), renderer);
+        return id;
+    }
+
+    public static boolean nativeGraphicsAvailable() {
+        return NativeGraphics.isAvailable();
+    }
+
+    public static String nativeGraphicsVersion() {
+        return NativeGraphics.getVersion();
+    }
+
+    public static String nativeGraphicsLastError() {
+        return NativeGraphics.getLastError();
+    }
+
+    public static String nativeGraphicsLoadError() {
+        return NativeGraphics.getLoadError();
+    }
+
+    public static boolean nativeGraphicsLoadFromPath(String absolutePath) {
+        return NativeGraphics.loadFromPath(absolutePath);
+    }
+
+    // Future is a platform class, so no object loaded by this secondary DEX
+    // crosses the embedded-Python bridge.
+    public static synchronized Future<Long> nativeAttachSurface(int id, Object surface) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.attachSurface(surface);
+    }
+
+    public static synchronized Future<Boolean> nativeRenderTestFrame(
+            int id, float red, float green, float blue, float alpha) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null
+                : renderer.renderTestFrame(red, green, blue, alpha);
+    }
+
+    public static synchronized Future<Boolean> nativeDetachSurface(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.detachSurface();
+    }
+
+    public static boolean nativeFutureIsDone(Future<?> future) {
+        return future != null && future.isDone();
+    }
+
+    /**
+     * Returns the completed Future value, or null while pending/on failure.
+     * This never blocks the calling thread.
+     */
+    public static Object nativeFutureGet(Future<?> future) {
+        if (future == null || !future.isDone()) return null;
+        try {
+            return future.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException | RuntimeException failure) {
+            return null;
+        }
+    }
+
+    public static synchronized void nativeDestroyRenderer(int id) {
+        NativeGraphics.Renderer renderer =
+                NATIVE_RENDERERS.remove(Integer.valueOf(id));
+        if (renderer != null) renderer.close();
+    }
+
     public static synchronized void shutdown() {
         for (VideoEngine engine : VIDEO_ENGINES.values()) engine.release();
         VIDEO_ENGINES.clear();
+        for (NativeGraphics.Renderer renderer : NATIVE_RENDERERS.values()) {
+            renderer.close();
+        }
+        NATIVE_RENDERERS.clear();
         initialized = false;
     }
 }
