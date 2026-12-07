@@ -28,7 +28,7 @@ __name__ = "ChatWall Native Test"
 __description__ = "ChatWall Native 0.14.0: GPU alpha/luminance mask diagnostic"
 __author__ = "@DeathSpank17"
 __version__ = "0.14.0-build1"
-__min_version__ = "13.2.2"
+__min_version__ = "13.1.1"
 
 LOG_TAG = __id__
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
@@ -604,7 +604,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                      Float(x), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(u0), Float(v0), Float(u1), Float(v1), Integer(mask_modes[index])),
                     (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
                 if not bool(masked.get()):
                     raise RuntimeError("GPU alpha-mask draw failed: " + str(self._call("nativeGraphicsLastError")))
             invalid_mask_mode = self._call("nativeDrawTextureRegionMask",
@@ -612,7 +612,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                  Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(2)),
                 (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
             if bool(invalid_mask_mode.get()):
                 raise RuntimeError("Native compositor accepted an invalid mask mode.")
             invalid_mask_handle = self._call("nativeDrawTextureRegionMask",
@@ -620,7 +620,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                  Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
             if bool(invalid_mask_handle.get()):
                 raise RuntimeError("Native compositor accepted an unknown mask texture handle.")
             source_stats_after = str(self._call("nativeTextureResourceStats",
