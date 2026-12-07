@@ -26,7 +26,7 @@ __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
 __description__ = "Диагностический плагин для проверки загрузки ChatWallCore и EGL Surface"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __min_version__ = "13.2.2"
 
 LOG_TAG = __id__
@@ -319,7 +319,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         plugin._surface_created(holder.getSurface())
 
                     def surfaceChanged(self, holder, fmt, width, height):
-                        pass
+                        plugin.log(
+                            "Surface: surfaceChanged "
+                            + str(width) + "x" + str(height)
+                            + " format=" + str(fmt)
+                        )
 
                     def surfaceDestroyed(self, holder):
                         plugin._surface_destroyed()
@@ -462,8 +466,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),),
                     (INT_CLASS,),
                 )
-                future.get()
-                self.log("Renderer cleanup: EGL detach завершён.")
+                detached = bool(future.get())
+                if detached:
+                    self.log("Renderer cleanup: EGL detach подтверждён native API.")
+                else:
+                    native_error = str(self._call("nativeGraphicsLastError"))
+                    self.log(
+                        "Renderer cleanup WARNING: EGL detach вернул false: "
+                        + native_error
+                    )
             except Exception as exception:
                 self.log_exception("Surface detach failed", exception)
             try:
@@ -472,7 +483,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),),
                     (INT_CLASS,),
                 )
-                self.log("Renderer cleanup: renderer уничтожен.")
+                self.log("Renderer cleanup: renderer закрыт; проверяю число EGL-сессий.")
+                remaining = -1
+                for attempt in range(10):
+                    remaining = int(self._call("nativeGraphicsActiveSessionCount"))
+                    if remaining == 0:
+                        self.log("Native diagnostics: активных EGL-сессий: 0 — утечек не обнаружено.")
+                        break
+                    threading.Event().wait(0.05)
+                if remaining > 0:
+                    self.log(
+                        "Native diagnostics WARNING: после cleanup осталось EGL-сессий: "
+                        + str(remaining)
+                    )
+                elif remaining < 0:
+                    self.log("Native diagnostics WARNING: не удалось получить число EGL-сессий.")
             except Exception as exception:
                 self.log_exception("Renderer destroy failed", exception)
 
