@@ -50,6 +50,11 @@ std::string getLastError() {
     return gLastError;
 }
 
+void clearLastError() {
+    std::lock_guard<std::mutex> lock(gErrorMutex);
+    gLastError.clear();
+}
+
 void destroySession(RenderSession* session) {
     if (session == nullptr) return;
 
@@ -165,12 +170,14 @@ bool initializeEgl(RenderSession* session) {
                            &nativeVisualId) != EGL_TRUE) {
         WLC_LOGE("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed: 0x%x",
                  eglGetError());
+        setLastError("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed");
         return false;
     }
 
     if (ANativeWindow_setBuffersGeometry(session->window, 0, 0,
                                          nativeVisualId) != 0) {
         WLC_LOGE("ANativeWindow_setBuffersGeometry failed");
+        setLastError("ANativeWindow_setBuffersGeometry failed");
         return false;
     }
 
@@ -209,6 +216,7 @@ extern "C" WLC_GRAPHICS_API const char* wlc_graphics_version(void) {
 
 extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         ANativeWindow* window) {
+    clearLastError();
     if (window == nullptr) {
         WLC_LOGE("attach_window received null ANativeWindow");
         setLastError("attach_window received null ANativeWindow");
@@ -258,6 +266,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         WlcSessionId id, float red, float green, float blue, float alpha) {
+    clearLastError();
     if (!validChannel(red) || !validChannel(green)
             || !validChannel(blue) || !validChannel(alpha)) {
         return false;
@@ -282,6 +291,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     const int32_t height = ANativeWindow_getHeight(session->window);
     if (width <= 0 || height <= 0) {
         WLC_LOGE("Native window has invalid dimensions: %d x %d", width, height);
+        setLastError("Native window has invalid dimensions");
         return false;
     }
 
@@ -339,6 +349,7 @@ Java_com_chatwallcore_NativeGraphics_nativeAttachSurface(
     ANativeWindow* window = ANativeWindow_fromSurface(env, surfaceObject);
     if (window == nullptr) {
         WLC_LOGE("ANativeWindow_fromSurface failed");
+        setLastError("ANativeWindow_fromSurface failed");
         return 0;
     }
 
