@@ -158,7 +158,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (STRING_CLASS,),
                 ))
                 if not loaded:
-                    raise RuntimeError("System.load() rejected libwlc_graphics.so")
+                    linker_error = str(self._call("nativeGraphicsLoadError"))
+                    raise RuntimeError(
+                        "System.load() rejected libwlc_graphics.so: " + linker_error
+                        + " | path=" + library_path
+                        + " | supported_abis=" + repr(supported)
+                    )
 
             version = str(self._call("nativeGraphicsVersion"))
             self._status = "Native core " + version + " загружен. Можно запускать EGL-тест."
@@ -201,6 +206,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
         target = os.path.join(directory, "libwlc_graphics.so")
         with open(target, "wb") as library_file:
             library_file.write(binary)
+        if not os.path.isfile(target) or os.path.getsize(target) != len(binary):
+            raise RuntimeError(
+                "Native library extraction verification failed: expected "
+                + str(len(binary)) + " bytes"
+            )
+        self.log(
+            "Native library extracted: " + target
+            + " (" + str(len(binary)) + " bytes; ABI=" + selected.split("/")[1] + ")"
+        )
         return target
 
     def create_settings(self):
