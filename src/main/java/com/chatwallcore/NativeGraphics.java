@@ -139,7 +139,18 @@ public final class NativeGraphics {
      * Chaquopy overload resolution for Android Canvas/Paint color methods.
      */
     public static void prepareTestBitmap(Object bitmap) {
+        prepareTestBitmap(bitmap, 0);
+    }
+
+    /**
+     * Fills a software ARGB_8888 Bitmap with one of two visibly distinct patterns.
+     * Variant 1 is used to prove that an existing GPU texture receives new pixels.
+     */
+    public static void prepareTestBitmap(Object bitmap, int variant) {
         if (bitmap == null) throw new IllegalArgumentException("Bitmap must not be null");
+        if (variant < 0 || variant > 1) {
+            throw new IllegalArgumentException("Unsupported diagnostic Bitmap variant");
+        }
         try {
             Class<?> type = bitmap.getClass();
             int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
@@ -148,12 +159,12 @@ public final class NativeGraphics {
                 throw new IllegalArgumentException("Invalid diagnostic Bitmap dimensions");
             }
             int[] pixels = new int[width * height];
-            final int background = 0xff121a26;
-            final int accent = 0xff14bedc;
+            final int background = variant == 0 ? 0xff121a26 : 0xff24152f;
+            final int accent = variant == 0 ? 0xff14bedc : 0xffffb020;
             for (int y = 0; y < height; y++) {
                 for (int x = 0; x < width; x++) {
-                    pixels[y * width + x] =
-                            ((((x / 32) + (y / 32)) & 1) == 0) ? accent : background;
+                    boolean bright = ((((x / 32) + (y / 32) + variant) & 1) == 0);
+                    pixels[y * width + x] = bright ? accent : background;
                 }
             }
             Method setPixels = type.getMethod("setPixels", int[].class,
@@ -311,6 +322,17 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a read-only snapshot of this session's GPU texture reuse counters. */
+        public synchronized Future<String> getTextureStats() {
+            return executor.submit(new Callable<String>() {
+                @Override
+                public String call() {
+                    return sessionId == 0L ? "unavailable"
+                            : NativeGraphics.nativeGetTextureStats(sessionId);
+                }
+            });
+        }
+
         /** Generates a Java-side checkerboard and uploads it through direct ByteBuffer JNI. */
         public synchronized Future<Boolean> renderTestBuffer() {
             final int width = 128;
@@ -377,5 +399,6 @@ public final class NativeGraphics {
     private static native boolean nativeRenderTestTexture(long sessionId);
     private static native boolean nativeRenderRgba(
             long sessionId, ByteBuffer pixels, int width, int height);
+    private static native String nativeGetTextureStats(long sessionId);
     private static native boolean nativeDetachSurface(long sessionId);
 }
