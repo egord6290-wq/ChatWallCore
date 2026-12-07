@@ -435,13 +435,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     canvas = Canvas(bitmap)
                     paint = Paint()
                     paint.setAntiAlias(False)
-                    # Draw the background with the int-color Paint overload.
-                    # Canvas.drawColor(int) can be widened by Chaquopy to
-                    # drawColor(long) on newer Android versions, where the
-                    # packed color is misread as a ColorSpace-tagged long.
-                    paint.setColor(Color.rgb(18, 26, 38))
+                    # Box packed ARGB colors explicitly. Chaquopy otherwise
+                    # may resolve Paint.setColor(int) as setColor(long) on
+                    # Android 16, interpreting the value as a ColorSpace color.
+                    paint.setColor(Integer.valueOf(Color.rgb(18, 26, 38)))
                     canvas.drawRect(0.0, 0.0, 256.0, 256.0, paint)
-                    paint.setColor(Color.rgb(20, 190, 220))
+                    paint.setColor(Integer.valueOf(Color.rgb(20, 190, 220)))
                     for row in range(8):
                         for column in range(8):
                             if ((row + column) & 1) == 0:
