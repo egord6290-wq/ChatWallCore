@@ -74,6 +74,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._status = "Загружаю native core…"
         self._core_class = None
         self._dex_loader = None
+        self._supported_abis = []
+        self._selected_abi = "unknown"
         self._renderer_id = 0
         self._surface_view = None
         self._surface_callback = None
@@ -162,7 +164,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     raise RuntimeError(
                         "System.load() rejected libwlc_graphics.so: " + linker_error
                         + " | path=" + library_path
-                        + " | supported_abis=" + repr(supported)
+                        + " | selected_abi=" + self._selected_abi
+                        + " | supported_abis=" + repr(self._supported_abis)
                     )
 
             version = str(self._call("nativeGraphicsVersion"))
@@ -187,6 +190,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             elif "x86_64" in machine or "amd64" in machine:
                 supported = ["x86_64"]
 
+        self._supported_abis = list(supported)
         with zipfile.ZipFile(io.BytesIO(archive_data), "r") as archive:
             selected = None
             for abi in supported:
@@ -197,6 +201,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if selected is None:
                 raise RuntimeError("No native library for device ABIs: " + repr(supported))
             binary = archive.read(selected)
+        self._selected_abi = selected.split("/")[1]
 
         directory = os.path.join(
             str(context.getFilesDir().getAbsolutePath()), "chatwall_native_test"
