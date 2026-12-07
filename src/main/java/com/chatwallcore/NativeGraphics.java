@@ -17,13 +17,15 @@ import java.util.concurrent.ThreadFactory;
 public final class NativeGraphics {
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
+    private static volatile String LOAD_ERROR = "Native library has not been loaded";
 
     static {
         try {
             System.loadLibrary("wlc_graphics");
             VERSION = nativeGetVersion();
             AVAILABLE = true;
-        } catch (UnsatisfiedLinkError | SecurityException ignored) {
+        } catch (UnsatisfiedLinkError | SecurityException failure) {
+            LOAD_ERROR = failure.toString();
             // The plugin may load an extracted .so later through loadFromPath.
         }
     }
@@ -40,7 +42,12 @@ public final class NativeGraphics {
     }
 
     public static String getLastError() {
-        return AVAILABLE ? nativeGetLastError() : "Native library unavailable";
+        return AVAILABLE ? nativeGetLastError() : LOAD_ERROR;
+    }
+
+    /** Returns the exact Android linker failure from the most recent load attempt. */
+    public static String getLoadError() {
+        return LOAD_ERROR;
     }
 
     /**
@@ -55,7 +62,8 @@ public final class NativeGraphics {
             VERSION = nativeGetVersion();
             AVAILABLE = true;
             return true;
-        } catch (UnsatisfiedLinkError | SecurityException ignored) {
+        } catch (UnsatisfiedLinkError | SecurityException failure) {
+            LOAD_ERROR = failure.toString();
             return false;
         }
     }
