@@ -9,6 +9,7 @@ add_library(
 )
 
 target_compile_features(wlc_graphics PRIVATE cxx_std_17)
+target_include_directories(wlc_graphics PUBLIC include)
 
 target_compile_options(wlc_graphics PRIVATE
     -Wall
