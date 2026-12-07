@@ -919,6 +919,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
     return checkGlError("Compositor layer draw failed");
 }
 
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
+        float u0, float v0, float u1, float v1) {
+    return wlc_graphics_texture_draw_region_uv_tint_mask(id, handle, 0, 0, x, y, width, height,
+            rotationRadians, opacity, red, green, blue, tintAlpha, u0, v0, u1, v1);
+}
+
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(
         WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
         float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
