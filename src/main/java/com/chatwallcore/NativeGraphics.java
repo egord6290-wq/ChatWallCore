@@ -15,21 +15,17 @@ import java.util.concurrent.ThreadFactory;
  * without an Android SDK dependency; Android's native bridge validates it.
  */
 public final class NativeGraphics {
-    private static final boolean AVAILABLE;
-    private static final String VERSION;
+    private static volatile boolean AVAILABLE;
+    private static volatile String VERSION = "unavailable";
 
     static {
-        boolean loaded = false;
-        String version = "unavailable";
         try {
             System.loadLibrary("wlc_graphics");
-            version = nativeGetVersion();
-            loaded = true;
+            VERSION = nativeGetVersion();
+            AVAILABLE = true;
         } catch (UnsatisfiedLinkError | SecurityException ignored) {
-            // Keep the existing Java/Dex core operational without the .so.
+            // The plugin may load an extracted .so later through loadFromPath.
         }
-        AVAILABLE = loaded;
-        VERSION = version;
     }
 
     private NativeGraphics() {
@@ -41,6 +37,23 @@ public final class NativeGraphics {
 
     public static String getVersion() {
         return VERSION;
+    }
+
+    /**
+     * Loads a native library extracted to an absolute filesystem path.
+     * This supports plugin bundles that cannot use Android's library search path.
+     */
+    public static synchronized boolean loadFromPath(String absolutePath) {
+        if (AVAILABLE) return true;
+        if (absolutePath == null || absolutePath.length() == 0) return false;
+        try {
+            System.load(absolutePath);
+            VERSION = nativeGetVersion();
+            AVAILABLE = true;
+            return true;
+        } catch (UnsatisfiedLinkError | SecurityException ignored) {
+            return false;
+        }
     }
 
     /**
