@@ -466,6 +466,14 @@ class _NativeStillWall:
                                    Long(self.wallpaper_texture), bitmap))
             if not ok:
                 raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
+            if self.plugin._blur_enabled():
+                radius = self.plugin._blur_radius_px()
+                blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                            Long(self.wallpaper_texture), Integer(radius)))
+                if blurred:
+                    self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
+                else:
+                    self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
             self.white_texture = self._create_texture()
             self.black_texture = self._create_texture()
             self._upload_solid(self.white_texture, (255, 255, 255, 0))
