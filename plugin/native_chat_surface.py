@@ -84,6 +84,7 @@ class _NativeStillWall:
         self.dim, self.matte = int(dim), int(matte)
         self.log, self.plugin = logger, plugin
         self.root = self.box = self.view = self.callback = self.layout_callback = None
+        self.anchor = self.anchor_callback = None
         self.surface = self.surface_texture = None
         self._attached_surface = None
         self._surface_texture_to_release = None
@@ -129,7 +130,7 @@ class _NativeStillWall:
             raise RuntimeError("Native operation returned no Future: " + name)
         return future.get()
 
-    def attach(self, root, index):
+    def attach(self, root, index, anchor=None):
         ctx = root.getContext()
         FrameLayout = jclass("android.widget.FrameLayout")
         LP = jclass("android.widget.FrameLayout$LayoutParams")
@@ -149,39 +150,83 @@ class _NativeStillWall:
             index = 0
         root.addView(box, index, LP(-1, -1))
         self.root, self.box, self.view = root, box, view
+        self.anchor = anchor
         self.callback = callback
         self.layout_callback = _NativeLayoutCb(self)
         box.addOnLayoutChangeListener(self.layout_callback)
+        if anchor is not None:
+            try:
+                if anchor.getParent() is root:
+                    anchor.addOnLayoutChangeListener(self.layout_callback)
+                else:
+                    self.log("Native anchor rejected: backgroundView parent differs from overlay parent")
+                    self.anchor = None
+            except Exception as e:
+                self.log("Native anchor listener failed: " + str(e))
+                self.anchor = None
         self._last_geometry = None
-        self.log("Native chat host: TextureView inserted into ChatActivity background container")
+        self._last_anchor_state = None
+        self.log("Native chat host: TextureView inserted; anchor=%s" %
+                 ("backgroundView" if self.anchor is not None else "parent fallback"))
         self._log_geometry("insert")
+        self.fit()
 
     def fit(self):
-        """Align the TextureView host with the decor origin using normal View transforms."""
-        box, root = self.box, self.root
-        if box is None or root is None or not int(box.getWidth()) or not int(box.getHeight()):
+        """Match the native host to Telegram backgroundView in shared parent coordinates."""
+        box, root, anchor = self.box, self.root, self.anchor
+        if box is None or root is None or anchor is None:
             return
         try:
-            decor = root.getRootView()
-            box_loc = jarray(jint)(2)
-            decor_loc = jarray(jint)(2)
-            box.getLocationInWindow(box_loc)
-            decor.getLocationInWindow(decor_loc)
-            dx = int(box_loc[0]) - int(decor_loc[0])
-            dy = int(box_loc[1]) - int(decor_loc[1])
-            if max(abs(dx), abs(dy)) < 1:
+            if anchor.getParent() is not root:
+                self.log("Native anchor detached or reparented; waiting for a valid Telegram backgroundView")
                 return
-            before = (float(box.getTranslationX()), float(box.getTranslationY()))
-            after = (before[0] - dx, before[1] - dy)
-            box.setTranslationX(after[0])
-            box.setTranslationY(after[1])
-            check = jarray(jint)(2)
-            box.getLocationInWindow(check)
-            self.log("native TextureView fit: offset=%d,%d translation=%s->%s result=%d,%d size=%dx%d" % (
-                dx, dy, str(before), str(after), int(check[0]) - int(decor_loc[0]),
-                int(check[1]) - int(decor_loc[1]), int(box.getWidth()), int(box.getHeight())))
+            width, height = int(anchor.getWidth()), int(anchor.getHeight())
+            if width <= 0 or height <= 0:
+                return
+
+            FrameLP = jclass("android.widget.FrameLayout$LayoutParams")
+            Gravity = jclass("android.view.Gravity")
+            parent_pad_left = int(root.getPaddingLeft())
+            parent_pad_top = int(root.getPaddingTop())
+            left = int(round(float(anchor.getX()))) - parent_pad_left
+            top = int(round(float(anchor.getY()))) - parent_pad_top
+            lp = box.getLayoutParams()
+            if lp is None or not isinstance(lp, FrameLP):
+                lp = FrameLP(width, height)
+                box.setLayoutParams(lp)
+            changed = (
+                int(lp.width) != width or int(lp.height) != height or
+                int(lp.leftMargin) != left or int(lp.topMargin) != top or
+                int(lp.rightMargin) != 0 or int(lp.bottomMargin) != 0 or
+                int(lp.gravity) != (Gravity.TOP | Gravity.LEFT)
+            )
+            if changed:
+                lp.width, lp.height = width, height
+                lp.setMargins(left, top, 0, 0)
+                lp.gravity = Gravity.TOP | Gravity.LEFT
+                box.setLayoutParams(lp)
+
+            # Mirror normal View transforms, but never compensate against DecorView.
+            box.setTranslationX(0.0)
+            box.setTranslationY(0.0)
+            box.setScaleX(float(anchor.getScaleX()))
+            box.setScaleY(float(anchor.getScaleY()))
+            box.setRotation(float(anchor.getRotation()))
+            box.setPivotX(float(anchor.getPivotX()))
+            box.setPivotY(float(anchor.getPivotY()))
+
+            state = (left, top, width, height, float(anchor.getScaleX()),
+                     float(anchor.getScaleY()), float(anchor.getRotation()))
+            if state != self._last_anchor_state:
+                self._last_anchor_state = state
+                self.log("Native anchor match: backgroundView local=%d,%d size=%dx%d "
+                         "scale=%.3f,%.3f rotation=%.2f -> host LP=%d,%d %dx%d" %
+                         (int(anchor.getLeft()), int(anchor.getTop()), width, height,
+                          float(anchor.getScaleX()), float(anchor.getScaleY()),
+                          float(anchor.getRotation()), left, top, width, height))
+                self._log_geometry("anchor-match")
         except Exception as e:
-            self.log("native TextureView fit failed: " + str(e))
+            self.log("native anchor match failed: " + str(e))
 
     def on_texture_available(self, surface_texture, width, height):
         self.surface_texture = surface_texture
@@ -304,9 +349,9 @@ class _NativeStillWall:
                         safe(lambda: int(wi.getStableInsetRight()), 0),
                         safe(lambda: int(wi.getStableInsetBottom()), 0))
             state = (
-                "host=%s box=%s surface=%s decor=%s insets={%s} chain=[%s]"
-                % (describe(self.root), describe(self.box), describe(self.view),
-                   describe(decor), insets, " || ".join(chain))
+                "host=%s anchor=%s box=%s surface=%s decor=%s insets={%s} chain=[%s]"
+                % (describe(self.root), describe(self.anchor), describe(self.box),
+                   describe(self.view), describe(decor), insets, " || ".join(chain))
             )
             if state != self._last_geometry:
                 self._last_geometry = state
@@ -540,6 +585,8 @@ class _NativeStillWall:
                 self.view.setSurfaceTextureListener(None)
             if self.box is not None and self.layout_callback is not None:
                 self.box.removeOnLayoutChangeListener(self.layout_callback)
+            if self.anchor is not None and self.layout_callback is not None:
+                self.anchor.removeOnLayoutChangeListener(self.layout_callback)
         except Exception:
             pass
         self._ops.put((self._destroy_renderer_worker, ()))
