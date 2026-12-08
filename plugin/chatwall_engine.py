@@ -2,6 +2,7 @@
 """ChatWallEngine — отдельный графический движок для плагинов ExteraGram/AyuGram."""
 import base64
 import io
+import hashlib
 import lzma
 import os
 import sys
@@ -115,7 +116,11 @@ class ChatWallEnginePlugin(BasePlugin):
             opt_dir = self.ctx.getDir("chatwall_engine_opt", 0).getAbsolutePath()
             os.makedirs(dex_dir, exist_ok=True)
             dex_path = os.path.join(dex_dir, "ChatWallCore.dex")
-            if not os.path.isfile(dex_path) or os.path.getsize(dex_path) != len(raw):
+            dex_matches = False
+            if os.path.isfile(dex_path) and os.path.getsize(dex_path) == len(raw):
+                with open(dex_path, "rb") as existing_dex:
+                    dex_matches = hashlib.sha256(existing_dex.read()).digest() == hashlib.sha256(raw).digest()
+            if not dex_matches:
                 tmp = dex_path + ".tmp"
                 with open(tmp, "wb") as f:
                     f.write(raw)
