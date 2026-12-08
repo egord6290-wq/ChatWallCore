@@ -30,9 +30,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build5: single Surface UI and reachable controls"
+__description__ = "ChatWall Native 0.21.0-build6: single Surface UI and reachable controls"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build5"
+__version__ = "0.21.0-build6"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -220,7 +220,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build5 | single-surface-ui-controls | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build6 | uncovered-image-preview | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
