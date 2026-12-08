@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.17.0";
+constexpr char kVersion[] = "0.18.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -36,6 +36,7 @@ struct TextureResource {
     uint64_t allocations = 0;
     uint64_t updates = 0;
     uint64_t bytes = 0;
+    int32_t format = WLC_PIXEL_FORMAT_RGBA8;
     GLint minFilter = GL_LINEAR;
     GLint magFilter = GL_LINEAR;
     GLint wrapS = GL_CLAMP_TO_EDGE;
@@ -707,10 +708,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(
     return true;
 }
 
-extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height) {
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format) {
     clearLastError();
-    const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
-    if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) { setLastError("Invalid independent texture dimensions or RGBA byte size"); return false; }
+    if (format != WLC_PIXEL_FORMAT_RGBA8 && format != WLC_PIXEL_FORMAT_RGB8) { setLastError("Unsupported texture pixel format; expected RGBA8(0) or RGB8(1)"); return false; }
+    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : 3ULL;
+    const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
+    if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) { setLastError("Invalid independent texture dimensions or pixel-format byte size"); return false; }
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture upload"); return false; }
@@ -719,21 +722,26 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, Wl
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
     TextureResource& texture = it->second;
-    const bool sameSize = texture.width == width && texture.height == height;
+    const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
-    if (!sameSize && newTotal > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB)"); return false; }
+    if (!sameStorage && newTotal > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB)"); return false; }
+    const GLenum glFormat = format == WLC_PIXEL_FORMAT_RGBA8 ? GL_RGBA : GL_RGB;
     glBindTexture(GL_TEXTURE_2D, texture.glId); glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    if (sameSize) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        if (!checkGlError("Independent texture update failed")) return false; ++texture.updates;
+    if (sameStorage) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), glFormat, GL_UNSIGNED_BYTE, pixels);
+        if (!checkGlError("Independent texture update failed")) return false;
+        ++texture.updates;
     } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        glTexImage2D(GL_TEXTURE_2D, 0, glFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, glFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture allocation failed")) return false;
-        session->textureBytes = newTotal; texture.bytes = bytes; texture.width = width; texture.height = height; ++texture.allocations;
+        session->textureBytes = newTotal; texture.bytes = bytes; texture.width = width; texture.height = height;
+        texture.format = static_cast<int32_t>(format); ++texture.allocations;
     }
     return true;
 }
-
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height) {
+    return wlc_graphics_texture_upload_format(id, handle, pixels, width, height, WLC_PIXEL_FORMAT_RGBA8);
+}
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcTextureId handle) {
     clearLastError(); std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
@@ -1246,6 +1254,18 @@ Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jl
     const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
     if (!pixels) { setLastError("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
     return wlc_graphics_texture_upload(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeUploadTextureFormat(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height, jint format) {
+    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192 || (format != WLC_PIXEL_FORMAT_RGBA8 && format != WLC_PIXEL_FORMAT_RGB8)) { setLastError("Invalid independent texture upload arguments or format"); return JNI_FALSE; }
+    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : 3ULL;
+    const uint64_t required = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
+    if (required > kMaxTextureBytes) { setLastError("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
+    const jlong capacity = env->GetDirectBufferCapacity(buffer);
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { setLastError("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
+    const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
+    if (!pixels) { setLastError("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
+    return wlc_graphics_texture_upload_format(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<WlcPixelFormat>(format)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDrawTexture(JNIEnv*, jclass, jlong id, jlong handle) {

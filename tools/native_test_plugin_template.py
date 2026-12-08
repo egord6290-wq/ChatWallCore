@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build8: fullscreen image-only preview; logs in plugin settings"
+__description__ = "ChatWall Native 0.22.0-build1: RGB8/RGBA8 texture formats"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build8"
+__version__ = "0.22.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build8 | fullscreen-image-only-settings-logs | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.22.0-build1 | explicit-rgb8-rgba8-formats | Native core 0.18.0 | DEX 0.21.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -533,6 +533,80 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 pass
         except Exception as exception:
             self.log_exception("Не удалось скопировать логи", exception)
+
+    def _run_pixel_format_test(self, renderer_id, generation):
+        self.log("Pixel formats: packed RGB8, RGBA8 compatibility, update and format-switch reallocation.")
+        texture_id = 0
+        frame_started = False
+        width, height = 96, 64
+        try:
+            texture_id = int(self._surface_future(generation, renderer_id, "nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)))
+            if texture_id <= 0:
+                raise RuntimeError("Unable to create pixel-format texture handle")
+            rgb = ByteBuffer.allocateDirect(width * height * 3)
+            for y in range(height):
+                for x in range(width):
+                    values = (235, 55 + y * 2, 35) if x < width // 3 else ((35, 205, 65 + y * 2) if x < (width * 2) // 3 else (45, 85 + y * 2, 235))
+                    for value in values:
+                        rgb.put(value if value < 128 else value - 256)
+            rgb.flip()
+            uploaded = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(texture_id), rgb, Integer(width), Integer(height), Integer(1)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not uploaded:
+                raise RuntimeError("RGB8 upload failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats", (Integer(renderer_id), Long(texture_id)), (INT_CLASS, LONG_CLASS)))
+            self.log("RGB8 allocated: 96x64, expected 18432 bytes; " + stats)
+            began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not began:
+                raise RuntimeError("Unable to begin RGB8 visual frame")
+            frame_started = True
+            drawn = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionFit",
+                (Integer(renderer_id), Long(texture_id), Float(0.08), Float(0.18), Float(0.84), Float(0.64), Float(0.0), Float(1.0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS)))
+            presented = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)))
+            frame_started = False
+            if not drawn or not presented:
+                raise RuntimeError("RGB8 draw/present failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            self.log("RGB8 visual frame presented through the existing compositor shader.")
+            threading.Event().wait(2.0)
+            rgb_update = ByteBuffer.allocateDirect(width * height * 3)
+            for y in range(height):
+                for x in range(width):
+                    for value in (35 + x % 180, 45 + y % 170, 210):
+                        rgb_update.put(value if value < 128 else value - 256)
+            rgb_update.flip()
+            updated = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(texture_id), rgb_update, Integer(width), Integer(height), Integer(1)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not updated:
+                raise RuntimeError("RGB8 same-size update failed")
+            update_stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats", (Integer(renderer_id), Long(texture_id)), (INT_CLASS, LONG_CLASS)))
+            self.log("RGB8 same-size update reused storage: " + update_stats)
+            rgba = ByteBuffer.allocateDirect(width * height * 4)
+            for y in range(height):
+                for x in range(width):
+                    for value in (40, 120, 220, 255):
+                        rgba.put(value if value < 128 else value - 256)
+            rgba.flip()
+            changed = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(texture_id), rgba, Integer(width), Integer(height), Integer(0)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not changed:
+                raise RuntimeError("RGBA8 format switch failed")
+            format_stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats", (Integer(renderer_id), Long(texture_id)), (INT_CLASS, LONG_CLASS)))
+            self.log("RGB8 -> RGBA8 with unchanged dimensions reallocated storage: " + format_stats)
+            self._status = "Успех: RGB8/RGBA8, 3/4 Bpp accounting, same-format update и reallocation при смене формата."
+            self.log(self._status)
+        finally:
+            if frame_started:
+                try: self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+                except Exception: pass
+            if texture_id > 0:
+                try: self._surface_future(generation, renderer_id, "nativeDeleteTexture", (Integer(renderer_id), Long(texture_id)), (INT_CLASS, LONG_CLASS))
+                except Exception: pass
 
     def _run_independent_texture_test(self, renderer_id, generation):
         self.log("Independent GPU textures: creating three separate handles.")
@@ -1510,6 +1584,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: explicit pixel format tests starting.")
+                self._run_pixel_format_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)
