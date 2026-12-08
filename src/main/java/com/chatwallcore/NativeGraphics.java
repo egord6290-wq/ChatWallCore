@@ -556,8 +556,8 @@ public final class NativeGraphics {
                     throw new IllegalArgumentException("Bitmap dimensions are invalid");
                 }
                 long required = (long) width * (long) height * 4L;
-                if (required > 64L * 1024L * 1024L) {
-                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                if (required > 16L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 16 MiB RGBA upload limit");
                 }
                 int[] argb = new int[(int) ((long) width * height)];
                 Method getPixels = type.getMethod("getPixels", int[].class,
