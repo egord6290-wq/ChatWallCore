@@ -76,20 +76,12 @@ def _native_bitmap_cache_put(key, bitmap):
         previous = _NATIVE_BITMAP_CACHE.pop(key, None)
         if previous is not None:
             _NATIVE_BITMAP_CACHE_BYTES -= previous[1]
-            try:
-                previous[0].recycle()
-            except Exception:
-                pass
         _NATIVE_BITMAP_CACHE[key] = (bitmap, size)
         _NATIVE_BITMAP_CACHE_BYTES += size
         while _NATIVE_BITMAP_CACHE_BYTES > _NATIVE_BITMAP_CACHE_LIMIT and _NATIVE_BITMAP_CACHE:
             old_key = next(iter(_NATIVE_BITMAP_CACHE))
             old_bitmap, old_size = _NATIVE_BITMAP_CACHE.pop(old_key)
             _NATIVE_BITMAP_CACHE_BYTES -= old_size
-            try:
-                old_bitmap.recycle()
-            except Exception:
-                pass
     return True
 
 
@@ -104,10 +96,6 @@ def _invalidate_native_bitmap_cache(path):
             if key[0] == canonical:
                 bitmap, size = _NATIVE_BITMAP_CACHE.pop(key)
                 _NATIVE_BITMAP_CACHE_BYTES -= size
-                try:
-                    bitmap.recycle()
-                except Exception:
-                    pass
 
 
 class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
