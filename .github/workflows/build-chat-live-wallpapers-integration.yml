@@ -54,7 +54,7 @@ jobs:
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
-          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadBitmapTexture' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit' build/native/exports.txt
       - uses: actions/upload-artifact@v4
         with:
