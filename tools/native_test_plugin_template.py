@@ -1029,6 +1029,17 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     except Exception:
                         pass
 
+    def hook_private(self, cls, name, types, hook):
+        if cls is None:
+            return None
+        try:
+            method = cls.getClass().getDeclaredMethod(name, *types)
+            method.setAccessible(True)
+            return self.hook_method(method, hook)
+        except Exception as exception:
+            self.log_exception("Hook " + name + " skipped", exception)
+            return None
+
     def _open_image_picker(self):
         try:
             fragment = get_last_fragment()
