@@ -118,10 +118,10 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.15-native-still-surface-build10' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.15-native-still-surface-build11' build/plugin/ChatLiveWallpapers.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.15-native-still-surface-build10
+          name: ChatLiveWallpapers-9.9.15-native-still-surface-build11
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
