@@ -120,6 +120,32 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeCreateTexture(JNIEnv*, jclass, jlong id) {
     return static_cast<jlong>(wlc_graphics_texture_create(static_cast<WlcSessionId>(id)));
 }
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeCreateTextures(
+        JNIEnv* env, jclass, jlong id, jint count) {
+    if (count <= 0 || count > 16) {
+        wlc_graphics_internal_set_last_error("Texture batch count must be 1..16");
+        return nullptr;
+    }
+    jlongArray result = env->NewLongArray(count);
+    if (result == nullptr) return nullptr;
+    WlcTextureId handles[16] = {};
+    if (!wlc_graphics_texture_create_batch(
+            static_cast<WlcSessionId>(id), static_cast<uint32_t>(count), handles)) {
+        return nullptr;
+    }
+    jlong values[16] = {};
+    for (jint i = 0; i < count; ++i) values[i] = static_cast<jlong>(handles[i]);
+    env->SetLongArrayRegion(result, 0, count, values);
+    if (env->ExceptionCheck()) {
+        for (jint i = 0; i < count; ++i) {
+            if (handles[i] != 0) wlc_graphics_texture_delete(
+                    static_cast<WlcSessionId>(id), handles[i]);
+        }
+        return nullptr;
+    }
+    return result;
+}
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeRenderTargetCreate(JNIEnv*, jclass, jlong id, jint width, jint height) {
     return static_cast<jlong>(wlc_graphics_render_target_create(static_cast<WlcSessionId>(id),

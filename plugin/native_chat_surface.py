@@ -506,12 +506,15 @@ class _NativeStillWall:
             raise RuntimeError("Decoded image exceeds 4096px / 16 MiB RGBA limits")
         return bitmap
 
-    def _create_texture(self):
+    def _create_textures(self, count):
         Integer = jclass("java.lang.Integer")
-        handle = int(self._future("create_texture", Integer(self.renderer_id)))
-        if handle <= 0:
-            raise RuntimeError("Native texture allocation returned 0")
-        return handle
+        handles = self._future("create_textures", Integer(self.renderer_id), Integer(count))
+        if handles is None:
+            raise RuntimeError("Native texture batch allocation returned null")
+        result = tuple(int(handles[i]) for i in range(count))
+        if len(result) != count or any(handle <= 0 for handle in result):
+            raise RuntimeError("Native texture batch allocation returned invalid handles")
+        return result
 
     def _upload_solid(self, handle, rgba):
         ByteBuffer = jclass("java.nio.ByteBuffer")
@@ -542,9 +545,8 @@ class _NativeStillWall:
         Integer = jclass("java.lang.Integer")
         Long = jclass("java.lang.Long")
         texture_alloc_started = time.monotonic()
-        self.wallpaper_texture = self._create_texture()
-        self.white_texture = self._create_texture()
-        self.black_texture = self._create_texture()
+        (self.wallpaper_texture, self.white_texture,
+         self.black_texture) = self._create_textures(3)
         self._perf_texture_alloc_ms = int((time.monotonic() - texture_alloc_started) * 1000)
         # Bitmap conversion happens synchronously inside upload_bitmap before
         # its Future is returned; Future.get() then waits for queued GLES upload.

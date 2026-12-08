@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.5-ndk-bitmap-upload-build1"
+__version__ = "0.27.6-batched-texture-create-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -196,6 +196,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
+                "create_textures": core.getDeclaredMethod("nativeCreateTextures", Integer.TYPE, Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
                 "bitmap_upload_stats": core.getDeclaredMethod("nativeGetBitmapUploadStats"),
                 "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer"), Integer.TYPE, Integer.TYPE),

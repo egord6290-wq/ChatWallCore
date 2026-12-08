@@ -24,6 +24,8 @@ typedef enum WlcPixelFormat {
     WLC_PIXEL_FORMAT_R8 = 2,
     WLC_PIXEL_FORMAT_RG8 = 3
 } WlcPixelFormat;
+/** Creates multiple independently owned GPU textures with one context activation. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(WlcSessionId session_id, uint32_t count, WlcTextureId* texture_ids);
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);

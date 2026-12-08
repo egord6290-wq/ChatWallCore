@@ -915,6 +915,18 @@ public final class NativeGraphics {
             });
         }
 
+        /** Creates several independently owned GPU textures in one render-thread task. */
+        public synchronized Future<long[]> createTextures(final int count) {
+            if (count <= 0 || count > 16) {
+                throw new IllegalArgumentException("Texture batch count must be 1..16");
+            }
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    return sessionId == 0L ? null : NativeGraphics.nativeCreateTextures(sessionId, count);
+                }
+            });
+        }
+
         /** Uploads RGBA8 pixels to one independent texture handle. */
         /** Sets per-texture min/mag filters (0 nearest, 1 linear) and wrap modes (0 clamp, 1 repeat, 2 mirrored repeat). */
         public synchronized Future<Boolean> setTextureSampling(final long textureId, final int minFilter,
@@ -1079,6 +1091,7 @@ public final class NativeGraphics {
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
+    private static native long[] nativeCreateTextures(long sessionId, int count);
     private static native long nativeRenderTargetCreate(long sessionId, int width, int height);
     private static native boolean nativeRenderTargetBegin(long sessionId, long targetId, float red, float green, float blue, float alpha);
     private static native boolean nativeRenderTargetEnd(long sessionId);
