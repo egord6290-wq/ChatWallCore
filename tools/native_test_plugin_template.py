@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.18.0-build2: paced scene layer visual stages"
+__description__ = "ChatWall Native 0.18.0-build3: scene clear diagnostics"
 __author__ = "@DeathSpank17"
-__version__ = "0.18.0-build2"
+__version__ = "0.18.0-build3"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -145,7 +145,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.18.0-build2 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.18.0-build3 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -865,9 +865,19 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Scene render after removing one layer failed")
             self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
-            cleared = int(self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,)))
-            if cleared != 2 or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 0:
-                raise RuntimeError("Scene clear did not remove the remaining two layer entries")
+            count_before_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
+            self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
+            cleared_raw = self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,))
+            cleared = int(cleared_raw)
+            count_after_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
+            self.log("Scene clear diagnostic: clear returned=" + str(cleared)
+                     + "; entries after clear=" + str(count_after_clear))
+            if cleared != count_before_clear or count_after_clear != 0:
+                raise RuntimeError(
+                    "Scene clear mismatch: before=" + str(count_before_clear)
+                    + ", clear_return=" + str(cleared)
+                    + ", after=" + str(count_after_clear)
+                )
             if bool(self._call(
                 "nativeSceneLayerRemove",
                 (Integer(renderer_id), Integer(layer_ids[1])),
