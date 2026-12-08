@@ -738,6 +738,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if not ended:
                 raise RuntimeError("Channel semantics frame present failed")
             self.log("Channel semantics visual frame presented: R8 grayscale, R8-as-alpha, RG8 R-as-gray/G-as-alpha, R8 red-channel mask.")
+            Thread.sleep(3000)
+            self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: явная интерпретация R/RG-каналов и выбор красного/зелёного канала маски."
             self.log(self._status)
         finally:
