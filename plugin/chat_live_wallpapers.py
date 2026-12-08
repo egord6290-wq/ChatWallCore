@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.26-gpu-tinted-overlay-build31"
+__version__ = "9.9.27-asset-cache-preload-build32"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -1669,6 +1669,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._native_core_version = None
         self._native_status = "ChatWallEngine не подключён"
         self._native_api = {}
+        self._asset_api = {}
+        self._asset_assignments = {}
 
     def log(self, msg):
         _add_log(msg)
@@ -1678,6 +1680,94 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         if method is None:
             raise RuntimeError("Native bridge method unavailable: " + name)
         return method.invoke(None, *args)
+
+    def _asset_remove_assignment(self, did):
+        chat_id = str(int(did))
+        assignment = self._asset_assignments.pop(chat_id, None)
+        method = self._asset_api.get("remove_assignment")
+        if assignment is not None and method is not None:
+            try:
+                method.invoke(None, jclass("java.lang.String")(chat_id))
+                self.log("AssetCache: assignment removed for chat " + chat_id)
+            except Exception as e:
+                self.log("AssetCache: remove assignment failed: " + str(e))
+
+    def _asset_assign_for_chat(self, did, path, priority=1):
+        if not path or media_kind(path) != "still" or not self._asset_api:
+            self._asset_remove_assignment(did)
+            return False
+        key = _asset_cache_key_for_path(path)
+        if not key:
+            return False
+        chat_id = str(int(did))
+        current = self._asset_assignments.get(chat_id)
+        if current is not None and current[0] == key:
+            generation = current[1]
+        else:
+            assign = self._asset_api.get("assign")
+            if assign is None:
+                return False
+            try:
+                generation = int(assign.invoke(None, jclass("java.lang.String")(chat_id),
+                                               jclass("java.lang.String")(key)))
+            except Exception as e:
+                self.log("AssetCache: assignment failed: " + str(e))
+                return False
+            if generation <= 0:
+                return False
+            self._asset_assignments[chat_id] = (key, generation)
+        preload = self._asset_api.get("preload")
+        if preload is None:
+            return False
+        try:
+            decoder = _AssetBitmapDecoder(path)
+            accepted = bool(preload.invoke(
+                None, jclass("java.lang.String")(chat_id), jclass("java.lang.String")(key),
+                jclass("java.lang.Long")(generation), jclass("java.lang.Integer")(int(priority)),
+                decoder))
+            if accepted:
+                self.log("AssetCache: preload queued chat=%s priority=%d key=%s" %
+                         (chat_id, int(priority), key))
+            else:
+                self.log("AssetCache: preload was not accepted chat=" + chat_id)
+            return accepted
+        except Exception as e:
+            self.log("AssetCache: preload failed: " + str(e))
+            return False
+
+    def _asset_get(self, key, timeout_ms=1500):
+        get_method = self._asset_api.get("get")
+        state_method = self._asset_api.get("state")
+        if get_method is None or state_method is None:
+            return None
+        deadline = time.monotonic() + max(0, int(timeout_ms)) / 1000.0
+        String = jclass("java.lang.String")
+        while True:
+            try:
+                value = get_method.invoke(None, String(key))
+                if value is not None:
+                    return value
+                state = int(state_method.invoke(None, String(key)))
+                if state in (0, 4):
+                    return None
+            except Exception as e:
+                self.log("AssetCache: lookup failed: " + str(e))
+                return None
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.01)
+
+    def _asset_preload_configured(self):
+        if not self._asset_api:
+            return
+        try:
+            cfg = self.store.load()
+            for did, path in list(cfg.get("chats", {}).items()):
+                effective = resolve_path(cfg, int(did))
+                if effective and media_kind(effective) == "still":
+                    self._asset_assign_for_chat(int(did), effective, 0)
+        except Exception as e:
+            self.log("AssetCache: configured preload scan failed: " + str(e))
 
     def _connect_chatwall_engine(self):
         """Connect to the separately installed ChatWallEngine plugin; never load a private engine copy."""
@@ -1697,6 +1787,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             if not version:
                 raise RuntimeError("ChatWallEngine did not report its GLES version")
             self._native_api = native_api
+            asset_api = runtime_api.get("asset_api")
+            self._asset_api = asset_api if isinstance(asset_api, dict) else {}
             self._chatwall_video_class = runtime_api.get("video_api")
             self._chatwall_core_ready = True
             self._native_core_ready = True
@@ -1710,6 +1802,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._native_core_version = None
             self._native_status = "ChatWallEngine API недоступен"
             self._native_api = {}
+            self._asset_api = {}
+            self._asset_assignments = {}
             self._chatwall_video_class = None
             if "chatwall_engine" in sys.modules:
                 self.log("Не удалось подключиться к ChatWallEngine: " + str(e))
@@ -1731,6 +1825,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._keep_btn = None
         self._last_dim_idx = 2
         self._cache = {}
+        self._asset_preload_configured()
         self.alive = True
         self._round_err_logged = False
         self._round_playing = False
@@ -1913,6 +2008,9 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 except Exception:
                     pass
             self.walls.clear()
+            for chat_id in list(self._asset_assignments):
+                self._asset_remove_assignment(int(chat_id))
+            self._asset_assignments.clear()
             self.frags.clear()
             self.headers.clear()
             self._legacy_blur_ready = False
@@ -2491,6 +2589,12 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         enabled, dim = self._chat_settings()
         path = resolve_path(self.store.load(), did) if enabled else None
         kind = media_kind(path) if path else None
+        if kind == "still" and not self._native_core_ready:
+            self._connect_chatwall_engine()
+        if kind == "still" and self._native_core_ready:
+            self._asset_assign_for_chat(did, path, 2)
+        else:
+            self._asset_remove_assignment(did)
         blur_enabled = bool(kind == "still" and self._blur_enabled())
         blur_signature = (blur_enabled, self._blur_radius_px() if blur_enabled else 0)
         sig = (path, blur_signature)
@@ -2517,8 +2621,6 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             return None
         target_parent, insert_idx, anchor_view = self._find_chat_bg_container(root, frag)
         self._hide_standard_background(frag)
-        if not self._native_core_ready:
-            self._connect_chatwall_engine()
         if kind == "still" and self._native_core_ready:
             wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct())
         else:
@@ -2630,6 +2732,9 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         old = cfg["global"]
         cfg["global"] = path or ""
         self.store.save(cfg)
+        for chat_id in list(self._asset_assignments):
+            effective = resolve_path(cfg, int(chat_id))
+            self._asset_assign_for_chat(int(chat_id), effective, 0)
         if old and old != path:
             self._drop_file(old)
         self._refresh_all()
@@ -2642,6 +2747,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         else:
             cfg["chats"][str(did)] = value
         self.store.save(cfg)
+        effective = resolve_path(cfg, int(did))
+        self._asset_assign_for_chat(int(did), effective, 0)
         if old and old != value:
             self._drop_file(old)
         self._refresh_all()
@@ -2659,6 +2766,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._drop_file(v)
         cfg["chats"] = {}
         self.store.save(cfg)
+        for chat_id in list(self._asset_assignments):
+            self._asset_assign_for_chat(int(chat_id), resolve_path(cfg, int(chat_id)), 0)
         self._refresh_all()
         self._say("Все индивидуальные обои сброшены")
 
