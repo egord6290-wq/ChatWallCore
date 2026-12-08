@@ -374,6 +374,7 @@ class ChatWallEnginePlugin(BasePlugin):
         ]
 
 
+# Build 5 picker uses BaseFragment.onActivityResultFragment and the live Java Class.
 # Full native regression suite, bound to engine-owned DEX and .so.
 class _SurfaceTestCancelled(Exception):
     """Raised when Android destroys or replaces the diagnostic Surface."""
