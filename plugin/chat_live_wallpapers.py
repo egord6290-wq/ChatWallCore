@@ -42,6 +42,8 @@ __author__ = "ChatLiveWallpapers"
 __version__ = "9.9.16-native-core-status-settings-build20"
 __min_version__ = "13.2.2"
 
+# Build20 release: native-core status and concise usage guidance in plugin settings.
+
 # ======================================================================
 #  Живые обои: константы
 # ======================================================================
