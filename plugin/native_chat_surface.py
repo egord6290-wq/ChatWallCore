@@ -31,42 +31,46 @@ def _read_payload(begin_marker, end_marker):
         return None
 
 
-_NativeSurfaceIface = jclass("android.view.SurfaceHolder$Callback")
+_TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
 
 
-class _NativeSurfaceCb(dynamic_proxy(_NativeSurfaceIface)):
+class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
     def __init__(self, wall):
         super().__init__()
         self.wall = wall
 
-    def surfaceCreated(self, holder):
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
         try:
-            self.wall.on_surface_created(holder.getSurface())
+            self.wall.on_texture_available(surface_texture, int(width), int(height))
         except Exception as e:
-            self.wall.log("native surfaceCreated: " + str(e))
+            self.wall.log("native TextureView available: " + str(e))
 
-    def surfaceChanged(self, holder, fmt, width, height):
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
         try:
-            self.wall.on_surface_changed(int(width), int(height))
+            self.wall.on_texture_size_changed(surface_texture, int(width), int(height))
         except Exception as e:
-            self.wall.log("native surfaceChanged: " + str(e))
+            self.wall.log("native TextureView sizeChanged: " + str(e))
 
-    def surfaceDestroyed(self, holder):
+    def onSurfaceTextureDestroyed(self, surface_texture):
         try:
-            self.wall.on_surface_destroyed()
+            self.wall.on_texture_destroyed()
         except Exception as e:
-            self.wall.log("native surfaceDestroyed: " + str(e))
+            self.wall.log("native TextureView destroyed: " + str(e))
+        return True
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
 
 
 class _NativeStillWall:
-    """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES into ChatActivity."""
-    # build10: align the host with decor coordinates using a stable translation.
+    """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
+    # build11: use TextureView for normal View-tree composition.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
         self.log, self.plugin = logger, plugin
-        self.root = self.box = self.view = self.holder = self.callback = None
-        self.surface = None
+        self.root = self.box = self.view = self.callback = None
+        self.surface = self.surface_texture = None
         self.surface_valid = False
         self._attached = False
         self.active = True
@@ -78,8 +82,6 @@ class _NativeStillWall:
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
-        self._layout_cb = None
-        self._run_cb = None
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -115,73 +117,60 @@ class _NativeStillWall:
         ctx = root.getContext()
         FrameLayout = jclass("android.widget.FrameLayout")
         LP = jclass("android.widget.FrameLayout$LayoutParams")
-        SurfaceView = jclass("android.view.SurfaceView")
-        PixelFormat = jclass("android.graphics.PixelFormat")
+        TextureView = jclass("android.view.TextureView")
         box = FrameLayout(ctx)
         box.setBackgroundColor(jclass("android.graphics.Color").BLACK)
-        view = SurfaceView(ctx)
+        view = TextureView(ctx)
+        view.setOpaque(True)
         view.setFocusable(False)
         view.setFocusableInTouchMode(False)
         view.setClickable(False)
-        try:
-            view.setZOrderOnTop(False)
-            view.setZOrderMediaOverlay(False)
-        except Exception:
-            pass
-        holder = view.getHolder()
-        holder.setFormat(PixelFormat.OPAQUE)
-        callback = _NativeSurfaceCb(self)
-        holder.addCallback(callback)
+        callback = _NativeTextureCb(self)
+        view.setSurfaceTextureListener(callback)
         box.addView(view, LP(-1, -1))
         count = int(root.getChildCount())
         if index < 0 or index > count:
             index = 0
         root.addView(box, index, LP(-1, -1))
         self.root, self.box, self.view = root, box, view
-        # Match the legacy ImageView host: Telegram's background container can
-        # place a MATCH_PARENT sibling below the action bar instead of at (0,0).
-        self._layout_cb = _LayoutCb(self)
-        self._run_cb = _Run(self.fit)
-        box.addOnLayoutChangeListener(self._layout_cb)
-        self.holder, self.callback = holder, callback
+        self.callback = callback
         self._last_geometry = None
-        self.log("Native chat host: SurfaceView inserted into ChatActivity background container")
+        self.log("Native chat host: TextureView inserted into ChatActivity background container")
         self._log_geometry("insert")
 
-    def schedule_fit(self):
-        if self.box is not None and self._run_cb is not None:
-            self.box.post(self._run_cb)
+    def on_texture_available(self, surface_texture, width, height):
+        self.surface_texture = surface_texture
+        self._create_surface_wrapper(surface_texture, width, height)
 
-    def fit(self):
-        """Translate the native host to the decor origin without feeding back into layout."""
-        box, root = self.box, self.root
-        if box is None or root is None:
-            return
+    def on_texture_size_changed(self, surface_texture, width, height):
+        self.surface_texture = surface_texture
+        self._log_geometry("textureSizeChanged %dx%d" % (width, height))
         try:
-            if not (int(box.getWidth()) and int(box.getHeight())):
-                return
-            decor = root.getRootView()
-            box_loc = jarray(jint)(2)
-            decor_loc = jarray(jint)(2)
-            box.getLocationInWindow(box_loc)
-            decor.getLocationInWindow(decor_loc)
-            dx = int(box_loc[0]) - int(decor_loc[0])
-            dy = int(box_loc[1]) - int(decor_loc[1])
-            if max(abs(dx), abs(dy)) < 1:
-                return
-            before = (float(box.getTranslationX()), float(box.getTranslationY()))
-            # getLocationInWindow includes the current translation, so applying
-            # the negative residual is idempotent and cannot chase its own margins.
-            after = (before[0] - dx, before[1] - dy)
-            box.setTranslationX(after[0])
-            box.setTranslationY(after[1])
-            check = jarray(jint)(2)
-            box.getLocationInWindow(check)
-            self.log("native fit: decor-relative offset=%d,%d translation=%s->%s result=%d,%d size=%dx%d" % (
-                dx, dy, str(before), str(after), int(check[0]) - int(decor_loc[0]),
-                int(check[1]) - int(decor_loc[1]), int(box.getWidth()), int(box.getHeight())))
+            surface_texture.setDefaultBufferSize(max(1, width), max(1, height))
         except Exception as e:
-            self.log("native fit: " + str(e))
+            self.log("Native TextureView buffer resize: " + str(e))
+        with self._lock:
+            if self.closed or not self.surface_valid or not self.active:
+                return
+            generation = self.generation
+        self._enqueue(self._render_worker, generation)
+
+    def _create_surface_wrapper(self, surface_texture, width, height):
+        try:
+            Surface = jclass("android.view.Surface")
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+            surface = Surface(surface_texture)
+            self.log("Native TextureView Surface wrapper created: %dx%d" % (width, height))
+            self.on_surface_created(surface)
+        except Exception as e:
+            self.log("Native TextureView Surface creation failed: " + str(e))
+
+    def on_texture_destroyed(self):
+        self.on_surface_destroyed()
+        self.surface_texture = None
+
+    def _log_geometry(self, reason):
+        """Capture the full Android view-coordinate chain; diagnostics only."""
 
     def _log_geometry(self, reason):
         """Capture the full Android view-coordinate chain; diagnostics only."""
@@ -398,6 +387,10 @@ class _NativeStillWall:
     def on_surface_created(self, surface):
         with self._lock:
             if self.closed:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
                 return
             self.surface, self.surface_valid = surface, True
             self.generation += 1
@@ -422,19 +415,25 @@ class _NativeStillWall:
         with self._lock:
             if self.closed:
                 return
-            self.surface_valid, self.surface = False, None
+            self.surface_valid = False
             self.generation += 1
         self._enqueue(self._detach_surface_worker)
 
     def _detach_surface_worker(self):
-        if not self._attached:
-            return
-        try:
-            self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
-        except Exception as e:
-            self.log("Native surface detach: " + str(e))
-        self._attached = False
+        if self._attached:
+            try:
+                self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
+            except Exception as e:
+                self.log("Native surface detach: " + str(e))
+            self._attached = False
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        surface, self.surface = self.surface, None
+        if surface is not None:
+            try:
+                surface.release()
+                self.log("Native TextureView Surface wrapper released")
+            except Exception as e:
+                self.log("Native TextureView Surface release: " + str(e))
 
     def update_dim(self, dim):
         self.dim = int(dim)
@@ -454,16 +453,18 @@ class _NativeStillWall:
     def pause(self):
         self.active = False
         with self._lock:
-            self.surface_valid, self.surface = False, None
+            self.surface_valid = False
             self.generation += 1
-        # The single host worker serializes detach before a later resume/reattach.
         self._enqueue(self._detach_surface_worker)
 
     def resume(self):
         self.active = True
         try:
-            if self.holder is not None and bool(self.holder.getSurface().isValid()):
-                self.on_surface_created(self.holder.getSurface())
+            if self.view is not None and bool(self.view.isAvailable()):
+                surface_texture = self.view.getSurfaceTexture()
+                if surface_texture is not None:
+                    self._create_surface_wrapper(surface_texture, int(self.view.getWidth()),
+                                                 int(self.view.getHeight()))
         except Exception as e:
             self.log("Native resume: " + str(e))
 
@@ -474,8 +475,8 @@ class _NativeStillWall:
             self.closed, self.active, self.surface_valid = True, False, False
             self.generation += 1
         try:
-            if self.holder is not None and self.callback is not None:
-                self.holder.removeCallback(self.callback)
+            if self.view is not None and self.callback is not None:
+                self.view.setSurfaceTextureListener(None)
         except Exception:
             pass
         self._ops.put((self._destroy_renderer_worker, ()))
@@ -493,4 +494,4 @@ class _NativeStillWall:
                     parent.removeView(self.box)
         except Exception as e:
             self.log("Native host view detach: " + str(e))
-        self.root = self.box = self.view = self.holder = self.callback = None
+        self.root = self.box = self.view = self.callback = None
