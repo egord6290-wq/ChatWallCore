@@ -59,9 +59,9 @@ def get_method(class_name, name, *parameter_types):
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.32.0-build4: GLES draw submission utility extraction"
+__description__ = "ChatWall Native 0.33.0-build1: texture binding and sampler state extraction"
 __author__ = "@DeathSpank17"
-__version__ = "0.32.0-build4"
+__version__ = "0.33.0-build1-texture-state"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
