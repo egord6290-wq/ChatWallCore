@@ -1,4 +1,5 @@
 #include "wlc_graphics_internal.h"
+#include "wlc_gles_shader.h"
 
 #include <GLES2/gl2.h>
 
@@ -238,27 +239,19 @@ bool checkGlError(const char* operation) {
     return false;
 }
 
-GLuint compileShader(GLenum type, const char* source) {
-    const GLuint shader = glCreateShader(type);
-    if (shader == 0) {
-        setLastError("glCreateShader failed");
-        return 0;
+GLuint buildGlesProgram(const char* vertexSource, const char* fragmentSource,
+                         const char* operation) {
+    char diagnostic[512] = {};
+    const GLuint program = wlc_gles_build_program(
+            vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
+    if (program == 0) {
+        const char* message = diagnostic[0] == '\0'
+                ? "OpenGL ES program creation failed" : diagnostic;
+        setLastError(message);
+        logError("%s: %s", operation == nullptr ? "Shader pipeline" : operation,
+                 message);
     }
-    glShaderSource(shader, 1, &source, nullptr);
-    glCompileShader(shader);
-    GLint compiled = GL_FALSE;
-    glGetShaderiv(shader, GL_COMPILE_STATUS, &compiled);
-    if (compiled != GL_TRUE) {
-        GLint length = 0;
-        glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
-        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
-        glGetShaderInfoLog(shader, length, nullptr, &log[0]);
-        setLastError(("Shader compilation failed: " + log).c_str());
-        logError("Shader compilation failed: %s", log.c_str());
-        glDeleteShader(shader);
-        return 0;
-    }
-    return shader;
+    return program;
 }
 
 bool ensureTexturePipeline(RenderSession* session) {
@@ -288,39 +281,9 @@ bool ensureTexturePipeline(RenderSession* session) {
         "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\n"
         "void main(){ vec4 color=texture2D(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float m1=1.0; float m2=1.0; if(uMaskEnabled>0.5) m1=sampleMask(texture2D(uMask,vTexCoord),uMaskMode); if(uMask2Enabled>0.5) m2=sampleMask(texture2D(uMask2,vTexCoord),uMask2Mode); float maskValue=m1; if(uMask2Enabled>0.5){ if(uMaskCombine<0.5) maskValue=m1*m2; else if(uMaskCombine<1.5) maskValue=min(m1,m2); else if(uMaskCombine<2.5) maskValue=max(m1,m2); else maskValue=min(1.0,m1+m2); } float outAlpha=color.a*uAlpha*uTint.a*maskValue; vec3 outRgb=color.rgb*uTint.rgb; if(uBlendMode>2.5 && uBlendMode<3.5) outRgb*=outAlpha; else if(uBlendMode>3.5) outRgb*=uAlpha*uTint.a*maskValue; gl_FragColor=vec4(outRgb,outAlpha); }";
 
-    const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
-    if (vertexShader == 0) return false;
-    const GLuint fragmentShader = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
-    if (fragmentShader == 0) {
-        glDeleteShader(vertexShader);
-        return false;
-    }
-    const GLuint program = glCreateProgram();
-    if (program == 0) {
-        glDeleteShader(vertexShader);
-        glDeleteShader(fragmentShader);
-        setLastError("glCreateProgram failed");
-        return false;
-    }
-    glAttachShader(program, vertexShader);
-    glAttachShader(program, fragmentShader);
-    glBindAttribLocation(program, 0, "aPosition");
-    glBindAttribLocation(program, 1, "aTexCoord");
-    glLinkProgram(program);
-    glDeleteShader(vertexShader);
-    glDeleteShader(fragmentShader);
-    GLint linked = GL_FALSE;
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (linked != GL_TRUE) {
-        GLint length = 0;
-        glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
-        std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
-        glGetProgramInfoLog(program, length, nullptr, &log[0]);
-        setLastError(("Shader link failed: " + log).c_str());
-        logError("Shader link failed: %s", log.c_str());
-        glDeleteProgram(program);
-        return false;
-    }
+    const GLuint program = buildGlesProgram(
+            vertexSource, fragmentSource, "Texture pipeline");
+    if (program == 0) return false;
 
     session->shaderProgram = program;
     session->positionAttribute = glGetAttribLocation(program, "aPosition");
@@ -1060,29 +1023,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             " if(c.a>0.0001) c.rgb/=c.a;\n"
             " gl_FragColor=c;\n"
             "}\n";
-        const GLuint vs = compileShader(GL_VERTEX_SHADER, vertexSource);
-        const GLuint fs = compileShader(GL_FRAGMENT_SHADER, fragmentSource);
-        if (!vs || !fs) {
-            if (vs) glDeleteShader(vs);
-            if (fs) glDeleteShader(fs);
+        session->blurProgram = buildGlesProgram(
+                vertexSource, fragmentSource, "Gaussian blur pipeline");
+        if (session->blurProgram == 0) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            return false;
-        }
-        session->blurProgram = glCreateProgram();
-        glAttachShader(session->blurProgram, vs);
-        glAttachShader(session->blurProgram, fs);
-        glBindAttribLocation(session->blurProgram, 0, "aPosition");
-        glBindAttribLocation(session->blurProgram, 1, "aTexCoord");
-        glLinkProgram(session->blurProgram);
-        glDeleteShader(vs);
-        glDeleteShader(fs);
-        GLint linked = GL_FALSE;
-        glGetProgramiv(session->blurProgram, GL_LINK_STATUS, &linked);
-        if (linked != GL_TRUE) {
-            glDeleteProgram(session->blurProgram);
-            session->blurProgram = 0;
-            glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            setLastError("Gaussian blur shader link failed");
             return false;
         }
         session->blurPositionAttribute = glGetAttribLocation(session->blurProgram, "aPosition");
