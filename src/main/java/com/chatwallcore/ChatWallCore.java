@@ -1,6 +1,7 @@
 package com.chatwallcore;
 
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.Future;
@@ -12,13 +13,53 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.14.0";
+    public static final String VERSION = "0.15.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
     private static final Map<Integer, NativeGraphics.Renderer> NATIVE_RENDERERS =
             new HashMap<Integer, NativeGraphics.Renderer>();
     private static int nextNativeRendererId = 1;
+    private static final Map<Integer, ArrayList<SceneLayer>> SCENE_LAYERS =
+            new HashMap<Integer, ArrayList<SceneLayer>>();
+    private static int nextSceneLayerId = 1;
+
+    private static final class SceneLayer {
+        final int id;
+        final long textureId;
+        float x, y, width, height, rotation, opacity;
+        int fitMode, order;
+        SceneLayer(int id, long textureId, float x, float y, float width, float height,
+                float rotation, float opacity, int fitMode, int order) {
+            this.id = id; this.textureId = textureId; this.x = x; this.y = y;
+            this.width = width; this.height = height; this.rotation = rotation;
+            this.opacity = opacity; this.fitMode = fitMode; this.order = order;
+        }
+    }
+
+    private static boolean validSceneLayer(long textureId, double x, double y,
+            double width, double height, double rotation, double opacity, int fitMode) {
+        return textureId != 0L && !Double.isNaN(x) && !Double.isInfinite(x)
+                && !Double.isNaN(y) && !Double.isInfinite(y)
+                && !Double.isNaN(width) && !Double.isInfinite(width)
+                && !Double.isNaN(height) && !Double.isInfinite(height)
+                && !Double.isNaN(rotation) && !Double.isInfinite(rotation)
+                && !Double.isNaN(opacity) && !Double.isInfinite(opacity)
+                && x >= 0.0 && y >= 0.0 && width > 0.0 && height > 0.0
+                && x + width <= 1.0 && y + height <= 1.0
+                && opacity >= 0.0 && opacity <= 1.0
+                && fitMode >= 0 && fitMode <= 2;
+    }
+
+    private static ArrayList<SceneLayer> sceneFor(int rendererId, boolean create) {
+        Integer key = Integer.valueOf(rendererId);
+        ArrayList<SceneLayer> layers = SCENE_LAYERS.get(key);
+        if (layers == null && create) {
+            layers = new ArrayList<SceneLayer>();
+            SCENE_LAYERS.put(key, layers);
+        }
+        return layers;
+    }
 
     private ChatWallCore() {}
 
@@ -221,6 +262,113 @@ public final class ChatWallCore {
     }
 
     /**
+     * Adds a persistent scene layer. Returns a stable positive layer ID, or zero on rejection.
+     * Coordinates and dimensions are normalized to [0,1]; fitMode: 0=stretch, 1=contain, 2=cover.
+     */
+    public static synchronized int nativeSceneLayerAdd(int rendererId, long textureId,
+            double x, double y, double width, double height, double rotation,
+            double opacity, int fitMode) {
+        if (findNativeRenderer(rendererId) == null
+                || !validSceneLayer(textureId, x, y, width, height, rotation, opacity, fitMode)) return 0;
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, true);
+        if (layers.size() >= 16) return 0;
+        int id = nextSceneLayerId++;
+        if (nextSceneLayerId <= 0) nextSceneLayerId = 1;
+        layers.add(new SceneLayer(id, textureId, (float)x, (float)y, (float)width,
+                (float)height, (float)rotation, (float)opacity, fitMode, layers.size()));
+        return id;
+    }
+
+    /** Updates transform, opacity and fit mode without touching the GPU texture. */
+    public static synchronized boolean nativeSceneLayerUpdate(int rendererId, int layerId,
+            double x, double y, double width, double height, double rotation,
+            double opacity, int fitMode) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (layers == null || !validSceneLayer(1L, x, y, width, height, rotation, opacity, fitMode)) return false;
+        for (SceneLayer layer : layers) if (layer.id == layerId) {
+            layer.x = (float)x; layer.y = (float)y; layer.width = (float)width;
+            layer.height = (float)height; layer.rotation = (float)rotation;
+            layer.opacity = (float)opacity; layer.fitMode = fitMode;
+            return true;
+        }
+        return false;
+    }
+
+    /** Changes back-to-front order; lower values are drawn first. */
+    public static synchronized boolean nativeSceneLayerSetOrder(int rendererId, int layerId, int order) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (layers == null) return false;
+        for (SceneLayer layer : layers) if (layer.id == layerId) {
+            layer.order = order;
+            return true;
+        }
+        return false;
+    }
+
+    /** Removes only the scene entry; the caller retains ownership of its GPU texture. */
+    public static synchronized boolean nativeSceneLayerRemove(int rendererId, int layerId) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (layers == null) return false;
+        for (int i = 0; i < layers.size(); i++) if (layers.get(i).id == layerId) {
+            layers.remove(i);
+            if (layers.isEmpty()) SCENE_LAYERS.remove(Integer.valueOf(rendererId));
+            return true;
+        }
+        return false;
+    }
+
+    public static synchronized int nativeSceneLayerCount(int rendererId) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        return layers == null ? 0 : layers.size();
+    }
+
+    /** Clears scene entries but deliberately leaves all GPU texture handles alive. */
+    public static synchronized int nativeSceneClear(int rendererId) {
+        ArrayList<SceneLayer> layers = SCENE_LAYERS.remove(Integer.valueOf(rendererId));
+        return layers == null ? 0 : layers.size();
+    }
+
+    /** Renders the current scene snapshot; layer edits made afterward affect the next frame. */
+    public static synchronized Future<Boolean> nativeSceneRender(int rendererId,
+            double clearRed, double clearGreen, double clearBlue, double clearAlpha) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (renderer == null || layers == null || layers.isEmpty()
+                || !validUnit(clearRed) || !validUnit(clearGreen)
+                || !validUnit(clearBlue) || !validUnit(clearAlpha)) return null;
+        ArrayList<SceneLayer> snapshot = new ArrayList<SceneLayer>(layers);
+        // Stable insertion sort: explicit order first, then stable layer ID.
+        for (int i = 1; i < snapshot.size(); i++) {
+            SceneLayer value = snapshot.get(i);
+            int j = i - 1;
+            while (j >= 0 && (snapshot.get(j).order > value.order
+                    || (snapshot.get(j).order == value.order && snapshot.get(j).id > value.id))) {
+                snapshot.set(j + 1, snapshot.get(j));
+                j--;
+            }
+            snapshot.set(j + 1, value);
+        }
+        long[] textures = new long[snapshot.size()];
+        float[] data = new float[snapshot.size() * 6];
+        int[] fits = new int[snapshot.size()];
+        for (int i = 0; i < snapshot.size(); i++) {
+            SceneLayer layer = snapshot.get(i);
+            textures[i] = layer.textureId;
+            int offset = i * 6;
+            data[offset] = layer.x; data[offset + 1] = layer.y;
+            data[offset + 2] = layer.width; data[offset + 3] = layer.height;
+            data[offset + 4] = layer.rotation; data[offset + 5] = layer.opacity;
+            fits[i] = layer.fitMode;
+        }
+        return renderer.renderScene((float)clearRed, (float)clearGreen, (float)clearBlue,
+                (float)clearAlpha, textures, data, fits);
+    }
+
+    private static boolean validUnit(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value) && value >= 0.0 && value <= 1.0;
+    }
+
+    /**
      * Renders an ordered scene in one render-executor task.
      * Each layer has six floats: x, y, width, height, rotationRadians, opacity.
      * fitModes: 0=stretch, 1=contain, 2=cover. Layers are drawn back-to-front.
@@ -324,6 +472,7 @@ public final class ChatWallCore {
     public static synchronized void nativeDestroyRenderer(int id) {
         NativeGraphics.Renderer renderer =
                 NATIVE_RENDERERS.remove(Integer.valueOf(id));
+        SCENE_LAYERS.remove(Integer.valueOf(id));
         if (renderer != null) renderer.close();
     }
 
@@ -334,6 +483,7 @@ public final class ChatWallCore {
             renderer.close();
         }
         NATIVE_RENDERERS.clear();
+        SCENE_LAYERS.clear();
         initialized = false;
     }
 }
