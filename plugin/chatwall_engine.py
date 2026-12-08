@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.6-batched-texture-create-build1"
+__version__ = "0.27.7-gpu-overlay-blur-diagnostics-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -203,6 +203,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "blur_texture": core.getDeclaredMethod("nativeBlurTexture", Integer.TYPE, Long.TYPE, Integer.TYPE),
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
+                "draw_texture_tint": core.getDeclaredMethod("nativeDrawTextureRegionTint", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
                 "detach_surface": core.getDeclaredMethod("nativeDetachSurface", Integer.TYPE),
                 "destroy_renderer": core.getDeclaredMethod("nativeDestroyRenderer", Integer.TYPE),
