@@ -29,6 +29,12 @@ typedef enum WlcPixelFormat {
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
+/** Creates an RGBA8 framebuffer-backed texture; returned handle is also sampleable. */
+WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(WlcSessionId session_id, uint32_t width, uint32_t height);
+/** Begins drawing into a render target inside an active frame; nesting is limited to four levels. */
+WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(WlcSessionId session_id, WlcTextureId target_id, float red, float green, float blue, float alpha);
+/** Ends the current target and restores its parent target or the window framebuffer. */
+WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId session_id);
 /** min/mag filter: 0 nearest, 1 linear. wrap S/T: 0 clamp, 1 repeat, 2 mirrored repeat. */
 WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(WlcSessionId session_id, WlcTextureId texture_id, int32_t min_filter, int32_t mag_filter, int32_t wrap_s, int32_t wrap_t);
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId session_id, WlcTextureId texture_id);

@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -60,6 +60,9 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderRgba' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeCreateTexture' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTargetCreate' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTargetBegin' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRenderTargetEnd' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTextureFormat' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeSetTextureSampling' build/native/exports.txt
@@ -74,6 +77,9 @@ jobs:
           grep -q 'wlc_graphics_render_rgba' build/native/exports.txt
           grep -q 'wlc_graphics_render_test_texture' build/native/exports.txt
           grep -q 'wlc_graphics_texture_create' build/native/exports.txt
+          grep -q 'wlc_graphics_render_target_create' build/native/exports.txt
+          grep -q 'wlc_graphics_render_target_begin' build/native/exports.txt
+          grep -q 'wlc_graphics_render_target_end' build/native/exports.txt
           grep -q 'wlc_graphics_texture_upload' build/native/exports.txt
           grep -q 'wlc_graphics_texture_upload_format' build/native/exports.txt
           grep -q 'wlc_graphics_texture_set_sampling' build/native/exports.txt
