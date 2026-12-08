@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.16.0";
+constexpr char kVersion[] = "0.17.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -940,6 +940,67 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_pivot(
             1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
+        WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
+        float rotationRadians, float opacity, int fitMode) {
+    clearLastError();
+    if (fitMode < 0 || fitMode > 2 || !std::isfinite(x) || !std::isfinite(y) ||
+            !std::isfinite(width) || !std::isfinite(height) ||
+            !std::isfinite(rotationRadians) || !validChannel(opacity) ||
+            x < 0.0f || y < 0.0f || width <= 0.0f || height <= 0.0f ||
+            x + width > 1.0f || y + height > 1.0f) {
+        setLastError("Invalid image-fit mode, compositor bounds, rotation, or opacity");
+        return false;
+    }
+    uint32_t sourceWidth = 0, sourceHeight = 0;
+    int32_t viewportWidth = 0, viewportHeight = 0;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Invalid session or thread for image-fit draw");
+            return false;
+        }
+        auto it = session->textures.find(handle);
+        if (it == session->textures.end() || !it->second.width || !it->second.height) {
+            setLastError("Unknown or empty texture handle for image-fit draw");
+            return false;
+        }
+        sourceWidth = it->second.width;
+        sourceHeight = it->second.height;
+        viewportWidth = ANativeWindow_getWidth(session->window);
+        viewportHeight = ANativeWindow_getHeight(session->window);
+    }
+    if (viewportWidth <= 0 || viewportHeight <= 0) {
+        setLastError("Native window has invalid dimensions for image-fit draw");
+        return false;
+    }
+    float drawX=x, drawY=y, drawWidth=width, drawHeight=height;
+    float u0=0.0f, v0=0.0f, u1=1.0f, v1=1.0f;
+    const float sourceAspect=static_cast<float>(sourceWidth)/static_cast<float>(sourceHeight);
+    const float targetAspect=(width*static_cast<float>(viewportWidth))/(height*static_cast<float>(viewportHeight));
+    if (fitMode==1) {
+        if (sourceAspect>targetAspect) {
+            drawHeight=width*static_cast<float>(viewportWidth)/(sourceAspect*static_cast<float>(viewportHeight));
+            drawY=y+(height-drawHeight)*0.5f;
+        } else {
+            drawWidth=height*sourceAspect*static_cast<float>(viewportHeight)/static_cast<float>(viewportWidth);
+            drawX=x+(width-drawWidth)*0.5f;
+        }
+    } else if (fitMode==2) {
+        if (sourceAspect>targetAspect) {
+            const float visible=targetAspect/sourceAspect, inset=(1.0f-visible)*0.5f;
+            u0=inset; u1=1.0f-inset;
+        } else {
+            const float visible=sourceAspect/targetAspect, inset=(1.0f-visible)*0.5f;
+            v0=inset; v1=1.0f-inset;
+        }
+    }
+    return drawTextureRegionUvTintMaskPivot(id,handle,0,0,drawX,drawY,drawWidth,drawHeight,
+            rotationRadians,0.5f,0.5f,opacity,1.0f,1.0f,1.0f,1.0f,u0,v0,u1,v1);
+}
+
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint(
         WlcSessionId id, WlcTextureId handle, float x, float y, float width, float height,
         float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
@@ -1231,6 +1292,14 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionPivot(JNIEnv*, jclas
             rotation, opacity, pivotX, pivotY) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit(JNIEnv*, jclass, jlong id, jlong handle,
+        jfloat x, jfloat y, jfloat width, jfloat height, jfloat rotation, jfloat opacity, jint fitMode) {
+    return wlc_graphics_texture_draw_region_fit(static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity,
+            static_cast<int>(fitMode)) ? JNI_TRUE : JNI_FALSE;
+}
 Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
     return wlc_graphics_frame_end(static_cast<WlcSessionId>(id)) ? JNI_TRUE : JNI_FALSE;
 }
