@@ -201,6 +201,18 @@ public final class NativeGraphics {
                         rotationRadians, opacity, pivotX, pivotY);
     }
 
+
+    /** Draws with image fit mode: 0 stretch, 1 contain, 2 cover. */
+    public static boolean textureDrawRegionFit(long sessionId, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L && fitMode >= 0 && fitMode <= 2
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && nativeTextureDrawRegionFit(sessionId, textureId, x, y, width, height, rotationRadians, opacity, fitMode);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -528,6 +540,19 @@ public final class NativeGraphics {
             });
         }
 
+
+        /** Queues a texture draw with stretch, contain, or cover fitting. */
+        public synchronized Future<Boolean> drawTextureRegionFit(final long textureId,
+                final float x, final float y, final float width, final float height,
+                final float rotationRadians, final float opacity, final int fitMode) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionFit(
+                            sessionId, textureId, x, y, width, height, rotationRadians, opacity, fitMode));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
@@ -696,6 +721,7 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float pivotX, float pivotY);
+    private static native boolean nativeTextureDrawRegionFit(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
