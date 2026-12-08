@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           test -s build/native/libwlc_graphics.so
           if grep -Eq '\b(glEnableVertexAttribArray|glDisableVertexAttribArray|glVertexAttribPointer|glDrawArrays)[[:space:]]*\(' native/src/main/cpp/native_graphics.cpp; then
-            echo "Direct GLES draw submission calls remain in graphics core"
+            echo "Graphics core must delegate GLES draw submission to wlc_gles_draw"
             exit 1
           fi
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
