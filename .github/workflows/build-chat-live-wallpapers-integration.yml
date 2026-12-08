@@ -1,6 +1,6 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build22 packages the engine separately, verifies both plugin icons and the wallpaper consumer boundary.
+# Build23 packages the standalone engine, checks icon metadata references, and verifies the wallpaper consumer boundary.
 
 on:
   push:
@@ -120,12 +120,13 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.27.0-build5-picker-metadata' build/plugin/ChatWallEngine.plugin
+          grep -q '0.27.1-settings-note' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'отдельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
           grep -q 'Отдельное графическое ядро GLES' build/plugin/ChatWallEngine.plugin
+          grep -q 'usage_note = self._create_usage_note()' build/plugin/ChatWallEngine.plugin
           grep -q 'fragment_class = fragment.getClass()' build/plugin/ChatWallEngine.plugin
           grep -q 'onActivityResultFragment' build/plugin/ChatWallEngine.plugin
           grep -q 'Diagnostics bound to existing ChatWallEngine DEX/native runtime' build/plugin/ChatWallEngine.plugin
