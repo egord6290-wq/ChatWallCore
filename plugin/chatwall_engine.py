@@ -42,9 +42,10 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Общее нативное графическое ядро GLES для других плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.0-build4-picker-settings-layout"
+__version__ = "0.27.0-build5-picker-metadata"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
+__icon__ = "ChatWallCorePlugins/0"
 
 LOG_TAG = __id__
 IMAGE_PICKER_REQUEST = 62019
@@ -348,11 +349,13 @@ class ChatWallEnginePlugin(BasePlugin):
                 Header(text="ChatWall native diagnostics"),
                 Text(text="Диагностика временно недоступна", subtext=str(exception)),
             ]
-        try:
-            usage_note = self._create_usage_note()
-        except Exception as exception:
-            self.log("Usage note unavailable: " + str(exception))
-            usage_note = Text(text=" ", subtext="ChatWallEngine — отдельный графический движок.")
+        usage_note = Text(
+            text="Отдельное графическое ядро GLES",
+            subtext=(
+                "ChatLiveWallpapers и другие плагины подключаются через общий API. "
+                "Ядро обновляется отдельно; не отключай его, пока работают зависимые плагины."
+            ),
+        )
         # Keep the diagnostic tools together near the top. The plugin
         # description is informational and belongs at the very bottom.
         return [
@@ -378,8 +381,10 @@ class _SurfaceTestCancelled(Exception):
 
 
 def get_method(class_name, name, *parameter_types):
+    # Accept an actual Class object as well as a name. App classes loaded by
+    # ExteraGram may not be visible to Class.forName from the plugin classloader.
     try:
-        current = Class.forName(String(class_name))
+        current = class_name if not isinstance(class_name, str) else Class.forName(String(class_name))
     except Exception:
         return None
 
@@ -2351,10 +2356,11 @@ class ChatWallEngineDiagnostics(object):
             # result to the fragment that launched the picker, so hook that
             # concrete fragment implementation (or its inherited method).
             if not self._image_picker_hooked:
-                fragment_class_name = str(fragment.getClass().getName())
-                self.log("Image picker: resolving result callback on " + fragment_class_name)
+                fragment_class = fragment.getClass()
+                fragment_class_name = str(fragment_class.getName())
+                self.log("Image picker: resolving result callback on live class " + fragment_class_name)
                 self._image_picker_hooked = self.hook_private(
-                    fragment_class_name,
+                    fragment_class,
                     "onActivityResult",
                     ("int", "int", "android.content.Intent"),
                     self._on_image_picker_result,
