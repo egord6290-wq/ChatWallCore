@@ -49,7 +49,7 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
-- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and render policy.
+- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
 
 ### GLES program and uniform utility
@@ -86,6 +86,41 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 4. During teardown, the core attempts to make the context current, releases its GL resources when possible, and always invokes the platform destroy callback.
 5. The Android adapter owns EGL and native-window lifetime. The core must never acquire, release, or retain an `ANativeWindow`.
 6. The public C API and Android attach/detach signatures remain stable during this internal refactor.
+
+## ResourceManager v1 device validation
+
+A full on-device EGL regression sequence was completed against ChatWallEngine GLES core `0.26.5`. The diagnostic window used a fullscreen `SurfaceView` (990×2310); the EGL session attached successfully and all diagnostic stages completed.
+
+### Resource accounting and texture lifecycle
+
+- Verified R8, RG8, RGB8, and RGBA8 storage (1/2/3/4 bytes per pixel), visual sampling, same-size update reuse, and format-switch reallocation.
+- Verified R8 grayscale/alpha interpretation, RG8 luminance-alpha interpretation, and red-channel mask selection.
+- Created three independent texture handles; same-size update reused storage, dimension change reallocated storage, and explicit deletion reduced the live handle count.
+- Verified the 16-handle session limit, rejection of the 17th create, safe rejection of double-delete and draw-after-delete, and automatic session teardown.
+- Real Android content URI image decoded off the render thread (1080×2400 ARGB_8888, bounded decode), uploaded to an independent RGBA8 texture, and rendered through a persistent scene COVER layer.
+
+### Render targets and memory budget
+
+- Verified the shared 128 MiB session budget includes active render targets and cached pool entries. A request that would exceed the budget was rejected before GPU allocation, with statistics unchanged.
+- Verified exact-size render-target pool reuse without repeated GPU allocation; pool remained bounded to four entries / 32 MiB.
+- Verified nested RGBA8 render targets, transparent clears, premultiplied group output, parent-target restoration, four accepted nesting levels, rejection of a fifth level, and prevention of frame presentation while a render target is active.
+- Verified group composition applies two independent masks to the completed offscreen group before blending the group as one texture.
+
+### Compositor and scene regression
+
+- Verified normal/additive/multiply/screen blending, independent R8 masks and all four mask-combination operations, texture sampling filters and wrap modes, GPU tint and alpha/luminance masking, and atlas inset/UV validation.
+- Verified independent layer bounds, rotation, alpha, five 45-degree pivot positions, STRETCH/CONTAIN/COVER fit modes, and one-frame composition/presentation.
+- Verified persistent scene layer IDs, parameter updates, reorder, removal, clear, nested groups (up to four levels), inherited opacity/visibility, reparenting, and cycle/depth guards.
+- Diagnostic log reported all visual frames presented, including real-image rendering. This records successful presentation; it is not a substitute for a separate human review of captured screenshots.
+
+### Teardown result
+
+- After surface destruction and EGL detach, the native diagnostic reported zero remaining independent texture handles and zero active EGL sessions.
+- All session-owned GPU texture handles were released. No EGL session leak was reported.
+
+### Validation scope
+
+This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI and the compile-time resource-manager smoke target remain separate build-time checks; the smoke target is not a runtime test.
 
 ## Next separation step
 
