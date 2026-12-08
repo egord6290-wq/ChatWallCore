@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -89,6 +89,8 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMask' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionPivot' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_pivot' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_draw_region_fit' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_uv' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeFrameEnd' build/native/exports.txt
           grep -q 'wlc_graphics_live_texture_count' build/native/exports.txt

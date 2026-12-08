@@ -214,6 +214,12 @@ public final class ChatWallCore {
                 x, y, width, height, rotationRadians, opacity, pivotX, pivotY);
     }
 
+    public static synchronized Future<Boolean> nativeDrawTextureRegionFit(int id, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionFit(textureId, x, y, width, height, rotationRadians, opacity, fitMode);
+    }
+
     public static synchronized Future<Boolean> nativeFrameEnd(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.frameEnd();

@@ -37,6 +37,8 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_tint(WlcSessionId session
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_pivot(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float pivot_x, float pivot_y);
 /** Draws through a second GPU texture: mode 0 uses mask alpha, mode 1 uses Rec.601 luminance. */
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_mask(WlcSessionId session_id, WlcTextureId texture_id, WlcTextureId mask_texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float u0, float v0, float u1, float v1, int mask_mode);
+/** Draws into a destination rectangle: 0 stretch, 1 contain, 2 cover. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, int32_t fit_mode);
 /** Presents the composed frame with eglSwapBuffers. */
 WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId session_id, WlcTextureId texture_id);
