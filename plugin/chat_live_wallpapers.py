@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build12"
+__version__ = "9.9.15-native-still-surface-build13"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -2431,11 +2431,32 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         """Где вставить слой обоев: прямо над фоном чата и ниже контейнера кружка."""
         parent, idx, anchor = None, 0, None
         try:
+            bg_field = _get_field_obj(frag, "backgroundView")
             bg = _field(frag, "backgroundView")
             if bg is not None:
                 p = bg.getParent()
                 if p is not None:
                     parent, idx, anchor = p, int(p.indexOfChild(bg)) + 1, bg
+                    self.log("Native anchor discovery: backgroundView=%s parent=%s childIndex=%d" %
+                             (str(bg.getClass().getName()), str(p.getClass().getName()), idx - 1))
+            else:
+                self.log("Native anchor discovery: backgroundView field=%s value=null; fragment=%s" %
+                         ("found" if bg_field is not None else "missing",
+                          str(frag.getClass().getName())))
+                try:
+                    fields = []
+                    c = frag.getClass()
+                    while c is not None:
+                        for f in c.getDeclaredFields():
+                            name = str(f.getName())
+                            typ = str(f.getType().getName())
+                            if ("view" in typ.lower() or "background" in name.lower()
+                                    or "actionbar" in name.lower()):
+                                fields.append(str(c.getSimpleName()) + "." + name + ":" + typ)
+                        c = c.getSuperclass()
+                    self.log("Native anchor candidate fields: " + " | ".join(fields[:60]))
+                except Exception as field_error:
+                    self.log("Native anchor field scan failed: " + str(field_error))
         except Exception as e:
             self.log(f"find_chat_bg_container: {e}")
         if parent is None:
