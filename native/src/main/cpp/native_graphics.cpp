@@ -119,7 +119,11 @@ void logError(const char* format, ...) {
     char message[512] = {};
     va_list args;
     va_start(args, format);
-    std::vsnprintf(message, sizeof(message), format == nullptr ? "" : format, args);
+    if (format == nullptr) {
+        message[0] = '\0';
+    } else {
+        std::vsnprintf(message, sizeof(message), format, args);
+    }
     va_end(args);
 
     const WlcGraphicsLogCallback callback = gLogCallback.load();
