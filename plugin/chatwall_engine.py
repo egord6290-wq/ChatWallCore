@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ChatWallEngine — отдельный графический движок для плагинов ExteraGram/AyuGram."""
+"""ChatWallEngine — отдельный графический движок и диагностическая среда для плагинов ExteraGram/AyuGram."""
 import base64
 import io
 import hashlib
