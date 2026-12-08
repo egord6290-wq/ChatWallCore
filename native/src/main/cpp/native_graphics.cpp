@@ -1114,7 +1114,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             "varying vec2 vTexCoord;\n"
             "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
         static const char* fragmentSource =
-            "precision highp float;\n"
+            "precision mediump float;\n"
             "varying vec2 vTexCoord;\n"
             "uniform sampler2D uTexture;\n"
             "uniform vec2 uTexelSize;\n"
@@ -1184,6 +1184,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
 
     // Horizontal pass: source texture -> reusable scratch framebuffer.
     glBindFramebuffer(GL_FRAMEBUFFER, session->blurFramebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                           session->blurTexture, 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glUniform2f(session->blurDirectionUniform, 1.0f, 0.0f);
