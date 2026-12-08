@@ -11,6 +11,7 @@ import io
 import json
 import lzma
 import os
+import queue
 import threading
 import zipfile
 import time
