@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.31.0-build1: render-target pooling and GPU memory accounting"
+__description__ = "ChatWall Native 0.31.0-build2: render-target pooling and shared GPU budget guard"
 __author__ = "@DeathSpank17"
-__version__ = "0.31.0-build1"
+__version__ = "0.31.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -1153,6 +1153,51 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Render-target pool frame presentation failed")
 
             delete(reused)
+
+            # Exercise the shared 128 MiB budget without allocating the rejected 64 MiB target:
+            # 49 MiB active texture + 16 MiB pooled target leaves less than 64 MiB available.
+            budget_texture = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if budget_texture <= 0:
+                raise RuntimeError("Unable to create texture for shared GPU budget test")
+            handles.append(budget_texture)
+            budget_buffer = ByteBuffer.allocateDirect(49 * 1024 * 1024)
+            budget_upload = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(budget_texture), budget_buffer,
+                 Integer(3584), Integer(3584), Integer(0)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            budget_buffer = None
+            if not budget_upload:
+                raise RuntimeError("49 MiB budget-test texture upload failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+
+            budget_pool_target = create(2048, 2048)
+            delete(budget_pool_target)
+            expected_pool_bytes = 16 * 1024 * 1024 + (128 * 96 * 4)
+            expected_active_bytes = 49 * 1024 * 1024
+            budget_stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(budget_texture)), (INT_CLASS, LONG_CLASS)))
+            if ("rt_pool_count=2" not in budget_stats
+                    or "rt_pool_bytes=" + str(expected_pool_bytes) not in budget_stats
+                    or "rt_active_bytes=" + str(expected_active_bytes) not in budget_stats):
+                raise RuntimeError("Shared GPU budget setup/accounting mismatch: " + budget_stats)
+
+            rejected_target = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(4096), Integer(4096)),
+                (INT_CLASS, INT_CLASS, INT_CLASS)))
+            budget_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
+            if rejected_target != 0 or "Session GPU texture budget exceeded" not in budget_error:
+                raise RuntimeError("128 MiB shared GPU budget did not reject a 64 MiB target: handle="
+                                   + str(rejected_target) + "; error=" + budget_error)
+            after_rejection = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(budget_texture)), (INT_CLASS, LONG_CLASS)))
+            if ("rt_pool_count=2" not in after_rejection
+                    or "rt_pool_bytes=" + str(expected_pool_bytes) not in after_rejection
+                    or "rt_active_bytes=" + str(expected_active_bytes) not in after_rejection):
+                raise RuntimeError("Rejected allocation changed shared GPU budget accounting: " + after_rejection)
+            self.log("Успех: общий лимит 128 MiB учитывает активную текстуру (49 MiB) и FBO-пул (16 MiB); запрос ещё 64 MiB отклонён до GPU-аллокации, статистика не изменилась.")
+            delete(budget_texture)
+
             probe = create(112, 48)
             for width in (64, 72, 80, 88, 96):
                 handle = create(width, 48)
