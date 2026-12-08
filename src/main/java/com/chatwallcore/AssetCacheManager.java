@@ -64,7 +64,7 @@ final class AssetCacheManager {
         Iterator<Map.Entry<String, Integer>> iterator = states.entrySet().iterator();
         while (states.size() > MAX_STATE_ENTRIES && iterator.hasNext()) {
             String candidate = iterator.next().getKey();
-            if (!jobs.containsKey(candidate) && !cache.containsKey(candidate)) iterator.remove();
+            if (!jobs.containsKey(candidate)) iterator.remove();
         }
     }
 
@@ -87,7 +87,7 @@ final class AssetCacheManager {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
                     if (jobs.get(key) == this) {
                         jobs.remove(key);
-                        putStateLocked(key, STATE_MISSING);
+                        states.remove(key);
                     }
                     return;
                 }
@@ -114,7 +114,7 @@ final class AssetCacheManager {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
                     if (jobs.get(key) == this) {
                         jobs.remove(key);
-                        putStateLocked(key, STATE_MISSING);
+                        states.remove(key);
                     }
                     return;
                 }
@@ -123,7 +123,7 @@ final class AssetCacheManager {
                     Entry old = cache.put(key, new Entry(decoded, bytes));
                     if (old != null) cachedBytes -= old.bytes;
                     cachedBytes += bytes;
-                    putStateLocked(key, STATE_PREPARED);
+                    states.remove(key);
                 } else {
                     putStateLocked(key, STATE_FAILED);
                     failures++;
@@ -169,7 +169,7 @@ final class AssetCacheManager {
             if (key.equals(protectedKey) || isAssignedLocked(key)) continue;
             cachedBytes -= candidate.getValue().bytes;
             iterator.remove();
-            putStateLocked(key, STATE_MISSING);
+            states.remove(key);
             evictions++;
         }
         return cachedBytes <= budgetBytes - needed;
@@ -189,7 +189,7 @@ final class AssetCacheManager {
         if (!hasCurrentSubscriberLocked(job)) {
             jobs.remove(assignment.key);
             if (!job.started) workers.getQueue().remove(job);
-            putStateLocked(assignment.key, STATE_MISSING);
+            states.remove(assignment.key);
         }
     }
 
@@ -226,7 +226,7 @@ final class AssetCacheManager {
             if (assignment == null || !assignment.key.equals(key)
                     || assignment.generation != generation) return false;
             Entry ready = cache.get(key);
-            if (ready != null) { hits++; putStateLocked(key, STATE_PREPARED); return true; }
+            if (ready != null) { hits++; states.remove(key); return true; }
             misses++;
             Job existing = jobs.get(key);
             if (existing != null) {
@@ -282,7 +282,7 @@ final class AssetCacheManager {
             if (removed != null) cachedBytes -= removed.bytes;
             Job job = jobs.remove(key);
             if (job != null && !job.started) workers.getQueue().remove(job);
-            putStateLocked(key, STATE_MISSING);
+            states.remove(key);
         }
     }
 
