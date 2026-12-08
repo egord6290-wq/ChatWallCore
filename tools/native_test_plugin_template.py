@@ -482,7 +482,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _on_diagnostic_dialog_dismissed(self, dismissed_dialog):
         with self._lock:
-            if self._dialog is not dismissed_dialog:
+            if self._dialog != dismissed_dialog:
                 return
             self._dialog = None
             self._surface_generation += 1
