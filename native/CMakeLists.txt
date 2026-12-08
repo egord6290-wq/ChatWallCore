@@ -41,10 +41,15 @@ target_link_libraries(wlc_graphics PRIVATE
 add_library(wlc_c_api_header_smoke OBJECT
     src/test/c_api_header_smoke.c
 )
-target_include_directories(wlc_c_api_header_smoke PRIVATE include)
-target_compile_features(wlc_c_api_header_smoke PRIVATE c_std_11)
-target_compile_options(wlc_c_api_header_smoke PRIVATE
-    -Wall
-    -Wextra
-    -Werror
+add_library(wlc_android_api_header_smoke OBJECT
+    src/test/android_api_header_smoke.c
 )
+foreach(target wlc_c_api_header_smoke wlc_android_api_header_smoke)
+    target_include_directories(${target} PRIVATE include)
+    target_compile_features(${target} PRIVATE c_std_11)
+    target_compile_options(${target} PRIVATE
+        -Wall
+        -Wextra
+        -Werror
+    )
+endforeach()
