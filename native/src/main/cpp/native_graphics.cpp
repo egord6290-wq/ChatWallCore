@@ -4,6 +4,7 @@
 #include "wlc_gles_framebuffer.h"
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
+#include "wlc_gles_program.h"
 
 #include <GLES2/gl2.h>
 
@@ -200,7 +201,7 @@ void destroySession(RenderSession* session) {
         session->renderTargetPoolBytes = 0;
         if (session->blurFramebuffer != 0) wlc_gles_framebuffer_delete(session->blurFramebuffer);
         if (session->blurTexture != 0) wlc_gles_texture_delete(session->blurTexture);
-        if (session->blurProgram != 0) glDeleteProgram(session->blurProgram);
+        if (session->blurProgram != 0) wlc_gles_program_delete(session->blurProgram);
         session->blurFramebuffer = session->blurTexture = session->blurProgram = 0;
         session->blurScratchBytes = 0;
         for (auto& entry : session->textures) {
@@ -213,7 +214,7 @@ void destroySession(RenderSession* session) {
             session->texture = 0;
         }
         if (session->shaderProgram != 0) {
-            glDeleteProgram(session->shaderProgram);
+            wlc_gles_program_delete(session->shaderProgram);
             session->shaderProgram = 0;
         }
     }
@@ -294,20 +295,20 @@ bool ensureTexturePipeline(RenderSession* session) {
     if (program == 0) return false;
 
     session->shaderProgram = program;
-    session->positionAttribute = glGetAttribLocation(program, "aPosition");
-    session->texCoordAttribute = glGetAttribLocation(program, "aTexCoord");
-    session->samplerUniform = glGetUniformLocation(program, "uTexture");
-    session->alphaUniform = glGetUniformLocation(program, "uAlpha");
-    session->tintUniform = glGetUniformLocation(program, "uTint");
-    session->maskSamplerUniform = glGetUniformLocation(program, "uMask");
-    session->mask2SamplerUniform = glGetUniformLocation(program, "uMask2");
-    session->mask2EnabledUniform = glGetUniformLocation(program, "uMask2Enabled");
-    session->mask2ModeUniform = glGetUniformLocation(program, "uMask2Mode");
-    session->maskCombineUniform = glGetUniformLocation(program, "uMaskCombine");
-    session->maskEnabledUniform = glGetUniformLocation(program, "uMaskEnabled");
-    session->maskModeUniform = glGetUniformLocation(program, "uMaskMode");
-    session->channelModeUniform = glGetUniformLocation(program, "uChannelMode");
-    session->blendModeUniform = glGetUniformLocation(program, "uBlendMode");
+    session->positionAttribute = wlc_gles_program_attribute_location(program, "aPosition");
+    session->texCoordAttribute = wlc_gles_program_attribute_location(program, "aTexCoord");
+    session->samplerUniform = wlc_gles_program_uniform_location(program, "uTexture");
+    session->alphaUniform = wlc_gles_program_uniform_location(program, "uAlpha");
+    session->tintUniform = wlc_gles_program_uniform_location(program, "uTint");
+    session->maskSamplerUniform = wlc_gles_program_uniform_location(program, "uMask");
+    session->mask2SamplerUniform = wlc_gles_program_uniform_location(program, "uMask2");
+    session->mask2EnabledUniform = wlc_gles_program_uniform_location(program, "uMask2Enabled");
+    session->mask2ModeUniform = wlc_gles_program_uniform_location(program, "uMask2Mode");
+    session->maskCombineUniform = wlc_gles_program_uniform_location(program, "uMaskCombine");
+    session->maskEnabledUniform = wlc_gles_program_uniform_location(program, "uMaskEnabled");
+    session->maskModeUniform = wlc_gles_program_uniform_location(program, "uMaskMode");
+    session->channelModeUniform = wlc_gles_program_uniform_location(program, "uChannelMode");
+    session->blendModeUniform = wlc_gles_program_uniform_location(program, "uBlendMode");
     if (session->positionAttribute < 0 || session->texCoordAttribute < 0
             || session->samplerUniform < 0 || session->alphaUniform < 0
             || session->tintUniform < 0 || session->maskSamplerUniform < 0
@@ -367,15 +368,15 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         ++session->textureAllocations;
     }
 
-    glUseProgram(session->shaderProgram);
+    wlc_gles_program_use(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, session->texture);
-    glUniform1i(session->samplerUniform, 0);
-    glUniform1f(session->alphaUniform, 1.0f);
-    glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    glUniform1f(session->maskEnabledUniform, 0.0f);
-    glUniform1f(session->channelModeUniform, 0.0f);
-    glUniform1f(session->blendModeUniform, 0.0f);
+    wlc_gles_uniform_1i(session->samplerUniform, 0);
+    wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
+    wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
+    wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
+    wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
+    wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
@@ -390,7 +391,7 @@ const WlcGlesVertexAttribute attributes[] = {
         return false;
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    glUseProgram(0);
+    wlc_gles_program_use(0);
     if (!checkGlError("Textured quad draw failed")) return false;
     if (platformSwapBuffers(session) == false) {
         setPlatformError(session, "Platform swap after texture render failed");
@@ -404,15 +405,15 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
     glViewport(0, 0, width, height);
-    glUseProgram(session->shaderProgram);
+    wlc_gles_program_use(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
-    glUniform1i(session->samplerUniform, 0);
-    glUniform1f(session->alphaUniform, 1.0f);
-    glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    glUniform1f(session->maskEnabledUniform, 0.0f);
-    glUniform1f(session->channelModeUniform, 0.0f);
-    glUniform1f(session->blendModeUniform, 0.0f);
+    wlc_gles_uniform_1i(session->samplerUniform, 0);
+    wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
+    wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
+    wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
+    wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
+    wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
@@ -427,7 +428,7 @@ const WlcGlesVertexAttribute attributes[] = {
         return false;
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    glUseProgram(0);
+    wlc_gles_program_use(0);
     if (!checkGlError("Independent texture draw failed")) return false;
     if (platformSwapBuffers(session) == false) { setPlatformError(session, "Platform swap after independent texture draw failed"); return false; }
     return true;
@@ -1012,13 +1013,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             wlc_gles_framebuffer_bind(0);
             return false;
         }
-        session->blurPositionAttribute = glGetAttribLocation(session->blurProgram, "aPosition");
-        session->blurTexCoordAttribute = glGetAttribLocation(session->blurProgram, "aTexCoord");
-        session->blurSamplerUniform = glGetUniformLocation(session->blurProgram, "uTexture");
-        session->blurTexelSizeUniform = glGetUniformLocation(session->blurProgram, "uTexelSize");
-        session->blurDirectionUniform = glGetUniformLocation(session->blurProgram, "uDirection");
-        session->blurRadiusUniform = glGetUniformLocation(session->blurProgram, "uRadius");
-        session->blurWeightsUniform = glGetUniformLocation(session->blurProgram, "uWeights");
+        session->blurPositionAttribute = wlc_gles_program_attribute_location(session->blurProgram, "aPosition");
+        session->blurTexCoordAttribute = wlc_gles_program_attribute_location(session->blurProgram, "aTexCoord");
+        session->blurSamplerUniform = wlc_gles_program_uniform_location(session->blurProgram, "uTexture");
+        session->blurTexelSizeUniform = wlc_gles_program_uniform_location(session->blurProgram, "uTexelSize");
+        session->blurDirectionUniform = wlc_gles_program_uniform_location(session->blurProgram, "uDirection");
+        session->blurRadiusUniform = wlc_gles_program_uniform_location(session->blurProgram, "uRadius");
+        session->blurWeightsUniform = wlc_gles_program_uniform_location(session->blurProgram, "uWeights");
     }
 
     static const GLfloat vertices[] = {
@@ -1028,7 +1029,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
          1.0f,  1.0f, 1.0f, 0.0f
     };
     glDisable(GL_BLEND);
-    glUseProgram(session->blurProgram);
+    wlc_gles_program_use(session->blurProgram);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
     const WlcGlesVertexAttribute blurAttributes[] = {
@@ -1037,8 +1038,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         {static_cast<GLuint>(session->blurTexCoordAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
     };
-    glUniform1i(session->blurSamplerUniform, 0);
-    glUniform2f(session->blurTexelSizeUniform, 1.0f / static_cast<float>(width),
+    wlc_gles_uniform_1i(session->blurSamplerUniform, 0);
+    wlc_gles_uniform_2f(session->blurTexelSizeUniform, 1.0f / static_cast<float>(width),
                 1.0f / static_cast<float>(height));
     const int32_t iterations = radius > 8 ? 2 : 1;
     const float sigma = std::max(0.65f, static_cast<float>(radius) /
@@ -1053,8 +1054,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         weightSum += (i == 0 ? 1.0f : 2.0f) * weights[i];
     }
     for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
-    glUniform1f(session->blurRadiusUniform, sampleStep);
-    glUniform1fv(session->blurWeightsUniform, 7, weights);
+    wlc_gles_uniform_1f(session->blurRadiusUniform, sampleStep);
+    wlc_gles_uniform_1fv(session->blurWeightsUniform, 7, weights);
     glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
 
     // Each iteration is a separable 13-tap Gaussian pass. Wide radii use
@@ -1064,7 +1065,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         wlc_gles_framebuffer_attach_texture(session->blurTexture);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, it->second.glId);
-        glUniform2f(session->blurDirectionUniform, 1.0f, 0.0f);
+        wlc_gles_uniform_2f(session->blurDirectionUniform, 1.0f, 0.0f);
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
                                   sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
             setLastError("Gaussian blur horizontal draw layout is invalid");
@@ -1082,7 +1083,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             return false;
         }
         glBindTexture(GL_TEXTURE_2D, session->blurTexture);
-        glUniform2f(session->blurDirectionUniform, 0.0f, 1.0f);
+        wlc_gles_uniform_2f(session->blurDirectionUniform, 0.0f, 1.0f);
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
                                   sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
             setLastError("Gaussian blur vertical draw layout is invalid");
@@ -1096,7 +1097,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
-    glUseProgram(0);
+    wlc_gles_program_use(0);
     wlc_gles_framebuffer_bind(0);
     glViewport(0, 0, platformWidth(session),
                platformHeight(session));
@@ -1259,7 +1260,7 @@ static bool drawTextureRegionUvTintMultiMask(
         vertices[i * 4 + 3] = uv[i * 2 + 1];
     }
 
-    glUseProgram(session->shaderProgram);
+    wlc_gles_program_use(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
@@ -1267,18 +1268,18 @@ static bool drawTextureRegionUvTintMultiMask(
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
     if (!checkGlError("Compositor texture sampling setup failed")) return false;
-    glUniform1i(session->samplerUniform, 0);
-    glUniform1f(session->alphaUniform, opacity);
-    glUniform4f(session->tintUniform, red, green, blue, tintAlpha);
-    glUniform1i(session->maskSamplerUniform, 1);
-    glUniform1f(session->maskEnabledUniform, maskHandle == 0 ? 0.0f : 1.0f);
-    glUniform1f(session->maskModeUniform, static_cast<float>(maskMode));
-    glUniform1i(session->mask2SamplerUniform, 2);
-    glUniform1f(session->mask2EnabledUniform, maskHandle2 == 0 ? 0.0f : 1.0f);
-    glUniform1f(session->mask2ModeUniform, static_cast<float>(maskMode2));
-    glUniform1f(session->maskCombineUniform, static_cast<float>(combineMode));
-    glUniform1f(session->channelModeUniform, static_cast<float>(channelMode));
-    glUniform1f(session->blendModeUniform, static_cast<float>(effectiveBlendMode));
+    wlc_gles_uniform_1i(session->samplerUniform, 0);
+    wlc_gles_uniform_1f(session->alphaUniform, opacity);
+    wlc_gles_uniform_4f(session->tintUniform, red, green, blue, tintAlpha);
+    wlc_gles_uniform_1i(session->maskSamplerUniform, 1);
+    wlc_gles_uniform_1f(session->maskEnabledUniform, maskHandle == 0 ? 0.0f : 1.0f);
+    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(maskMode));
+    wlc_gles_uniform_1i(session->mask2SamplerUniform, 2);
+    wlc_gles_uniform_1f(session->mask2EnabledUniform, maskHandle2 == 0 ? 0.0f : 1.0f);
+    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(maskMode2));
+    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(combineMode));
+    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(channelMode));
+    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(effectiveBlendMode));
     if (maskHandle != 0) {
         glActiveTexture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, maskIt->second.glId);
@@ -1348,7 +1349,7 @@ const WlcGlesVertexAttribute attributes[] = {
     };
     wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    glUseProgram(0);
+    wlc_gles_program_use(0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE2);
@@ -1538,7 +1539,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
         return false;
     }
     wlc_gles_framebuffer_bind(0);
-    glUseProgram(0);
+    wlc_gles_program_use(0);
     glDisable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     const bool swapped = platformSwapBuffers(session);

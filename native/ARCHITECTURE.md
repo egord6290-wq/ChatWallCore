@@ -45,6 +45,13 @@ The native library is split into four layers. The split is intentionally increme
 - The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and render policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
 
+### GLES program and uniform utility
+
+- `src/main/cpp/wlc_gles_program.h/.cpp` owns program attribute/uniform lookup, program activation/deletion, and typed uniform submission.
+- The utility requires an already-current GLES context on the render thread. Program handles and cached locations remain owned by the graphics core/session.
+- The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
+- This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
+
 ### Android/EGL adapter
 
 - `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
@@ -68,7 +75,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next architectural boundary is GLES device state and shader-program interaction. Extract uniform/program and fixed-function state operations behind cohesive private utilities while keeping session ownership, public handles, scene composition, geometry generation, and resource policy in the core.
+The next architectural boundary is GLES device state and fixed-function state operations. Extract viewport, blend, clear, texture-unit, and pixel-store state behind cohesive private utilities while keeping session ownership, public handles, scene composition, geometry generation, and resource policy in the core.
 
 That extraction must preserve:
 
