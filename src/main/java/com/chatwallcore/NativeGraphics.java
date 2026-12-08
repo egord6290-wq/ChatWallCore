@@ -193,6 +193,24 @@ public final class NativeGraphics {
                         x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1, maskMode);
     }
 
+    /** Draws R/RG textures with explicit channel interpretation; mask channels: alpha, luminance, red, green. */
+    public static boolean textureDrawRegionChannels(long sessionId, long textureId, long maskTextureId,
+            int channelMode, int maskChannel, float x, float y, float width, float height,
+            float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L
+                && channelMode >= 0 && channelMode <= 3 && maskChannel >= 0 && maskChannel <= 3
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && isFinite(u0) && isFinite(v0) && isFinite(u1) && isFinite(v1)
+                && u0 >= 0.0f && v0 >= 0.0f && u1 <= 1.0f && v1 <= 1.0f
+                && u1 > u0 && v1 > v0
+                && nativeTextureDrawRegionChannels(sessionId, textureId, maskTextureId,
+                        channelMode, maskChannel, x, y, width, height, rotationRadians,
+                        opacity, u0, v0, u1, v1);
+    }
+
     /** Draws a layer rotated around a normalized pivot within its own bounds. */
     public static boolean textureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
@@ -665,6 +683,20 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues explicit R/RG channel interpretation and optional red/green mask sampling. */
+        public synchronized Future<Boolean> drawTextureRegionChannels(final long textureId, final long maskTextureId,
+                final int channelMode, final int maskChannel, final float x, final float y,
+                final float width, final float height, final float rotationRadians, final float opacity,
+                final float u0, final float v0, final float u1, final float v1) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionChannels(
+                            sessionId, textureId, maskTextureId, channelMode, maskChannel,
+                            x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1));
+                }
+            });
+        }
+
         /** Queues a layer draw using a custom normalized rotation pivot. */
         public synchronized Future<Boolean> drawTextureRegionPivot(final long textureId,
                 final float x, final float y, final float width, final float height,
@@ -930,6 +962,9 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionMask(long sessionId, long textureId, long maskTextureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float u0, float v0, float u1, float v1, int maskMode);
+    private static native boolean nativeTextureDrawRegionChannels(long sessionId, long textureId, long maskTextureId,
+            int channelMode, int maskChannel, float x, float y, float width, float height,
+            float rotationRadians, float opacity, float u0, float v0, float u1, float v1);
     private static native boolean nativeTextureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float pivotX, float pivotY);

@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.23.0-build1: R8/RG8/RGB8/RGBA8 texture formats"
+__description__ = "ChatWall Native 0.24.0-build1: R8/RG8 channel semantics and mask channels"
 __author__ = "@DeathSpank17"
-__version__ = "0.23.0-build1"
+__version__ = "0.24.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.23.0-build1 | r8-rg8-rgb8-rgba8-texture-formats | Native core 0.19.0 | DEX 0.22.0")
+            self.log("Plugin build: 0.24.0-build1 | explicit-r-rg-channel-semantics | Native core 0.20.0 | DEX 0.23.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -658,6 +658,101 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         (Integer(renderer_id), Long(texture_id)), (INT_CLASS, LONG_CLASS))
                 except Exception:
                     pass
+
+    def _run_channel_semantics_test(self, renderer_id, generation):
+        self.log("Channel semantics: R8 grayscale, R8 alpha, RG8 luminance-alpha and R8 red-channel mask.")
+        handles = []
+        width, height = 96, 64
+
+        def create_texture():
+            handle = int(self._surface_future(
+                generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if handle <= 0:
+                raise RuntimeError("Channel semantics texture allocation failed")
+            handles.append(handle)
+            return handle
+
+        def upload(handle, values, pixel_format):
+            buffer = ByteBuffer.allocateDirect(len(values))
+            for value in values:
+                buffer.put(value if value < 128 else value - 256)
+            buffer.flip()
+            ok = bool(self._surface_future(
+                generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(handle), buffer, Integer(width), Integer(height), Integer(pixel_format)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not ok:
+                raise RuntimeError("Channel semantics upload failed: " + str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError")))
+
+        def draw(texture, mask, channel_mode, mask_channel, x, y, w, h):
+            ok = bool(self._surface_future(
+                generation, renderer_id, "nativeDrawTextureRegionChannels",
+                (Integer(renderer_id), Long(texture), Long(mask), Integer(channel_mode), Integer(mask_channel),
+                 Float(x), Float(y), Float(w), Float(h), Float(0.0), Float(1.0),
+                 Float(0.0), Float(0.0), Float(1.0), Float(1.0)),
+                (INT_CLASS, LONG_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not ok:
+                raise RuntimeError("Channel semantics draw rejected: " + str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError")))
+
+        try:
+            r8 = create_texture()
+            rg8 = create_texture()
+            rgba = create_texture()
+            r_pixels = bytearray(width * height)
+            rg_pixels = bytearray(width * height * 2)
+            rgba_pixels = bytearray(width * height * 4)
+            for y in range(height):
+                for x in range(width):
+                    red = int(255 * x / (width - 1))
+                    green = int(255 * y / (height - 1))
+                    index = y * width + x
+                    r_pixels[index] = red
+                    rg_pixels[index * 2] = red
+                    rg_pixels[index * 2 + 1] = green
+                    offset = index * 4
+                    rgba_pixels[offset:offset + 4] = bytes((255, 150, 35, 255))
+            upload(r8, r_pixels, 2)
+            upload(rg8, rg_pixels, 3)
+            upload(rgba, rgba_pixels, 0)
+
+            began = bool(self._surface_future(
+                generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not began:
+                raise RuntimeError("Unable to begin channel semantics frame")
+            try:
+                draw(r8, 0, 1, 0, 0.04, 0.10, 0.43, 0.32)
+                draw(r8, 0, 2, 0, 0.53, 0.10, 0.43, 0.32)
+                draw(rg8, 0, 3, 0, 0.04, 0.54, 0.43, 0.32)
+                draw(rgba, r8, 0, 2, 0.53, 0.54, 0.43, 0.32)
+            finally:
+                ended = bool(self._surface_future(
+                    generation, renderer_id, "nativeFrameEnd",
+                    (Integer(renderer_id),), (INT_CLASS,)))
+            if not ended:
+                raise RuntimeError("Channel semantics frame present failed")
+            self.log("Channel semantics visual frame presented: R8 grayscale, R8-as-alpha, RG8 R-as-gray/G-as-alpha, R8 red-channel mask.")
+            Thread.sleep(3000)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: явная интерпретация R/RG-каналов и выбор красного/зелёного канала маски."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                still_owned = (not self._unloading and self._renderer_id == renderer_id
+                               and self._surface_generation == generation)
+            if still_owned:
+                for handle in handles:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                    except Exception:
+                        break
 
     def _run_independent_texture_test(self, renderer_id, generation):
         self.log("Independent GPU textures: creating three separate handles.")
@@ -1638,6 +1733,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: explicit pixel format tests starting.")
                 self._run_pixel_format_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: R/RG channel semantics and mask-channel tests starting.")
+                self._run_channel_semantics_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)

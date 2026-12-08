@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.17.0";
+    public static final String VERSION = "0.18.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -245,6 +245,17 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.drawTextureRegionMask(textureId, maskTextureId,
                 x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1, maskMode);
+    }
+
+    /** Draws a layer with explicit R/RG sampling and selectable alpha/luminance/red/green mask channel. */
+    public static synchronized Future<Boolean> nativeDrawTextureRegionChannels(int id, long textureId,
+            long maskTextureId, int channelMode, int maskChannel,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionChannels(textureId, maskTextureId,
+                channelMode, maskChannel, x, y, width, height, rotationRadians, opacity,
+                u0, v0, u1, v1);
     }
 
     public static synchronized Future<Boolean> nativeDrawTextureRegionPivot(int id, long textureId,
