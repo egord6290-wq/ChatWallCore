@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Общее нативное графическое ядро GLES для других плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.0-build3-settings-recovery"
+__version__ = "0.27.0-build4-picker-settings-layout"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 
@@ -325,6 +325,8 @@ class ChatWallEnginePlugin(BasePlugin):
         except Exception as exception:
             self.log("Usage note unavailable: " + str(exception))
             usage_note = Text(text=" ", subtext="ChatWallEngine — отдельный графический движок.")
+        # Keep the diagnostic tools together near the top. The plugin
+        # description is informational and belongs at the very bottom.
         return [
             Header(text="Состояние ядра"),
             Text(
@@ -334,10 +336,11 @@ class ChatWallEnginePlugin(BasePlugin):
                 "Нативный модуль не загружен. Проверь ABI устройства и журнал плагина."
             ),
             Divider(),
+        ] + diagnostics + [
+            Divider(),
             Header(text="О плагине"),
             usage_note,
-            Divider(),
-        ] + diagnostics
+        ]
 
 
 # Full native regression suite, bound to engine-owned DEX and .so.
@@ -351,9 +354,34 @@ def get_method(class_name, name, *parameter_types):
         current = Class.forName(String(class_name))
     except Exception:
         return None
+
+    resolved_types = []
+    primitive_types = {
+        "int": INT_CLASS,
+        "float": FLOAT_CLASS,
+        "double": DOUBLE_CLASS,
+        "long": LONG_CLASS,
+        "boolean": _J("java.lang.Boolean").TYPE,
+        "byte": _J("java.lang.Byte").TYPE,
+        "short": _J("java.lang.Short").TYPE,
+        "char": _J("java.lang.Character").TYPE,
+    }
+    try:
+        for parameter_type in parameter_types:
+            if isinstance(parameter_type, str):
+                resolved_types.append(
+                    primitive_types.get(parameter_type)
+                    or Class.forName(String(parameter_type))
+                )
+            else:
+                resolved_types.append(parameter_type)
+    except Exception as exception:
+        Log.w(String(LOG_TAG), String("Method parameter resolution failed: " + str(exception)))
+        return None
+
     while current is not None:
         try:
-            method = current.getDeclaredMethod(String(name), *parameter_types)
+            method = current.getDeclaredMethod(String(name), *resolved_types)
             method.setAccessible(True)
             return method
         except Exception:
@@ -2289,15 +2317,22 @@ class ChatWallEngineDiagnostics(object):
             intent.setType("image/*")
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+
+            # Activity.onActivityResult is not a stable hook point in current
+            # ExteraGram builds. Fragment.startActivityForResult dispatches the
+            # result to the fragment that launched the picker, so hook that
+            # concrete fragment implementation (or its inherited method).
             if not self._image_picker_hooked:
+                fragment_class_name = str(fragment.getClass().getName())
+                self.log("Image picker: resolving result callback on " + fragment_class_name)
                 self._image_picker_hooked = self.hook_private(
-                    "org.telegram.ui.LaunchActivity",
+                    fragment_class_name,
                     "onActivityResult",
                     ("int", "int", "android.content.Intent"),
                     self._on_image_picker_result,
                 )
             if not self._image_picker_hooked:
-                raise RuntimeError("Не удалось подключить обработчик выбора изображения")
+                raise RuntimeError("У текущего fragment не найден onActivityResult(int, int, Intent)")
             run_on_ui_thread(lambda: fragment.startActivityForResult(intent, IMAGE_PICKER_REQUEST))
             self.log("Image picker: открыт системный выбор изображения.")
         except Exception as exception:
