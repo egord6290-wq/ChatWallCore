@@ -75,23 +75,23 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderRgba(
         jint width, jint height) {
     if (buffer == nullptr || width <= 0 || height <= 0
             || width > 8192 || height > 8192) {
-        setLastError("Invalid direct RGBA buffer or dimensions");
+        wlc_graphics_internal_set_last_error("Invalid direct RGBA buffer or dimensions");
         return JNI_FALSE;
     }
     const uint64_t required = static_cast<uint64_t>(width)
             * static_cast<uint64_t>(height) * 4U;
     if (required > 64U * 1024U * 1024U) {
-        setLastError("RGBA buffer exceeds the 64 MiB upload limit");
+        wlc_graphics_internal_set_last_error("RGBA buffer exceeds the 64 MiB upload limit");
         return JNI_FALSE;
     }
     const jlong capacity = env->GetDirectBufferCapacity(buffer);
     if (capacity < 0 || static_cast<uint64_t>(capacity) < required) {
-        setLastError("RGBA upload requires a direct ByteBuffer with sufficient capacity");
+        wlc_graphics_internal_set_last_error("RGBA upload requires a direct ByteBuffer with sufficient capacity");
         return JNI_FALSE;
     }
     auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
     if (pixels == nullptr) {
-        setLastError("Unable to access direct RGBA ByteBuffer memory");
+        wlc_graphics_internal_set_last_error("Unable to access direct RGBA ByteBuffer memory");
         return JNI_FALSE;
     }
     return wlc_graphics_render_rgba(static_cast<WlcSessionId>(id), pixels,
@@ -135,25 +135,25 @@ Java_com_chatwallcore_NativeGraphics_nativeSetTextureSampling(JNIEnv*, jclass, j
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height) {
-    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192) { setLastError("Invalid independent texture upload arguments"); return JNI_FALSE; }
+    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192) { wlc_graphics_internal_set_last_error("Invalid independent texture upload arguments"); return JNI_FALSE; }
     const uint64_t required = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * 4ULL;
-    if (required > kMaxTextureBytes) { setLastError("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
+    if (required > kMaxTextureBytes) { wlc_graphics_internal_set_last_error("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
     const jlong capacity = env->GetDirectBufferCapacity(buffer);
-    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { setLastError("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { wlc_graphics_internal_set_last_error("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
     const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
-    if (!pixels) { setLastError("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
+    if (!pixels) { wlc_graphics_internal_set_last_error("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
     return wlc_graphics_texture_upload(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeUploadTextureFormat(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height, jint format) {
-    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192 || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) { setLastError("Invalid independent texture upload arguments or format"); return JNI_FALSE; }
+    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192 || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) { wlc_graphics_internal_set_last_error("Invalid independent texture upload arguments or format"); return JNI_FALSE; }
     const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : format == WLC_PIXEL_FORMAT_RGB8 ? 3ULL : format == WLC_PIXEL_FORMAT_RG8 ? 2ULL : 1ULL;
     const uint64_t required = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
-    if (required > kMaxTextureBytes) { setLastError("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
+    if (required > kMaxTextureBytes) { wlc_graphics_internal_set_last_error("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
     const jlong capacity = env->GetDirectBufferCapacity(buffer);
-    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { setLastError("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
+    if (capacity < 0 || static_cast<uint64_t>(capacity) < required) { wlc_graphics_internal_set_last_error("Independent texture upload requires a sufficiently large direct ByteBuffer"); return JNI_FALSE; }
     const auto* pixels = static_cast<const uint8_t*>(env->GetDirectBufferAddress(buffer));
-    if (!pixels) { setLastError("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
+    if (!pixels) { wlc_graphics_internal_set_last_error("Unable to access independent texture ByteBuffer"); return JNI_FALSE; }
     return wlc_graphics_texture_upload_format(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), pixels, static_cast<uint32_t>(width), static_cast<uint32_t>(height), static_cast<WlcPixelFormat>(format)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
