@@ -7,7 +7,8 @@ import threading
 import traceback
 import zipfile
 
-from android.content import ClipData
+from android.app import Activity
+from android.content import ClipData, Intent
 from android.graphics import Bitmap
 from android.os import Build
 from android.util import Log
@@ -18,19 +19,23 @@ from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
 from java.lang import Class, Double, Float, Integer, Long, String, Thread
+from hook_utils import Hook
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
+from org.telegram.ui import LaunchActivity
 from org.telegram.ui.ActionBar import AlertDialog
+from android_utils import run_on_ui_thread
 from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.18.0-build4: safe Surface cancellation"
+__description__ = "ChatWall Native 0.19.0-build1: Android URI image to GPU scene"
 __author__ = "@DeathSpank17"
-__version__ = "0.18.0-build4"
+__version__ = "0.19.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
+IMAGE_PICKER_REQUEST = 62019
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
 DEX_END = "# === CHATWALL DEX END ==="
 NATIVE_BEGIN = "# === CHATWALL NATIVE BEGIN ==="
@@ -97,6 +102,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._log_lines = []
         self._log_view = None
         self._log_scroll = None
+        self._image_picker_hook = None
+        self._selected_image_uri = None
 
     def log(self, message):
         text = str(message)
@@ -284,6 +291,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 text=self._status,
                 icon="msg_info",
                 on_click=lambda _: self._refresh_status(),
+            ),
+            Text(
+                text="Выбрать изображение для GPU-теста",
+                icon="msg_gallery",
+                on_click=lambda _: self._open_image_picker(),
             ),
             Text(
                 text="Запустить EGL Surface test",
@@ -1017,6 +1029,147 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     except Exception:
                         pass
 
+    def _open_image_picker(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("Нет активного Telegram fragment")
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("image/*")
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if self._image_picker_hook is None:
+                self._image_picker_hook = self.hook_private(
+                    LaunchActivity,
+                    "onActivityResult",
+                    (INT_CLASS, INT_CLASS, Intent),
+                    Hook(after=self._on_image_picker_result),
+                )
+            if self._image_picker_hook is None:
+                raise RuntimeError("Не удалось подключить обработчик выбора изображения")
+            run_on_ui_thread(lambda: fragment.startActivityForResult(intent, IMAGE_PICKER_REQUEST))
+            self.log("Image picker: открыт системный выбор изображения.")
+        except Exception as exception:
+            self.log_exception("Image picker failed", exception)
+
+    def _on_image_picker_result(self, param):
+        try:
+            request, result, data = param.args
+            if int(request) != IMAGE_PICKER_REQUEST:
+                return
+            if int(result) != Activity.RESULT_OK or data is None:
+                self.log("Image picker: выбор отменён.")
+                return
+            uri = data.getData()
+            if uri is None:
+                self.log("Image picker: Android вернул пустой URI.")
+                return
+            try:
+                flags = int(data.getFlags()) & int(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if flags:
+                    ApplicationLoader.applicationContext.getContentResolver().takePersistableUriPermission(uri, flags)
+                    self.log("Image source: persistable read permission acquired.")
+            except Exception as permission_error:
+                self.log("Image source: persistent permission unavailable; current grant will be used: " + str(permission_error))
+            self._selected_image_uri = uri
+            self.log("Image source selected: " + str(uri))
+            self._status = "Изображение выбрано; запусти EGL-тест для загрузки в GPU-сцену."
+        except Exception as exception:
+            self.log_exception("Image picker result failed", exception)
+
+    def _run_real_image_test(self, renderer_id, generation):
+        uri = self._selected_image_uri
+        if uri is None:
+            self.log("Real image stage skipped: сначала выбери изображение в настройках плагина.")
+            return
+        bitmap = None
+        texture_id = 0
+        layer_id = 0
+        try:
+            self._ensure_surface_test_active(generation, renderer_id)
+            self.log("Real image stage: decoding Android content URI off the render thread.")
+            bitmap = self._call(
+                "nativeDecodeImageUri",
+                (ApplicationLoader.applicationContext, uri, Integer(4096)),
+                (OBJECT_CLASS, OBJECT_CLASS, INT_CLASS),
+            )
+            if bitmap is None:
+                raise RuntimeError("Image decoder returned null Bitmap")
+            width = int(bitmap.getWidth())
+            height = int(bitmap.getHeight())
+            self.log("Image decoded: " + str(width) + "x" + str(height) + " ARGB_8888; bounded decode <=4096px / 64 MiB.")
+            self._ensure_surface_test_active(generation, renderer_id)
+
+            texture_id = int(self._surface_future(
+                generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,),
+            ))
+            if texture_id <= 0:
+                raise RuntimeError("Unable to allocate GPU texture for selected image")
+            uploaded = bool(self._surface_future(
+                generation, renderer_id, "nativeUploadBitmapTexture",
+                (Integer(renderer_id), Long(texture_id), bitmap),
+                (INT_CLASS, LONG_CLASS, OBJECT_CLASS),
+            ))
+            if not uploaded:
+                native_error = str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError"
+                ))
+                raise RuntimeError("Bitmap-to-GPU upload failed: " + native_error)
+            self.log("Real image uploaded: Android Bitmap -> RGBA8 -> independent GPU texture.")
+
+            add_signature = (
+                INT_CLASS, LONG_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
+                DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS,
+            )
+            layer_id = int(self._surface_future(
+                generation, renderer_id, "nativeSceneLayerAdd",
+                (Integer(renderer_id), Long(texture_id),
+                 Double(0.0), Double(0.0), Double(1.0), Double(1.0),
+                 Double(0.0), Double(1.0), Integer(2)),
+                add_signature,
+            ))
+            if layer_id <= 0:
+                raise RuntimeError("Unable to add selected image to persistent scene")
+            render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
+            rendered = bool(self._surface_future(
+                generation, renderer_id, "nativeSceneRender",
+                (Integer(renderer_id), Double(0.015), Double(0.02), Double(0.03), Double(1.0)),
+                render_signature,
+            ))
+            if not rendered:
+                raise RuntimeError("Selected image scene render failed")
+            self.log("REAL IMAGE VISUAL CHECK: selected photo fills the Surface using COVER; hold 6 seconds.")
+            Thread.sleep(6000)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: выбранное Android-изображение декодировано, загружено в GPU и выведено через persistent scene."
+            self.log(self._status)
+        finally:
+            if layer_id > 0:
+                try:
+                    self._surface_future(
+                        generation, renderer_id, "nativeSceneLayerRemove",
+                        (Integer(renderer_id), Integer(layer_id)),
+                        (INT_CLASS, INT_CLASS),
+                    )
+                except Exception:
+                    pass
+            if texture_id > 0:
+                try:
+                    self._surface_future(
+                        generation, renderer_id, "nativeDeleteTexture",
+                        (Integer(renderer_id), Long(texture_id)),
+                        (INT_CLASS, LONG_CLASS),
+                    )
+                except Exception:
+                    pass
+            if bitmap is not None:
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+
     def _run_texture_lifecycle_stress_test(self, renderer_id, generation):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
         handles = []
@@ -1231,6 +1384,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._run_independent_texture_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self._run_compositor_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self._run_real_image_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self._run_texture_lifecycle_stress_test(renderer_id, generation)
             except _SurfaceTestCancelled as cancellation:
