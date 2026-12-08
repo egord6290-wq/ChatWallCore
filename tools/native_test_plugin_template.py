@@ -455,7 +455,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 view.getHolder().addCallback(callback)
                 dialog = (
                     AlertDialog.Builder(context)
-                    .setView(root)                    .create()
+                    .setView(root)
+                    .create()
                 )
 
                 class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
