@@ -3,6 +3,7 @@
 #include "wlc_gles_texture.h"
 #include "wlc_gles_framebuffer.h"
 #include "wlc_gles_buffer.h"
+#include "wlc_gles_draw.h"
 
 #include <GLES2/gl2.h>
 
@@ -377,17 +378,17 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
-    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute),
-                          2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat),
-                          reinterpret_cast<const void*>(0));
-    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute),
-                          2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat),
-                          reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+const WlcGlesVertexAttribute attributes[] = {
+        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 0},
+        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+    };
+    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
+                              sizeof(attributes) / sizeof(attributes[0]))) {
+        setLastError("Invalid GLES vertex layout");
+        return false;
+    }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
@@ -414,13 +415,17 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
-    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
-    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+const WlcGlesVertexAttribute attributes[] = {
+        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 0},
+        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+    };
+    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
+                              sizeof(attributes) / sizeof(attributes[0]))) {
+        setLastError("Invalid GLES vertex layout");
+        return false;
+    }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Independent texture draw failed")) return false;
@@ -1026,12 +1031,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     glUseProgram(session->blurProgram);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
-    glEnableVertexAttribArray(static_cast<GLuint>(session->blurPositionAttribute));
-    glEnableVertexAttribArray(static_cast<GLuint>(session->blurTexCoordAttribute));
-    glVertexAttribPointer(static_cast<GLuint>(session->blurPositionAttribute), 2, GL_FLOAT,
-                          GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
-    glVertexAttribPointer(static_cast<GLuint>(session->blurTexCoordAttribute), 2, GL_FLOAT,
-                          GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
+    const WlcGlesVertexAttribute blurAttributes[] = {
+        {static_cast<GLuint>(session->blurPositionAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 0},
+        {static_cast<GLuint>(session->blurTexCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+    };
     glUniform1i(session->blurSamplerUniform, 0);
     glUniform2f(session->blurTexelSizeUniform, 1.0f / static_cast<float>(width),
                 1.0f / static_cast<float>(height));
@@ -1060,7 +1065,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, it->second.glId);
         glUniform2f(session->blurDirectionUniform, 1.0f, 0.0f);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
+                                  sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
+            setLastError("Gaussian blur horizontal draw layout is invalid");
+            wlc_gles_framebuffer_bind(0);
+            return false;
+        }
         if (!checkGlError("Gaussian blur horizontal pass failed")) {
             wlc_gles_framebuffer_bind(0);
             return false;
@@ -1073,14 +1083,17 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         }
         glBindTexture(GL_TEXTURE_2D, session->blurTexture);
         glUniform2f(session->blurDirectionUniform, 0.0f, 1.0f);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
+                                  sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
+            setLastError("Gaussian blur vertical draw layout is invalid");
+            wlc_gles_framebuffer_bind(0);
+            return false;
+        }
         if (!checkGlError("Gaussian blur vertical pass failed")) {
             wlc_gles_framebuffer_bind(0);
             return false;
         }
     }
-    glDisableVertexAttribArray(static_cast<GLuint>(session->blurPositionAttribute));
-    glDisableVertexAttribArray(static_cast<GLuint>(session->blurTexCoordAttribute));
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
@@ -1316,15 +1329,17 @@ static bool drawTextureRegionUvTintMultiMask(
         wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
         return false;
     }
-    glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
-    glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
-            4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
-    glVertexAttribPointer(static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-            4 * sizeof(GLfloat), reinterpret_cast<const void*>(2 * sizeof(GLfloat)));
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
-    glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
+const WlcGlesVertexAttribute attributes[] = {
+        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 0},
+        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+    };
+    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
+                              sizeof(attributes) / sizeof(attributes[0]))) {
+        setLastError("Invalid GLES vertex layout");
+        return false;
+    }
     static const GLfloat fullScreenVertices[] = {
         -1.0f, -1.0f, 0.0f, 1.0f,
          1.0f, -1.0f, 1.0f, 1.0f,
