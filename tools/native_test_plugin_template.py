@@ -8,7 +8,7 @@ import traceback
 import zipfile
 
 from android.app import Activity
-from android.content import ClipData, Intent
+from android.content import ClipData, DialogInterface, Intent
 from android.graphics import Bitmap
 from android.os import Build
 from android.util import Log
@@ -106,6 +106,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._selected_image_uri = None
         self._diagnostic_running = False
         self._close_listener = None
+        self._dismiss_listener = None
 
     def log(self, message):
         text = str(message)
@@ -440,6 +441,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     .setView(root)
                     .create()
                 )
+
+                class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
+                    def onDismiss(self, dismissed_dialog):
+                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
+
+                dismiss_listener = DiagnosticDismissListener()
+                dialog.setOnDismissListener(dismiss_listener)
+                self._dismiss_listener = dismiss_listener
                 self._surface_view = view
                 self._surface_callback = callback
                 self._dialog = dialog
@@ -470,6 +479,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
         from android_utils import run_on_ui_thread
         run_on_ui_thread(show_dialog)
+
+    def _on_diagnostic_dialog_dismissed(self, dismissed_dialog):
+        with self._lock:
+            if self._dialog is not dismissed_dialog:
+                return
+            self._dialog = None
+            self._surface_generation += 1
+        self.log("UI: окно диагностики закрыто; отменяю этап и освобождаю EGL/Surface.")
+        self._destroy_renderer_async()
 
     def _close_diagnostic_dialog(self):
         with self._lock:
