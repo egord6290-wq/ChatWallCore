@@ -473,6 +473,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glUniform1f(session->maskEnabledUniform, 0.0f);
     glUniform1f(session->channelModeUniform, 0.0f);
+    glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -509,6 +510,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glUniform1f(session->maskEnabledUniform, 0.0f);
     glUniform1f(session->channelModeUniform, 0.0f);
+    glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
