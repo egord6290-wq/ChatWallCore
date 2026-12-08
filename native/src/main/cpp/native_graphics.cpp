@@ -68,6 +68,10 @@ struct RenderSession {
     GLint alphaUniform = -1;
     GLint tintUniform = -1;
     GLint maskSamplerUniform = -1;
+    GLint mask2SamplerUniform = -1;
+    GLint mask2EnabledUniform = -1;
+    GLint mask2ModeUniform = -1;
+    GLint maskCombineUniform = -1;
     GLint maskEnabledUniform = -1;
     GLint maskModeUniform = -1;
     GLint channelModeUniform = -1;
@@ -332,8 +336,13 @@ bool ensureTexturePipeline(RenderSession* session) {
         "uniform sampler2D uMask;\n"
         "uniform float uMaskEnabled;\n"
         "uniform float uMaskMode;\n"
+        "uniform sampler2D uMask2;\n"
+        "uniform float uMask2Enabled;\n"
+        "uniform float uMask2Mode;\n"
+        "uniform float uMaskCombine;\n"
         "uniform float uChannelMode;\n"
-        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float maskValue=1.0; if(uMaskEnabled>0.5){ vec4 maskColor=texture2D(uMask,vTexCoord); if(uMaskMode<0.5) maskValue=maskColor.a; else if(uMaskMode<1.5) maskValue=dot(maskColor.rgb,vec3(0.299,0.587,0.114)); else if(uMaskMode<2.5) maskValue=maskColor.r; else maskValue=maskColor.g; } gl_FragColor=vec4(color.rgb*uTint.rgb,color.a*uAlpha*uTint.a*maskValue); }";
+        "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\n"
+        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float m1=1.0; float m2=1.0; if(uMaskEnabled>0.5) m1=sampleMask(texture2D(uMask,vTexCoord),uMaskMode); if(uMask2Enabled>0.5) m2=sampleMask(texture2D(uMask2,vTexCoord),uMask2Mode); float maskValue=m1; if(uMask2Enabled>0.5){ if(uMaskCombine<0.5) maskValue=m1*m2; else if(uMaskCombine<1.5) maskValue=min(m1,m2); else if(uMaskCombine<2.5) maskValue=max(m1,m2); else maskValue=min(1.0,m1+m2); } gl_FragColor=vec4(color.rgb*uTint.rgb,color.a*uAlpha*uTint.a*maskValue); }";
 
     const GLuint vertexShader = compileShader(GL_VERTEX_SHADER, vertexSource);
     if (vertexShader == 0) return false;
@@ -376,12 +385,18 @@ bool ensureTexturePipeline(RenderSession* session) {
     session->alphaUniform = glGetUniformLocation(program, "uAlpha");
     session->tintUniform = glGetUniformLocation(program, "uTint");
     session->maskSamplerUniform = glGetUniformLocation(program, "uMask");
+    session->mask2SamplerUniform = glGetUniformLocation(program, "uMask2");
+    session->mask2EnabledUniform = glGetUniformLocation(program, "uMask2Enabled");
+    session->mask2ModeUniform = glGetUniformLocation(program, "uMask2Mode");
+    session->maskCombineUniform = glGetUniformLocation(program, "uMaskCombine");
     session->maskEnabledUniform = glGetUniformLocation(program, "uMaskEnabled");
     session->maskModeUniform = glGetUniformLocation(program, "uMaskMode");
     session->channelModeUniform = glGetUniformLocation(program, "uChannelMode");
     if (session->positionAttribute < 0 || session->texCoordAttribute < 0
             || session->samplerUniform < 0 || session->alphaUniform < 0
             || session->tintUniform < 0 || session->maskSamplerUniform < 0
+            || session->mask2SamplerUniform < 0 || session->mask2EnabledUniform < 0
+            || session->mask2ModeUniform < 0 || session->maskCombineUniform < 0
             || session->maskEnabledUniform < 0 || session->maskModeUniform < 0
             || session->channelModeUniform < 0) {
         setLastError("Required texture shader attributes are unavailable");
@@ -845,8 +860,9 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
             rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-static bool drawTextureRegionUvTintMaskPivot(
-        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode, int channelMode,
+static bool drawTextureRegionUvTintMultiMask(
+        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, WlcTextureId maskHandle2,
+        int maskMode, int maskMode2, int combineMode, int channelMode,
         float x, float y, float width, float height,
         float rotationRadians, float pivotX, float pivotY, float opacity,
         float red, float green, float blue, float tintAlpha,
@@ -857,7 +873,8 @@ static bool drawTextureRegionUvTintMaskPivot(
             !std::isfinite(pivotX) || !std::isfinite(pivotY) || pivotX < 0.0f || pivotX > 1.0f ||
             pivotY < 0.0f || pivotY > 1.0f || !validChannel(opacity) || !validChannel(red) || !validChannel(green) ||
             !validChannel(blue) || !validChannel(tintAlpha) || maskMode < 0 || maskMode > 3
-            || channelMode < 0 || channelMode > 3 ||
+            || channelMode < 0 || channelMode > 3 || maskMode2 < 0 || maskMode2 > 3
+            || combineMode < 0 || combineMode > 3 ||
             !std::isfinite(u0) || !std::isfinite(v0) ||
             !std::isfinite(u1) || !std::isfinite(v1) || u0 < 0.0f || v0 < 0.0f ||
             u1 > 1.0f || v1 > 1.0f || u1 <= u0 || v1 <= v0 ||
@@ -886,6 +903,14 @@ static bool drawTextureRegionUvTintMaskPivot(
         maskIt = session->textures.find(maskHandle);
         if (maskIt == session->textures.end() || !maskIt->second.width || !maskIt->second.height) {
             setLastError("Unknown or empty mask texture handle for compositor layer draw");
+            return false;
+        }
+    }
+    auto maskIt2 = session->textures.end();
+    if (maskHandle2 != 0) {
+        maskIt2 = session->textures.find(maskHandle2);
+        if (maskIt2 == session->textures.end() || !maskIt2->second.width || !maskIt2->second.height) {
+            setLastError("Unknown or empty second mask texture handle for compositor layer draw");
             return false;
         }
     }
@@ -931,6 +956,10 @@ static bool drawTextureRegionUvTintMaskPivot(
     glUniform1i(session->maskSamplerUniform, 1);
     glUniform1f(session->maskEnabledUniform, maskHandle == 0 ? 0.0f : 1.0f);
     glUniform1f(session->maskModeUniform, static_cast<float>(maskMode));
+    glUniform1i(session->mask2SamplerUniform, 2);
+    glUniform1f(session->mask2EnabledUniform, maskHandle2 == 0 ? 0.0f : 1.0f);
+    glUniform1f(session->mask2ModeUniform, static_cast<float>(maskMode2));
+    glUniform1f(session->maskCombineUniform, static_cast<float>(combineMode));
     glUniform1f(session->channelModeUniform, static_cast<float>(channelMode));
     if (maskHandle != 0) {
         glActiveTexture(GL_TEXTURE1);
@@ -939,6 +968,15 @@ static bool drawTextureRegionUvTintMaskPivot(
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt->second.magFilter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt->second.wrapS);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt->second.wrapT);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    if (maskHandle2 != 0) {
+        glActiveTexture(GL_TEXTURE2);
+        glBindTexture(GL_TEXTURE_2D, maskIt2->second.glId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt2->second.minFilter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt2->second.magFilter);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt2->second.wrapS);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt2->second.wrapT);
         glActiveTexture(GL_TEXTURE0);
     }
     glEnable(GL_BLEND);
@@ -969,8 +1007,20 @@ static bool drawTextureRegionUvTintMaskPivot(
     glUseProgram(0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
     return checkGlError("Compositor layer draw failed");
+}
+
+static bool drawTextureRegionUvTintMaskPivot(
+        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode, int channelMode,
+        float x, float y, float width, float height, float rotationRadians, float pivotX, float pivotY,
+        float opacity, float red, float green, float blue, float tintAlpha,
+        float u0, float v0, float u1, float v1) {
+    return drawTextureRegionUvTintMultiMask(id, handle, maskHandle, 0, maskMode, 0, 0, channelMode,
+            x, y, width, height, rotationRadians, pivotX, pivotY, opacity,
+            red, green, blue, tintAlpha, u0, v0, u1, v1);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
@@ -981,6 +1031,23 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
     return drawTextureRegionUvTintMaskPivot(id, handle, maskHandle, maskMode, 0,
             x, y, width, height, rotationRadians, 0.5f, 0.5f, opacity,
             red, green, blue, tintAlpha, u0, v0, u1, v1);
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_multi_mask(
+        WlcSessionId id, WlcTextureId textureHandle, WlcTextureId mask1Handle, WlcTextureId mask2Handle,
+        int32_t mask1Channel, int32_t mask2Channel, int32_t combineMode, int32_t channelMode,
+        float x, float y, float width, float height, float rotationRadians, float opacity,
+        float u0, float v0, float u1, float v1) {
+    if (channelMode < 0 || channelMode > 3 || mask1Channel < 0 || mask1Channel > 3
+            || mask2Channel < 0 || mask2Channel > 3 || combineMode < 0 || combineMode > 3
+            || mask1Handle == 0 || mask2Handle == 0 || mask1Handle == mask2Handle) {
+        setLastError("Invalid multi-mask handles, channel selection, or combine mode");
+        return false;
+    }
+    return drawTextureRegionUvTintMultiMask(id, textureHandle, mask1Handle, mask2Handle,
+            mask1Channel, mask2Channel, combineMode, channelMode,
+            x, y, width, height, rotationRadians, 0.5f, 0.5f, opacity,
+            1.0f, 1.0f, 1.0f, 1.0f, u0, v0, u1, v1);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_channels(
@@ -1360,6 +1427,16 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMask(JNIEnv*, jclass
     return wlc_graphics_texture_draw_region_mask(static_cast<WlcSessionId>(id),
             static_cast<WlcTextureId>(textureHandle), static_cast<WlcTextureId>(maskHandle),
             x, y, width, height, rotation, opacity, u0, v0, u1, v1, static_cast<int>(maskMode)) ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMultiMask(JNIEnv*, jclass, jlong id,
+        jlong textureHandle, jlong mask1Handle, jlong mask2Handle, jint mask1Channel, jint mask2Channel,
+        jint combineMode, jint channelMode, jfloat x, jfloat y, jfloat width, jfloat height,
+        jfloat rotation, jfloat opacity, jfloat u0, jfloat v0, jfloat u1, jfloat v1) {
+    return wlc_graphics_texture_draw_region_multi_mask(static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(textureHandle), static_cast<WlcTextureId>(mask1Handle),
+            static_cast<WlcTextureId>(mask2Handle), mask1Channel, mask2Channel, combineMode,
+            channelMode, x, y, width, height, rotation, opacity, u0, v0, u1, v1) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionChannels(JNIEnv*, jclass, jlong id,
