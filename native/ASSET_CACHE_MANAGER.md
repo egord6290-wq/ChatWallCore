@@ -2,7 +2,7 @@
 
 ## Status
 
-Design baseline for the next ChatWallEngine stage. This document does not add runtime behavior or change the public graphics C ABI. Implementation is intentionally split into independently testable steps.
+Implementation baseline for Asset Cache Manager v1. The initial CPU cache and prioritized preload queue now live in the Engine DEX. Android URI resolution and Bitmap decoding remain host-supplied Callable work; this manager never calls Android APIs or GLES directly. GPU upload integration remains a later stage.
 
 ## Goal
 
@@ -124,3 +124,22 @@ Do not expose Android Bitmap, URI, Java objects, EGL handles, or GLuint values t
 - GPU uploads occur only through the existing session API on its owning render executor.
 - EGL detach clears session-local GPU mappings without unnecessarily discarding reusable CPU assets.
 - Existing wallpaper rendering and legacy media paths remain unchanged when preload is disabled or unavailable.
+
+
+## CPU cache and preload queue implementation (v1 initial slice)
+
+Implemented in `src/main/java/com/chatwallcore/AssetCacheManager.java` and exposed through static `ChatWallCore.asset*` bridge methods.
+
+- Two bounded worker threads execute host-provided `Callable` decoders; the priority queue admits at most 64 distinct pending/in-flight keys.
+- Cache keys deduplicate decode jobs across independent chat assignments. A later higher-priority request promotes an unstarted shared job.
+- Assignment generations reject stale results after an assignment is replaced or removed.
+- Prepared object cost is measured through `getAllocationByteCount()`, falling back to `getByteCount()`.
+- CPU cache uses access-order LRU and a configurable 1–512 MiB budget (default 32 MiB). Entries with live chat assignments are pinned against eviction.
+- Cache stores prepared CPU objects only. It has no EGL/GLuint ownership and does not upload to GPU.
+- Engine shutdown cancels workers and clears CPU state; a subsequent initialize creates a fresh manager.
+
+The host must provide a decoder Callable that performs URI permission checks and Bitmap decoding off the render thread. The API does not itself resolve URIs or create Android Bitmap instances. The wallpaper consumer is not yet wired to these methods; existing rendering remains unchanged.
+
+### Current smoke coverage
+
+`AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, priority promotion path, generation invalidation, cache retrieval, and LRU eviction. It does not replace Android device validation or test host URI decoding / GPU upload.
