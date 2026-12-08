@@ -1,0 +1,25 @@
+#ifndef CHATWALL_WLC_GLES_SHADER_H
+#define CHATWALL_WLC_GLES_SHADER_H
+
+#include <GLES2/gl2.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Build the engine's standard textured-quad program. Attribute locations
+ * remain fixed for compatibility with the existing vertex layout.
+ * On failure, a human-readable diagnostic is written when a buffer is given.
+ */
+GLuint wlc_gles_build_program(const char* vertex_source,
+                              const char* fragment_source,
+                              char* error_output,
+                              size_t error_capacity);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
