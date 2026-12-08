@@ -127,6 +127,18 @@ public final class AssetCacheManagerSmoke {
                 awaitState(manager, key, 3);
                 manager.removeAssignment(chat);
             }
+            // Failed keys are the only terminal states retained outside the live cache; bound those too.
+            for (int i = 0; i < 400; i++) {
+                final String chat = "failed-metadata-chat-" + i;
+                final String key = "failed-metadata-key-" + i;
+                long token = manager.assign(chat, key);
+                check(manager.preload(chat, key, token, AssetCacheManager.PRIORITY_BACKGROUND,
+                        new Callable<Object>() {
+                            @Override public Object call() { throw new IllegalStateException("expected smoke failure"); }
+                        }), "failed metadata preload rejected at " + i);
+                awaitState(manager, key, 4);
+                manager.removeAssignment(chat);
+            }
             String stats = manager.stats();
             check(stats.contains("state_entries="), "state metadata count missing from stats");
             String stateCount = stats.substring(stats.indexOf("state_entries=") + 14).trim();
