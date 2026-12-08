@@ -322,8 +322,6 @@ bool ensureTexturePipeline(RenderSession* session) {
         return false;
     }
 
-    const double programMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - programStart).count();
     static const GLfloat vertices[] = {
         -1.0f, -1.0f, 0.0f, 1.0f,
          1.0f, -1.0f, 1.0f, 1.0f,
@@ -1127,6 +1125,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         session->blurRadiusUniform = wlc_gles_program_uniform_location(session->blurProgram, "uRadius");
         session->blurWeightsUniform = wlc_gles_program_uniform_location(session->blurProgram, "uWeights");
     }
+    const double programMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - programStart).count();
 
     static const GLfloat vertices[] = {
         -1.0f, -1.0f, 0.0f, 1.0f,
