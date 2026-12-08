@@ -562,7 +562,7 @@ public final class NativeGraphics {
                 final float clearRed, final float clearGreen, final float clearBlue, final float clearAlpha,
                 final long[] textureIds, final float[] layerData, final int[] fitModes) {
             if (textureIds == null || layerData == null || fitModes == null
-                    || textureIds.length == 0 || textureIds.length > 16
+                    || textureIds.length > 16
                     || layerData.length != textureIds.length * 6
                     || fitModes.length != textureIds.length
                     || !isUnit(clearRed) || !isUnit(clearGreen)
