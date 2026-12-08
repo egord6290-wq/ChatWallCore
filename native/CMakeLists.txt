@@ -6,6 +6,7 @@ add_library(
     wlc_graphics
     SHARED
     src/main/cpp/native_graphics.cpp
+    src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
 )
