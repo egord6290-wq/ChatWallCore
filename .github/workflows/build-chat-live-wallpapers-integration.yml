@@ -1,7 +1,5 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build32 corrected blur instrumentation scope; NativeTest remains untouched.
-
 on:
   push:
     branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/diagnostics-fast-close ]
