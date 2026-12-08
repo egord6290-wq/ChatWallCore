@@ -17,7 +17,7 @@ from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Double, Float, Integer, Long, String
+from java.lang import Class, Double, Float, Integer, Long, String, Thread
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui.ActionBar import AlertDialog
@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.18.0-build1: persistent scene layer management"
+__description__ = "ChatWall Native 0.18.0-build2: paced scene layer visual stages"
 __author__ = "@DeathSpank17"
-__version__ = "0.18.0-build1"
+__version__ = "0.18.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -145,7 +145,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.18.0-build1 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.18.0-build2 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -812,13 +812,22 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 3:
                 raise RuntimeError("Scene layer count after add is not 3")
 
+            render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
+            scene_background = (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0))
+            # Hold each state long enough for a human to inspect it on a phone.
+            scene_render_initial = self._call("nativeSceneRender", scene_background, render_signature)
+            if scene_render_initial is None or not bool(scene_render_initial.get()):
+                raise RuntimeError("Initial persistent scene render failed")
+            self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
+            Thread.sleep(2000)
+
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
                                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
             updated = bool(self._call(
                 "nativeSceneLayerUpdate",
                 (Integer(renderer_id), Integer(layer_ids[1]),
                  Double(0.20), Double(0.20), Double(0.58), Double(0.58),
-                 Double(0.12), Double(0.72), Integer(1)),
+                 Double(0.12), Double(0.58), Integer(2)),
                 update_signature,
             ))
             reordered = bool(self._call(
@@ -838,14 +847,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if invalid_update:
                 raise RuntimeError("Invalid out-of-bounds scene layer update was accepted")
 
-            render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
-            scene_render = self._call(
-                "nativeSceneRender",
-                (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0)),
-                render_signature,
-            )
+            scene_render = self._call("nativeSceneRender", scene_background, render_signature)
             if scene_render is None or not bool(scene_render.get()):
-                raise RuntimeError("Persistent scene render failed")
+                raise RuntimeError("Updated persistent scene render failed")
+            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
+            Thread.sleep(2000)
 
             removed = bool(self._call(
                 "nativeSceneLayerRemove",
@@ -854,13 +860,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
             ))
             if not removed or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
                 raise RuntimeError("Scene layer removal/count verification failed")
-            scene_render_after_remove = self._call(
-                "nativeSceneRender",
-                (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0)),
-                render_signature,
-            )
+            scene_render_after_remove = self._call("nativeSceneRender", scene_background, render_signature)
             if scene_render_after_remove is None or not bool(scene_render_after_remove.get()):
                 raise RuntimeError("Scene render after removing one layer failed")
+            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
+            Thread.sleep(2000)
             cleared = int(self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,)))
             if cleared != 2 or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 0:
                 raise RuntimeError("Scene clear did not remove the remaining two layer entries")
@@ -870,7 +874,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (INT_CLASS, INT_CLASS),
             )):
                 raise RuntimeError("Removing an already removed scene layer unexpectedly succeeded")
-            self.log("Persistent scene management verified: 3 stable layer IDs, parameter update, explicit reorder, invalid bounds rejected, render, single-layer removal, second render, clear; GPU textures remain independently owned.")
+            self.log("Persistent scene management verified: 3 stable layer IDs, initial render, parameter update, explicit reorder, invalid bounds rejected, updated render, single-layer removal, second render, clear; GPU textures remain independently owned.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
             self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management; визуальные кадры выведены."
             self.log(self._status)
