@@ -33,6 +33,54 @@ def _read_payload(begin_marker, end_marker):
 
 _TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
 _NativeLayoutIface = jclass("android.view.View$OnLayoutChangeListener")
+_AssetCallableIface = jclass("java.util.concurrent.Callable")
+
+
+def _asset_cache_key_for_path(path):
+    try:
+        canonical = os.path.realpath(str(path))
+        stat = os.stat(canonical)
+        modified = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1000000000))
+        return "still:%s:%d:%d" % (canonical, int(stat.st_size), int(modified))
+    except Exception:
+        return None
+
+
+def _decode_asset_bitmap(path):
+    BitmapFactory = jclass("android.graphics.BitmapFactory")
+    Options = jclass("android.graphics.BitmapFactory$Options")
+    bounds = Options()
+    bounds.inJustDecodeBounds = True
+    BitmapFactory.decodeFile(path, bounds)
+    sw, sh = int(bounds.outWidth), int(bounds.outHeight)
+    if sw <= 0 or sh <= 0:
+        raise RuntimeError("BitmapFactory could not read image bounds")
+    sample = 1
+    while max(sw // sample, sh // sample) > 4096 or (sw // sample) * (sh // sample) > 4 * 1024 * 1024:
+        sample *= 2
+    opts = Options()
+    opts.inSampleSize = sample
+    opts.inPreferredConfig = jclass("android.graphics.Bitmap$Config").ARGB_8888
+    bitmap = BitmapFactory.decodeFile(path, opts)
+    if bitmap is None:
+        raise RuntimeError("BitmapFactory.decodeFile returned null")
+    w, h, size = int(bitmap.getWidth()), int(bitmap.getHeight()), int(bitmap.getByteCount())
+    if w <= 0 or h <= 0 or w > 4096 or h > 4096 or size > 16 * 1024 * 1024:
+        try:
+            bitmap.recycle()
+        except Exception:
+            pass
+        raise RuntimeError("Decoded image exceeds 4096px / 16 MiB RGBA limits")
+    return bitmap
+
+
+class _AssetBitmapDecoder(dynamic_proxy(_AssetCallableIface)):
+    def __init__(self, path):
+        super().__init__()
+        self.path = str(path)
+
+    def call(self):
+        return _decode_asset_bitmap(self.path)
 
 # Small process-wide CPU bitmap cache. GPU texture handles remain renderer-owned.
 _NATIVE_BITMAP_CACHE = {}
@@ -481,31 +529,7 @@ class _NativeStillWall:
             self.log("Native geometry diagnostic failed: " + str(e))
 
     def _decode_bitmap(self):
-        BitmapFactory = jclass("android.graphics.BitmapFactory")
-        Options = jclass("android.graphics.BitmapFactory$Options")
-        bounds = Options()
-        bounds.inJustDecodeBounds = True
-        BitmapFactory.decodeFile(self.path, bounds)
-        sw, sh = int(bounds.outWidth), int(bounds.outHeight)
-        if sw <= 0 or sh <= 0:
-            raise RuntimeError("BitmapFactory could not read image bounds")
-        sample = 1
-        while max(sw // sample, sh // sample) > 4096 or (sw // sample) * (sh // sample) > 4 * 1024 * 1024:
-            sample *= 2
-        opts = Options()
-        opts.inSampleSize = sample
-        opts.inPreferredConfig = jclass("android.graphics.Bitmap$Config").ARGB_8888
-        bitmap = BitmapFactory.decodeFile(self.path, opts)
-        if bitmap is None:
-            raise RuntimeError("BitmapFactory.decodeFile returned null")
-        w, h, size = int(bitmap.getWidth()), int(bitmap.getHeight()), int(bitmap.getByteCount())
-        if w <= 0 or h <= 0 or w > 4096 or h > 4096 or size > 16 * 1024 * 1024:
-            try:
-                bitmap.recycle()
-            except Exception:
-                pass
-            raise RuntimeError("Decoded image exceeds 4096px / 16 MiB RGBA limits")
-        return bitmap
+        return _decode_asset_bitmap(self.path)
 
     def _create_textures(self, count):
         Integer = jclass("java.lang.Integer")
@@ -534,13 +558,18 @@ class _NativeStillWall:
     def _ensure_textures(self, generation):
         decode_started = time.monotonic()
         cache_key = _native_bitmap_cache_key(self.path)
-        bitmap = _native_bitmap_cache_get(cache_key)
-        cache_hit = bitmap is not None
-        if not cache_hit:
+        engine_key = _asset_cache_key_for_path(self.path)
+        bitmap = self.plugin._asset_get(engine_key, 1500) if engine_key else None
+        engine_cache_hit = bitmap is not None
+        if not engine_cache_hit:
+            bitmap = _native_bitmap_cache_get(cache_key)
+        local_cache_hit = bitmap is not None and not engine_cache_hit
+        if bitmap is None:
             bitmap = self._decode_bitmap()
             _native_bitmap_cache_put(cache_key, bitmap)
         self._perf_decode_ms = int((time.monotonic() - decode_started) * 1000)
-        self._perf_bitmap_cache = "hit" if cache_hit else "miss"
+        self._perf_bitmap_cache = ("engine-hit" if engine_cache_hit else
+                                   ("local-hit" if local_cache_hit else "miss"))
         if generation != self.generation or self.closed:
             return False
         Integer = jclass("java.lang.Integer")
