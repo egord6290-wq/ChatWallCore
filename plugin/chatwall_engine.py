@@ -2364,9 +2364,11 @@ class ChatWallEngineDiagnostics(object):
                 fragment_class = fragment.getClass()
                 fragment_class_name = str(fragment_class.getName())
                 self.log("Image picker: resolving result callback on live class " + fragment_class_name)
+                # Telegram's BaseFragment dispatches activity results through
+                # onActivityResultFragment, not Fragment.onActivityResult.
                 self._image_picker_hooked = self.hook_private(
                     fragment_class,
-                    "onActivityResult",
+                    "onActivityResultFragment",
                     ("int", "int", "android.content.Intent"),
                     self._on_image_picker_result,
                 )
