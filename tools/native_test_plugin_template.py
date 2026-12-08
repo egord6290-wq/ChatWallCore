@@ -7,7 +7,7 @@ import threading
 import traceback
 import zipfile
 
-from android.app import Activity
+from android.app import Activity, Dialog
 from android.content import ClipData, DialogInterface, Intent
 from android.graphics import Bitmap
 from android.os import Build
@@ -30,9 +30,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build6: single Surface UI and reachable controls"
+__description__ = "ChatWall Native 0.21.0-build7: single Surface UI and reachable controls"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build6"
+__version__ = "0.21.0-build7"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -104,6 +104,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._log_view = None
         self._log_scroll = None
         self._bottom_panel = None
+        self._logs_dialog = None
         self._image_picker_hooked = False
         self._selected_image_uri = None
         self._diagnostic_running = False
@@ -151,23 +152,58 @@ class ChatWallNativeTestPlugin(BasePlugin):
         except Exception:
             pass
 
-    def _set_image_preview_mode(self, enabled):
-        panel = self._bottom_panel
-        if panel is None:
-            return
-        def update():
-            try:
-                panel.setVisibility(View.GONE if enabled else View.VISIBLE)
-            except Exception:
-                pass
+    def _show_logs_dialog(self, context):
+        existing = self._logs_dialog
         try:
-            from android_utils import run_on_ui_thread
-            run_on_ui_thread(update)
+            if existing is not None and existing.isShowing():
+                return
         except Exception:
-            try:
-                update()
-            except Exception:
-                pass
+            pass
+        plugin = self
+        dialog = Dialog(context)
+        root = LinearLayout(context)
+        root.setOrientation(1)
+        heading = TextView(context)
+        heading.setText(String("Диагностические логи"))
+        heading.setTextSize(18)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LinearLayout.LayoutParams(-1, -2))
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1.0))
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        root.addView(close_button, LinearLayout.LayoutParams(-1, -2))
+
+        class CloseLogsClickListener(dynamic_proxy(View.OnClickListener)):
+            def onClick(self, clicked_view):
+                try:
+                    dialog.dismiss()
+                except Exception:
+                    pass
+                if plugin._logs_dialog is dialog:
+                    plugin._logs_dialog = None
+                    plugin._log_view = None
+                    plugin._log_scroll = None
+
+        close_listener = CloseLogsClickListener()
+        close_button.setOnClickListener(close_listener)
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+        self._logs_dialog = dialog
+        self._logs_close_listener = close_listener
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("UI: открыт отдельный просмотр диагностических логов.")
 
     def log_exception(self, message, exception):
         self.log(message + ": " + str(exception))
@@ -220,7 +256,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build6 | uncovered-image-preview | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build7 | separate-log-viewer | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -415,26 +451,26 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._close_listener = close_listener
 
                 bottom_panel = LinearLayout(context)
-                bottom_panel.setOrientation(1)
-                log_scroll = ScrollView(context)
-                log_height = int(56 * context.getResources().getDisplayMetrics().density)
-                log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
-                log_text = TextView(context)
-                log_text.setTextSize(12)
-                log_text.setTextIsSelectable(True)
-                log_text.setPadding(
-                    int(12 * context.getResources().getDisplayMetrics().density),
-                    int(8 * context.getResources().getDisplayMetrics().density),
-                    int(12 * context.getResources().getDisplayMetrics().density),
-                    int(8 * context.getResources().getDisplayMetrics().density),
-                )
-                log_scroll.addView(log_text)
-                bottom_panel.addView(log_scroll)
+                bottom_panel.setOrientation(0)
+                bottom_panel.setGravity(Gravity.CENTER_VERTICAL)
+
+                logs_button = Button(context)
+                logs_button.setText(String("Просмотр логов"))
+                logs_button.setAllCaps(False)
+                logs_button.setLayoutParams(LinearLayout.LayoutParams(0, -2, 1.0))
+
+                class OpenLogsClickListener(dynamic_proxy(View.OnClickListener)):
+                    def onClick(self, clicked_view):
+                        plugin._show_logs_dialog(context)
+
+                logs_listener = OpenLogsClickListener()
+                logs_button.setOnClickListener(logs_listener)
+                bottom_panel.addView(logs_button)
 
                 copy_button = Button(context)
                 copy_button.setText(String("Скопировать логи"))
                 copy_button.setAllCaps(False)
-                copy_button.setLayoutParams(LinearLayout.LayoutParams(-1, -2))
+                copy_button.setLayoutParams(LinearLayout.LayoutParams(0, -2, 1.0))
 
                 class CopyLogsClickListener(dynamic_proxy(View.OnClickListener)):
                     def onClick(self, clicked_view):
@@ -452,10 +488,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 bottom_panel.setClickable(True)
                 header.bringToFront()
 
-                self._log_view = log_text
-                self._log_scroll = log_scroll
+                self._log_view = None
+                self._log_scroll = None
                 self._bottom_panel = bottom_panel
-                self._log_view.setText(String("Ожидание событий Surface…"))
+                self._logs_button_listener = logs_listener
 
                 class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
                     def surfaceCreated(self, holder):
@@ -1283,8 +1319,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if layer_id <= 0:
                 raise RuntimeError("Unable to add selected image to persistent scene")
             render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
-            self.log("Real image stage: hiding diagnostic log panel so the GPU preview is not covered.")
-            self._set_image_preview_mode(True)
+            self.log("Real image stage: diagnostic controls remain compact; full logs are available in a separate dialog.")
             self.log("Real image stage: submitting scene render/present.")
             rendered = bool(self._surface_future(
                 generation, renderer_id, "nativeSceneRender",
@@ -1325,7 +1360,6 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     bitmap.recycle()
                 except Exception:
                     pass
-            self._set_image_preview_mode(False)
 
     def _run_texture_lifecycle_stress_test(self, renderer_id, generation):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
