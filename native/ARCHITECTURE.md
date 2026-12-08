@@ -52,6 +52,13 @@ The native library is split into four layers. The split is intentionally increme
 - The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
 - This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
 
+### GLES fixed-function state utility
+
+- `src/main/cpp/wlc_gles_state.h/.cpp` owns the core's viewport, pixel-store, active texture-unit, capability enable/disable, clear-color/clear, and blend-function commands.
+- The utility is stateless and requires the caller's current GLES context on the render thread; it does not cache, restore, or implicitly reorder state.
+- The graphics core retains responsibility for choosing state values and command order. Texture binding and sampling parameters remain in the texture utility/core boundary.
+- The core no longer invokes these fixed-function state APIs directly.
+
 ### Android/EGL adapter
 
 - `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
@@ -75,7 +82,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next architectural boundary is GLES device state and fixed-function state operations. Extract viewport, blend, clear, texture-unit, and pixel-store state behind cohesive private utilities while keeping session ownership, public handles, scene composition, geometry generation, and resource policy in the core.
+The next boundary is texture binding and sampling state. Extract texture bind/parameter operations behind a private utility while keeping texture records, resource policy, session ownership, and composition decisions in the core.
 
 That extraction must preserve:
 

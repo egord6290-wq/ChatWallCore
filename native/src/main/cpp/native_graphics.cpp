@@ -5,6 +5,7 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_program.h"
+#include "wlc_gles_state.h"
 
 #include <GLES2/gl2.h>
 
@@ -351,9 +352,9 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         setLastError("Render surface has invalid dimensions");
         return false;
     }
-    glViewport(0, 0, windowWidth, windowHeight);
+    wlc_gles_viewport(0, 0, windowWidth, windowHeight);
     glBindTexture(GL_TEXTURE_2D, session->texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
     if (session->textureWidth == width && session->textureHeight == height) {
         // Keep the existing GPU allocation and replace only its pixel contents.
         wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
@@ -369,7 +370,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     }
 
     wlc_gles_program_use(session->shaderProgram);
-    glActiveTexture(GL_TEXTURE0);
+    wlc_gles_active_texture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, session->texture);
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
@@ -377,7 +378,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
     wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
     wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
         {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
@@ -404,9 +405,9 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
-    glViewport(0, 0, width, height);
+    wlc_gles_viewport(0, 0, width, height);
     wlc_gles_program_use(session->shaderProgram);
-    glActiveTexture(GL_TEXTURE0);
+    wlc_gles_active_texture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
@@ -414,7 +415,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
     wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
     wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
         {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
@@ -562,11 +563,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     // Discard any stale driver error before validating this frame.
     while (glGetError() != GL_NO_ERROR) {
     }
-    glViewport(0, 0, width, height);
+    wlc_gles_viewport(0, 0, width, height);
     if (!checkGlError("glViewport failed")) return false;
-    glClearColor(red, green, blue, alpha);
+    wlc_gles_clear_color(red, green, blue, alpha);
     if (!checkGlError("glClearColor failed")) return false;
-    glClear(GL_COLOR_BUFFER_BIT);
+    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
     if (!checkGlError("glClear failed")) return false;
 
     if (platformSwapBuffers(session) == false) {
@@ -755,17 +756,17 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
     try { session->renderTargetStack.push_back(targetId); }
     catch (const std::bad_alloc&) { setLastError("Unable to grow render-target nesting stack"); return false; }
     wlc_gles_framebuffer_bind(target->second);
-    glViewport(0, 0, static_cast<GLsizei>(texture->second.width), static_cast<GLsizei>(texture->second.height));
-    glDisable(GL_BLEND); glClearColor(red, green, blue, alpha); glClear(GL_COLOR_BUFFER_BIT);
+    wlc_gles_viewport(0, 0, static_cast<GLsizei>(texture->second.width), static_cast<GLsizei>(texture->second.height));
+    wlc_gles_disable(GL_BLEND); wlc_gles_clear_color(red, green, blue, alpha); wlc_gles_clear(GL_COLOR_BUFFER_BIT);
     if (!checkGlError("Render-target begin/clear failed")) {
         session->renderTargetStack.pop_back();
         if (session->renderTargetStack.empty()) {
             wlc_gles_framebuffer_bind(0);
-            glViewport(0, 0, platformWidth(session), platformHeight(session));
+            wlc_gles_viewport(0, 0, platformWidth(session), platformHeight(session));
         } else {
             WlcTextureId parent = session->renderTargetStack.back();
             wlc_gles_framebuffer_bind(session->renderTargets[parent]);
-            glViewport(0, 0, session->textures[parent].width, session->textures[parent].height);
+            wlc_gles_viewport(0, 0, session->textures[parent].width, session->textures[parent].height);
         }
         return false;
     }
@@ -788,7 +789,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
     session->renderTargetStack.pop_back();
     if (session->renderTargetStack.empty()) {
         wlc_gles_framebuffer_bind(0);
-        glViewport(0, 0, platformWidth(session), platformHeight(session));
+        wlc_gles_viewport(0, 0, platformWidth(session), platformHeight(session));
     } else {
         const WlcTextureId parentId = session->renderTargetStack.back();
         auto parentFbo = session->renderTargets.find(parentId);
@@ -797,10 +798,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
             setLastError("Parent render target disappeared from the active stack"); return false;
         }
         wlc_gles_framebuffer_bind(parentFbo->second);
-        glViewport(0, 0, static_cast<GLsizei>(parentTexture->second.width),
+        wlc_gles_viewport(0, 0, static_cast<GLsizei>(parentTexture->second.width),
                 static_cast<GLsizei>(parentTexture->second.height));
     }
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     return checkGlError("Render-target end/restore failed");
 }
 
@@ -884,7 +885,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         internalFormat = kGlRg8;
     }
     glBindTexture(GL_TEXTURE_2D, texture.glId);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
     if (sameStorage) {
         wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture update failed")) return false;
@@ -1028,7 +1029,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         -1.0f,  1.0f, 0.0f, 0.0f,
          1.0f,  1.0f, 1.0f, 0.0f
     };
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     wlc_gles_program_use(session->blurProgram);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
@@ -1056,14 +1057,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
     wlc_gles_uniform_1f(session->blurRadiusUniform, sampleStep);
     wlc_gles_uniform_1fv(session->blurWeightsUniform, 7, weights);
-    glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
+    wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
 
     // Each iteration is a separable 13-tap Gaussian pass. Wide radii use
     // two smaller convolutions to reduce visible sampling bands.
     for (int32_t pass = 0; pass < iterations; ++pass) {
         wlc_gles_framebuffer_bind(session->blurFramebuffer);
         wlc_gles_framebuffer_attach_texture(session->blurTexture);
-        glActiveTexture(GL_TEXTURE0);
+        wlc_gles_active_texture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, it->second.glId);
         wlc_gles_uniform_2f(session->blurDirectionUniform, 1.0f, 0.0f);
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
@@ -1099,7 +1100,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     glBindTexture(GL_TEXTURE_2D, 0);
     wlc_gles_program_use(0);
     wlc_gles_framebuffer_bind(0);
-    glViewport(0, 0, platformWidth(session),
+    wlc_gles_viewport(0, 0, platformWidth(session),
                platformHeight(session));
     if (!checkGlError("Gaussian blur vertical pass failed")) return false;
     ++it->second.updates;
@@ -1153,10 +1154,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
     }
     wlc_gles_framebuffer_bind(0);
     session->renderTargetStack.clear();
-    glViewport(0, 0, width, height);
-    glDisable(GL_BLEND);
-    glClearColor(red, green, blue, alpha);
-    glClear(GL_COLOR_BUFFER_BIT);
+    wlc_gles_viewport(0, 0, width, height);
+    wlc_gles_disable(GL_BLEND);
+    wlc_gles_clear_color(red, green, blue, alpha);
+    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
     if (!checkGlError("Compositor frame begin failed")) return false;
     session->frameActive = true;
     return true;
@@ -1261,7 +1262,7 @@ static bool drawTextureRegionUvTintMultiMask(
     }
 
     wlc_gles_program_use(session->shaderProgram);
-    glActiveTexture(GL_TEXTURE0);
+    wlc_gles_active_texture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
@@ -1281,24 +1282,24 @@ static bool drawTextureRegionUvTintMultiMask(
     wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(channelMode));
     wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(effectiveBlendMode));
     if (maskHandle != 0) {
-        glActiveTexture(GL_TEXTURE1);
+        wlc_gles_active_texture(GL_TEXTURE1);
         glBindTexture(GL_TEXTURE_2D, maskIt->second.glId);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt->second.minFilter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt->second.magFilter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt->second.wrapS);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt->second.wrapT);
-        glActiveTexture(GL_TEXTURE0);
+        wlc_gles_active_texture(GL_TEXTURE0);
     }
     if (maskHandle2 != 0) {
-        glActiveTexture(GL_TEXTURE2);
+        wlc_gles_active_texture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D, maskIt2->second.glId);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt2->second.minFilter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt2->second.magFilter);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt2->second.wrapS);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt2->second.wrapT);
-        glActiveTexture(GL_TEXTURE0);
+        wlc_gles_active_texture(GL_TEXTURE0);
     }
-    glEnable(GL_BLEND);
+    wlc_gles_enable(GL_BLEND);
     if (effectiveBlendMode == 4) {
         // Premultiplied Normal.
         glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -1315,7 +1316,7 @@ static bool drawTextureRegionUvTintMultiMask(
         if (!session->renderTargetStack.empty()) {
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
         } else {
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            wlc_gles_blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         }
     } else if (blendMode == 1) {
         glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
@@ -1350,11 +1351,11 @@ const WlcGlesVertexAttribute attributes[] = {
     wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     wlc_gles_program_use(0);
-    glActiveTexture(GL_TEXTURE1);
+    wlc_gles_active_texture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE2);
+    wlc_gles_active_texture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE0);
+    wlc_gles_active_texture(GL_TEXTURE0);
     return checkGlError("Compositor layer draw failed");
 }
 
@@ -1540,7 +1541,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
     }
     wlc_gles_framebuffer_bind(0);
     wlc_gles_program_use(0);
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     const bool swapped = platformSwapBuffers(session);
     session->frameActive = false;
@@ -1548,7 +1549,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
         setPlatformError(session, "Platform swap after compositor frame failed");
         return false;
     }
-    glDisable(GL_BLEND);
+    wlc_gles_disable(GL_BLEND);
     return true;
 }
 
