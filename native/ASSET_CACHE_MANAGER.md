@@ -142,4 +142,4 @@ The host must provide a decoder Callable that performs URI permission checks and
 
 ### Current smoke coverage
 
-`AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, priority promotion path, generation invalidation, cache retrieval, and LRU eviction. It does not replace Android device validation or test host URI decoding / GPU upload.
+`AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, generation invalidation, cache retrieval, and LRU eviction. Priority promotion is implemented but not yet asserted by the smoke test. It does not replace Android device validation or test host URI decoding / GPU upload.
