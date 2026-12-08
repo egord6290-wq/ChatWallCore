@@ -76,6 +76,24 @@ class _NativeStillWall:
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self._ops = queue.Queue()
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker.start()
+
+    def _enqueue(self, fn, *args):
+        if not self.closed:
+            self._ops.put((fn, args))
+
+    def _worker_loop(self):
+        while True:
+            item = self._ops.get()
+            if item is None:
+                return
+            fn, args = item
+            try:
+                fn(*args)
+            except Exception as e:
+                self.log("Native host worker error: " + str(e))
 
     def _invoke(self, name, *args):
         method = self.plugin._native_api.get(name)
@@ -246,14 +264,14 @@ class _NativeStillWall:
             self.surface, self.surface_valid = surface, True
             self.generation += 1
             generation = self.generation
-        threading.Thread(target=self._attach_worker, args=(surface, generation), daemon=True).start()
+        self._enqueue(self._attach_worker, surface, generation)
 
     def on_surface_changed(self, width, height):
         with self._lock:
             if self.closed or not self.surface_valid or not self.active:
                 return
             generation = self.generation
-        threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
+        self._enqueue(self._render_worker, generation)
 
     def _render_worker(self, generation):
         try:
@@ -267,13 +285,14 @@ class _NativeStillWall:
                 return
             self.surface_valid, self.surface = False, None
             self.generation += 1
-        def work():
-            try:
-                self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
-            except Exception as e:
-                self.log("Native surface detach: " + str(e))
-            self.wallpaper_texture = self.white_texture = self.black_texture = 0
-        threading.Thread(target=work, daemon=True).start()
+        self._enqueue(self._detach_surface_worker)
+
+    def _detach_surface_worker(self):
+        try:
+            self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
+        except Exception as e:
+            self.log("Native surface detach: " + str(e))
+        self.wallpaper_texture = self.white_texture = self.black_texture = 0
 
     def update_dim(self, dim):
         self.dim = int(dim)
@@ -291,22 +310,16 @@ class _NativeStillWall:
         threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
 
     def pause(self):
+        # Keep the current EGL session if Android keeps the Surface alive.
+        # surfaceDestroyed owns the detach path; this avoids pause/resume races.
         self.active = False
-        with self._lock:
-            self.surface_valid, self.surface = False, None
-            self.generation += 1
-        def work():
-            try:
-                self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
-            except Exception as e:
-                self.log("Native pause detach: " + str(e))
-            self.wallpaper_texture = self.white_texture = self.black_texture = 0
-        threading.Thread(target=work, daemon=True).start()
 
     def resume(self):
         self.active = True
         try:
-            if self.holder is not None and bool(self.holder.getSurface().isValid()):
+            if self.surface_valid:
+                self._schedule_redraw()
+            elif self.holder is not None and bool(self.holder.getSurface().isValid()):
                 self.on_surface_created(self.holder.getSurface())
         except Exception as e:
             self.log("Native resume: " + str(e))
@@ -322,12 +335,14 @@ class _NativeStillWall:
                 self.holder.removeCallback(self.callback)
         except Exception:
             pass
-        def work():
-            try:
-                self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
-            except Exception as e:
-                self.log("Native renderer destroy: " + str(e))
-        threading.Thread(target=work, daemon=True).start()
+        self._ops.put((self._destroy_renderer_worker, ()))
+        self._ops.put(None)
+
+    def _destroy_renderer_worker(self):
+        try:
+            self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
+        except Exception as e:
+            self.log("Native renderer destroy: " + str(e))
         try:
             if self.box is not None:
                 parent = self.box.getParent()
