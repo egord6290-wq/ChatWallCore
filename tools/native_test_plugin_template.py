@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.15.0-build4: high-contrast solid pivot markers"
+__description__ = "ChatWall Native 0.16.0-build1: GPU image fit modes"
 __author__ = "@DeathSpank17"
-__version__ = "0.15.0-build4"
+__version__ = "0.16.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.15.0-build4 | layer-transform-pivot | Native core 0.16.0")
+            self.log("Plugin build: 0.16.0-build1 | image-fit-modes | Native core 0.17.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -738,7 +738,43 @@ class ChatWallNativeTestPlugin(BasePlugin):
             frame_started = False
             self.log("GPU transform visual frame presented: one unrotated reference + five separated 45-degree pivot cases (TL/TR/BL/BR/center), each with a fixed-point solid red atlas marker.")
             
-            self.log("Compositor state verified: layer draws outside an active frame are rejected.")
+
+            # Compare STRETCH, CONTAIN and COVER with one unchanged 96x64 source texture.
+            fit_begin = self._call("nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(fit_begin.get()):
+                raise RuntimeError("Image-fit visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = True
+            fit_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            invalid_fit = self._call("nativeDrawTextureRegionFit",
+                (Integer(renderer_id), Long(handles[1]), Float(0.04), Float(0.40),
+                 Float(0.30), Float(0.18), Float(0.0), Float(1.0), Integer(99)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+            if bool(invalid_fit.get()):
+                raise RuntimeError("Native image-fit API accepted an invalid mode.")
+            fit_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            if fit_stats_before != fit_stats_after:
+                raise RuntimeError("Image-fit validation unexpectedly changed texture resource stats.")
+            fit_cases = [("STRETCH",0.03,0),("CONTAIN",0.35,1),("COVER",0.67,2)]
+            for label, fit_x, fit_mode in fit_cases:
+                fit_draw = self._call("nativeDrawTextureRegionFit",
+                    (Integer(renderer_id), Long(handles[1]), Float(fit_x), Float(0.40),
+                     Float(0.30), Float(0.18), Float(0.0), Float(1.0), Integer(fit_mode)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
+                if not bool(fit_draw.get()):
+                    raise RuntimeError("Image-fit draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                self.log("Image fit " + label + ": source=96x64, destination x=" + str(fit_x) + ", y=0.40, w=0.30, h=0.18.")
+            fit_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(fit_present.get()):
+                raise RuntimeError("Image-fit visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = False
+            self.log("GPU image-fit visual frame presented: three equal destination boxes compare STRETCH, CONTAIN and COVER using one unchanged 96x64 texture.")
+            self.log("Compositor state verified: layer draws outside an active frame are rejected.")            self.log("Compositor state verified: layer draws outside an active frame are rejected.")
             self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; отдельный pivot-кадр с контрастными маркерами выведен на экран."
             self.log(self._status)
         finally:
