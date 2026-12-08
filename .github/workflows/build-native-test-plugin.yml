@@ -143,7 +143,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.21.0-build6-uncovered-image-preview
+          name: ChatWallNativeTest-0.21.0-build7-separate-log-viewer
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
