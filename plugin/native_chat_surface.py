@@ -166,6 +166,8 @@ class _NativeStillWall:
         self._perf_attach_at = None
         self._perf_decode_ms = -1
         self._perf_upload_ms = -1
+        self._perf_bitmap_prepare_ms = -1
+        self._perf_gpu_upload_wait_ms = -1
         self._perf_blur_ms = 0
         self._perf_bitmap_cache = "none"
         self._perf_texture_alloc_ms = 0
@@ -544,10 +546,18 @@ class _NativeStillWall:
         self.white_texture = self._create_texture()
         self.black_texture = self._create_texture()
         self._perf_texture_alloc_ms = int((time.monotonic() - texture_alloc_started) * 1000)
-        upload_started = time.monotonic()
-        ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
-                               Long(self.wallpaper_texture), bitmap))
-        self._perf_upload_ms = int((time.monotonic() - upload_started) * 1000)
+        # Bitmap conversion happens synchronously inside upload_bitmap before
+        # its Future is returned; Future.get() then waits for queued GLES upload.
+        upload_prepare_started = time.monotonic()
+        upload_future = self._invoke("upload_bitmap", Integer(self.renderer_id),
+                                     Long(self.wallpaper_texture), bitmap)
+        self._perf_bitmap_prepare_ms = int((time.monotonic() - upload_prepare_started) * 1000)
+        if upload_future is None:
+            raise RuntimeError("Native Bitmap upload returned no Future")
+        gpu_wait_started = time.monotonic()
+        ok = bool(upload_future.get())
+        self._perf_gpu_upload_wait_ms = int((time.monotonic() - gpu_wait_started) * 1000)
+        self._perf_upload_ms = self._perf_bitmap_prepare_ms + self._perf_gpu_upload_wait_ms
         if not ok:
             raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
         if self.plugin._blur_enabled():
@@ -609,10 +619,11 @@ class _NativeStillWall:
             if not self._perf_first_frame_logged:
                 self._perf_first_frame_logged = True
                 since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
-                self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_to_gpu=%dms "
-                         "texture_alloc=%dms overlay_upload=%dms blur=%dms frame_begin=%dms "
-                         "composition=%dms first_present=%dms attach_to_present=%dms" %
-                         (self._perf_decode_ms, self._perf_bitmap_cache, self._perf_upload_ms,
+                self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_prepare=%dms "
+                         "gpu_upload_wait=%dms bitmap_to_gpu=%dms texture_alloc=%dms overlay_upload=%dms "
+                         "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms" %
+                         (self._perf_decode_ms, self._perf_bitmap_cache,
+                          self._perf_bitmap_prepare_ms, self._perf_gpu_upload_wait_ms, self._perf_upload_ms,
                           self._perf_texture_alloc_ms, self._perf_overlay_upload_ms,
                           self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach))
         finally:
