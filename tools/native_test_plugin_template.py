@@ -769,7 +769,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if not ended:
                 raise RuntimeError("Channel semantics frame present failed")
             self.log("Channel semantics visual frame presented: R8 grayscale, R8-as-alpha, RG8 R-as-gray/G-as-alpha, R8 red-channel mask.")
-            Thread.sleep(3000)
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: явная интерпретация R/RG-каналов и выбор красного/зелёного канала маски."
             self.log(self._status)
@@ -866,7 +866,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if not ended:
                 raise RuntimeError("Multi-mask frame present failed")
             self.log("Multi-mask visual frame presented: multiply, minimum, maximum and clamped-add; two R8 masks sampled in one GPU pass.")
-            Thread.sleep(3500)
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: две независимые GPU-маски и четыре режима объединения."
             self.log(self._status)
@@ -960,7 +960,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if not ended:
                 raise RuntimeError("Blend-mode frame present failed")
             self.log("Blend-mode visual frame presented: normal, additive, multiply and screen; translucent overlay over a shared backdrop.")
-            Thread.sleep(4000)
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: четыре режима смешивания слоёв."
             self.log(self._status)
@@ -1098,7 +1098,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Render-target diagnostic frame present failed: " + str(
                     self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Render-target visual frame presented: isolated overlapping group at 62% opacity vs per-layer 62% opacity; nested FBO texture composited into its parent.")
-            Thread.sleep(4500)
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: вложенные GPU render targets, premultiplied alpha, group opacity и восстановление родительского FBO."
             self.log(self._status)
@@ -1365,7 +1365,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Group mask/blend frame present failed: " + str(
                     self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Group composition visual frame presented: two child layers -> isolated FBO -> two independent R8 masks -> one masked group texture -> Normal/Additive/Multiply/Screen group blend.")
-            Thread.sleep(4500)
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: маски применены к результату группы, затем вся группа смешана с фоном четырьмя режимами."
             self.log(self._status)
