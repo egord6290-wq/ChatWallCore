@@ -866,7 +866,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self.log("Scene visual stage 3/6: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
             # Visibility is independent from registry membership and texture ownership.
-            visible_signature = (INT_CLASS, INT_CLASS, Class.forName(String("boolean")))
+            visible_signature = (INT_CLASS, INT_CLASS, Boolean.TYPE)
             hidden = bool(self._call(
                 "nativeSceneLayerSetVisible",
                 (Integer(renderer_id), Integer(layer_ids[0]), Boolean(False)),
