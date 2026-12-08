@@ -12,7 +12,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.13.0";
+    public static final String VERSION = "0.14.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -218,6 +218,33 @@ public final class ChatWallCore {
             float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.drawTextureRegionFit(textureId, x, y, width, height, rotationRadians, opacity, fitMode);
+    }
+
+    /**
+     * Renders an ordered scene in one render-executor task.
+     * Each layer has six floats: x, y, width, height, rotationRadians, opacity.
+     * fitModes: 0=stretch, 1=contain, 2=cover. Layers are drawn back-to-front.
+     */
+    public static synchronized Future<Boolean> nativeRenderScene(int id,
+            float clearRed, float clearGreen, float clearBlue, float clearAlpha,
+            long[] textureIds, float[] layerData, int[] fitModes) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.renderScene(clearRed, clearGreen, clearBlue,
+                clearAlpha, textureIds, layerData, fitModes);
+    }
+
+    /** Device diagnostic: three overlapping image layers with distinct fit policies. */
+    public static synchronized Future<Boolean> nativeRenderSceneDiagnostic(
+            int id, long textureA, long textureB, long textureC) {
+        long[] textures = new long[] { textureA, textureB, textureC };
+        float[] layers = new float[] {
+                0.04f, 0.12f, 0.52f, 0.52f, 0.0f, 0.96f,
+                0.24f, 0.25f, 0.52f, 0.52f, 0.0f, 0.88f,
+                0.48f, 0.38f, 0.46f, 0.46f, 0.0f, 0.94f
+        };
+        int[] fitModes = new int[] { 0, 1, 2 };
+        return nativeRenderScene(id, 0.025f, 0.035f, 0.055f, 1.0f,
+                textures, layers, fitModes);
     }
 
     public static synchronized Future<Boolean> nativeFrameEnd(int id) {
