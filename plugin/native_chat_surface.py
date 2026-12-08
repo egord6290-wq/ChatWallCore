@@ -60,7 +60,7 @@ class _NativeSurfaceCb(dynamic_proxy(_NativeSurfaceIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES into ChatActivity."""
-    # build8: instrument post-layout bounds correction; preserve full viewport dimensions.
+    # build9: align with a translation in window coordinates; never mutate layout margins.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
@@ -80,8 +80,7 @@ class _NativeStillWall:
         self._render_lock = threading.Lock()
         self._layout_cb = None
         self._run_cb = None
-        self.fit_tries = 0
-        self._ops = queue.Queue()
+                self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
@@ -154,44 +153,33 @@ class _NativeStillWall:
             self.box.post(self._run_cb)
 
     def fit(self):
-        """Align the native host to the full ChatActivity background container."""
+        """Translate the native host to the decor origin without feeding back into layout."""
         box, root = self.box, self.root
         if box is None or root is None:
             return
         try:
             if not (int(box.getWidth()) and int(box.getHeight())):
                 return
-            loc = jarray(jint)(2)
-            box.getLocationInWindow(loc)
-            dx, dy = int(loc[0]), int(loc[1])
-            if max(abs(dx), abs(dy)) < 2:
-                self.fit_tries = 0
+            decor = root.getRootView()
+            box_loc = jarray(jint)(2)
+            decor_loc = jarray(jint)(2)
+            box.getLocationInWindow(box_loc)
+            decor.getLocationInWindow(decor_loc)
+            dx = int(box_loc[0]) - int(decor_loc[0])
+            dy = int(box_loc[1]) - int(decor_loc[1])
+            if max(abs(dx), abs(dy)) < 1:
                 return
-            if self.fit_tries >= 20:
-                return
-            self.fit_tries += 1
-            lp = box.getLayoutParams()
-            before = (int(lp.leftMargin), int(lp.topMargin),
-                      int(lp.rightMargin), int(lp.bottomMargin))
-            parent = box.getParent()
-            parent_loc = jarray(jint)(2)
-            if parent is not None:
-                parent.getLocationInWindow(parent_loc)
-            # Compensate the complete window-space offset. Opposing margins
-            # preserve the measured viewport size while moving its origin.
-            lp.leftMargin = before[0] - dx
-            lp.rightMargin = before[2] + dx
-            lp.topMargin = before[1] - dy
-            lp.bottomMargin = before[3] + dy
-            after = (int(lp.leftMargin), int(lp.topMargin),
-                     int(lp.rightMargin), int(lp.bottomMargin))
-            self.log("native fit: attempt=%d offset=%d,%d parent=%s parentWindow=%d,%d "
-                     "margins=%s->%s size=%dx%d" % (
-                         self.fit_tries, dx, dy,
-                         str(parent.getClass().getSimpleName()) if parent is not None else "None",
-                         int(parent_loc[0]), int(parent_loc[1]), str(before), str(after),
-                         int(box.getWidth()), int(box.getHeight())))
-            box.setLayoutParams(lp)
+            before = (float(box.getTranslationX()), float(box.getTranslationY()))
+            # getLocationInWindow includes the current translation, so applying
+            # the negative residual is idempotent and cannot chase its own margins.
+            after = (before[0] - dx, before[1] - dy)
+            box.setTranslationX(after[0])
+            box.setTranslationY(after[1])
+            check = jarray(jint)(2)
+            box.getLocationInWindow(check)
+            self.log("native fit: decor-relative offset=%d,%d translation=%s->%s result=%d,%d size=%dx%d" % (
+                dx, dy, str(before), str(after), int(check[0]) - int(decor_loc[0]),
+                int(check[1]) - int(decor_loc[1]), int(box.getWidth()), int(box.getHeight())))
         except Exception as e:
             self.log("native fit: " + str(e))
 
