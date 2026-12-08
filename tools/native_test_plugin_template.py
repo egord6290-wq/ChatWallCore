@@ -7,31 +7,31 @@ import threading
 import traceback
 import zipfile
 
-from android.app import Activity
-from android.content import ClipData, Intent
+from android.app import Activity, Dialog
+from android.content import ClipData, DialogInterface, Intent
 from android.graphics import Bitmap
 from android.os import Build
 from android.util import Log
-from android.view import SurfaceHolder, SurfaceView, View
+from android.view import Gravity, SurfaceHolder, SurfaceView, View
+from android.widget import FrameLayout
 from android.widget import Button, LinearLayout, ScrollView, TextView
 from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Double, Float, Integer, Long, String, Thread
+from java.lang import Class, Double, Float, Integer, Long, Runnable, String, Thread
 from hook_utils import get_method
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui import LaunchActivity
-from org.telegram.ui.ActionBar import AlertDialog
 from android_utils import run_on_ui_thread
 from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.20.0-build2: fullscreen image preview"
+__description__ = "ChatWall Native 0.21.0-build8: fullscreen image-only preview; logs in plugin settings"
 __author__ = "@DeathSpank17"
-__version__ = "0.20.0-build2"
+__version__ = "0.21.0-build8"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -102,8 +102,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._log_lines = []
         self._log_view = None
         self._log_scroll = None
+        self._logs_dialog = None
         self._image_picker_hooked = False
         self._selected_image_uri = None
+        self._diagnostic_running = False
+        self._close_listener = None
+        self._dismiss_listener = None
+        self._layout_report_listener = None
 
     def log(self, message):
         text = str(message)
@@ -144,6 +149,59 @@ class ChatWallNativeTestPlugin(BasePlugin):
             run_on_ui_thread(update)
         except Exception:
             pass
+
+    def _show_logs_dialog(self, context):
+        existing = self._logs_dialog
+        try:
+            if existing is not None and existing.isShowing():
+                return
+        except Exception:
+            pass
+        plugin = self
+        dialog = Dialog(context)
+        root = LinearLayout(context)
+        root.setOrientation(1)
+        heading = TextView(context)
+        heading.setText(String("Диагностические логи"))
+        heading.setTextSize(18)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LinearLayout.LayoutParams(-1, -2))
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1.0))
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        root.addView(close_button, LinearLayout.LayoutParams(-1, -2))
+
+        class CloseLogsClickListener(dynamic_proxy(View.OnClickListener)):
+            def onClick(self, clicked_view):
+                try:
+                    dialog.dismiss()
+                except Exception:
+                    pass
+                if plugin._logs_dialog is dialog:
+                    plugin._logs_dialog = None
+                    plugin._log_view = None
+                    plugin._log_scroll = None
+
+        close_listener = CloseLogsClickListener()
+        close_button.setOnClickListener(close_listener)
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+        self._logs_dialog = dialog
+        self._logs_close_listener = close_listener
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("UI: открыт отдельный просмотр диагностических логов.")
 
     def log_exception(self, message, exception):
         self.log(message + ": " + str(exception))
@@ -196,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.20.0-build2 | fullscreen-surface-measurement-fix | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build8 | fullscreen-image-only-settings-logs | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -303,11 +361,25 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 on_click=lambda _: self._open_surface_test(),
             ),
             Text(
+                text="Просмотр диагностических логов",
+                icon="msg_info",
+                on_click=lambda _: self._open_logs_from_settings(),
+            ),
+            Text(
                 text="Скопировать диагностические логи",
                 icon="msg_copy",
                 on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
             ),
         ]
+
+    def _open_logs_from_settings(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("No active fragment to host log viewer")
+            self._show_logs_dialog(fragment.getContext())
+        except Exception as exception:
+            self.log_exception("Не удалось открыть просмотр логов", exception)
 
     def _refresh_status(self):
         self.log(self._status)
@@ -321,6 +393,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
             pass
 
     def _open_surface_test(self):
+        with self._lock:
+            current_dialog = self._dialog
+        if current_dialog is not None:
+            try:
+                if current_dialog.isShowing():
+                    self.log("UI: диагностика уже открыта; повторный запуск окна заблокирован.")
+                    return
+            except Exception:
+                pass
         self.log("UI: нажата кнопка запуска EGL Surface test.")
         if not self._core_loaded or self._core_class is None:
             self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
@@ -333,91 +414,103 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if fragment is None:
                     raise RuntimeError("No active fragment to host SurfaceView")
                 context = fragment.getContext()
+                root = FrameLayout(context)
+                root.setLayoutParams(FrameLayout.LayoutParams(-1, -1))
                 view = SurfaceView(context)
-                view.setLayoutParams(LinearLayout.LayoutParams(-1, 0, 1.0))
-                plugin = self
-                root = LinearLayout(context)
-                root.setOrientation(1)
-                root.setPadding(0, 0, 0, 0)
-                # AlertDialog initially measures its custom content with a wrap-content
-                # parent. Give the root an explicit full-window size so the weighted
-                # SurfaceView receives a real, non-zero viewport after setLayout().
-                root.setLayoutParams(LinearLayout.LayoutParams(-1, -1))
+                view.setLayoutParams(FrameLayout.LayoutParams(-1, -1))
+                view.setZOrderOnTop(False)
+                view.setZOrderMediaOverlay(False)
+                view.setClickable(False)
+                view.setFocusable(False)
                 root.addView(view)
-
-                log_scroll = ScrollView(context)
-                log_height = int(120 * context.getResources().getDisplayMetrics().density)
-                log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
-                log_text = TextView(context)
-                log_text.setTextSize(12)
-                log_text.setTextIsSelectable(True)
-                log_text.setPadding(
-                    int(12 * context.getResources().getDisplayMetrics().density),
-                    int(8 * context.getResources().getDisplayMetrics().density),
-                    int(12 * context.getResources().getDisplayMetrics().density),
-                    int(8 * context.getResources().getDisplayMetrics().density),
-                )
-                log_scroll.addView(log_text)
-                root.addView(log_scroll)
-
-                copy_button = Button(context)
-                copy_button.setText(String("Скопировать логи"))
-                copy_button.setAllCaps(False)
-                copy_button.setLayoutParams(LinearLayout.LayoutParams(-1, -2))
-
-                class CopyLogsClickListener(dynamic_proxy(View.OnClickListener)):
-                    def onClick(self, clicked_view):
-                        plugin._copy_logs(context)
-
-                copy_listener = CopyLogsClickListener()
-                copy_button.setOnClickListener(copy_listener)
-                root.addView(copy_button)
-                self._copy_logs_listener = copy_listener
-
-                self._log_view = log_text
-                self._log_scroll = log_scroll
-                self._log_view.setText(String("Ожидание событий Surface…"))
+                plugin = self
 
                 class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
                     def surfaceCreated(self, holder):
                         plugin._surface_created(holder.getSurface())
 
                     def surfaceChanged(self, holder, fmt, width, height):
-                        plugin.log(
-                            "Surface: surfaceChanged "
-                            + str(width) + "x" + str(height)
-                            + " format=" + str(fmt)
-                        )
+                        plugin.log("Surface: surfaceChanged " + str(width) + "x" + str(height) + " format=" + str(fmt))
 
                     def surfaceDestroyed(self, holder):
                         plugin._surface_destroyed()
 
                 callback = HolderCallback()
                 view.getHolder().addCallback(callback)
-                dialog = (
-                    AlertDialog.Builder(context)
-                    .setTitle(String("ChatWall EGL test"))
-                    .setView(root)
-                    .setPositiveButton(String("Закрыть"), None)
-                    .create()
-                )
+                dialog = Dialog(context)
+                dialog.requestWindowFeature(1)
+                dialog.setContentView(root)
+                dialog.setCancelable(True)
+                dialog.setCanceledOnTouchOutside(False)
+
+                class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
+                    def onDismiss(self, dismissed_dialog):
+                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
+
+                dismiss_listener = DiagnosticDismissListener()
+                dialog.setOnDismissListener(dismiss_listener)
+                self._dismiss_listener = dismiss_listener
                 self._surface_view = view
                 self._surface_callback = callback
                 self._dialog = dialog
-                self.log("Диагностическое окно открыто; лог ниже обновляется в реальном времени.")
-                self._refresh_log_view()
+                self.log("Диагностическое окно открыто: fullscreen SurfaceView без UI-оверлеев.")
                 dialog.show()
                 window = dialog.getWindow()
-                if window is not None:
-                    # Expand the diagnostic Surface to the available screen area.
-                    window.setLayout(-1, -1)
-                    self.log("Диагностический просмотр развёрнут на весь экран; Surface занимает доступную область.")
+                if window is None:
+                    raise RuntimeError("Fullscreen diagnostic dialog has no Window")
+                window.setFlags(1024, 1024)
+                window.setLayout(-1, -1)
+                try:
+                    window.getDecorView().setSystemUiVisibility(5894)
+                except Exception:
+                    pass
+                self.log("Diagnostic window: fullscreen window flags applied; SurfaceView is the only content.")
+
+                class SurfaceMetricsRunnable(dynamic_proxy(Runnable)):
+                    def run(self):
+                        try:
+                            holder = view.getHolder()
+                            valid = bool(holder.getSurface().isValid())
+                            plugin.log(
+                                "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
+                                + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
+                                + "; surfaceValid=" + str(valid)
+                            )
+                        except Exception as layout_error:
+                            plugin.log("Layout metrics unavailable: " + str(layout_error))
+
+                metrics = SurfaceMetricsRunnable()
+                self._layout_report_listener = metrics
+                posted = root.post(metrics)
+                self.log("Surface metrics callback queued: " + str(bool(posted)))
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
                 self.log_exception("Surface test UI failed", exception)
 
         from android_utils import run_on_ui_thread
         run_on_ui_thread(show_dialog)
+
+    def _on_diagnostic_dialog_dismissed(self, dismissed_dialog):
+        with self._lock:
+            if self._dialog != dismissed_dialog:
+                return
+            self._dialog = None
+            self._surface_generation += 1
+        self.log("UI: окно диагностики закрыто; отменяю этап и освобождаю EGL/Surface.")
+        self._destroy_renderer_async()
+
+    def _close_diagnostic_dialog(self):
+        with self._lock:
+            dialog = self._dialog
+            self._dialog = None
+            self._surface_generation += 1
+        self.log("UI: закрытие диагностики; отменяю текущий этап и освобождаю EGL/Surface.")
+        self._destroy_renderer_async()
+        if dialog is not None:
+            try:
+                dialog.dismiss()
+            except Exception as exception:
+                self.log("Dialog dismiss warning: " + str(exception))
 
     def _copy_logs(self, context):
         try:
@@ -698,8 +791,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             ]
             for x, y, u0, v0, u1, v1 in atlas_cells:
                 atlas_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionUv",
-                    (Integer(renderer_id), Long(atlas_handle),
-                     Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                    (Integer(renderer_id), Long(atlas_handle),                     Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(u0), Float(v0), Float(u1), Float(v1)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
@@ -1098,16 +1190,19 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self.log_exception("Image picker result failed", exception)
 
     def _run_real_image_test(self, renderer_id, generation):
+        self.log("Real image stage: entry; checking selected URI.")
         uri = self._selected_image_uri
         if uri is None:
             self.log("Real image stage skipped: сначала выбери изображение в настройках плагина.")
             return
+        self.log("Real image stage: URI is present; beginning decode.")
         bitmap = None
         texture_id = 0
         layer_id = 0
         try:
             self._ensure_surface_test_active(generation, renderer_id)
             self.log("Real image stage: decoding Android content URI off the render thread.")
+            self.log("Real image stage: invoking nativeDecodeImageUri (decode runs off render thread).")
             bitmap = self._call(
                 "nativeDecodeImageUri",
                 (ApplicationLoader.applicationContext, uri, Integer(4096)),
@@ -1120,12 +1215,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self.log("Image decoded: " + str(width) + "x" + str(height) + " ARGB_8888; bounded decode <=4096px / 16 MiB.")
             self._ensure_surface_test_active(generation, renderer_id)
 
+            self.log("Real image stage: allocating independent GPU texture.")
             texture_id = int(self._surface_future(
                 generation, renderer_id, "nativeCreateTexture",
                 (Integer(renderer_id),), (INT_CLASS,),
             ))
             if texture_id <= 0:
                 raise RuntimeError("Unable to allocate GPU texture for selected image")
+            self.log("Real image stage: uploading decoded Bitmap as RGBA8.")
             uploaded = bool(self._surface_future(
                 generation, renderer_id, "nativeUploadBitmapTexture",
                 (Integer(renderer_id), Long(texture_id), bitmap),
@@ -1142,8 +1239,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 INT_CLASS, LONG_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS,
             )
-            layer_id = int(self._surface_future(
-                generation, renderer_id, "nativeSceneLayerAdd",
+            self.log("Real image stage: adding COVER layer to persistent scene.")
+            layer_id = int(self._surface_future(                generation, renderer_id, "nativeSceneLayerAdd",
                 (Integer(renderer_id), Long(texture_id),
                  Double(0.0), Double(0.0), Double(1.0), Double(1.0),
                  Double(0.0), Double(1.0), Integer(2)),
@@ -1152,6 +1249,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if layer_id <= 0:
                 raise RuntimeError("Unable to add selected image to persistent scene")
             render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
+            self.log("Real image stage: diagnostic controls remain compact; full logs are available in a separate dialog.")
+            self.log("Real image stage: submitting scene render/present.")
             rendered = bool(self._surface_future(
                 generation, renderer_id, "nativeSceneRender",
                 (Integer(renderer_id), Double(0.015), Double(0.02), Double(0.03), Double(1.0)),
@@ -1164,6 +1263,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: выбранное Android-изображение декодировано, загружено в GPU и выведено через persistent scene."
             self.log(self._status)
+        except Exception as exception:
+            self.log_exception("Real image stage failed", exception)
+            raise
         finally:
             if layer_id > 0:
                 try:
@@ -1307,11 +1409,19 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if self._unloading:
                 self.log("Surface: создание пропущено — плагин выгружается.")
                 return
+            if self._dialog is None:
+                self.log("Surface: callback проигнорирован — диагностическое окно уже закрыто.")
+                return
+            if self._diagnostic_running:
+                self.log("Surface: повторный запуск заблокирован — диагностика уже выполняется.")
+                return
+            self._diagnostic_running = True
             self._surface_generation += 1
             generation = self._surface_generation
 
         def attach_and_render():
             renderer_id = 0
+            self.log("Diagnostic worker: started for generation " + str(generation) + ".")
             try:
                 # Snapshot cleanup under the same lock used by Surface teardown.
                 # This prevents a new Surface callback from missing a just-created cleanup worker.
@@ -1337,6 +1447,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (INT_CLASS, OBJECT_CLASS),
                 ))
                 self.log("EGL attach вернул session id: " + str(session_id))
+                self.log("Diagnostic stage: EGL Surface attached; beginning regression sequence.")
                 if session_id <= 0:
                     native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                     raise RuntimeError("EGL Surface attach failed: " + native_error)
@@ -1400,13 +1511,18 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 finally:
                     bitmap.recycle()
                 self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: compositor regression starting.")
                 self._run_compositor_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: real-image import/upload/render starting.")
                 self._run_real_image_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: texture lifecycle stress starting.")
                 self._run_texture_lifecycle_stress_test(renderer_id, generation)
+                self.log("Diagnostic worker: all stages completed.")
             except _SurfaceTestCancelled as cancellation:
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
@@ -1430,6 +1546,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     self._status = "EGL test failed: " + str(exception)
                     self.log_exception("Surface attach/render failed", exception)
                 self._destroy_renderer_async(renderer_id)
+            finally:
+                with self._lock:
+                    if self._surface_generation == generation:
+                        self._diagnostic_running = False
+                self.log("Diagnostic worker: finished for generation " + str(generation) + ".")
 
         threading.Thread(
             target=attach_and_render,
@@ -1441,6 +1562,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self.log("Surface: surfaceDestroyed; освобождаю EGL.")
         with self._lock:
             self._surface_generation += 1
+            self._diagnostic_running = False
         self._destroy_renderer_async()
 
     def _destroy_renderer_async(self, expected_renderer_id=None):
@@ -1474,7 +1596,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                             self.log("Renderer cleanup: all session-owned GPU texture handles released.")
                         self._expected_live_texture_count_after_cleanup = None
                 else:
-                    native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
+                    native_error = str(self._call("nativeGraphicsLastError"))
                     self.log(
                         "Renderer cleanup WARNING: EGL detach вернул false: "
                         + native_error
@@ -1528,6 +1650,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         with self._lock:
             self._unloading = True
             self._surface_generation += 1
+            self._diagnostic_running = False
             self._core_loaded = False
         self._destroy_renderer_async()
         dialog = self._dialog
