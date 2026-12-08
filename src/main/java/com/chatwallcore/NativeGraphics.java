@@ -290,6 +290,13 @@ public final class NativeGraphics {
                 && nativeTextureDrawRegionFit(sessionId, textureId, x, y, width, height, rotationRadians, opacity, fitMode);
     }
 
+    /** Applies a separable Gaussian blur in-place to an uploaded RGBA8 texture. */
+    public static boolean textureBlur(long sessionId, long textureId, int radius) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L
+                && radius >= 1 && radius <= 24
+                && nativeBlurTexture(sessionId, textureId, radius);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -953,6 +960,19 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a native separable Gaussian blur on the render thread. */
+        public synchronized Future<Boolean> blurTexture(final long textureId, final int radius) {
+            if (textureId == 0L || radius < 1 || radius > 24) {
+                throw new IllegalArgumentException("Invalid texture handle or Gaussian blur radius");
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.textureBlur(sessionId, textureId, radius));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> deleteTexture(final long textureId) {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDeleteTexture(sessionId, textureId)); }
@@ -1092,6 +1112,7 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionFit(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
+    private static native boolean nativeBlurTexture(long sessionId, long textureId, int radius);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
     private static native int nativeTextureCount(long sessionId);
     private static native long nativeGetLiveTextureCount();
