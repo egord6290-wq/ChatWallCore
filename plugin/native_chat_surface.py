@@ -77,6 +77,9 @@ class _NativeStillWall:
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self._layout_cb = None
+        self._run_cb = None
+        self.fit_tries = 0
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -135,10 +138,47 @@ class _NativeStillWall:
             index = 0
         root.addView(box, index, LP(-1, -1))
         self.root, self.box, self.view = root, box, view
+        # Match the legacy ImageView host: Telegram's background container can
+        # place a MATCH_PARENT sibling below the action bar instead of at (0,0).
+        self._layout_cb = _LayoutCb(self)
+        self._run_cb = _Run(self.fit)
+        box.addOnLayoutChangeListener(self._layout_cb)
         self.holder, self.callback = holder, callback
         self._last_geometry = None
         self.log("Native chat host: SurfaceView inserted into ChatActivity background container")
         self._log_geometry("insert")
+
+    def schedule_fit(self):
+        if self.box is not None and self._run_cb is not None:
+            self.box.post(self._run_cb)
+
+    def fit(self):
+        """Align the native host to the full ChatActivity background container."""
+        box, root = self.box, self.root
+        if box is None or root is None:
+            return
+        try:
+            if not (int(box.getWidth()) and int(box.getHeight())):
+                return
+            loc = jarray(jint)(2)
+            box.getLocationInWindow(loc)
+            dt, dl = int(loc[1]), int(box.getLeft())
+            dr = int(root.getWidth()) - int(box.getRight())
+            db = int(root.getHeight()) - int(box.getBottom())
+            if max(abs(dt), abs(dl), abs(dr), abs(db)) < 2:
+                self.fit_tries = 0
+                return
+            if self.fit_tries >= 20:
+                return
+            self.fit_tries += 1
+            lp = box.getLayoutParams()
+            lp.topMargin = int(lp.topMargin) - dt
+            lp.leftMargin = int(lp.leftMargin) - dl
+            lp.rightMargin = int(lp.rightMargin) - dr
+            lp.bottomMargin = int(lp.bottomMargin) - db
+            box.setLayoutParams(lp)
+        except Exception as e:
+            self.log("native fit: " + str(e))
 
     def _log_geometry(self, reason):
         """Capture the full Android view-coordinate chain; diagnostics only."""
