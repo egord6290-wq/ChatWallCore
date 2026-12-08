@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.28.0-build1: nested GPU render targets"
+__description__ = "ChatWall Native 0.29.0-build1: group masks and blend modes"
 __author__ = "@DeathSpank17"
-__version__ = "0.28.0-build1"
+__version__ = "0.29.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.28.0-build1 | nested-gpu-render-targets | Native core 0.23.0 | DEX 0.27.0")
+            self.log("Plugin build: 0.29.0-build1 | group-mask-blend-composition | Native core 0.23.0 | DEX 0.27.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -1070,6 +1070,158 @@ class ChatWallNativeTestPlugin(BasePlugin):
             Thread.sleep(4500)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: вложенные GPU render targets, premultiplied alpha, group opacity и восстановление родительского FBO."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                still_owned = (not self._unloading and self._renderer_id == renderer_id
+                               and self._surface_generation == generation)
+            if still_owned:
+                while active_depth > 0:
+                    try:
+                        if not end():
+                            break
+                    except Exception:
+                        break
+                if frame_began:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                            (Integer(renderer_id),), (INT_CLASS,))
+                    except Exception:
+                        pass
+                for handle in targets + textures:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                    except Exception:
+                        break
+
+    def _run_group_mask_blend_test(self, renderer_id, generation):
+        self.log("Group composition: render isolated child layers to RGBA8 FBO, apply two masks to the completed group, then blend the masked group as one texture.")
+        textures = []
+        targets = []
+        width, height = 96, 64
+        frame_began = False
+        active_depth = 0
+
+        def create_texture():
+            handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if handle <= 0:
+                raise RuntimeError("Group composition texture allocation failed")
+            textures.append(handle)
+            return handle
+
+        def create_target():
+            handle = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(256), Integer(256)), (INT_CLASS, INT_CLASS, INT_CLASS)))
+            if handle <= 0:
+                raise RuntimeError("Group composition FBO allocation failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            targets.append(handle)
+            return handle
+
+        def upload(handle, pixels, pixel_format=0):
+            buffer = ByteBuffer.allocateDirect(len(pixels))
+            for value in pixels:
+                buffer.put(value if value < 128 else value - 256)
+            buffer.flip()
+            ok = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(handle), buffer, Integer(width), Integer(height), Integer(pixel_format)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not ok:
+                raise RuntimeError("Group composition texture upload failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+
+        def begin(target, clear=(0.0, 0.0, 0.0, 0.0)):
+            nonlocal active_depth
+            ok = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetBegin",
+                (Integer(renderer_id), Long(target)) + tuple(Float(v) for v in clear),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if ok:
+                active_depth += 1
+            return ok
+
+        def end():
+            nonlocal active_depth
+            ok = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if ok:
+                active_depth -= 1
+            return ok
+
+        def draw_blend(handle, blend, x, y, w, h, opacity=1.0):
+            ok = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionBlend",
+                (Integer(renderer_id), Long(handle), Integer(blend), Float(x), Float(y), Float(w), Float(h),
+                 Float(0.0), Float(opacity)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not ok:
+                raise RuntimeError("Group blend draw failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+
+        try:
+            child_a, child_b, backdrop, mask_a, mask_b = [create_texture() for _ in range(5)]
+            group_target, masked_group = create_target(), create_target()
+
+            child_a_pixels, child_b_pixels, backdrop_pixels = [], [], []
+            mask_a_pixels, mask_b_pixels = [], []
+            for y in range(height):
+                for x in range(width):
+                    child_a_pixels.extend((35 + x * 2, 85 + y * 2, 225, 210))
+                    child_b_pixels.extend((245, 70 + x, 25 + y * 2, 190))
+                    backdrop_pixels.extend((24, 48 + y, 105 + x, 255))
+                    mask_a_pixels.append(int(255 * x / max(1, width - 1)))
+                    mask_b_pixels.append(int(255 * y / max(1, height - 1)))
+            upload(child_a, child_a_pixels)
+            upload(child_b, child_b_pixels)
+            upload(backdrop, backdrop_pixels)
+            upload(mask_a, mask_a_pixels, 2)
+            upload(mask_b, mask_b_pixels, 2)
+
+            frame_began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.018), Float(0.025), Float(0.045), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not frame_began:
+                raise RuntimeError("Unable to begin group mask/blend frame")
+
+            if not begin(group_target):
+                raise RuntimeError("Unable to begin isolated group target")
+            draw_blend(child_a, 0, 0.08, 0.08, 0.84, 0.84, 1.0)
+            draw_blend(child_b, 0, 0.32, 0.24, 0.56, 0.56, 0.92)
+            if not end():
+                raise RuntimeError("Unable to finish isolated group target")
+
+            if not begin(masked_group):
+                raise RuntimeError("Unable to begin masked-group target")
+            masked = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMultiMask",
+                (Integer(renderer_id), Long(group_target), Long(mask_a), Long(mask_b),
+                 Integer(2), Integer(2), Integer(0), Integer(0),
+                 Float(0.0), Float(0.0), Float(1.0), Float(1.0), Float(0.0), Float(1.0),
+                 Float(0.0), Float(0.0), Float(1.0), Float(1.0)),
+                (INT_CLASS, LONG_CLASS, LONG_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not masked:
+                raise RuntimeError("Applying two masks to completed group failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            if not end():
+                raise RuntimeError("Unable to finish masked-group target")
+
+            draw_blend(backdrop, 0, 0.0, 0.0, 1.0, 1.0, 1.0)
+            boxes = ((0.04, 0.12), (0.28, 0.12), (0.52, 0.12), (0.76, 0.12))
+            for mode, (x, y) in enumerate(boxes):
+                draw_blend(masked_group, mode, x, y, 0.20, 0.76, 0.96)
+
+            ended = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            frame_began = False
+            if not ended:
+                raise RuntimeError("Group mask/blend frame present failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            self.log("Group composition visual frame presented: two child layers -> isolated FBO -> two independent R8 masks -> one masked group texture -> Normal/Additive/Multiply/Screen group blend.")
+            Thread.sleep(4500)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: маски применены к результату группы, затем вся группа смешана с фоном четырьмя режимами."
             self.log(self._status)
         finally:
             with self._lock:
@@ -2179,6 +2331,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: nested GPU render-target tests starting.")
                 self._run_gpu_render_target_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: group mask and group blend tests starting.")
+                self._run_group_mask_blend_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)
