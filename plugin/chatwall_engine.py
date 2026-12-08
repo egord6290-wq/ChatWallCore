@@ -40,9 +40,9 @@ from ui.settings import Divider, Header, Text
 
 __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
-__description__ = "Общее нативное графическое ядро GLES для других плагинов"
+__description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.1-settings-note"
+__version__ = "0.27.2-plugin-info"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -274,11 +274,14 @@ class ChatWallEnginePlugin(BasePlugin):
 
     def _create_usage_note(self):
         message = (
-            "ChatWallEngine — отдельный графический движок. Другие плагины "
-            "подключаются к нему через общий API. ChatLiveWallpapers использует "
-            "его для аппаратной отрисовки изображений и GPU-эффектов. "
-            "Устанавливай и обновляй ядро отдельно от плагинов-потребителей. "
-            "Не отключай его, пока работают зависимые плагины."
+            "ChatWallEngine — самостоятельный графический движок с нативным "
+            "ядром OpenGL ES. Он предоставляет другим плагинам API для "
+            "аппаратной работы с GPU: загрузки и обновления текстур, "
+            "отрисовки и композиции графических слоёв, масок и эффектов. "
+            "ChatLiveWallpapers использует движок для отображения обоев "
+            "и графических эффектов. Ядро устанавливается и обновляется "
+            "отдельно от плагинов-потребителей. Не отключай его, пока "
+            "работают зависимые плагины."
         )
         try:
             from ui.settings import Custom, SimpleSettingFactory
