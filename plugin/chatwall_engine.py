@@ -249,7 +249,15 @@ class ChatWallEnginePlugin(BasePlugin):
         if module is not None:
             module._ACTIVE_INSTANCE = self
         self._chatwall_core_load()
-        self._diagnostics._bind_engine()
+        try:
+            self._diagnostics._bind_engine()
+        except Exception as exception:
+            self.log("Diagnostics binding skipped; engine settings remain available: " + str(exception))
+            try:
+                self._diagnostics._core_loaded = False
+                self._diagnostics._status = "Диагностика недоступна: " + str(exception)
+            except Exception:
+                pass
 
     def on_plugin_unload(self):
         global _ACTIVE_INSTANCE
