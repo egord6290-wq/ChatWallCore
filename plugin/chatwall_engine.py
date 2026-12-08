@@ -36,7 +36,7 @@ from base_plugin import BasePlugin
 from java import jclass
 from android.widget import TextView
 from org.telegram.messenger import ApplicationLoader, AndroidUtilities
-from ui.settings import Custom, Divider, Header, Text
+from ui.settings import Divider, Header, Text
 
 __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
@@ -261,6 +261,10 @@ class ChatWallEnginePlugin(BasePlugin):
         self._chatwall_core_ready = False
 
     def _create_usage_note(self):
+        try:
+            from ui.settings import Custom
+        except Exception:
+            Custom = None
         # A plain, non-clickable Android TextView keeps the explanation visually
         # secondary instead of rendering it as an inactive settings row.
         note = TextView(self.ctx)
@@ -283,7 +287,12 @@ class ChatWallEnginePlugin(BasePlugin):
         note.setLayoutParams(
             jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
         )
-        return Custom(view=note)
+        if Custom is not None:
+            try:
+                return Custom(view=note)
+            except Exception as exception:
+                self.log("Custom settings view unavailable; using plain informational text: " + str(exception))
+        return Text(text=" ", subtext=note.getText().toString())
 
     def create_settings(self):
         return [
@@ -305,6 +314,24 @@ class ChatWallEnginePlugin(BasePlugin):
 class _SurfaceTestCancelled(Exception):
     """Raised when Android destroys or replaces the diagnostic Surface."""
     pass
+
+
+def get_method(class_name, name, *parameter_types):
+    try:
+        current = Class.forName(String(class_name))
+    except Exception:
+        return None
+    while current is not None:
+        try:
+            method = current.getDeclaredMethod(String(name), *parameter_types)
+            method.setAccessible(True)
+            return method
+        except Exception:
+            try:
+                current = current.getSuperclass()
+            except Exception:
+                current = None
+    return None
 
 
 class ChatWallEngineDiagnostics(object):
