@@ -56,6 +56,7 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeAttachSurface' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeBlurTexture' build/native/exports.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ChatWallNative-${{ matrix.abi }}
@@ -118,7 +119,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.15-native-still-surface-build14' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.15-native-still-surface-build15-gaussian-blur' build/plugin/ChatLiveWallpapers.plugin
       - uses: actions/upload-artifact@v4
         with:
           name: ChatLiveWallpapers-9.9.15-native-still-surface-build14
