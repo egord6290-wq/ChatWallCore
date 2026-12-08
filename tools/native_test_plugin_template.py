@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.25.0-build1: GPU dual-mask composition"
+__description__ = "ChatWall Native 0.26.0-build1: compositor layer blend modes"
 __author__ = "@DeathSpank17"
-__version__ = "0.25.0-build1"
+__version__ = "0.26.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.25.0-build1 | gpu-dual-mask-composition | Native core 0.21.0 | DEX 0.24.0")
+            self.log("Plugin build: 0.26.0-build1 | compositor-layer-blend-modes | Native core 0.22.0 | DEX 0.25.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -838,6 +838,100 @@ class ChatWallNativeTestPlugin(BasePlugin):
             Thread.sleep(3500)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: две независимые GPU-маски и четыре режима объединения."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                still_owned = (not self._unloading and self._renderer_id == renderer_id
+                               and self._surface_generation == generation)
+            if still_owned:
+                for handle in handles:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                    except Exception:
+                        break
+
+    def _run_blend_mode_test(self, renderer_id, generation):
+        self.log("Layer blend modes: normal, additive, multiply and screen; GPU fixed-function blending per layer.")
+        handles = []
+        width, height = 96, 64
+
+        def create_texture():
+            handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if handle <= 0:
+                raise RuntimeError("Blend-mode texture allocation failed")
+            handles.append(handle)
+            return handle
+
+        def upload(handle, rgba):
+            buffer = ByteBuffer.allocateDirect(len(rgba))
+            for value in rgba:
+                buffer.put(value if value < 128 else value - 256)
+            buffer.flip()
+            ok = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(handle), buffer, Integer(width), Integer(height), Integer(0)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not ok:
+                raise RuntimeError("Blend-mode texture upload failed: " + str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError")))
+
+        try:
+            backdrop = create_texture()
+            overlay = create_texture()
+            backdrop_pixels = []
+            overlay_pixels = []
+            for _ in range(width * height):
+                backdrop_pixels.extend((36, 92, 176, 255))
+                overlay_pixels.extend((238, 92, 38, 160))
+            upload(backdrop, backdrop_pixels)
+            upload(overlay, overlay_pixels)
+
+            began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not began:
+                raise RuntimeError("Unable to begin blend-mode frame")
+            try:
+                regions = [
+                    (0, 0.04, 0.10, "normal"),
+                    (1, 0.52, 0.10, "additive"),
+                    (2, 0.04, 0.54, "multiply"),
+                    (3, 0.52, 0.54, "screen"),
+                ]
+                for mode, x, y, label in regions:
+                    base_drawn = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionBlend",
+                        (Integer(renderer_id), Long(backdrop), Integer(0),
+                         Float(x), Float(y), Float(0.44), Float(0.34), Float(0.0), Float(1.0)),
+                        (INT_CLASS, LONG_CLASS, INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+                    if not base_drawn:
+                        raise RuntimeError("Blend-mode backdrop draw failed: " + str(self._surface_future(
+                            generation, renderer_id, "nativeGraphicsLastError")))
+                    overlay_drawn = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionBlend",
+                        (Integer(renderer_id), Long(overlay), Integer(mode),
+                         Float(x), Float(y), Float(0.44), Float(0.34), Float(0.0), Float(1.0)),
+                        (INT_CLASS, LONG_CLASS, INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+                    if not overlay_drawn:
+                        raise RuntimeError("Blend mode " + label + " draw failed: " + str(self._surface_future(
+                            generation, renderer_id, "nativeGraphicsLastError")))
+                invalid = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionBlend",
+                    (Integer(renderer_id), Long(overlay), Integer(4),
+                     Float(0.1), Float(0.1), Float(0.2), Float(0.2), Float(0.0), Float(1.0)),
+                    (INT_CLASS, LONG_CLASS, INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if bool(invalid):
+                    raise RuntimeError("Blend-mode API accepted invalid mode 4.")
+            finally:
+                ended = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                    (Integer(renderer_id),), (INT_CLASS,)))
+            if not ended:
+                raise RuntimeError("Blend-mode frame present failed")
+            self.log("Blend-mode visual frame presented: normal, additive, multiply and screen; translucent overlay over a shared backdrop.")
+            Thread.sleep(4000)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: четыре режима смешивания слоёв."
             self.log(self._status)
         finally:
             with self._lock:
@@ -1836,6 +1930,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: multi-mask composition tests starting.")
                 self._run_multi_mask_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: layer blend-mode tests starting.")
+                self._run_blend_mode_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)
