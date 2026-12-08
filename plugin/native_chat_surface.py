@@ -60,6 +60,7 @@ class _NativeSurfaceCb(dynamic_proxy(_NativeSurfaceIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES into ChatActivity."""
+    # build6: apply the same post-layout bounds correction as the legacy host.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
