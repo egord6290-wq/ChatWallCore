@@ -127,6 +127,7 @@ jobs:
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
           grep -q 'Отдельное графическое ядро GLES' build/plugin/ChatWallEngine.plugin
           grep -q 'fragment_class = fragment.getClass()' build/plugin/ChatWallEngine.plugin
+          grep -q 'onActivityResultFragment' build/plugin/ChatWallEngine.plugin
           grep -q 'Diagnostics bound to existing ChatWallEngine DEX/native runtime' build/plugin/ChatWallEngine.plugin
       - name: Package ChatLiveWallpapers consumer plugin
         run: |
@@ -138,6 +139,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile tools/native_test_plugin_template.py
           grep -q '9.9.17-engine-api-consumer-build21' build/plugin/ChatLiveWallpapers.plugin
+          grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
           from pathlib import Path
