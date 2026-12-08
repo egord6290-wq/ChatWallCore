@@ -130,6 +130,27 @@ public final class NativeGraphics {
     }
 
 
+    /** Creates an RGBA8 framebuffer-backed texture, available as a normal sampleable texture. */
+    public static long renderTargetCreate(long sessionId, int width, int height) {
+        if (!AVAILABLE || sessionId == 0L || width <= 0 || height <= 0
+                || width > 4096 || height > 4096
+                || (long) width * (long) height * 4L > 64L * 1024L * 1024L) return 0L;
+        return nativeRenderTargetCreate(sessionId, width, height);
+    }
+
+    /** Begins rendering into a target within an active frame; nested passes restore their parent on end. */
+    public static boolean renderTargetBegin(long sessionId, long targetId,
+            float red, float green, float blue, float alpha) {
+        return AVAILABLE && sessionId != 0L && targetId != 0L
+                && isUnit(red) && isUnit(green) && isUnit(blue) && isUnit(alpha)
+                && nativeRenderTargetBegin(sessionId, targetId, red, green, blue, alpha);
+    }
+
+    /** Ends the current offscreen render pass. */
+    public static boolean renderTargetEnd(long sessionId) {
+        return AVAILABLE && sessionId != 0L && nativeRenderTargetEnd(sessionId);
+    }
+
     /** Begins a composited frame and clears its background. */
     public static boolean frameBegin(long sessionId, float red, float green, float blue, float alpha) {
         return AVAILABLE && sessionId != 0L && isUnit(red) && isUnit(green) && isUnit(blue) && isUnit(alpha)
@@ -663,6 +684,35 @@ public final class NativeGraphics {
         }
 
 
+        /** Creates a framebuffer-backed RGBA8 texture on the render thread. */
+        public synchronized Future<Long> createRenderTarget(final int width, final int height) {
+            return executor.submit(new Callable<Long>() {
+                @Override public Long call() {
+                    return Long.valueOf(sessionId == 0L ? 0L : NativeGraphics.renderTargetCreate(sessionId, width, height));
+                }
+            });
+        }
+
+        /** Begins an offscreen render pass; nested passes restore the previous target. */
+        public synchronized Future<Boolean> beginRenderTarget(final long targetId,
+                final float red, final float green, final float blue, final float alpha) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.renderTargetBegin(sessionId, targetId, red, green, blue, alpha));
+                }
+            });
+        }
+
+        /** Ends the current offscreen render pass. */
+        public synchronized Future<Boolean> endRenderTarget() {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.renderTargetEnd(sessionId));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameBegin(final float red, final float green, final float blue, final float alpha) {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameBegin(sessionId, red, green, blue, alpha)); }
@@ -1010,6 +1060,9 @@ public final class NativeGraphics {
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
+    private static native long nativeRenderTargetCreate(long sessionId, int width, int height);
+    private static native boolean nativeRenderTargetBegin(long sessionId, long targetId, float red, float green, float blue, float alpha);
+    private static native boolean nativeRenderTargetEnd(long sessionId);
     private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
     private static native boolean nativeUploadTextureFormat(long sessionId, long textureId, ByteBuffer pixels, int width, int height, int format);
     private static native boolean nativeSetTextureSampling(long sessionId, long textureId, int minFilter, int magFilter, int wrapS, int wrapT);

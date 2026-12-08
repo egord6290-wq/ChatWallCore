@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.27.0-build1: hierarchical scene groups"
+__description__ = "ChatWall Native 0.28.0-build1: nested GPU render targets"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.0-build1"
+__version__ = "0.28.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.27.0-build1 | hierarchical-scene-groups | Native core 0.22.0 | DEX 0.26.0")
+            self.log("Plugin build: 0.28.0-build1 | nested-gpu-render-targets | Native core 0.23.0 | DEX 0.27.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -945,6 +945,156 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     except Exception:
                         break
 
+    def _run_gpu_render_target_test(self, renderer_id, generation):
+        self.log("GPU render targets: nested RGBA8 FBOs, transparent clears, premultiplied group output and parent-target restoration.")
+        textures = []
+        targets = []
+        width, height = 96, 64
+        frame_began = False
+        active_depth = 0
+
+        def create_texture():
+            handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if handle <= 0:
+                raise RuntimeError("Render-target source texture allocation failed")
+            textures.append(handle)
+            return handle
+
+        def create_target():
+            handle = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(256), Integer(256)), (INT_CLASS, INT_CLASS, INT_CLASS)))
+            if handle <= 0:
+                raise RuntimeError("GPU framebuffer render-target allocation failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            targets.append(handle)
+            return handle
+
+        def upload(handle, pixels):
+            buffer = ByteBuffer.allocateDirect(len(pixels))
+            for value in pixels:
+                buffer.put(value if value < 128 else value - 256)
+            buffer.flip()
+            ok = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(handle), buffer, Integer(width), Integer(height), Integer(0)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not ok:
+                raise RuntimeError("Render-target source upload failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+
+        def begin(target, clear=(0.0, 0.0, 0.0, 0.0)):
+            nonlocal active_depth
+            ok = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetBegin",
+                (Integer(renderer_id), Long(target)) + tuple(Float(v) for v in clear),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if ok:
+                active_depth += 1
+            return ok
+
+        def end():
+            nonlocal active_depth
+            ok = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if ok:
+                active_depth -= 1
+            return ok
+
+        def draw(handle, x, y, w, h, opacity=1.0):
+            ok = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionBlend",
+                (Integer(renderer_id), Long(handle), Integer(0), Float(x), Float(y), Float(w), Float(h),
+                 Float(0.0), Float(opacity)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not ok:
+                raise RuntimeError("Render-target layer draw failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+
+        try:
+            source_a = create_texture()
+            source_b = create_texture()
+            pixels_a = []
+            pixels_b = []
+            for y in range(height):
+                for x in range(width):
+                    pixels_a.extend((35 + x * 2, 95 + y * 2, 220, 180))
+                    pixels_b.extend((240, 65 + x, 25 + y * 2, 180))
+            upload(source_a, pixels_a)
+            upload(source_b, pixels_b)
+
+            outer, inner, level3, level4, level5 = [create_target() for _ in range(5)]
+            invalid = self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(8192), Integer(8192)), (INT_CLASS, INT_CLASS, INT_CLASS))
+            if int(invalid) != 0:
+                raise RuntimeError("Render-target API accepted dimensions above its memory limit")
+
+            frame_began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not frame_began:
+                raise RuntimeError("Unable to begin render-target diagnostic frame")
+
+            if not begin(outer) or not begin(inner) or not begin(level3) or not begin(level4):
+                raise RuntimeError("Render-target nesting failed before depth limit")
+            if begin(level5):
+                raise RuntimeError("Render-target API accepted nesting deeper than four levels")
+            if bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                    (Integer(renderer_id),), (INT_CLASS,))):
+                raise RuntimeError("Frame present was accepted while render target remained active")
+            self.log("Render-target nesting guard: four levels accepted; fifth rejected; frame present blocked while an FBO is active.")
+            for _ in range(3):
+                if not end():
+                    raise RuntimeError("Nested render-target parent restore failed")
+
+            draw(source_a, 0.16, 0.12, 0.68, 0.76, 1.0)
+            if not begin(inner):
+                raise RuntimeError("Nested inner render target could not be reopened")
+            draw(source_b, 0.36, 0.28, 0.48, 0.52, 1.0)
+            if not end():
+                raise RuntimeError("Nested render target failed to restore outer target")
+            draw(inner, 0.0, 0.0, 1.0, 1.0, 1.0)
+            if not end():
+                raise RuntimeError("Outer render target failed to restore window framebuffer")
+
+            draw(outer, 0.04, 0.12, 0.43, 0.74, 0.62)
+            draw(source_a, 0.53, 0.12, 0.43, 0.74, 0.62)
+            draw(source_b, 0.67, 0.28, 0.25, 0.48, 0.62)
+            if end():
+                raise RuntimeError("Render-target end was accepted with an empty target stack")
+            ended = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            frame_began = False
+            if not ended:
+                raise RuntimeError("Render-target diagnostic frame present failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            self.log("Render-target visual frame presented: isolated overlapping group at 62% opacity vs per-layer 62% opacity; nested FBO texture composited into its parent.")
+            Thread.sleep(4500)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: вложенные GPU render targets, premultiplied alpha, group opacity и восстановление родительского FBO."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                still_owned = (not self._unloading and self._renderer_id == renderer_id
+                               and self._surface_generation == generation)
+            if still_owned:
+                while active_depth > 0:
+                    try:
+                        if not end():
+                            break
+                    except Exception:
+                        break
+                if frame_began:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                            (Integer(renderer_id),), (INT_CLASS,))
+                    except Exception:
+                        pass
+                for handle in targets + textures:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                    except Exception:
+                        break
+
     def _run_independent_texture_test(self, renderer_id, generation):
         self.log("Independent GPU textures: creating three separate handles.")
         handles = []
@@ -1610,7 +1760,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Scene group registry did not return to zero")
             self.log("Успех: иерархия групп до 4 уровней, стабильный порядок, inherited opacity/visibility, reparent, cycle/depth guards and independent texture ownership.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER + persistent layers + hierarchical scene groups; визуальные кадры выведены."
+            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER + persistent layers + hierarchical scene groups + nested GPU render targets; визуальные кадры выведены."
             self.log(self._status)
         finally:
             with self._lock:
@@ -2026,6 +2176,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: layer blend-mode tests starting.")
                 self._run_blend_mode_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: nested GPU render-target tests starting.")
+                self._run_gpu_render_target_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)
