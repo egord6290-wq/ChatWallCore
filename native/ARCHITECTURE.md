@@ -23,8 +23,8 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES texture utility boundary
 
-- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, sampler parameter initialization, storage allocation, and sub-image updates.
-- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
+- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, binding, sampler parameter initialization/updates, storage allocation, and sub-image updates.
+- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; the utility performs only explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
 ### GLES buffer utility
@@ -82,7 +82,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next boundary is texture binding and sampling state. Extract texture bind/parameter operations behind a private utility while keeping texture records, resource policy, session ownership, and composition decisions in the core.
+The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. Keep texture records, resource policy, session ownership, and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
