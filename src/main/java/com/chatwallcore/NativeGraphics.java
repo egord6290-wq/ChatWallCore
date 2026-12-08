@@ -502,7 +502,7 @@ public final class NativeGraphics {
                 while (((long) sourceWidth + sample - 1L) / sample > maxDimension
                         || ((long) sourceHeight + sample - 1L) / sample > maxDimension
                         || (((long) sourceWidth + sample - 1L) / sample)
-                                * (((long) sourceHeight + sample - 1L) / sample) > 16L * 1024L * 1024L) {
+                                * (((long) sourceHeight + sample - 1L) / sample) > 4L * 1024L * 1024L) {
                     if (sample >= 128) throw new IllegalArgumentException("Image dimensions exceed decode limits");
                     sample <<= 1;
                 }
@@ -523,9 +523,9 @@ public final class NativeGraphics {
                 int decodedWidth = ((Number) bitmap.getClass().getMethod("getWidth").invoke(bitmap)).intValue();
                 int decodedHeight = ((Number) bitmap.getClass().getMethod("getHeight").invoke(bitmap)).intValue();
                 long decodedBytes = (long) decodedWidth * (long) decodedHeight * 4L;
-                if (decodedWidth <= 0 || decodedHeight <= 0 || decodedBytes > 64L * 1024L * 1024L) {
+                if (decodedWidth <= 0 || decodedHeight <= 0 || decodedBytes > 16L * 1024L * 1024L) {
                     bitmap.getClass().getMethod("recycle").invoke(bitmap);
-                    throw new IllegalArgumentException("Decoded image exceeds the 64 MiB RGBA limit");
+                    throw new IllegalArgumentException("Decoded image exceeds the 16 MiB RGBA limit");
                 }
                 return bitmap;
             } catch (IllegalArgumentException failure) {
