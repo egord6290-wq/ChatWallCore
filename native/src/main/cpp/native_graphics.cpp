@@ -398,7 +398,8 @@ bool ensureTexturePipeline(RenderSession* session) {
     if (fragmentShader == 0) {
         glDeleteShader(vertexShader);
         return false;
-    }    const GLuint program = glCreateProgram();
+    }
+    const GLuint program = glCreateProgram();
     if (program == 0) {
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
@@ -797,7 +798,8 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
             setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
             return 0;
         }
-        glGenTextures(1, &textureId);        if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
+        glGenTextures(1, &textureId);
+        if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
         glBindTexture(GL_TEXTURE_2D, textureId);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1625,7 +1627,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
             u0=inset; u1=1.0f-inset;
         } else {
             const float visible=sourceAspect/targetAspect, inset=(1.0f-visible)*0.5f;
-            v0=inset; v1=1.0f-inset;        }
+            v0=inset; v1=1.0f-inset;
+        }
     }
     return drawTextureRegionUvTintMaskPivot(id,handle,0,0,0,drawX,drawY,drawWidth,drawHeight,
             rotationRadians,0.5f,0.5f,opacity,1.0f,1.0f,1.0f,1.0f,u0,v0,u1,v1);
@@ -2025,3 +2028,41 @@ Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong 
     return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jlong JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetLiveTextureCount(JNIEnv*, jclass) {
+    return static_cast<jlong>(wlc_graphics_live_texture_count());
+}
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong id) {
+    return static_cast<jint>(wlc_graphics_texture_count(static_cast<WlcSessionId>(id)));
+}
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(JNIEnv* env, jclass, jlong id, jlong handle) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(static_cast<WlcSessionId>(id));
+    if (session == nullptr) return env->NewStringUTF("unavailable");
+    auto it = session->textures.find(static_cast<WlcTextureId>(handle));
+    if (it == session->textures.end()) return env->NewStringUTF("unavailable");
+    const TextureResource& texture = it->second;
+    const char* formatName = texture.format == WLC_PIXEL_FORMAT_RGBA8 ? "RGBA8"
+            : texture.format == WLC_PIXEL_FORMAT_RGB8 ? "RGB8"
+            : texture.format == WLC_PIXEL_FORMAT_R8 ? "R8" : "RG8";
+    char stats[320];
+    std::snprintf(stats, sizeof(stats),
+            "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_count=%llu rt_pool_bytes=%llu rt_active_bytes=%llu",
+            static_cast<unsigned long long>(handle), texture.width, texture.height, formatName,
+            static_cast<unsigned long long>(texture.bytes),
+            static_cast<unsigned long long>(texture.allocations),
+            static_cast<unsigned long long>(texture.updates),
+            static_cast<unsigned long long>(session->renderTargetAllocations),
+            static_cast<unsigned long long>(session->renderTargetReuses),
+            static_cast<unsigned long long>(session->renderTargetPool.size()),
+            static_cast<unsigned long long>(session->renderTargetPoolBytes),
+            static_cast<unsigned long long>(session->textureBytes));
+    return env->NewStringUTF(stats);
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
+        JNIEnv* /* env */, jclass /* clazz */, jlong id) {
+    return wlc_graphics_detach_surface(static_cast<WlcSessionId>(id))
+            ? JNI_TRUE : JNI_FALSE;
+}
