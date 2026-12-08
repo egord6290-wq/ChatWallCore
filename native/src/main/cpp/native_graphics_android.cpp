@@ -3,11 +3,17 @@
 #include "wlc_egl_backend.h"
 
 #include <GLES2/gl2.h>
+#include <android/log.h>
 
 #include <new>
 #include <string>
 
 namespace {
+
+void androidLogError(const char* message) {
+    __android_log_print(ANDROID_LOG_ERROR, "ChatWallNative", "%s",
+                        message == nullptr ? "" : message);
+}
 
 bool makeCurrent(void* context) {
     return wlc_egl_backend_make_current(
@@ -42,6 +48,7 @@ void destroyPlatform(void* context) {
 
 extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         ANativeWindow* window) {
+    wlc_graphics_internal_set_logger(androidLogError);
     if (window == nullptr) {
         wlc_graphics_internal_set_last_error(
                 "attach_window received null ANativeWindow");
