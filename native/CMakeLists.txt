@@ -60,15 +60,16 @@ add_library(wlc_resource_manager_smoke OBJECT
 add_library(wlc_android_api_header_smoke OBJECT
     src/test/android_api_header_smoke.c
 )
-foreach(target wlc_c_api_header_smoke wlc_android_api_header_smoke wlc_resource_manager_smoke)
-    target_include_directories(${target} PRIVATE include src/main/cpp)
+foreach(target wlc_c_api_header_smoke wlc_android_api_header_smoke)
+    target_include_directories(${target} PRIVATE include)
     target_compile_features(${target} PRIVATE c_std_11)
-    if(target STREQUAL "wlc_resource_manager_smoke")
-        target_compile_features(${target} PRIVATE cxx_std_17)
-    endif()
     target_compile_options(${target} PRIVATE
         -Wall
         -Wextra
         -Werror
     )
 endforeach()
+
+target_include_directories(wlc_resource_manager_smoke PRIVATE include src/main/cpp)
+target_compile_features(wlc_resource_manager_smoke PRIVATE cxx_std_17)
+target_compile_options(wlc_resource_manager_smoke PRIVATE -Wall -Wextra -Werror)
