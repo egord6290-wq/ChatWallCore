@@ -15,6 +15,13 @@ The native library is split into four layers. The split is intentionally increme
 - The core does not include EGL or Android window types.
 - The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking, texture object/storage operations, framebuffer/buffer resources, and vertex draw submission have been moved into private GLES utilities, but this is still an incremental extraction. The core is not yet a renderer-independent GPU abstraction.
 
+### Resource manager boundary
+
+- `src/main/cpp/wlc_resource_manager.h` owns the per-session resource registry: independent texture metadata, render-target framebuffer handles, render-target pool entries, handle allocation, and GPU memory accounting.
+- The manager is deliberately backend-command-free. It never calls GLES, activates contexts, or destroys GPU objects; the graphics core performs those operations on the owning render thread and commits the corresponding metadata changes.
+- Active texture/scratch bytes and pooled render-target bytes share the existing 128 MiB session budget. The render-target pool remains limited to four entries and 32 MiB. Texture handles remain monotonic and are not recycled.
+- Resource admission and storage replacement use overflow-safe budget checks. Pool take/cache operations update the pool ledger together with the metadata operation.
+
 ### GLES utility boundary
 
 - `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
@@ -42,7 +49,7 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
-- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and render policy.
+- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
 
 ### GLES program and uniform utility
@@ -80,9 +87,44 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 5. The Android adapter owns EGL and native-window lifetime. The core must never acquire, release, or retain an `ANativeWindow`.
 6. The public C API and Android attach/detach signatures remain stable during this internal refactor.
 
+## ResourceManager v1 device validation
+
+A full on-device EGL regression sequence was completed against ChatWallEngine GLES core `0.26.5`. The diagnostic window used a fullscreen `SurfaceView` (990×2310); the EGL session attached successfully and all diagnostic stages completed.
+
+### Resource accounting and texture lifecycle
+
+- Verified R8, RG8, RGB8, and RGBA8 storage (1/2/3/4 bytes per pixel), visual sampling, same-size update reuse, and format-switch reallocation.
+- Verified R8 grayscale/alpha interpretation, RG8 luminance-alpha interpretation, and red-channel mask selection.
+- Created three independent texture handles; same-size update reused storage, dimension change reallocated storage, and explicit deletion reduced the live handle count.
+- Verified the 16-handle session limit, rejection of the 17th create, safe rejection of double-delete and draw-after-delete, and automatic session teardown.
+- Real Android content URI image decoded off the render thread (1080×2400 ARGB_8888, bounded decode), uploaded to an independent RGBA8 texture, and rendered through a persistent scene COVER layer.
+
+### Render targets and memory budget
+
+- Verified the shared 128 MiB session budget includes active render targets and cached pool entries. A request that would exceed the budget was rejected before GPU allocation, with statistics unchanged.
+- Verified exact-size render-target pool reuse without repeated GPU allocation; pool remained bounded to four entries / 32 MiB.
+- Verified nested RGBA8 render targets, transparent clears, premultiplied group output, parent-target restoration, four accepted nesting levels, rejection of a fifth level, and prevention of frame presentation while a render target is active.
+- Verified group composition applies two independent masks to the completed offscreen group before blending the group as one texture.
+
+### Compositor and scene regression
+
+- Verified normal/additive/multiply/screen blending, independent R8 masks and all four mask-combination operations, texture sampling filters and wrap modes, GPU tint and alpha/luminance masking, and atlas inset/UV validation.
+- Verified independent layer bounds, rotation, alpha, five 45-degree pivot positions, STRETCH/CONTAIN/COVER fit modes, and one-frame composition/presentation.
+- Verified persistent scene layer IDs, parameter updates, reorder, removal, clear, nested groups (up to four levels), inherited opacity/visibility, reparenting, and cycle/depth guards.
+- Diagnostic log reported all visual frames presented, including real-image rendering. This records successful presentation; it is not a substitute for a separate human review of captured screenshots.
+
+### Teardown result
+
+- After surface destruction and EGL detach, the native diagnostic reported zero remaining independent texture handles and zero active EGL sessions.
+- All session-owned GPU texture handles were released. No EGL session leak was reported.
+
+### Validation scope
+
+This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI and the compile-time resource-manager smoke target remain separate build-time checks; the smoke target is not a runtime test.
+
 ## Next separation step
 
-The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. Keep texture records, resource policy, session ownership, and composition decisions in the core until a backend-neutral command boundary is justified.
+The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
