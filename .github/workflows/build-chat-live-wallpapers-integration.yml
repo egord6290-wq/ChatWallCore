@@ -120,9 +120,9 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.27.1-settings-note' build/plugin/ChatWallEngine.plugin
+          grep -q '0.27.2-plugin-info' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
-          grep -q 'отдельный графический движок' build/plugin/ChatWallEngine.plugin
+          grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
           grep -q 'Custom(factory=factory.instance.java)' build/plugin/ChatWallEngine.plugin
@@ -150,7 +150,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.27.1-settings-note
+          name: ChatWallEngine-0.27.2-plugin-info
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
