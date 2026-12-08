@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s build/native/libwlc_graphics.so
-          if grep -Eq '\\b(glEnableVertexAttribArray|glDisableVertexAttribArray|glVertexAttribPointer|glDrawArrays)[[:space:]]*\\(' native/src/main/cpp/native_graphics.cpp; then
+          if grep -Eq '\b(glEnableVertexAttribArray|glDisableVertexAttribArray|glVertexAttribPointer|glDrawArrays)[[:space:]]*\(' native/src/main/cpp/native_graphics.cpp; then
             echo "Direct GLES draw submission calls remain in graphics core"
             exit 1
           fi
