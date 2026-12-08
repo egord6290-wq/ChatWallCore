@@ -20,12 +20,15 @@ def encoded_block(label: str, data: bytes) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--host-module", required=True, type=Path)
     parser.add_argument("--dex", required=True, type=Path)
     parser.add_argument("--native-zip", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
     source = args.source.read_text(encoding="utf-8")
+    host_module = args.host_module.read_text(encoding="utf-8")
+    source += "\n\n" + host_module + "\n"
     if "CHATWALL DEX BEGIN" in source or "CHATWALL NATIVE BEGIN" in source:
         raise SystemExit("Source already contains embedded payload blocks")
     dex = args.dex.read_bytes()
