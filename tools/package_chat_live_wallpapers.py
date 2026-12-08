@@ -29,7 +29,7 @@ def main() -> None:
     source = args.source.read_text(encoding="utf-8")
     host_module = args.host_module.read_text(encoding="utf-8")
     source += "\n\n" + host_module + "\n"
-    if "CHATWALL DEX BEGIN" in source or "CHATWALL NATIVE BEGIN" in source:
+    if any(line.strip() in ("# === CHATWALL DEX BEGIN ===", "# === CHATWALL NATIVE BEGIN ===") for line in source.splitlines()):
         raise SystemExit("Source already contains embedded payload blocks")
     dex = args.dex.read_bytes()
     if not dex.startswith(b"dex\n035\0"):
