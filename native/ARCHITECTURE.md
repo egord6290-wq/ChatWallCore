@@ -13,13 +13,19 @@ The native library is split into four layers. The split is intentionally increme
 
 - `src/main/cpp/native_graphics.cpp` owns sessions, texture handles, resource accounting, scene/compositor state, and the GLES rendering implementation.
 - The core does not include EGL or Android window types.
-- The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking has been moved into the private `wlc_gles_shader` utility, but this is only the first GLES extraction step. The core is not yet a renderer-independent GPU abstraction.
+- The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking and texture object/storage operations have been moved into private GLES utilities, but this is still an incremental extraction. The core is not yet a renderer-independent GPU abstraction.
 
 ### GLES utility boundary
 
 - `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
 - The utility requires an already-current GLES context and returns program handles to the caller; session ownership, uniform lookup, vertex buffers, and draw state remain in the graphics core for now.
 - Both the standard texture pipeline and Gaussian blur pipeline use this shared utility, so shader lifecycle/error handling is no longer duplicated in the core.
+
+### GLES texture utility boundary
+
+- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, sampler parameter initialization, storage allocation, and sub-image updates.
+- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
+- The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
 ### Android/EGL adapter
 
