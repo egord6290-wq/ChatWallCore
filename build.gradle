@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 group = 'com.chatwallcore'
-version = '0.22.0'
+version = '0.23.0'
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
