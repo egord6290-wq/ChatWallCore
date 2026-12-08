@@ -113,6 +113,7 @@ jobs:
           set -euo pipefail
           python3 tools/package_chat_live_wallpapers.py \
             --source plugin/chat_live_wallpapers.py \
+            --host-module plugin/native_chat_surface.py \
             --dex build/dex/classes.dex \
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
