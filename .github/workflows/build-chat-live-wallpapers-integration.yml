@@ -1,6 +1,6 @@
 name: Build ChatLiveWallpapers Native Integration
 
-# Build19 package verification must match the plugin's explicit release marker.
+# Build20 package verification includes native-core status and user-facing settings help.
 
 on:
   push:
@@ -121,7 +121,13 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.15-native-still-surface-build19-glass-drawable-release' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.16-native-core-status-settings-build20' build/plugin/ChatLiveWallpapers.plugin
+          grep -q 'Нативное ядро загружено' build/plugin/ChatLiveWallpapers.plugin
+          grep -q 'Как пользоваться' build/plugin/ChatLiveWallpapers.plugin
+          if grep -qi 'ChatLiveWallpapers Test' build/plugin/ChatLiveWallpapers.plugin; then
+            echo "Test must not appear in the user-facing plugin name"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: ChatLiveWallpapers-9.9.15-native-still-surface-build19-glass-drawable-release
