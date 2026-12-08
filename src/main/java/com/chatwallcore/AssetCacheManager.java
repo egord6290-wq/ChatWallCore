@@ -28,6 +28,7 @@ final class AssetCacheManager {
     private static final int STATE_PREPARED = 3;
     private static final int STATE_FAILED = 4;
     private static final long DEFAULT_BUDGET = 32L * 1024L * 1024L;
+    private static final int MAX_STATE_ENTRIES = 256;
 
     private static final class Entry {
         final Object value;
@@ -46,13 +47,26 @@ final class AssetCacheManager {
     private final Map<String, Job> jobs = new HashMap<String, Job>();
     private final Map<String, Assignment> assignments = new HashMap<String, Assignment>();
     // Kept after removal so a chat can never reuse an old in-flight generation.
-    private final Map<String, Long> generations = new HashMap<String, Long>();
-    private final Map<String, Integer> states = new HashMap<String, Integer>();
+    private final LinkedHashMap<String, Integer> states =
+            new LinkedHashMap<String, Integer>(16, 0.75f, true);
+    // One manager-wide token sequence avoids retaining one generation entry per chat forever.
+    private long generationSequence;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
     private long budgetBytes = DEFAULT_BUDGET;
     private long cachedBytes;
     private long hits, misses, evictions, failures;
+
+    /** Keeps transient state metadata bounded while preserving active jobs. */
+    private void putStateLocked(String key, int state) {
+        states.put(key, Integer.valueOf(state));
+        if (states.size() <= MAX_STATE_ENTRIES) return;
+        Iterator<Map.Entry<String, Integer>> iterator = states.entrySet().iterator();
+        while (states.size() > MAX_STATE_ENTRIES && iterator.hasNext()) {
+            String candidate = iterator.next().getKey();
+            if (!jobs.containsKey(candidate)) iterator.remove();
+        }
+    }
 
     private final class Job implements Runnable, Comparable<Job> {
         final String key;
@@ -73,12 +87,12 @@ final class AssetCacheManager {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
                     if (jobs.get(key) == this) {
                         jobs.remove(key);
-                        states.put(key, STATE_MISSING);
+                        states.remove(key);
                     }
                     return;
                 }
                 started = true;
-                states.put(key, STATE_DECODING);
+                putStateLocked(key, STATE_DECODING);
             }
             Object decoded = null;
             long bytes = 0L;
@@ -91,7 +105,7 @@ final class AssetCacheManager {
                     failures++;
                     if (jobs.get(key) == this) {
                         jobs.remove(key);
-                        states.put(key, STATE_FAILED);
+                        putStateLocked(key, STATE_FAILED);
                     }
                 }
                 return;
@@ -100,7 +114,7 @@ final class AssetCacheManager {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
                     if (jobs.get(key) == this) {
                         jobs.remove(key);
-                        states.put(key, STATE_MISSING);
+                        states.remove(key);
                     }
                     return;
                 }
@@ -109,9 +123,9 @@ final class AssetCacheManager {
                     Entry old = cache.put(key, new Entry(decoded, bytes));
                     if (old != null) cachedBytes -= old.bytes;
                     cachedBytes += bytes;
-                    states.put(key, STATE_PREPARED);
+                    states.remove(key);
                 } else {
-                    states.put(key, STATE_FAILED);
+                    putStateLocked(key, STATE_FAILED);
                     failures++;
                 }
             }
@@ -155,7 +169,7 @@ final class AssetCacheManager {
             if (key.equals(protectedKey) || isAssignedLocked(key)) continue;
             cachedBytes -= candidate.getValue().bytes;
             iterator.remove();
-            states.put(key, STATE_MISSING);
+            states.remove(key);
             evictions++;
         }
         return cachedBytes <= budgetBytes - needed;
@@ -175,7 +189,7 @@ final class AssetCacheManager {
         if (!hasCurrentSubscriberLocked(job)) {
             jobs.remove(assignment.key);
             if (!job.started) workers.getQueue().remove(job);
-            states.put(assignment.key, STATE_MISSING);
+            states.remove(assignment.key);
         }
     }
 
@@ -184,12 +198,11 @@ final class AssetCacheManager {
         if (chatId == null || chatId.length() == 0 || cacheKey == null || cacheKey.length() == 0) return 0L;
         synchronized (lock) {
             Assignment previous = assignments.get(chatId);
-            Long last = generations.get(chatId);
-            // Never wrap and reuse a token: zero means generation space is exhausted.
-            if (last != null && last.longValue() == Long.MAX_VALUE) return 0L;
+            // Tokens are globally monotonic, so removing a chat never requires retaining
+            // an unbounded per-chat generation record. Zero means token space is exhausted.
+            if (generationSequence == Long.MAX_VALUE) return 0L;
+            long generation = ++generationSequence;
             detachSubscriberLocked(chatId, previous);
-            long generation = last == null ? 1L : last.longValue() + 1L;
-            generations.put(chatId, Long.valueOf(generation));
             assignments.put(chatId, new Assignment(cacheKey, generation));
             return generation;
         }
@@ -213,7 +226,7 @@ final class AssetCacheManager {
             if (assignment == null || !assignment.key.equals(key)
                     || assignment.generation != generation) return false;
             Entry ready = cache.get(key);
-            if (ready != null) { hits++; states.put(key, STATE_PREPARED); return true; }
+            if (ready != null) { hits++; states.remove(key); return true; }
             misses++;
             Job existing = jobs.get(key);
             if (existing != null) {
@@ -227,15 +240,15 @@ final class AssetCacheManager {
                 }
                 return true;
             }
-            if (jobs.size() >= 64) { failures++; states.put(key, STATE_FAILED); return false; }
+            if (jobs.size() >= 64) { failures++; putStateLocked(key, STATE_FAILED); return false; }
             Job job = new Job(key, priority, decoder);
             job.subscribers.put(chatId, Long.valueOf(generation));
             jobs.put(key, job);
-            states.put(key, STATE_QUEUED);
+            putStateLocked(key, STATE_QUEUED);
             try { workers.execute(job); }
             catch (RuntimeException rejected) {
                 jobs.remove(key);
-                states.put(key, STATE_FAILED);
+                putStateLocked(key, STATE_FAILED);
                 failures++;
                 return false;
             }
@@ -269,7 +282,7 @@ final class AssetCacheManager {
             if (removed != null) cachedBytes -= removed.bytes;
             Job job = jobs.remove(key);
             if (job != null && !job.started) workers.getQueue().remove(job);
-            states.put(key, STATE_MISSING);
+            states.remove(key);
         }
     }
 
@@ -286,7 +299,7 @@ final class AssetCacheManager {
             return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
                     + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
                     + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
-                    + " decode_failures=" + failures;
+                    + " decode_failures=" + failures + " state_entries=" + states.size();
         }
     }
 
@@ -297,7 +310,6 @@ final class AssetCacheManager {
             workers.shutdownNow();
             jobs.clear();
             assignments.clear();
-            generations.clear();
             cache.clear();
             states.clear();
             cachedBytes = 0L;
