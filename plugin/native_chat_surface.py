@@ -34,6 +34,81 @@ def _read_payload(begin_marker, end_marker):
 _TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
 _NativeLayoutIface = jclass("android.view.View$OnLayoutChangeListener")
 
+# Small process-wide CPU bitmap cache. GPU texture handles remain renderer-owned.
+_NATIVE_BITMAP_CACHE = {}
+_NATIVE_BITMAP_CACHE_LOCK = threading.RLock()
+_NATIVE_BITMAP_CACHE_BYTES = 0
+_NATIVE_BITMAP_CACHE_LIMIT = 32 * 1024 * 1024
+
+
+def _native_bitmap_cache_key(path):
+    try:
+        canonical = os.path.realpath(str(path))
+        stat = os.stat(canonical)
+        modified = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1000000000))
+        return (canonical, int(stat.st_size), int(modified))
+    except Exception:
+        return None
+
+
+def _native_bitmap_cache_get(key):
+    if key is None:
+        return None
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        entry = _NATIVE_BITMAP_CACHE.pop(key, None)
+        if entry is None:
+            return None
+        _NATIVE_BITMAP_CACHE[key] = entry
+        return entry[0]
+
+
+def _native_bitmap_cache_put(key, bitmap):
+    global _NATIVE_BITMAP_CACHE_BYTES
+    if key is None or bitmap is None:
+        return False
+    try:
+        size = int(bitmap.getByteCount())
+    except Exception:
+        return False
+    if size <= 0 or size > _NATIVE_BITMAP_CACHE_LIMIT:
+        return False
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        previous = _NATIVE_BITMAP_CACHE.pop(key, None)
+        if previous is not None:
+            _NATIVE_BITMAP_CACHE_BYTES -= previous[1]
+            try:
+                previous[0].recycle()
+            except Exception:
+                pass
+        _NATIVE_BITMAP_CACHE[key] = (bitmap, size)
+        _NATIVE_BITMAP_CACHE_BYTES += size
+        while _NATIVE_BITMAP_CACHE_BYTES > _NATIVE_BITMAP_CACHE_LIMIT and _NATIVE_BITMAP_CACHE:
+            old_key = next(iter(_NATIVE_BITMAP_CACHE))
+            old_bitmap, old_size = _NATIVE_BITMAP_CACHE.pop(old_key)
+            _NATIVE_BITMAP_CACHE_BYTES -= old_size
+            try:
+                old_bitmap.recycle()
+            except Exception:
+                pass
+    return True
+
+
+def _invalidate_native_bitmap_cache(path):
+    global _NATIVE_BITMAP_CACHE_BYTES
+    try:
+        canonical = os.path.realpath(str(path))
+    except Exception:
+        return
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        for key in list(_NATIVE_BITMAP_CACHE):
+            if key[0] == canonical:
+                bitmap, size = _NATIVE_BITMAP_CACHE.pop(key)
+                _NATIVE_BITMAP_CACHE_BYTES -= size
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+
 
 class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
     def __init__(self, wall):
@@ -104,6 +179,9 @@ class _NativeStillWall:
         self._perf_decode_ms = -1
         self._perf_upload_ms = -1
         self._perf_blur_ms = 0
+        self._perf_bitmap_cache = "none"
+        self._perf_texture_alloc_ms = 0
+        self._perf_overlay_upload_ms = 0
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -461,42 +539,46 @@ class _NativeStillWall:
 
     def _ensure_textures(self, generation):
         decode_started = time.monotonic()
-        bitmap = self._decode_bitmap()
+        cache_key = _native_bitmap_cache_key(self.path)
+        bitmap = _native_bitmap_cache_get(cache_key)
+        cache_hit = bitmap is not None
+        if not cache_hit:
+            bitmap = self._decode_bitmap()
+            _native_bitmap_cache_put(cache_key, bitmap)
         self._perf_decode_ms = int((time.monotonic() - decode_started) * 1000)
-        try:
-            if generation != self.generation or self.closed:
-                return False
-            Integer = jclass("java.lang.Integer")
-            Long = jclass("java.lang.Long")
-            self.wallpaper_texture = self._create_texture()
-            upload_started = time.monotonic()
-            ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
-                                   Long(self.wallpaper_texture), bitmap))
-            self._perf_upload_ms = int((time.monotonic() - upload_started) * 1000)
-            if not ok:
-                raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
-            if self.plugin._blur_enabled():
-                radius = self.plugin._blur_radius_px()
-                blur_started = time.monotonic()
-                blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
-                                            Long(self.wallpaper_texture), Integer(radius)))
-                self._perf_blur_ms = int((time.monotonic() - blur_started) * 1000)
-                if blurred:
-                    self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
-                else:
-                    self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
-            self.white_texture = self._create_texture()
-            self.black_texture = self._create_texture()
-            self._upload_solid(self.white_texture, (255, 255, 255, 0))
-            self._upload_solid(self.black_texture, (0, 0, 0, 0))
-            self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture" %
-                     (int(bitmap.getWidth()), int(bitmap.getHeight())))
-            return True
-        finally:
-            try:
-                bitmap.recycle()
-            except Exception:
-                pass
+        self._perf_bitmap_cache = "hit" if cache_hit else "miss"
+        if generation != self.generation or self.closed:
+            return False
+        Integer = jclass("java.lang.Integer")
+        Long = jclass("java.lang.Long")
+        texture_alloc_started = time.monotonic()
+        self.wallpaper_texture = self._create_texture()
+        self.white_texture = self._create_texture()
+        self.black_texture = self._create_texture()
+        self._perf_texture_alloc_ms = int((time.monotonic() - texture_alloc_started) * 1000)
+        upload_started = time.monotonic()
+        ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                               Long(self.wallpaper_texture), bitmap))
+        self._perf_upload_ms = int((time.monotonic() - upload_started) * 1000)
+        if not ok:
+            raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
+        if self.plugin._blur_enabled():
+            radius = self.plugin._blur_radius_px()
+            blur_started = time.monotonic()
+            blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                        Long(self.wallpaper_texture), Integer(radius)))
+            self._perf_blur_ms = int((time.monotonic() - blur_started) * 1000)
+            if blurred:
+                self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
+            else:
+                self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
+        overlay_started = time.monotonic()
+        self._upload_solid(self.white_texture, (255, 255, 255, 0))
+        self._upload_solid(self.black_texture, (0, 0, 0, 0))
+        self._perf_overlay_upload_ms = int((time.monotonic() - overlay_started) * 1000)
+        self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture (%s cache)" %
+                 (int(bitmap.getWidth()), int(bitmap.getHeight()), self._perf_bitmap_cache))
+        return True
 
     def _render(self, generation):
         self._render_lock.acquire()
@@ -539,10 +621,12 @@ class _NativeStillWall:
             if not self._perf_first_frame_logged:
                 self._perf_first_frame_logged = True
                 since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
-                self.log("PERF: native first frame decode=%dms bitmap_to_gpu=%dms blur=%dms "
-                         "frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms" %
-                         (self._perf_decode_ms, self._perf_upload_ms, self._perf_blur_ms,
-                          frame_begin_ms, composition_ms, present_ms, since_attach))
+                self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_to_gpu=%dms "
+                         "texture_alloc=%dms overlay_upload=%dms blur=%dms frame_begin=%dms "
+                         "composition=%dms first_present=%dms attach_to_present=%dms" %
+                         (self._perf_decode_ms, self._perf_bitmap_cache, self._perf_upload_ms,
+                          self._perf_texture_alloc_ms, self._perf_overlay_upload_ms,
+                          self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach))
         finally:
             self._render_lock.release()
 
