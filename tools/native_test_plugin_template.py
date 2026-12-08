@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.15.0-build2: isolated per-layer transform pivot visual diagnostic"
+__description__ = "ChatWall Native 0.15.0-build3: pivot markers and separated transform cases"
 __author__ = "@DeathSpank17"
-__version__ = "0.15.0-build2"
+__version__ = "0.15.0-build3"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.15.0-build1 | layer-transform-pivot | Native core 0.16.0")
+            self.log("Plugin build: 0.15.0-build3 | layer-transform-pivot | Native core 0.16.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -659,48 +659,64 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
-            # Dedicated final frame: keep the pivot result on screen instead of letting
-            # later diagnostics overwrite it. Use a non-square checker texture and a large angle.
+            # Dedicated final frame: isolated pivot grid with visible fixed-point markers.
+            # The marker is drawn at the mathematical pivot location after each rotated quad.
             pivot_begin = self._call("nativeFrameBegin",
-                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (Integer(renderer_id), Float(0..025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if not bool(pivot_begin.get()):
                 raise RuntimeError("Pivot visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = True
 
+            baseline_x, baseline_y, baseline_w, baseline_h = 0.05, 0.08, 0.18, 0.12
             baseline = self._call("nativeDrawTextureRegionPivot",
-                (Integer(renderer_id), Long(handles[1]), Float(0.04), Float(0.12),
-                 Float(0.20), Float(0.10), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
+                (Integer(renderer_id), Long(handles[1]), Float(baseline_x), Float(baseline_y),
+                 Float(baseline_w), Float(baseline_h), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if not bool(baseline.get()):
                 raise RuntimeError("Unrotated pivot reference draw failed: " + str(self._call("nativeGraphicsLastError")))
 
             pivot_cases = [
-                (0.03, 0.48, 0.0, 0.0),
-                (0.22, 0.48, 1.0, 0.0),
-                (0.41, 0.48, 0.0, 1.0),
-                (0.60, 0.48, 1.0, 1.0),
-                (0.79, 0.48, 0.5, 0.5),
+                ("TL", 0.08, 0.39, 0.0, 0.0),
+                ("TR", 0.40, 0.39, 1.0, 0.0),
+                ("BL", 0.72, 0.39, 0.0, 1.0),
+                ("BR", 0.24, 0.70, 1.0, 1.0),
+                ("C",  0.56, 0.70, 0.5, 0.5),
             ]
-            for x, y, pivot_x, pivot_y in pivot_cases:
+            for label, x, y, pivot_x, pivot_y in pivot_cases:
+                width, height, angle = 0.16, 0.10, 0.7853982
                 pivot_draw = self._call("nativeDrawTextureRegionPivot",
                     (Integer(renderer_id), Long(handles[1]), Float(x), Float(y),
-                     Float(0.14), Float(0.09), Float(0.95), Float(1.0),
+                     Float(width), Float(height), Float(angle), Float(1.0),
                      Float(pivot_x), Float(pivot_y)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
                 if not bool(pivot_draw.get()):
-                    raise RuntimeError("Visible custom-pivot draw failed: " + str(self._call("nativeGraphicsLastError")))
+                    raise RuntimeError("Visible custom-pivot draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+
+                # Fixed pivot marker: a small unrotated square centered on the pivot.
+                marker_x = x + width * pivot_x - 0.012
+                marker_y = y + height * pivot_y - 0.012
+                marker = self._call("nativeDrawTextureRegionPivot",
+                    (Integer(renderer_id), Long(handles[1]), Float(marker_x), Float(marker_y),
+                     Float(0.024), Float(0.024), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(marker.get()):
+                    raise RuntimeError("Pivot marker draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                self.log("Pivot case " + label + ": angle=0.7853982 rad (45 deg), pivot=("
+                         + str(pivot_x) + "," + str(pivot_y) + "), marker=("
+                         + str(marker_x) + "," + str(marker_y) + ").")
 
             pivot_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
             if not bool(pivot_present.get()):
                 raise RuntimeError("Pivot visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = False
-            self.log("GPU transform visual frame presented: unrotated rectangular reference + five 0.95-rad layers (four corner pivots and center); dedicated final frame.")
-
+            self.log("GPU transform visual frame presented: one unrotated reference + five separated 45-degree pivot cases (TL/TR/BL/BR/center), each with a fixed-point marker.")
+            
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; отдельный pivot-кадр выведен на экран."
+            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; отдельный pivot-кадр с маркерами выведен на экран."
             self.log(self._status)
         finally:
             if frame_started:
