@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build2: Runnable layout callback fix"
+__description__ = "ChatWall Native 0.21.0-build3: explicit SurfaceView height allocation"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build2"
+__version__ = "0.21.0-build3"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -200,7 +200,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build2 | runnable-layout-callback-fix | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build3 | explicit-surface-height | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -461,23 +461,62 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     # Expand the diagnostic Surface to the available screen area.
                     window.setLayout(-1, -1)
                     self.log("Диагностический просмотр развёрнут на весь экран; Surface занимает доступную область.")
-                class LayoutReportRunnable(dynamic_proxy(Runnable)):
+                class SurfaceMetricsRunnable(dynamic_proxy(Runnable)):
                     def run(self):
                         try:
                             holder = view.getHolder()
                             valid = bool(holder.getSurface().isValid())
                             plugin.log(
                                 "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
+                                + "; header=" + str(header.getHeight())
+                                + "; log=" + str(log_scroll.getHeight())
+                                + "; copy=" + str(copy_button.getHeight())
                                 + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
                                 + "; surfaceValid=" + str(valid)
                             )
                         except Exception as layout_error:
                             plugin.log("Layout metrics unavailable: " + str(layout_error))
 
+                class LayoutReportRunnable(dynamic_proxy(Runnable)):
+                    def run(self):
+                        try:
+                            root_height = int(root.getHeight())
+                            reserved_height = (
+                                int(header.getHeight())
+                                + int(log_scroll.getHeight())
+                                + int(copy_button.getHeight())
+                                + int(root.getPaddingTop())
+                                + int(root.getPaddingBottom())
+                            )
+                            available_height = root_height - reserved_height
+                            if root_height <= 0 or available_height <= 0:
+                                plugin.log(
+                                    "Layout allocation failed: rootHeight=" + str(root_height)
+                                    + "; reservedHeight=" + str(reserved_height)
+                                )
+                                return
+                            params = view.getLayoutParams()
+                            params.height = available_height
+                            params.width = -1
+                            view.setLayoutParams(params)
+                            view.requestLayout()
+                            root.requestLayout()
+                            plugin.log(
+                                "Layout allocation: SurfaceView fixed height="
+                                + str(available_height) + "px (root=" + str(root_height)
+                                + "; reserved=" + str(reserved_height) + ")."
+                            )
+                            metrics = SurfaceMetricsRunnable()
+                            plugin._layout_report_listener = metrics
+                            posted_metrics = view.post(metrics)
+                            plugin.log("Surface metrics callback queued: " + str(bool(posted_metrics)))
+                        except Exception as layout_error:
+                            plugin.log("Layout allocation unavailable: " + str(layout_error))
+
                 layout_report = LayoutReportRunnable()
                 self._layout_report_listener = layout_report
-                posted = view.post(layout_report)
-                self.log("Layout metrics callback queued: " + str(bool(posted)))
+                posted = root.post(layout_report)
+                self.log("Layout allocation callback queued: " + str(bool(posted)))
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
                 self.log_exception("Surface test UI failed", exception)
