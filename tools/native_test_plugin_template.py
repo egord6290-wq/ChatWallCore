@@ -910,11 +910,6 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management; визуальные кадры выведены."
             self.log(self._status)
         finally:
-            if frame_started:
-                try:
-                    self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)).get()
-                except Exception:
-                    pass
             with self._lock:
                 renderer_still_owned = (
                     not self._unloading
@@ -922,7 +917,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     and self._surface_generation == generation
                 )
             # Once Surface teardown starts, nativeDetachSurface owns GPU cleanup.
-            # Do not race it with late per-texture deletes from this worker.
+            # Do not enqueue late GL work after detach has begun.
+            if renderer_still_owned and frame_started:
+                try:
+                    self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)).get()
+                except Exception:
+                    pass
             if renderer_still_owned:
                 for handle in list(handles):
                     try:
