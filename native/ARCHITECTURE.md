@@ -27,6 +27,12 @@ The native library is split into four layers. The split is intentionally increme
 - The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
+### GLES buffer utility
+
+- `src/main/cpp/wlc_gles_buffer.h/.cpp` owns buffer object creation/deletion, binding, storage allocation, and sub-data updates.
+- The helper requires an already-current GLES context on the render thread. Vertex-buffer handles, layouts, upload timing, and draw submission remain owned by the graphics core.
+- The presentation pipeline, compositor vertex updates, and Gaussian-blur quad uploads use this utility; the core no longer calls the GLES buffer-object API directly.
+
 ### GLES framebuffer utility
 
 - `src/main/cpp/wlc_gles_framebuffer.h/.cpp` owns framebuffer object creation/deletion, binding, color-texture attachment, and completeness queries.
