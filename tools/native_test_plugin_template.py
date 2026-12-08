@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.19.0-build1: Android URI image to GPU scene"
+__description__ = "ChatWall Native 0.19.0-build2: Android URI image to GPU scene"
 __author__ = "@DeathSpank17"
-__version__ = "0.19.0-build1"
+__version__ = "0.19.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
