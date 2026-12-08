@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build13"
+__version__ = "9.9.15-native-still-surface-build14"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -2428,37 +2428,33 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self.log(f"show_standard_bg: {e}")
 
     def _find_chat_bg_container(self, root, frag):
-        """Где вставить слой обоев: прямо над фоном чата и ниже контейнера кружка."""
+        """Вставляем обои сразу над полноэкранным BackgroundView Telegram."""
         parent, idx, anchor = None, 0, None
         try:
-            bg_field = _get_field_obj(frag, "backgroundView")
+            # В текущем Telegram backgroundView не поле ChatActivity: это первый
+            # дочерний View внутри ChatActivityFragmentView.
             bg = _field(frag, "backgroundView")
+            if bg is None and root is not None:
+                for child_index in range(int(root.getChildCount())):
+                    child = root.getChildAt(child_index)
+                    if child is not None and "BackgroundView" in self._cname(child):
+                        bg = child
+                        self.log("Native anchor discovery: BackgroundView найден среди root children; index=%d" %
+                                 child_index)
+                        break
             if bg is not None:
                 p = bg.getParent()
                 if p is not None:
                     parent, idx, anchor = p, int(p.indexOfChild(bg)) + 1, bg
-                    self.log("Native anchor discovery: backgroundView=%s parent=%s childIndex=%d" %
-                             (str(bg.getClass().getName()), str(p.getClass().getName()), idx - 1))
+                    self.log("Native anchor discovery: backgroundView=%s parent=%s childIndex=%d size=%dx%d" %
+                             (str(bg.getClass().getName()), str(p.getClass().getName()), idx - 1,
+                              int(bg.getWidth()), int(bg.getHeight())))
             else:
-                self.log("Native anchor discovery: backgroundView field=%s value=null; fragment=%s" %
-                         ("found" if bg_field is not None else "missing",
-                          str(frag.getClass().getName())))
-                try:
-                    fields = []
-                    c = frag.getClass()
-                    while c is not None:
-                        for f in c.getDeclaredFields():
-                            name = str(f.getName())
-                            typ = str(f.getType().getName())
-                            if ("view" in typ.lower() or "background" in name.lower()
-                                    or "actionbar" in name.lower()):
-                                fields.append(str(c.getSimpleName()) + "." + name + ":" + typ)
-                        c = c.getSuperclass()
-                    self.log("Native anchor candidate fields: " + " | ".join(fields[:60]))
-                except Exception as field_error:
-                    self.log("Native anchor field scan failed: " + str(field_error))
+                self.log("Native anchor discovery: BackgroundView not found; fragment=%s root=%s" %
+                         (str(frag.getClass().getName()),
+                          "none" if root is None else str(root.getClass().getName())))
         except Exception as e:
-            self.log(f"find_chat_bg_container: {e}")
+            self.log("find_chat_bg_container: " + str(e))
         if parent is None:
             parent = root
             idx = self._bottom_index(root)
@@ -2469,7 +2465,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 if 0 <= ci < idx:
                     idx = ci
         except Exception as e:
-            self.log(f"find round container: {e}")
+            self.log("find round container: " + str(e))
         return parent, idx, anchor
 
     def _sync(self, frag, root=None):
