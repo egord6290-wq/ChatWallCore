@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build18-glass-lifecycle-fix"
+__version__ = "9.9.15-native-still-surface-build19-glass-drawable-release"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -1574,8 +1574,26 @@ class GlassMixin:
         except Exception as e:
             self.log(f"Glass: ошибка применения: {e}")
 
+    def _glass_release_tracked(self):
+        """Restore every drawable we changed and release strong references on chat exit."""
+        restored = 0
+        for st in list(self._gd_state.values()):
+            try:
+                if len(st) >= 3:
+                    drawable = st[2]
+                    if drawable is not None and int(drawable.getAlpha()) == int(st[1]):
+                        drawable.setAlpha(int(st[0]))
+                        restored += 1
+            except Exception:
+                pass
+        self._gd_state.clear()
+        self._gd_scope.clear()
+        if restored:
+            self.log("Glass: восстановлена исходная альфа и очищено Drawable: %d" % restored)
+
     def glass_restore(self):
         try:
+            self._glass_release_tracked()
             if self._t_orig and self._t_signature() == self._t_sig:
                 for name, orig in list(self._t_orig.items()):
                     try:
@@ -2121,10 +2139,17 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         if st is None:
             if target is None or not in_chat:
                 return
-            st = [cur, cur]
+            st = [cur, cur, d]
             self._gd_state[k] = st
-        elif cur != st[1]:
-            st[0] = cur  # Telegram сам поменял прозрачность (анимация): это новая исходная
+        else:
+            # Keep the drawable itself so pause/destroy can restore it even if it
+            # never receives another draw callback.
+            if len(st) < 3:
+                st.append(d)
+            else:
+                st[2] = d
+            if cur != st[1]:
+                st[0] = cur  # Telegram сам поменял прозрачность (анимация): это новая исходная
 
         mine = target is not None and in_chat
         want = int(round(st[0] * target / 255)) if mine else st[0]
@@ -2188,6 +2213,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         view = frag.getFragmentView()
         self.log("Native lifecycle: resume fragment=%s dialog=%s view=%s existingWall=%s" % (
             key, did, _key(view) if view is not None else "None", key in self.walls))
+        if self._chat_frag is not None and _key(self._chat_frag) != key:
+            self._glass_release_tracked()
         self._chat_frag = frag
         self.frags[_key(frag)] = frag
         wall = self._sync(frag)
@@ -2203,9 +2230,9 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self.log("Native lifecycle: pause fragment=%s hasWall=%s" % (
             _key(param.thisObject), _key(param.thisObject) in self.walls))
         if self._chat_frag is not None and _key(self._chat_frag) == _key(param.thisObject):
+            self._glass_release_tracked()
             self._chat_frag = None
             self._panel_alpha = None
-            self._gd_scope.clear()
         wall = self.walls.get(_key(param.thisObject))
         if wall is not None:
             wall.pause()
@@ -2217,9 +2244,9 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self.headers.pop(key, None)
         self.root_bg.pop(key, None)
         if self._chat_frag is not None and _key(self._chat_frag) == key:
+            self._glass_release_tracked()
             self._chat_frag = None
             self._panel_alpha = None
-            self._gd_scope.clear()
         wall = self.walls.pop(key, None)
         if wall is not None:
             wall.detach()
