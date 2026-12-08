@@ -13,7 +13,13 @@ The native library is split into four layers. The split is intentionally increme
 
 - `src/main/cpp/native_graphics.cpp` owns sessions, texture handles, resource accounting, scene/compositor state, and the GLES rendering implementation.
 - The core does not include EGL or Android window types.
-- The core currently uses OpenGL ES directly. It is therefore platform-decoupled at the window/context boundary, but is not yet a renderer-independent GPU abstraction.
+- The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking has been moved into the private `wlc_gles_shader` utility, but this is only the first GLES extraction step. The core is not yet a renderer-independent GPU abstraction.
+
+### GLES utility boundary
+
+- `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
+- The utility requires an already-current GLES context and returns program handles to the caller; session ownership, uniform lookup, vertex buffers, and draw state remain in the graphics core for now.
+- Both the standard texture pipeline and Gaussian blur pipeline use this shared utility, so shader lifecycle/error handling is no longer duplicated in the core.
 
 ### Android/EGL adapter
 
@@ -38,7 +44,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next architectural boundary is the GLES device/render implementation. Move low-level shader, buffer, texture, framebuffer, and draw operations behind a private renderer interface while keeping session ownership, public handles, scene composition, and resource policy in the core.
+The next architectural boundary is the GLES device/render implementation. Continue extracting buffer/vertex layout and texture/framebuffer resource operations behind private interfaces, then move draw submission behind a renderer boundary while keeping session ownership, public handles, scene composition, and resource policy in the core.
 
 That extraction must preserve:
 
