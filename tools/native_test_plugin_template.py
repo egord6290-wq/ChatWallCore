@@ -102,7 +102,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._log_lines = []
         self._log_view = None
         self._log_scroll = None
-        self._image_picker_hook = None
+        self._image_picker_hooked = False
         self._selected_image_uri = None
 
     def log(self, message):
@@ -1035,10 +1035,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
         try:
             method = cls.getClass().getDeclaredMethod(name, *types)
             method.setAccessible(True)
-            return self.hook_method(method, hook)
+            self.hook_method(method, hook)
+            return True
         except Exception as exception:
             self.log_exception("Hook " + name + " skipped", exception)
-            return None
+            return False
 
     def _open_image_picker(self):
         try:
@@ -1050,14 +1051,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
             intent.setType("image/*")
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-            if self._image_picker_hook is None:
-                self._image_picker_hook = self.hook_private(
+            if not self._image_picker_hooked:
+                self._image_picker_hooked = self.hook_private(
                     LaunchActivity,
                     "onActivityResult",
                     (INT_CLASS, INT_CLASS, Intent),
                     Hook(after=self._on_image_picker_result),
                 )
-            if self._image_picker_hook is None:
+            if not self._image_picker_hooked:
                 raise RuntimeError("Не удалось подключить обработчик выбора изображения")
             run_on_ui_thread(lambda: fragment.startActivityForResult(intent, IMAGE_PICKER_REQUEST))
             self.log("Image picker: открыт системный выбор изображения.")
@@ -1109,7 +1110,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Image decoder returned null Bitmap")
             width = int(bitmap.getWidth())
             height = int(bitmap.getHeight())
-            self.log("Image decoded: " + str(width) + "x" + str(height) + " ARGB_8888; bounded decode <=4096px / 64 MiB.")
+            self.log("Image decoded: " + str(width) + "x" + str(height) + " ARGB_8888; bounded decode <=4096px / 16 MiB.")
             self._ensure_surface_test_active(generation, renderer_id)
 
             texture_id = int(self._surface_future(
