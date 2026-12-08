@@ -353,7 +353,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         return false;
     }
     wlc_gles_viewport(0, 0, windowWidth, windowHeight);
-    glBindTexture(GL_TEXTURE_2D, session->texture);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texture);
     wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
     if (session->textureWidth == width && session->textureHeight == height) {
         // Keep the existing GPU allocation and replace only its pixel contents.
@@ -371,7 +371,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 
     wlc_gles_program_use(session->shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, session->texture);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texture);
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
     wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -408,7 +408,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     wlc_gles_viewport(0, 0, width, height);
     wlc_gles_program_use(session->shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, texture);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
     wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -696,7 +696,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         wlc_gles_framebuffer_attach_texture(textureId);
         const GLenum status = wlc_gles_framebuffer_status();
         wlc_gles_framebuffer_bind(0);
-        glBindTexture(GL_TEXTURE_2D, 0);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
         if (status != GL_FRAMEBUFFER_COMPLETE || !checkGlError("Render-target framebuffer setup failed")) {
             wlc_gles_framebuffer_delete(framebufferId); wlc_gles_texture_delete(textureId);
             if (status != GL_FRAMEBUFFER_COMPLETE) setLastError("Render-target framebuffer is incomplete");
@@ -884,7 +884,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         externalFormat = kGlRg;
         internalFormat = kGlRg8;
     }
-    glBindTexture(GL_TEXTURE_2D, texture.glId);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, texture.glId);
     wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
     if (sameStorage) {
         wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
@@ -1065,7 +1065,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         wlc_gles_framebuffer_bind(session->blurFramebuffer);
         wlc_gles_framebuffer_attach_texture(session->blurTexture);
         wlc_gles_active_texture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, it->second.glId);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
         wlc_gles_uniform_2f(session->blurDirectionUniform, 1.0f, 0.0f);
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
                                   sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
@@ -1083,7 +1083,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             setLastError("Gaussian blur destination framebuffer is incomplete");
             return false;
         }
-        glBindTexture(GL_TEXTURE_2D, session->blurTexture);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, session->blurTexture);
         wlc_gles_uniform_2f(session->blurDirectionUniform, 0.0f, 1.0f);
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
                                   sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
@@ -1097,7 +1097,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         }
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
     wlc_gles_program_use(0);
     wlc_gles_framebuffer_bind(0);
     wlc_gles_viewport(0, 0, platformWidth(session),
@@ -1116,11 +1116,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
-    glBindTexture(GL_TEXTURE_2D, it->second.glId);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
     if (!checkGlError("Independent texture sampling setup failed")) return false;
     return drawTextureOnSession(session, it->second.glId);
 }
@@ -1263,11 +1263,11 @@ static bool drawTextureRegionUvTintMultiMask(
 
     wlc_gles_program_use(session->shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, it->second.glId);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
+    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
     if (!checkGlError("Compositor texture sampling setup failed")) return false;
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, opacity);
@@ -1283,20 +1283,20 @@ static bool drawTextureRegionUvTintMultiMask(
     wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(effectiveBlendMode));
     if (maskHandle != 0) {
         wlc_gles_active_texture(GL_TEXTURE1);
-        glBindTexture(GL_TEXTURE_2D, maskIt->second.glId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt->second.minFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt->second.magFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt->second.wrapS);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt->second.wrapT);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt->second.minFilter);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt->second.magFilter);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt->second.wrapS);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt->second.wrapT);
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     if (maskHandle2 != 0) {
         wlc_gles_active_texture(GL_TEXTURE2);
-        glBindTexture(GL_TEXTURE_2D, maskIt2->second.glId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt2->second.minFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt2->second.magFilter);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt2->second.wrapS);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt2->second.wrapT);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt2->second.glId);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt2->second.minFilter);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt2->second.magFilter);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt2->second.wrapS);
+        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt2->second.wrapT);
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     wlc_gles_enable(GL_BLEND);
@@ -1352,9 +1352,9 @@ const WlcGlesVertexAttribute attributes[] = {
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     wlc_gles_program_use(0);
     wlc_gles_active_texture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
     wlc_gles_active_texture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D, 0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
     wlc_gles_active_texture(GL_TEXTURE0);
     return checkGlError("Compositor layer draw failed");
 }
