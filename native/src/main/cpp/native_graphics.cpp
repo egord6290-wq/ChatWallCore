@@ -1,9 +1,7 @@
-#include "wlc_graphics_android.h"
 #include "wlc_graphics_internal.h"
 
 #include <GLES2/gl2.h>
 #include <android/log.h>
-#include "wlc_egl_backend.h"
 
 #include <atomic>
 #include <cmath>
@@ -55,7 +53,7 @@ struct RenderTargetPoolEntry {
 };
 
 struct RenderSession {
-    WlcEglBackend backend;
+    WlcGraphicsPlatform platform{};
     bool supportsEs3 = false;
     std::thread::id ownerThread;
     GLuint texture = 0;
@@ -116,8 +114,29 @@ void setLastError(const char* message) {
     gLastError = message == nullptr ? "Unknown native error" : message;
 }
 
-void setEglError(const char* operation) {
-    const uint32_t error = static_cast<uint32_t>(wlc_egl_backend_last_error());
+bool platformMakeCurrent(RenderSession* session) {
+    return session != nullptr && session->platform.make_current != nullptr
+            && session->platform.make_current(session->platform.context);
+}
+
+bool platformSwapBuffers(RenderSession* session) {
+    return session != nullptr && session->platform.swap_buffers != nullptr
+            && session->platform.swap_buffers(session->platform.context);
+}
+
+int32_t platformWidth(RenderSession* session) {
+    return session == nullptr || session->platform.width == nullptr
+            ? 0 : session->platform.width(session->platform.context);
+}
+
+int32_t platformHeight(RenderSession* session) {
+    return session == nullptr || session->platform.height == nullptr
+            ? 0 : session->platform.height(session->platform.context);
+}
+
+void setPlatformError(RenderSession* session, const char* operation) {
+    const uint32_t error = session != nullptr && session->platform.last_error != nullptr
+            ? session->platform.last_error(session->platform.context) : 0;
     char message[192];
     std::snprintf(message, sizeof(message), "%s (EGL error 0x%04x)",
                   operation == nullptr ? "EGL operation failed" : operation,
@@ -140,8 +159,7 @@ void destroySession(RenderSession* session) {
     if (session == nullptr) return;
     const uint64_t remainingTextures = static_cast<uint64_t>(session->textures.size());
 
-    if (session->backend.initialized
-            && wlc_egl_backend_make_current(&session->backend)) {
+    if (platformMakeCurrent(session)) {
         if (session->vertexBuffer != 0) {
             glDeleteBuffers(1, &session->vertexBuffer);
             session->vertexBuffer = 0;
@@ -177,24 +195,12 @@ void destroySession(RenderSession* session) {
         }
     }
 
-    wlc_egl_backend_destroy(&session->backend);
+    if (session->platform.destroy != nullptr) {
+        session->platform.destroy(session->platform.context);
+        session->platform.context = nullptr;
+    }
     if (remainingTextures != 0) gLiveIndependentTextures.fetch_sub(remainingTextures);
     delete session;
-}
-
-bool initializeEgl(RenderSession* session, ANativeWindow* window) {
-    char error[192] = {};
-    if (!wlc_egl_backend_initialize(&session->backend, window,
-                                    error, sizeof(error))) {
-        setLastError(error[0] == '\0' ? "EGL backend initialization failed" : error);
-        WLC_LOGE("%s", error[0] == '\0' ? "EGL backend initialization failed" : error);
-        return false;
-    }
-
-    const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    session->supportsEs3 = glVersion != nullptr
-            && std::string(glVersion).find("OpenGL ES 3") != std::string::npos;
-    return true;
 }
 
 RenderSession* findSessionLocked(WlcSessionId id) {
@@ -360,8 +366,8 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     }
     if (!ensureTexturePipeline(session)) return false;
 
-    const int32_t windowWidth = wlc_egl_backend_width(&session->backend);
-    const int32_t windowHeight = wlc_egl_backend_height(&session->backend);
+    const int32_t windowWidth = platformWidth(session);
+    const int32_t windowHeight = platformHeight(session);
     if (windowWidth <= 0 || windowHeight <= 0) {
         setLastError("Native window has invalid dimensions");
         return false;
@@ -412,8 +418,8 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
-    if (wlc_egl_backend_swap_buffers(&session->backend) == false) {
-        setEglError("eglSwapBuffers after texture render failed");
+    if (platformSwapBuffers(session) == false) {
+        setPlatformError(session, "eglSwapBuffers after texture render failed");
         return false;
     }
     return true;
@@ -458,34 +464,40 @@ extern "C" WLC_GRAPHICS_API const char* wlc_graphics_version(void) {
     return kVersion;
 }
 
-extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
-        ANativeWindow* window) {
+
+extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
+        const WlcGraphicsPlatform* platform, bool supports_es3) {
     clearLastError();
-    if (window == nullptr) {
-        WLC_LOGE("attach_window received null ANativeWindow");
-        setLastError("attach_window received null ANativeWindow");
+    if (platform == nullptr) {
+        setLastError("Cannot attach a null graphics platform");
         return 0;
     }
 
     RenderSession* session = new (std::nothrow) RenderSession();
     if (session == nullptr) {
-        WLC_LOGE("Unable to allocate render session");
+        if (platform->destroy != nullptr) platform->destroy(platform->context);
         setLastError("Unable to allocate render session");
         return 0;
     }
-
+    session->platform = *platform;
+    session->supportsEs3 = supports_es3;
     session->ownerThread = std::this_thread::get_id();
 
-    if (!initializeEgl(session, window)) {
+    if (session->platform.make_current == nullptr
+            || session->platform.swap_buffers == nullptr
+            || session->platform.width == nullptr
+            || session->platform.height == nullptr
+            || session->platform.destroy == nullptr
+            || !platformMakeCurrent(session)) {
+        setLastError("Graphics platform is incomplete or could not make its context current");
         destroySession(session);
         return 0;
     }
 
     const WlcSessionId id = gNextSessionId.fetch_add(1);
     if (id == 0) {
-        destroySession(session);
-        WLC_LOGE("Render session ID space exhausted");
         setLastError("Render session ID space exhausted");
+        destroySession(session);
         return 0;
     }
 
@@ -494,19 +506,35 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         std::lock_guard<std::mutex> lock(gSessionsMutex);
         inserted = gSessions.emplace(id, session).second;
     } catch (const std::bad_alloc&) {
-        WLC_LOGE("Unable to register render session");
         setLastError("Unable to register render session");
         destroySession(session);
         return 0;
     }
-
     if (!inserted) {
-        WLC_LOGE("Duplicate render session ID");
         setLastError("Duplicate render session ID");
         destroySession(session);
         return 0;
     }
     return id;
+}
+
+extern "C" bool wlc_graphics_internal_detach_platform(WlcSessionId id) {
+    RenderSession* session = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        session = findSessionLocked(id);
+        if (session == nullptr) {
+            setLastError("Detach called with unknown session ID");
+            return false;
+        }
+        if (session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Detach called from a different thread");
+            return false;
+        }
+        gSessions.erase(id);
+    }
+    destroySession(session);
+    return true;
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
@@ -531,7 +559,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    if (wlc_egl_backend_make_current(&session->backend) == false) {
+    if (platformMakeCurrent(session) == false) {
         setEglError("eglMakeCurrent during render failed");
         return false;
     }
@@ -1630,28 +1658,6 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_get_stats(WlcSessionId id,
     if (updates) *updates = it->second.updates;
     return true;
 }
-extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
-        WlcSessionId id) {
-    RenderSession* session = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(gSessionsMutex);
-        session = findSessionLocked(id);
-        if (session == nullptr) {
-            setLastError("Detach called with unknown session ID");
-            return false;
-        }
-        if (session->ownerThread != std::this_thread::get_id()) {
-            WLC_LOGE("detach called from a different thread");
-            setLastError("Detach called from a different thread");
-            return false;
-        }
-        gSessions.erase(id);
-    }
-
-    destroySession(session);
-    return true;
-}
-
 extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void) {
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     return static_cast<uint32_t>(gSessions.size());
