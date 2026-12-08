@@ -2,6 +2,7 @@
 #include "wlc_gles_shader.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_framebuffer.h"
+#include "wlc_gles_buffer.h"
 
 #include <GLES2/gl2.h>
 
@@ -182,7 +183,7 @@ void destroySession(RenderSession* session) {
 
     if (platformMakeCurrent(session)) {
         if (session->vertexBuffer != 0) {
-            glDeleteBuffers(1, &session->vertexBuffer);
+            wlc_gles_buffer_delete(session->vertexBuffer);
             session->vertexBuffer = 0;
         }
         for (auto& target : session->renderTargets) {
@@ -323,9 +324,7 @@ bool ensureTexturePipeline(RenderSession* session) {
         -1.0f,  1.0f, 0.0f, 0.0f,
          1.0f,  1.0f, 1.0f, 0.0f
     };
-    glGenBuffers(1, &session->vertexBuffer);
-    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    session->vertexBuffer = wlc_gles_buffer_create(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     session->texture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
     if (session->vertexBuffer == 0 || session->texture == 0) {
         setLastError("Unable to allocate texture pipeline resources");
@@ -377,7 +376,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glUniform1f(session->channelModeUniform, 0.0f);
     glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
-    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
     glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute),
@@ -389,7 +388,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
     if (platformSwapBuffers(session) == false) {
@@ -414,7 +413,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glUniform1f(session->channelModeUniform, 0.0f);
     glUniform1f(session->blendModeUniform, 0.0f);
     glDisable(GL_BLEND);
-    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
     glVertexAttribPointer(static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), reinterpret_cast<const void*>(0));
@@ -422,7 +421,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
     glDisableVertexAttribArray(static_cast<GLuint>(session->texCoordAttribute));
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Independent texture draw failed")) return false;
     if (platformSwapBuffers(session) == false) { setPlatformError(session, "Platform swap after independent texture draw failed"); return false; }
@@ -1025,8 +1024,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     };
     glDisable(GL_BLEND);
     glUseProgram(session->blurProgram);
-    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
-    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
     glEnableVertexAttribArray(static_cast<GLuint>(session->blurPositionAttribute));
     glEnableVertexAttribArray(static_cast<GLuint>(session->blurTexCoordAttribute));
     glVertexAttribPointer(static_cast<GLuint>(session->blurPositionAttribute), 2, GL_FLOAT,
@@ -1082,7 +1081,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     }
     glDisableVertexAttribArray(static_cast<GLuint>(session->blurPositionAttribute));
     glDisableVertexAttribArray(static_cast<GLuint>(session->blurTexCoordAttribute));
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
     wlc_gles_framebuffer_bind(0);
@@ -1311,10 +1310,10 @@ static bool drawTextureRegionUvTintMultiMask(
     } else {
         glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     }
-    glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
     if (!checkGlError("Compositor vertex upload failed")) {
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
         return false;
     }
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -1332,8 +1331,8 @@ static bool drawTextureRegionUvTintMultiMask(
         -1.0f,  1.0f, 0.0f, 0.0f,
          1.0f,  1.0f, 1.0f, 0.0f
     };
-    glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -1526,7 +1525,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
     wlc_gles_framebuffer_bind(0);
     glUseProgram(0);
     glDisable(GL_BLEND);
-    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     const bool swapped = platformSwapBuffers(session);
     session->frameActive = false;
     if (!swapped) {
