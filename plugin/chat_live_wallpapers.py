@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.20-first-frame-perf-build24"
+__version__ = "9.9.21-decoded-bitmap-cache-build25"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -2615,6 +2615,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _drop_file(self, path):
         _FRAME_CACHE.pop(path, None)
+        try:
+            _invalidate_native_bitmap_cache(path)
+        except Exception:
+            pass
         try:
             if path and path != OFF and os.path.dirname(path) == self._folder():
                 os.remove(path)
