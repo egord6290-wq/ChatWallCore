@@ -454,6 +454,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glUniform1f(session->alphaUniform, 1.0f);
     glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glUniform1f(session->maskEnabledUniform, 0.0f);
+    glUniform1f(session->channelModeUniform, 0.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -489,6 +490,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glUniform1f(session->alphaUniform, 1.0f);
     glUniform4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
     glUniform1f(session->maskEnabledUniform, 0.0f);
+    glUniform1f(session->channelModeUniform, 0.0f);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glEnableVertexAttribArray(static_cast<GLuint>(session->positionAttribute));
@@ -1061,7 +1063,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
             v0=inset; v1=1.0f-inset;
         }
     }
-    return drawTextureRegionUvTintMaskPivot(id,handle,0,0,drawX,drawY,drawWidth,drawHeight,
+    return drawTextureRegionUvTintMaskPivot(id,handle,0,0,0,drawX,drawY,drawWidth,drawHeight,
             rotationRadians,0.5f,0.5f,opacity,1.0f,1.0f,1.0f,1.0f,u0,v0,u1,v1);
 }
 
