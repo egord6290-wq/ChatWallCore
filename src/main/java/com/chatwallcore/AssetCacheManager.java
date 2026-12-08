@@ -199,6 +199,7 @@ final class AssetCacheManager {
                 }
                 return true;
             }
+            if (jobs.size() >= 64) { failures++; states.put(key, STATE_FAILED); return false; }
             Job job = new Job(key, priority, decoder);
             job.subscribers.put(chatId, Long.valueOf(generation));
             jobs.put(key, job);
@@ -260,6 +261,8 @@ final class AssetCacheManager {
                     + " decode_failures=" + failures;
         }
     }
+
+    boolean isShutdown() { return workers.isShutdown(); }
 
     void shutdown() {
         synchronized (lock) {
