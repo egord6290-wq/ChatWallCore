@@ -27,6 +27,12 @@ The native library is split into four layers. The split is intentionally increme
 - The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
+### GLES framebuffer utility
+
+- `src/main/cpp/wlc_gles_framebuffer.h/.cpp` owns framebuffer object creation/deletion, binding, color-texture attachment, and completeness queries.
+- The helper requires an already-current GLES context on the render thread. Framebuffer handles, render-target pooling, nesting, and GPU budget accounting remain owned by the graphics core.
+- Render-target allocation, nested target switching, blur scratch setup/passes, and teardown use this utility; the core no longer calls the GLES framebuffer object API directly.
+
 ### Android/EGL adapter
 
 - `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
