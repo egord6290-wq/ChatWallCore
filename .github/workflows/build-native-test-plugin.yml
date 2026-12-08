@@ -2,7 +2,7 @@ name: Build ChatWall Native Test Plugin
 
 on:
   push:
-    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview ]
+    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -143,7 +143,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.20.0-build1-fullscreen-image-preview
+          name: ChatWallNativeTest-0.21.0-build1-diagnostic-controls
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
