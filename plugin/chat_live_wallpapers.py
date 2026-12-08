@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build16-gaussian-quality"
+__version__ = "9.9.15-native-still-surface-build17-glass-diagnostics"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -1099,7 +1099,9 @@ class GlassMixin:
         self._chat_frag = None    # открытый экран чата
         self._gd_state = {}       # стеклянная панель -> [исходная альфа, наша последняя, ...]
         self._gd_scope = {}       # стеклянная панель -> (экран чата, принадлежит ли ему)
-        self._gd_hits = 0
+        self._gd_hits = 0  # cumulative successful alpha writes, not a unique-panel count
+        self._gd_draw_calls = 0
+        self._gd_draw_reported = 0
         self._gd_failed = False
         self._gd_reported = 0
         self._gd_debug_calls = 0
@@ -1612,9 +1614,13 @@ class GlassMixin:
                     self.glass_apply()
                     return
             self._glass_chat_themes()
-            if self._gd_hits != self._gd_reported:
-                self._gd_reported = self._gd_hits
-                self.log(f"Glass: стеклянных панелей чата с изменённой прозрачностью: {self._gd_hits}")
+            draw_delta = self._gd_draw_calls - self._gd_draw_reported
+            write_delta = self._gd_hits - self._gd_reported
+            self._gd_draw_reported = self._gd_draw_calls
+            self._gd_reported = self._gd_hits
+            if draw_delta or write_delta:
+                self.log("Glass: за интервал draw callbacks=%d, alpha writes=%d, tracked drawables=%d, scope cache=%d" % (
+                    draw_delta, write_delta, len(self._gd_state), len(self._gd_scope)))
         except Exception as e:
             self.log(f"Glass: проверка: {e}")
 
@@ -2071,6 +2077,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         return inside
 
     def _h_glass_draw(self, param):
+        self._gd_draw_calls += 1
         target = self._panel_alpha
         # Диагностика: отделяем факт вызова хука от успешного изменения альфы.
         if self._gd_debug_calls < 8:
