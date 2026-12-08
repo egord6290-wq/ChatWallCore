@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build17-glass-diagnostics"
+__version__ = "9.9.15-native-still-surface-build18-glass-lifecycle-fix"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -2107,22 +2107,25 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         k = _key(d)
         cur = int(d.getAlpha())
         st = self._gd_state.get(k)
-        if st is None:
-            if target is None:
-                return
-            st = self._gd_state[k] = [cur, cur]
-        elif cur != st[1]:
-            st[0] = cur  # Telegram сам поменял прозрачность (анимация): это новая исходная
-        # В используемой сборке Telegram BlurredBackgroundDrawable рисуется
-        # напрямую и getCallback() возвращает None. Поэтому пройти от drawable
-        # вверх до ChatActivityFragmentView невозможно. Для этого конкретного
-        # класса используем активный ChatActivity как fallback scope.
+
+        # Сначала определяем владельца. Раньше запись создавалась для любого
+        # BlurredBackgroundDrawable при включённом glass, даже вне активного чата.
+        # На переходах это бесконечно раздувало state/scope cache.
         in_chat = self._glass_in_chat(d, k)
         if not in_chat:
             try:
                 in_chat = d.getCallback() is None and self._chat_frag is not None
             except Exception:
                 in_chat = False
+
+        if st is None:
+            if target is None or not in_chat:
+                return
+            st = [cur, cur]
+            self._gd_state[k] = st
+        elif cur != st[1]:
+            st[0] = cur  # Telegram сам поменял прозрачность (анимация): это новая исходная
+
         mine = target is not None and in_chat
         want = int(round(st[0] * target / 255)) if mine else st[0]
         if want != cur:
@@ -2134,6 +2137,19 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                         cur, want, target,
                         "None" if d.getCallback() is None else str(d.getCallback().getClass().getName())))
         st[1] = want
+
+        # При выключении glass, pause или уходе Drawable из активного чата
+        # возвращаем исходную альфу и забываем запись после следующего draw.
+        if not mine:
+            self._gd_state.pop(k, None)
+            self._gd_scope.pop(k, None)
+        # Защита от редких Drawable, которые больше не получают draw callback.
+        while len(self._gd_state) > 64:
+            stale = next(iter(self._gd_state))
+            self._gd_state.pop(stale, None)
+            self._gd_scope.pop(stale, None)
+        while len(self._gd_scope) > 64:
+            self._gd_scope.pop(next(iter(self._gd_scope)), None)
 
     def _h_create(self, param):
         frag = param.thisObject
@@ -2188,6 +2204,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             _key(param.thisObject), _key(param.thisObject) in self.walls))
         if self._chat_frag is not None and _key(self._chat_frag) == _key(param.thisObject):
             self._chat_frag = None
+            self._panel_alpha = None
+            self._gd_scope.clear()
         wall = self.walls.get(_key(param.thisObject))
         if wall is not None:
             wall.pause()
@@ -2198,6 +2216,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self.frags.pop(key, None)
         self.headers.pop(key, None)
         self.root_bg.pop(key, None)
+        if self._chat_frag is not None and _key(self._chat_frag) == key:
+            self._chat_frag = None
+            self._panel_alpha = None
+            self._gd_scope.clear()
         wall = self.walls.pop(key, None)
         if wall is not None:
             wall.detach()
