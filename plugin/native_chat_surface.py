@@ -78,7 +78,7 @@ class _NativeLayoutCb(dynamic_proxy(_NativeLayoutIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
-    # build11: TextureView keeps the wallpaper inside normal View-tree composition.
+    # build12: TextureView is sized and positioned from Telegram backgroundView.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
@@ -191,7 +191,7 @@ class _NativeStillWall:
             left = int(round(float(anchor.getX()))) - parent_pad_left
             top = int(round(float(anchor.getY()))) - parent_pad_top
             lp = box.getLayoutParams()
-            if lp is None or not isinstance(lp, FrameLP):
+            if lp is None:
                 lp = FrameLP(width, height)
                 box.setLayoutParams(lp)
             changed = (
