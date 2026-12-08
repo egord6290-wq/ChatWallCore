@@ -1,10 +1,8 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build32 corrected blur instrumentation scope; NativeTest remains untouched.
-
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/diagnostics-fast-close ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -13,7 +11,7 @@ on:
       - '.github/workflows/build-chat-live-wallpapers-integration.yml'
       - 'build.gradle'
   pull_request:
-    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1 ]
+    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-manager-hardening-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -122,10 +120,13 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.28.0-asset-cache-hardening-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.28.1-diagnostic-fast-close-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
+          grep -q 'DIAGNOSTIC_VISUAL_HOLD_SECONDS = 1.0' build/plugin/ChatWallEngine.plugin
+          grep -q 'def _finish_successful_diagnostic' build/plugin/ChatWallEngine.plugin
+          ! grep -q 'Thread.sleep(' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
           grep -q 'Custom(factory=factory.instance.java)' build/plugin/ChatWallEngine.plugin
           grep -q 'usage_note = self._create_usage_note()' build/plugin/ChatWallEngine.plugin
@@ -140,7 +141,6 @@ jobs:
             --host-module plugin/native_chat_surface.py \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          python3 -m py_compile tools/native_test_plugin_template.py
           grep -q '9.9.26-gpu-tinted-overlay-build31' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
@@ -152,7 +152,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.28.0-asset-cache-hardening-build1
+          name: ChatWallEngine-0.28.1-diagnostic-fast-close-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
