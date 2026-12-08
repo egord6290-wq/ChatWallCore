@@ -17,7 +17,7 @@ from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Double, Float, Integer, Long, String, Thread
+from java.lang import Boolean, Class, Double, Float, Integer, Long, String, Thread
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui.ActionBar import AlertDialog
@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.18.0-build3: scene clear diagnostics"
+__description__ = "ChatWall Native 0.19.0-build1: scene layer visibility"
 __author__ = "@DeathSpank17"
-__version__ = "0.18.0-build3"
+__version__ = "0.19.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -145,7 +145,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.18.0-build3 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.19.0-build1 | scene-layer-visibility | Native core 0.17.0 | DEX 0.21.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -818,7 +818,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render_initial = self._call("nativeSceneRender", scene_background, render_signature)
             if scene_render_initial is None or not bool(scene_render_initial.get()):
                 raise RuntimeError("Initial persistent scene render failed")
-            self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
+            self.log("Scene visual stage 1/6: three original layers — hold 2 seconds.")
             Thread.sleep(2000)
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
@@ -850,7 +850,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render = self._call("nativeSceneRender", scene_background, render_signature)
             if scene_render is None or not bool(scene_render.get()):
                 raise RuntimeError("Updated persistent scene render failed")
-            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
+            self.log("Scene visual stage 2/6: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
             Thread.sleep(2000)
 
             removed = bool(self._call(
@@ -863,8 +863,63 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render_after_remove = self._call("nativeSceneRender", scene_background, render_signature)
             if scene_render_after_remove is None or not bool(scene_render_after_remove.get()):
                 raise RuntimeError("Scene render after removing one layer failed")
-            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
+            self.log("Scene visual stage 3/6: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
+            # Visibility is independent from registry membership and texture ownership.
+            visible_signature = (INT_CLASS, INT_CLASS, Class.forName(String("boolean")))
+            hidden = bool(self._call(
+                "nativeSceneLayerSetVisible",
+                (Integer(renderer_id), Integer(layer_ids[0]), Boolean(False)),
+                visible_signature,
+            ))
+            if not hidden or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
+                raise RuntimeError("Hiding a scene layer changed registry membership or was rejected")
+            unknown_visibility = bool(self._call(
+                "nativeSceneLayerSetVisible",
+                (Integer(renderer_id), Integer(999999), Boolean(False)),
+                visible_signature,
+            ))
+            if unknown_visibility:
+                raise RuntimeError("Visibility update accepted an unknown scene layer ID")
+            hidden_render = self._call("nativeSceneRender", scene_background, render_signature)
+            if hidden_render is None or not bool(hidden_render.get()):
+                raise RuntimeError("Scene render after hiding one layer failed")
+            self.log("Scene visual stage 4/6: first layer hidden; registry still contains two layers — hold 2 seconds.")
+            Thread.sleep(2000)
+
+            hidden_second = bool(self._call(
+                "nativeSceneLayerSetVisible",
+                (Integer(renderer_id), Integer(layer_ids[2]), Boolean(False)),
+                visible_signature,
+            ))
+            if not hidden_second or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
+                raise RuntimeError("Hiding the second scene layer changed registry membership or was rejected")
+            all_hidden_render = self._call("nativeSceneRender", scene_background, render_signature)
+            if all_hidden_render is None or not bool(all_hidden_render.get()):
+                raise RuntimeError("Rendering a scene with zero visible layers failed")
+            self.log("Scene visual stage 5/6: both layers hidden; scene clears to background while registry still contains two layers — hold 2 seconds.")
+            Thread.sleep(2000)
+
+            restored_first = bool(self._call(
+                "nativeSceneLayerSetVisible",
+                (Integer(renderer_id), Integer(layer_ids[0]), Boolean(True)),
+                visible_signature,
+            ))
+            restored_second = bool(self._call(
+                "nativeSceneLayerSetVisible",
+                (Integer(renderer_id), Integer(layer_ids[2]), Boolean(True)),
+                visible_signature,
+            ))
+            if not restored_first or not restored_second:
+                raise RuntimeError("Restoring hidden scene layers failed")
+            restored_render = self._call("nativeSceneRender", scene_background, render_signature)
+            if restored_render is None or not bool(restored_render.get()):
+                raise RuntimeError("Scene render after restoring visibility failed")
+            if int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
+                raise RuntimeError("Visibility restore changed scene registry membership")
+            self.log("Scene visual stage 6/6: both original layers visible again; stable IDs and registry entries preserved — hold 2 seconds.")
+            Thread.sleep(2000)
+
             count_before_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
             cleared_raw = self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,))
@@ -884,9 +939,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (INT_CLASS, INT_CLASS),
             )):
                 raise RuntimeError("Removing an already removed scene layer unexpectedly succeeded")
-            self.log("Persistent scene management verified: 3 stable layer IDs, initial render, parameter update, explicit reorder, invalid bounds rejected, updated render, single-layer removal, second render, clear; GPU textures remain independently owned.")
+            self.log("Persistent scene management verified: 3 stable layer IDs, parameter update, explicit reorder, invalid bounds rejection, removal, hide/show, all-hidden background render, restore and clear; hidden layers remain registered and GPU textures independently owned.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management; визуальные кадры выведены."
+            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management + independent layer visibility; визуальные кадры выведены."
             self.log(self._status)
         finally:
             if frame_started:
