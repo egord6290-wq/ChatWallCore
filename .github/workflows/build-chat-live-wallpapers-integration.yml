@@ -139,7 +139,7 @@ jobs:
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile tools/native_test_plugin_template.py
-          grep -q '9.9.21-decoded-bitmap-cache-build25' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.22-bitmap-upload-stage-timing-build26' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
@@ -156,7 +156,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.21-decoded-bitmap-cache-build25
+          name: ChatLiveWallpapers-9.9.22-bitmap-upload-stage-timing-build26
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
