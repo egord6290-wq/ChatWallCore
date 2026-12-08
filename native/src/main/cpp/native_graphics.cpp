@@ -974,7 +974,7 @@ static bool drawTextureRegionUvTintMaskPivot(
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv_tint_mask(
-        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode, int channelMode,
+        WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, int maskMode,
         float x, float y, float width, float height,
         float rotationRadians, float opacity, float red, float green, float blue, float tintAlpha,
         float u0, float v0, float u1, float v1) {
