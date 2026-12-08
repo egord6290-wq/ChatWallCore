@@ -105,6 +105,7 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_core_version = None
         self._native_status = "Нативное ядро не загружено"
         self._native_api = {}
+        self._asset_api = {}
         self._diagnostics = ChatWallEngineDiagnostics(self)
 
     def log(self, message):
@@ -210,6 +211,19 @@ class ChatWallEnginePlugin(BasePlugin):
             }
             for method in native_api.values():
                 method.setAccessible(True)
+            callable_class = _J("java.util.concurrent.Callable")
+            asset_api = {
+                "assign": core.getDeclaredMethod("assetAssign", String, String),
+                "remove_assignment": core.getDeclaredMethod("assetRemoveAssignment", String),
+                "preload": core.getDeclaredMethod("assetPreload", String, String, Long.TYPE, Integer.TYPE, callable_class),
+                "get": core.getDeclaredMethod("assetGet", String),
+                "state": core.getDeclaredMethod("assetState", String),
+                "invalidate": core.getDeclaredMethod("assetInvalidate", String),
+                "set_cpu_budget": core.getDeclaredMethod("assetSetCpuBudget", Long.TYPE),
+                "stats": core.getDeclaredMethod("assetCacheStats"),
+            }
+            for method in asset_api.values():
+                method.setAccessible(True)
             if not bool(native_api["available"].invoke(None)):
                 archive_data = _read_payload(NATIVE_BEGIN, NATIVE_END)
                 if not archive_data:
@@ -220,6 +234,7 @@ class ChatWallEnginePlugin(BasePlugin):
                     raise RuntimeError("System.load failed: " + str(native_api["last_error"].invoke(None)))
             version = str(native_api["version"].invoke(None))
             self._native_api = native_api
+            self._asset_api = asset_api
             self._native_core_ready = True
             self._chatwall_core_ready = True
             self._native_core_version = version
@@ -231,6 +246,7 @@ class ChatWallEnginePlugin(BasePlugin):
             self._native_core_version = None
             self._native_status = "Нативное ядро недоступно"
             self._native_api = {}
+            self._asset_api = {}
             self.log("Не удалось загрузить графическое ядро ChatWallEngine: " + str(e))
 
     def get_runtime_api(self):
@@ -240,6 +256,7 @@ class ChatWallEnginePlugin(BasePlugin):
             "api_version": 1,
             "version": self._native_core_version,
             "native_api": self._native_api,
+            "asset_api": self._asset_api,
             "video_api": self._chatwall_video_class,
             "core_class": self._chatwall_core_class,
             "class_loader": self._chatwall_core_loader,
