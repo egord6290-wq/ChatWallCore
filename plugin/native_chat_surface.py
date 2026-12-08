@@ -56,7 +56,7 @@ class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
             self.wall.on_texture_destroyed()
         except Exception as e:
             self.wall.log("native TextureView destroyed: " + str(e))
-        return True
+        return False
 
     def onSurfaceTextureUpdated(self, surface_texture):
         pass
@@ -71,6 +71,8 @@ class _NativeStillWall:
         self.log, self.plugin = logger, plugin
         self.root = self.box = self.view = self.callback = None
         self.surface = self.surface_texture = None
+        self._attached_surface = None
+        self._surface_texture_to_release = None
         self.surface_valid = False
         self._attached = False
         self.active = True
@@ -166,8 +168,14 @@ class _NativeStillWall:
             self.log("Native TextureView Surface creation failed: " + str(e))
 
     def on_texture_destroyed(self):
-        self.on_surface_destroyed()
-        self.surface_texture = None
+        with self._lock:
+            if self.closed:
+                return
+            self.surface_valid = False
+            self._surface_texture_to_release = self.surface_texture
+            self.surface_texture = None
+            self.generation += 1
+        self._enqueue(self._detach_surface_worker)
 
     def _log_geometry(self, reason):
         """Capture the full Android view-coordinate chain; diagnostics only."""
@@ -377,6 +385,7 @@ class _NativeStillWall:
             if int(result or 0) <= 0:
                 raise RuntimeError("nativeAttachSurface returned session 0")
             self._attached = True
+            self._attached_surface = surface
             if generation != self.generation or self.closed or not self.active:
                 self._detach_surface_worker()
                 return
@@ -427,13 +436,22 @@ class _NativeStillWall:
                 self.log("Native surface detach: " + str(e))
             self._attached = False
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
-        surface, self.surface = self.surface, None
-        if surface is not None:
+        attached_surface, self._attached_surface = self._attached_surface, None
+        if attached_surface is not None:
             try:
-                surface.release()
+                attached_surface.release()
                 self.log("Native TextureView Surface wrapper released")
             except Exception as e:
                 self.log("Native TextureView Surface release: " + str(e))
+            if self.surface is attached_surface:
+                self.surface = None
+        texture, self._surface_texture_to_release = self._surface_texture_to_release, None
+        if texture is not None:
+            try:
+                texture.release()
+                self.log("Native TextureView SurfaceTexture released")
+            except Exception as e:
+                self.log("Native TextureView SurfaceTexture release: " + str(e))
 
     def update_dim(self, dim):
         self.dim = int(dim)
@@ -483,6 +501,16 @@ class _NativeStillWall:
         self._ops.put(None)
 
     def _destroy_renderer_worker(self):
+        self._detach_surface_worker()
+        texture, self._surface_texture_to_release = self._surface_texture_to_release, None
+        if texture is None:
+            texture = self.surface_texture
+        self.surface_texture = None
+        if texture is not None:
+            try:
+                texture.release()
+            except Exception:
+                pass
         try:
             self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
         except Exception as e:
