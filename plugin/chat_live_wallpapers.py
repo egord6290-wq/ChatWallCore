@@ -1672,7 +1672,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         """Load the current ChatWallCore DEX and GLES backend; retain VideoEngine compatibility."""
         try:
             raw = _read_payload(DEX_BEGIN, DEX_END)
-            if not raw or len(raw) < 100 or raw[:8] != b"dex\\n035\\0":
+            if not raw or len(raw) < 100 or raw[:8] != b"dex\n035\0":
                 raise RuntimeError("Embedded ChatWallCore DEX is missing or invalid")
             dex_dir = self.ctx.getDir("chatwallcore_native_dex", 0).getAbsolutePath()
             opt_dir = self.ctx.getDir("chatwallcore_native_opt", 0).getAbsolutePath()
