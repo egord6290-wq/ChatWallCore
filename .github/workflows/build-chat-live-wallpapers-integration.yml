@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -11,7 +11,7 @@ on:
       - '.github/workflows/build-chat-live-wallpapers-integration.yml'
       - 'build.gradle'
   pull_request:
-    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1 ]
+    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-consumer-preload-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
