@@ -1,5 +1,6 @@
 #include "wlc_graphics_internal.h"
 #include "wlc_gles_shader.h"
+#include "wlc_gles_texture.h"
 
 #include <GLES2/gl2.h>
 
@@ -186,22 +187,22 @@ void destroySession(RenderSession* session) {
         session->renderTargetStack.clear();
         for (auto& pooled : session->renderTargetPool) {
             if (pooled.framebufferId != 0) glDeleteFramebuffers(1, &pooled.framebufferId);
-            if (pooled.textureId != 0) glDeleteTextures(1, &pooled.textureId);
+            if (pooled.textureId != 0) wlc_gles_texture_delete(pooled.textureId);
         }
         session->renderTargetPool.clear();
         session->renderTargetPoolBytes = 0;
         if (session->blurFramebuffer != 0) glDeleteFramebuffers(1, &session->blurFramebuffer);
-        if (session->blurTexture != 0) glDeleteTextures(1, &session->blurTexture);
+        if (session->blurTexture != 0) wlc_gles_texture_delete(session->blurTexture);
         if (session->blurProgram != 0) glDeleteProgram(session->blurProgram);
         session->blurFramebuffer = session->blurTexture = session->blurProgram = 0;
         session->blurScratchBytes = 0;
         for (auto& entry : session->textures) {
-            if (entry.second.glId != 0) glDeleteTextures(1, &entry.second.glId);
+            if (entry.second.glId != 0) wlc_gles_texture_delete(entry.second.glId);
         }
         session->textures.clear();
         session->textureBytes = 0;
         if (session->texture != 0) {
-            glDeleteTextures(1, &session->texture);
+            wlc_gles_texture_delete(session->texture);
             session->texture = 0;
         }
         if (session->shaderProgram != 0) {
@@ -320,16 +321,11 @@ bool ensureTexturePipeline(RenderSession* session) {
     glGenBuffers(1, &session->vertexBuffer);
     glBindBuffer(GL_ARRAY_BUFFER, session->vertexBuffer);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    glGenTextures(1, &session->texture);
+    session->texture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
     if (session->vertexBuffer == 0 || session->texture == 0) {
         setLastError("Unable to allocate texture pipeline resources");
         return false;
     }
-    glBindTexture(GL_TEXTURE_2D, session->texture);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     return checkGlError("Texture pipeline initialization failed");
 }
 
@@ -354,16 +350,12 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (session->textureWidth == width && session->textureHeight == height) {
         // Keep the existing GPU allocation and replace only its pixel contents.
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0,
-                        static_cast<GLsizei>(width), static_cast<GLsizei>(height),
-                        GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("RGBA texture update failed")) return false;
         ++session->textureUpdates;
     } else {
         // Allocate/reallocate only when the incoming image dimensions change.
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA,
-                     static_cast<GLsizei>(width), static_cast<GLsizei>(height),
-                     0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        wlc_gles_texture_allocate(GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("RGBA texture allocation failed")) return false;
         session->textureWidth = width;
         session->textureHeight = height;
@@ -623,18 +615,13 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
-    GLuint glId = 0; glGenTextures(1, &glId);
+    GLuint glId = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
     if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
-    glBindTexture(GL_TEXTURE_2D, glId);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    if (!checkGlError("Independent texture initialization failed")) { glDeleteTextures(1, &glId); return 0; }
+    if (!checkGlError("Independent texture initialization failed")) { wlc_gles_texture_delete(glId); return 0; }
     const WlcTextureId handle = session->nextTextureId++;
-    if (!handle || !session->nextTextureId) { glDeleteTextures(1, &glId); setLastError("Texture handle space exhausted"); return 0; }
+    if (!handle || !session->nextTextureId) { wlc_gles_texture_delete(glId); setLastError("Texture handle space exhausted"); return 0; }
     TextureResource resource; resource.glId = glId;
-    try { session->textures.emplace(handle, resource); } catch (const std::bad_alloc&) { glDeleteTextures(1, &glId); setLastError("Unable to register independent texture"); return 0; }
+    try { session->textures.emplace(handle, resource); } catch (const std::bad_alloc&) { wlc_gles_texture_delete(glId); setLastError("Unable to register independent texture"); return 0; }
     gLiveIndependentTextures.fetch_add(1);
     return handle;
 }
@@ -683,21 +670,15 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
             setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
             return 0;
         }
-        glGenTextures(1, &textureId);
+        textureId = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
         if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
-        glBindTexture(GL_TEXTURE_2D, textureId);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width),
-                static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        wlc_gles_texture_allocate(GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         if (!checkGlError("Render-target texture allocation failed")) {
-            glDeleteTextures(1, &textureId); return 0;
+            wlc_gles_texture_delete(textureId); return 0;
         }
         glGenFramebuffers(1, &framebufferId);
         if (!framebufferId) {
-            glDeleteTextures(1, &textureId);
+            wlc_gles_texture_delete(textureId);
             setLastError("glGenFramebuffers failed for render target"); return 0;
         }
         glBindFramebuffer(GL_FRAMEBUFFER, framebufferId);
@@ -706,7 +687,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glBindTexture(GL_TEXTURE_2D, 0);
         if (status != GL_FRAMEBUFFER_COMPLETE || !checkGlError("Render-target framebuffer setup failed")) {
-            glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
+            glDeleteFramebuffers(1, &framebufferId); wlc_gles_texture_delete(textureId);
             if (status != GL_FRAMEBUFFER_COMPLETE) setLastError("Render-target framebuffer is incomplete");
             return 0;
         }
@@ -715,7 +696,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
 
     const WlcTextureId handle = session->nextTextureId++;
     if (!handle || !session->nextTextureId) {
-        glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
+        glDeleteFramebuffers(1, &framebufferId); wlc_gles_texture_delete(textureId);
         setLastError("Texture handle space exhausted"); return 0;
     }
     TextureResource resource;
@@ -727,7 +708,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         session->renderTargets.emplace(handle, framebufferId);
     } catch (const std::bad_alloc&) {
         session->textures.erase(handle); session->renderTargets.erase(handle);
-        glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
+        glDeleteFramebuffers(1, &framebufferId); wlc_gles_texture_delete(textureId);
         setLastError("Unable to register render target"); return 0;
     }
     session->textureBytes += bytes;
@@ -895,11 +876,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
     glBindTexture(GL_TEXTURE_2D, texture.glId);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (sameStorage) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
+        wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture update failed")) return false;
         ++texture.updates;
     } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, externalFormat, GL_UNSIGNED_BYTE, pixels);
+        wlc_gles_texture_allocate(internalFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture allocation failed")) return false;
         session->textureBytes = newTotal;
         texture.bytes = bytes;
@@ -952,7 +933,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         return false;
     }
     if (session->blurWidth != width || session->blurHeight != height) {
-        if (session->blurTexture != 0) glDeleteTextures(1, &session->blurTexture);
+        if (session->blurTexture != 0) wlc_gles_texture_delete(session->blurTexture);
         if (session->blurFramebuffer != 0) glDeleteFramebuffers(1, &session->blurFramebuffer);
         if (session->blurScratchBytes <= session->textureBytes) {
             session->textureBytes -= session->blurScratchBytes;
@@ -964,14 +945,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             setLastError("Session GPU texture budget exceeded by Gaussian blur scratch target");
             return false;
         }
-        glGenTextures(1, &session->blurTexture);
-        glBindTexture(GL_TEXTURE_2D, session->blurTexture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width),
-                     static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        session->blurTexture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+        wlc_gles_texture_allocate(GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glGenFramebuffers(1, &session->blurFramebuffer);
         glBindFramebuffer(GL_FRAMEBUFFER, session->blurFramebuffer);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
@@ -979,7 +954,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         if (!session->blurTexture || !session->blurFramebuffer
                 || glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE
                 || !checkGlError("Gaussian blur scratch allocation failed")) {
-            if (session->blurTexture) glDeleteTextures(1, &session->blurTexture);
+            if (session->blurTexture) wlc_gles_texture_delete(session->blurTexture);
             if (session->blurFramebuffer) glDeleteFramebuffers(1, &session->blurFramebuffer);
             session->blurTexture = session->blurFramebuffer = 0;
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1584,15 +1559,15 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
                 session->renderTargetPoolBytes += pooled.bytes;
             } catch (const std::bad_alloc&) {
                 glDeleteFramebuffers(1, &framebuffer->second);
-                if (it->second.glId) glDeleteTextures(1, &it->second.glId);
+                if (it->second.glId) wlc_gles_texture_delete(it->second.glId);
             }
         } else {
             glDeleteFramebuffers(1, &framebuffer->second);
-            if (it->second.glId) glDeleteTextures(1, &it->second.glId);
+            if (it->second.glId) wlc_gles_texture_delete(it->second.glId);
         }
         session->renderTargets.erase(framebuffer);
     } else if (it->second.glId) {
-        glDeleteTextures(1, &it->second.glId);
+        wlc_gles_texture_delete(it->second.glId);
     }
     if (!checkGlError("Independent texture deletion failed")) return false;
     session->textureBytes -= it->second.bytes;
