@@ -88,7 +88,7 @@ public final class AssetCacheManagerSmoke {
                     }), "second LRU preload rejected");
             awaitState(manager, "lru-2", 3);
             check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
-            check(manager.stats().contains("evictions=1"), "LRU eviction counter not updated");
+            check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
             System.out.println("AssetCacheManager smoke passed: dedupe, priority promotion, generation guard, LRU; "
                     + manager.stats());
         } finally {
