@@ -14,6 +14,9 @@ extern "C" {
  * after attach_platform is called and invokes destroy on every exit path.
  * No EGL, Android, or window-system types cross this interface.
  */
+typedef void (*WlcGraphicsLogCallback)(const char* message);
+void wlc_graphics_internal_set_logger(WlcGraphicsLogCallback callback);
+
 typedef struct WlcGraphicsPlatform {
     void* context;
     bool (*make_current)(void* context);
