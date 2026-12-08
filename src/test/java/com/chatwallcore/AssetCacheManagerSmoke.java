@@ -114,8 +114,25 @@ public final class AssetCacheManagerSmoke {
             awaitState(manager, "lru-2", 3);
             check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
             check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
-            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU; "
-                    + manager.stats());
+            // Repeated short-lived chat IDs and unique source keys must not grow state metadata forever.
+            for (int i = 0; i < 400; i++) {
+                final String chat = "metadata-chat-" + i;
+                final String key = "metadata-key-" + i;
+                long token = manager.assign(chat, key);
+                check(token > 0L, "metadata assignment failed at " + i);
+                check(manager.preload(chat, key, token, AssetCacheManager.PRIORITY_BACKGROUND,
+                        new Callable<Object>() {
+                            @Override public Object call() { return new FakeBitmap(4096); }
+                        }), "metadata preload rejected at " + i);
+                awaitState(manager, key, 3);
+                manager.removeAssignment(chat);
+            }
+            String stats = manager.stats();
+            check(stats.contains("state_entries="), "state metadata count missing from stats");
+            String stateCount = stats.substring(stats.indexOf("state_entries=") + 14).trim();
+            check(Integer.parseInt(stateCount) <= 256, "state metadata exceeded bound: " + stats);
+            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU, bounded metadata; "
+                    + stats);
         } finally {
             manager.shutdown();
         }
