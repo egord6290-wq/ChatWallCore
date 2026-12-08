@@ -182,7 +182,7 @@ void destroySession(RenderSession* session) {
     delete session;
 }
 
-bool initializeEgl(RenderSession* session) {
+bool initializeEgl(RenderSession* session, ANativeWindow* window) {
     char error[192] = {};
     if (!wlc_egl_backend_initialize(&session->backend, window,
                                     error, sizeof(error))) {
@@ -476,7 +476,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
 
     session->ownerThread = std::this_thread::get_id();
 
-    if (!initializeEgl(session)) {
+    if (!initializeEgl(session, window)) {
         destroySession(session);
         return 0;
     }
