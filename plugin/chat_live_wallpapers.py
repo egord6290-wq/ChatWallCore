@@ -2640,6 +2640,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             except Exception:
                 pass
             if kind == "still" and self._native_core_ready:
+                self._asset_remove_assignment(did)
                 try:
                     wall = _Wall(sig, path, "still", dim, self.log, matte=self._matte_pct(),
                                  core_video_class=self._chatwall_video_class)
