@@ -67,6 +67,7 @@ class _NativeStillWall:
         self.root = self.box = self.view = self.holder = self.callback = None
         self.surface = None
         self.surface_valid = False
+        self._attached = False
         self.active = True
         self.closed = False
         self.generation = 0
@@ -250,8 +251,9 @@ class _NativeStillWall:
             result = self._future("attach_surface", jclass("java.lang.Integer")(self.renderer_id), surface)
             if int(result or 0) <= 0:
                 raise RuntimeError("nativeAttachSurface returned session 0")
+            self._attached = True
             if generation != self.generation or self.closed or not self.active:
-                self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
+                self._detach_surface_worker()
                 return
             self._render(generation)
         except Exception as e:
@@ -288,10 +290,13 @@ class _NativeStillWall:
         self._enqueue(self._detach_surface_worker)
 
     def _detach_surface_worker(self):
+        if not self._attached:
+            return
         try:
             self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
         except Exception as e:
             self.log("Native surface detach: " + str(e))
+        self._attached = False
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
 
     def update_dim(self, dim):
@@ -310,16 +315,17 @@ class _NativeStillWall:
         threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
 
     def pause(self):
-        # Keep the current EGL session if Android keeps the Surface alive.
-        # surfaceDestroyed owns the detach path; this avoids pause/resume races.
         self.active = False
+        with self._lock:
+            self.surface_valid, self.surface = False, None
+            self.generation += 1
+        # The single host worker serializes detach before a later resume/reattach.
+        self._enqueue(self._detach_surface_worker)
 
     def resume(self):
         self.active = True
         try:
-            if self.surface_valid:
-                self._schedule_redraw()
-            elif self.holder is not None and bool(self.holder.getSurface().isValid()):
+            if self.holder is not None and bool(self.holder.getSurface().isValid()):
                 self.on_surface_created(self.holder.getSurface())
         except Exception as e:
             self.log("Native resume: " + str(e))
