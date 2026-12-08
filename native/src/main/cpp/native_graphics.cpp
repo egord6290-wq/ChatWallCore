@@ -1,12 +1,9 @@
-#include <jni.h>
-
 #include "wlc_graphics_android.h"
 #include "wlc_graphics_internal.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <android/native_window.h>
-#include <android/native_window_jni.h>
 #include <android/log.h>
 
 #include <atomic>
