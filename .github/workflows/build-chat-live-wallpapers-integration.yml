@@ -122,7 +122,7 @@ jobs:
           grep -q '9.9.15-native-still-surface-build15-gaussian-blur' build/plugin/ChatLiveWallpapers.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.15-native-still-surface-build14
+          name: ChatLiveWallpapers-9.9.15-native-still-surface-build15-gaussian-blur
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
