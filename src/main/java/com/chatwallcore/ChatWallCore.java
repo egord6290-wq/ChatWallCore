@@ -26,6 +26,7 @@ public final class ChatWallCore {
             new HashMap<Integer, ArrayList<SceneGroup>>();
     private static int nextSceneLayerId = 1;
     private static int nextSceneGroupId = 1;
+    private static final AssetCacheManager ASSET_CACHE = new AssetCacheManager();
 
     private static final class SceneLayer {
         final int id;
@@ -164,6 +165,44 @@ public final class ChatWallCore {
         for (int i = 0; i < length; i++) if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
         if (pa.length != pb.length) return pa.length < pb.length ? -1 : 1;
         return a.id < b.id ? -1 : (a.id == b.id ? 0 : 1);
+    }
+
+    /** Assigns a prepared-asset cache key to a chat and returns its generation token. */
+    public static long assetAssign(String chatId, String cacheKey) {
+        return ASSET_CACHE.assign(chatId, cacheKey);
+    }
+
+    /** Removes one chat assignment without forcibly evicting shared prepared assets. */
+    public static void assetRemoveAssignment(String chatId) {
+        ASSET_CACHE.removeAssignment(chatId);
+    }
+
+    /** Schedules host-provided URI resolution/Bitmap decoding on bounded worker threads. */
+    public static boolean assetPreload(String chatId, String cacheKey, long generation,
+            int priority, java.util.concurrent.Callable<?> decoder) {
+        return ASSET_CACHE.preload(chatId, cacheKey, generation, priority, decoder);
+    }
+
+    /** Returns a cached prepared object, or null when it is not ready. */
+    public static Object assetGet(String cacheKey) {
+        return ASSET_CACHE.get(cacheKey);
+    }
+
+    /** 0=missing, 1=queued, 2=decoding, 3=prepared, 4=failed. */
+    public static int assetState(String cacheKey) {
+        return ASSET_CACHE.state(cacheKey);
+    }
+
+    public static void assetInvalidate(String cacheKey) {
+        ASSET_CACHE.invalidate(cacheKey);
+    }
+
+    public static void assetSetCpuBudget(long bytes) {
+        ASSET_CACHE.setBudget(bytes);
+    }
+
+    public static String assetCacheStats() {
+        return ASSET_CACHE.stats();
     }
 
     private ChatWallCore() {}
@@ -753,6 +792,7 @@ public final class ChatWallCore {
         NATIVE_RENDERERS.clear();
         SCENE_LAYERS.clear();
         SCENE_GROUPS.clear();
+        ASSET_CACHE.shutdown();
         initialized = false;
     }
 }
