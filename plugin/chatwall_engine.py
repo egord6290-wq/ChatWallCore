@@ -10,8 +10,9 @@ import zipfile
 
 from base_plugin import BasePlugin
 from java import jclass
-from org.telegram.messenger import ApplicationLoader
-from ui.settings import Divider, Header, Text
+from android.widget import TextView
+from org.telegram.messenger import ApplicationLoader, AndroidUtilities
+from ui.settings import Custom, Divider, Header, Text
 
 __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
@@ -232,6 +233,31 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_core_ready = False
         self._chatwall_core_ready = False
 
+    def _create_usage_note(self):
+        # A plain, non-clickable Android TextView keeps the explanation visually
+        # secondary instead of rendering it as an inactive settings row.
+        note = TextView(self.ctx)
+        note.setText(
+            "ChatWallEngine — отдельный графический движок. Другие плагины "
+            "подключаются к нему через общий API; например, ChatLiveWallpapers "
+            "использует его для аппаратной отрисовки PNG/JPEG и GPU-эффектов. "
+            "Устанавливай и включай ядро отдельно, а обновляй независимо от "
+            "плагинов-потребителей. Не отключай ядро, пока работают плагины, "
+            "которые от него зависят."
+        )
+        note.setTextSize(12)
+        note.setTextColor(0xFF888888)
+        note.setPadding(
+            AndroidUtilities.dp(16), AndroidUtilities.dp(6),
+            AndroidUtilities.dp(16), AndroidUtilities.dp(10)
+        )
+        note.setGravity(3)
+        note.setSingleLine(False)
+        note.setLayoutParams(
+            jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
+        )
+        return Custom(view=note)
+
     def create_settings(self):
         return [
             Header(text="Состояние ядра"),
@@ -243,8 +269,5 @@ class ChatWallEnginePlugin(BasePlugin):
             ),
             Divider(),
             Header(text="О плагине"),
-            Text(
-                text="Как пользоваться",
-                subtext="ChatWallEngine — отдельный графический движок. Другие плагины подключаются к нему через общий API; например, ChatLiveWallpapers использует его для аппаратной отрисовки PNG/JPEG и GPU-эффектов. Устанавливай и включай ядро отдельно, а обновляй независимо от плагинов-потребителей. Не отключай ядро, пока работают плагины, которые от него зависят."
-            ),
+            self._create_usage_note(),
         ]
