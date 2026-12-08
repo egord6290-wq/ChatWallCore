@@ -1,0 +1,672 @@
+# Appended by package_chat_live_wallpapers.py. Native still-image chat SurfaceView host.
+DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
+DEX_END = "# === CHATWALL DEX END ==="
+NATIVE_BEGIN = "# === CHATWALL NATIVE BEGIN ==="
+NATIVE_END = "# === CHATWALL NATIVE END ==="
+
+
+def _read_payload(begin_marker, end_marker):
+    source_path = globals().get("__file__")
+    if not source_path:
+        return None
+    try:
+        collecting = False
+        completed = False
+        encoded = bytearray()
+        with open(source_path, "r", encoding="utf-8") as source_file:
+            for line in source_file:
+                stripped = line.strip()
+                if not collecting:
+                    collecting = stripped == begin_marker
+                    continue
+                if stripped == end_marker:
+                    completed = True
+                    break
+                if stripped.startswith("#"):
+                    encoded.extend(base64.b64decode(stripped[1:].strip()))
+        if not completed or not encoded:
+            return None
+        return lzma.decompress(bytes(encoded))
+    except Exception:
+        return None
+
+
+_TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_NativeLayoutIface = jclass("android.view.View$OnLayoutChangeListener")
+
+
+class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
+    def __init__(self, wall):
+        super().__init__()
+        self.wall = wall
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        try:
+            self.wall.on_texture_available(surface_texture, int(width), int(height))
+        except Exception as e:
+            self.wall.log("native TextureView available: " + str(e))
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        try:
+            self.wall.on_texture_size_changed(surface_texture, int(width), int(height))
+        except Exception as e:
+            self.wall.log("native TextureView sizeChanged: " + str(e))
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        try:
+            self.wall.on_texture_destroyed()
+        except Exception as e:
+            self.wall.log("native TextureView destroyed: " + str(e))
+        return False
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
+
+
+class _NativeLayoutCb(dynamic_proxy(_NativeLayoutIface)):
+    def __init__(self, wall):
+        super().__init__()
+        self.wall = wall
+
+    def onLayoutChange(self, view, left, top, right, bottom,
+                       old_left, old_top, old_right, old_bottom):
+        try:
+            self.wall.fit()
+        except Exception as e:
+            self.wall.log("native TextureView layout fit: " + str(e))
+
+
+class _NativeStillWall:
+    """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
+    # build12: TextureView is sized and positioned from Telegram backgroundView.
+    def __init__(self, sig, path, dim, logger, plugin, matte=0):
+        self.sig, self.path = sig, path
+        self.dim, self.matte = int(dim), int(matte)
+        self.log, self.plugin = logger, plugin
+        self.root = self.box = self.view = self.callback = self.layout_callback = None
+        self.anchor = self.anchor_callback = None
+        self.surface = self.surface_texture = None
+        self._attached_surface = None
+        self._surface_texture_to_release = None
+        self.surface_valid = False
+        self._attached = False
+        self.active = True
+        self.closed = False
+        self.generation = 0
+        self.renderer_id = int(plugin._native_call("create_renderer"))
+        if self.renderer_id <= 0:
+            raise RuntimeError("ChatWallCore createNativeRenderer returned 0")
+        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        self._lock = threading.RLock()
+        self._render_lock = threading.Lock()
+        self._ops = queue.Queue()
+        self._worker = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker.start()
+
+    def _enqueue(self, fn, *args):
+        if not self.closed:
+            self._ops.put((fn, args))
+
+    def _worker_loop(self):
+        while True:
+            item = self._ops.get()
+            if item is None:
+                return
+            fn, args = item
+            try:
+                fn(*args)
+            except Exception as e:
+                self.log("Native host worker error: " + str(e))
+
+    def _invoke(self, name, *args):
+        method = self.plugin._native_api.get(name)
+        if method is None:
+            raise RuntimeError("Missing native bridge method: " + name)
+        return method.invoke(None, *args)
+
+    def _future(self, name, *args):
+        future = self._invoke(name, *args)
+        if future is None:
+            raise RuntimeError("Native operation returned no Future: " + name)
+        return future.get()
+
+    def attach(self, root, index, anchor=None):
+        ctx = root.getContext()
+        FrameLayout = jclass("android.widget.FrameLayout")
+        LP = jclass("android.widget.FrameLayout$LayoutParams")
+        TextureView = jclass("android.view.TextureView")
+        box = FrameLayout(ctx)
+        box.setBackgroundColor(jclass("android.graphics.Color").BLACK)
+        view = TextureView(ctx)
+        view.setOpaque(True)
+        view.setFocusable(False)
+        view.setFocusableInTouchMode(False)
+        view.setClickable(False)
+        callback = _NativeTextureCb(self)
+        view.setSurfaceTextureListener(callback)
+        box.addView(view, LP(-1, -1))
+        count = int(root.getChildCount())
+        if index < 0 or index > count:
+            index = 0
+        root.addView(box, index, LP(-1, -1))
+        self.root, self.box, self.view = root, box, view
+        self.anchor = anchor
+        self.callback = callback
+        self.layout_callback = _NativeLayoutCb(self)
+        box.addOnLayoutChangeListener(self.layout_callback)
+        if anchor is not None:
+            try:
+                if anchor.getParent() is root:
+                    anchor.addOnLayoutChangeListener(self.layout_callback)
+                else:
+                    self.log("Native anchor rejected: backgroundView parent differs from overlay parent")
+                    self.anchor = None
+            except Exception as e:
+                self.log("Native anchor listener failed: " + str(e))
+                self.anchor = None
+        self._last_geometry = None
+        self._last_anchor_state = None
+        self._hierarchy_logged = False
+        self.log("Native chat host: TextureView inserted; anchor=%s" %
+                 ("backgroundView" if self.anchor is not None else "parent fallback"))
+        self._log_geometry("insert")
+        self.fit()
+
+    def _log_hierarchy(self):
+        """One-shot post-layout view tree snapshot to identify the opaque chat header."""
+        if getattr(self, "_hierarchy_logged", False) or self.root is None:
+            return
+        if int(self.root.getWidth()) <= 0 or int(self.root.getHeight()) <= 0:
+            return
+        self._hierarchy_logged = True
+        rows = []
+        def walk(view, depth):
+            if view is None or len(rows) >= 100 or depth > 5:
+                return
+            try:
+                cls = str(view.getClass().getName())
+                bounds = "%d,%d,%d,%d" % (int(view.getLeft()), int(view.getTop()),
+                                           int(view.getRight()), int(view.getBottom()))
+                size = "%dx%d" % (int(view.getWidth()), int(view.getHeight()))
+                visibility = int(view.getVisibility())
+                alpha = float(view.getAlpha())
+                vid = int(view.getId())
+                id_name = ""
+                if vid > 0:
+                    try:
+                        id_name = str(view.getResources().getResourceEntryName(vid))
+                    except Exception:
+                        id_name = str(vid)
+                bg = view.getBackground()
+                bg_name = "none" if bg is None else str(bg.getClass().getName())
+                rows.append("%s%s size=%s bounds=%s vis=%d alpha=%.2f id=%s bg=%s" %
+                            ("  " * depth, cls, size, bounds, visibility, alpha, id_name, bg_name))
+                try:
+                    count = int(view.getChildCount())
+                except Exception:
+                    count = 0
+                for index in range(min(count, 30)):
+                    walk(view.getChildAt(index), depth + 1)
+            except Exception as e:
+                rows.append("%s<view diagnostic error: %s>" % ("  " * depth, str(e)))
+        walk(self.root, 0)
+        self.log("Native chat view tree (post-layout): " + " || ".join(rows))
+
+    def fit(self):
+        """Match the native host to Telegram backgroundView in shared parent coordinates."""
+        box, root, anchor = self.box, self.root, self.anchor
+        if box is None or root is None:
+            return
+        if anchor is None:
+            self._log_hierarchy()
+            return
+        try:
+            if anchor.getParent() is not root:
+                self.log("Native anchor detached or reparented; waiting for a valid Telegram backgroundView")
+                return
+            width, height = int(anchor.getWidth()), int(anchor.getHeight())
+            if width <= 0 or height <= 0:
+                return
+
+            FrameLP = jclass("android.widget.FrameLayout$LayoutParams")
+            Gravity = jclass("android.view.Gravity")
+            lp = box.getLayoutParams()
+            if lp is None:
+                lp = FrameLP(width, height)
+                box.setLayoutParams(lp)
+            changed = (
+                int(lp.width) != width or int(lp.height) != height or
+                int(lp.leftMargin) != 0 or int(lp.topMargin) != 0 or
+                int(lp.rightMargin) != 0 or int(lp.bottomMargin) != 0 or
+                int(lp.gravity) != (Gravity.TOP | Gravity.LEFT)
+            )
+            if changed:
+                lp.width, lp.height = width, height
+                lp.setMargins(0, 0, 0, 0)
+                lp.gravity = Gravity.TOP | Gravity.LEFT
+                box.setLayoutParams(lp)
+
+            # ChatActivityFragmentView applies its own content top offset to generic
+            # children. Align against Telegram's real full-screen BackgroundView
+            # in the same parent coordinate space instead of guessing pixel margins.
+            target_x = float(anchor.getX())
+            target_y = float(anchor.getY())
+            box.setTranslationX(target_x - float(box.getLeft()))
+            box.setTranslationY(target_y - float(box.getTop()))
+            box.setScaleX(float(anchor.getScaleX()))
+            box.setScaleY(float(anchor.getScaleY()))
+            box.setRotation(float(anchor.getRotation()))
+            box.setPivotX(float(anchor.getPivotX()))
+            box.setPivotY(float(anchor.getPivotY()))
+
+            state = (target_x, target_y, width, height, float(anchor.getScaleX()),
+                     float(anchor.getScaleY()), float(anchor.getRotation()),
+                     int(box.getLeft()), int(box.getTop()))
+            if state != self._last_anchor_state:
+                self._last_anchor_state = state
+                self.log("Native anchor match: BackgroundView target=%.1f,%.1f size=%dx%d "
+                         "hostLayout=%d,%d translation=%.1f,%.1f scale=%.3f,%.3f rotation=%.2f" %
+                         (target_x, target_y, width, height,
+                          int(box.getLeft()), int(box.getTop()),
+                          float(box.getTranslationX()), float(box.getTranslationY()),
+                          float(anchor.getScaleX()), float(anchor.getScaleY()),
+                          float(anchor.getRotation())))
+                self._log_geometry("anchor-match")
+        except Exception as e:
+            self.log("native anchor match failed: " + str(e))
+
+    def on_texture_available(self, surface_texture, width, height):
+        self.surface_texture = surface_texture
+        self._create_surface_wrapper(surface_texture, width, height)
+
+    def on_texture_size_changed(self, surface_texture, width, height):
+        self.surface_texture = surface_texture
+        self._log_geometry("textureSizeChanged %dx%d" % (width, height))
+        try:
+            surface_texture.setDefaultBufferSize(max(1, width), max(1, height))
+        except Exception as e:
+            self.log("Native TextureView buffer resize: " + str(e))
+        with self._lock:
+            if self.closed or not self.surface_valid or not self.active:
+                return
+            generation = self.generation
+        self._enqueue(self._render_worker, generation)
+
+    def _create_surface_wrapper(self, surface_texture, width, height):
+        try:
+            Surface = jclass("android.view.Surface")
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+            surface = Surface(surface_texture)
+            self.log("Native TextureView Surface wrapper created: %dx%d" % (width, height))
+            self.on_surface_created(surface)
+        except Exception as e:
+            self.log("Native TextureView Surface creation failed: " + str(e))
+
+    def on_texture_destroyed(self):
+        with self._lock:
+            if self.closed:
+                return
+            self.surface_valid = False
+            self._surface_texture_to_release = self.surface_texture
+            self.surface_texture = None
+            self.generation += 1
+        self._enqueue(self._detach_surface_worker)
+
+    def _log_geometry(self, reason):
+        """Capture the full Android view-coordinate chain; diagnostics only."""
+
+    def _log_geometry(self, reason):
+        """Capture the full Android view-coordinate chain; diagnostics only."""
+        try:
+            def safe(call, fallback="?"):
+                try:
+                    return call()
+                except Exception:
+                    return fallback
+
+            def describe(view):
+                if view is None:
+                    return "none"
+                cls = safe(lambda: str(view.getClass().getName()), "<?>")
+                screen = jarray(jint)([0, 0])
+                window = jarray(jint)([0, 0])
+                safe(lambda: view.getLocationOnScreen(screen))
+                safe(lambda: view.getLocationInWindow(window))
+                lp = safe(lambda: view.getLayoutParams(), None)
+                margins = "-"
+                if lp is not None:
+                    margins = "%s,%s,%s,%s" % (
+                        safe(lambda: int(lp.leftMargin), 0),
+                        safe(lambda: int(lp.topMargin), 0),
+                        safe(lambda: int(lp.rightMargin), 0),
+                        safe(lambda: int(lp.bottomMargin), 0))
+                matrix = safe(lambda: str(view.getMatrix().toShortString()), "?")
+                return (
+                    "%s size=%dx%d measured=%dx%d screen=%d,%d window=%d,%d "
+                    "bounds=%d,%d,%d,%d xy=%.1f,%.1f trans=%.1f,%.1f "
+                    "scroll=%d,%d pad=%d,%d,%d,%d margins=%s matrix=%s"
+                ) % (
+                    cls,
+                    safe(lambda: int(view.getWidth()), 0),
+                    safe(lambda: int(view.getHeight()), 0),
+                    safe(lambda: int(view.getMeasuredWidth()), 0),
+                    safe(lambda: int(view.getMeasuredHeight()), 0),
+                    int(screen[0]), int(screen[1]), int(window[0]), int(window[1]),
+                    safe(lambda: int(view.getLeft()), 0),
+                    safe(lambda: int(view.getTop()), 0),
+                    safe(lambda: int(view.getRight()), 0),
+                    safe(lambda: int(view.getBottom()), 0),
+                    safe(lambda: float(view.getX()), 0.0),
+                    safe(lambda: float(view.getY()), 0.0),
+                    safe(lambda: float(view.getTranslationX()), 0.0),
+                    safe(lambda: float(view.getTranslationY()), 0.0),
+                    safe(lambda: int(view.getScrollX()), 0),
+                    safe(lambda: int(view.getScrollY()), 0),
+                    safe(lambda: int(view.getPaddingLeft()), 0),
+                    safe(lambda: int(view.getPaddingTop()), 0),
+                    safe(lambda: int(view.getPaddingRight()), 0),
+                    safe(lambda: int(view.getPaddingBottom()), 0),
+                    margins, matrix
+                )
+
+            chain = []
+            node = self.root
+            for depth in range(8):
+                if node is None:
+                    break
+                chain.append("#%d %s" % (depth, describe(node)))
+                node = safe(lambda n=node: n.getParent(), None)
+                if node is not None and not safe(lambda n=node: hasattr(n, "getLocationOnScreen"), False):
+                    chain.append("#%d parent=%s" % (
+                        depth + 1, safe(lambda n=node: str(n.getClass().getName()), "<?>")))
+                    break
+
+            decor = self.root.getRootView() if self.root is not None else None
+            insets = "unavailable"
+            if decor is not None:
+                wi = safe(lambda: decor.getRootWindowInsets(), None)
+                if wi is not None:
+                    insets = "system=%s,%s,%s,%s stable=%s,%s,%s,%s" % (
+                        safe(lambda: int(wi.getSystemWindowInsetLeft()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetTop()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetRight()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetBottom()), 0),
+                        safe(lambda: int(wi.getStableInsetLeft()), 0),
+                        safe(lambda: int(wi.getStableInsetTop()), 0),
+                        safe(lambda: int(wi.getStableInsetRight()), 0),
+                        safe(lambda: int(wi.getStableInsetBottom()), 0))
+            state = (
+                "host=%s anchor=%s box=%s surface=%s decor=%s insets={%s} chain=[%s]"
+                % (describe(self.root), describe(self.anchor), describe(self.box),
+                   describe(self.view), describe(decor), insets, " || ".join(chain))
+            )
+            if state != self._last_geometry:
+                self._last_geometry = state
+                self.log("Native geometry (%s): %s" % (reason, state))
+        except Exception as e:
+            self.log("Native geometry diagnostic failed: " + str(e))
+
+    def _decode_bitmap(self):
+        BitmapFactory = jclass("android.graphics.BitmapFactory")
+        Options = jclass("android.graphics.BitmapFactory$Options")
+        bounds = Options()
+        bounds.inJustDecodeBounds = True
+        BitmapFactory.decodeFile(self.path, bounds)
+        sw, sh = int(bounds.outWidth), int(bounds.outHeight)
+        if sw <= 0 or sh <= 0:
+            raise RuntimeError("BitmapFactory could not read image bounds")
+        sample = 1
+        while max(sw // sample, sh // sample) > 4096 or (sw // sample) * (sh // sample) > 4 * 1024 * 1024:
+            sample *= 2
+        opts = Options()
+        opts.inSampleSize = sample
+        opts.inPreferredConfig = jclass("android.graphics.Bitmap$Config").ARGB_8888
+        bitmap = BitmapFactory.decodeFile(self.path, opts)
+        if bitmap is None:
+            raise RuntimeError("BitmapFactory.decodeFile returned null")
+        w, h, size = int(bitmap.getWidth()), int(bitmap.getHeight()), int(bitmap.getByteCount())
+        if w <= 0 or h <= 0 or w > 4096 or h > 4096 or size > 16 * 1024 * 1024:
+            try:
+                bitmap.recycle()
+            except Exception:
+                pass
+            raise RuntimeError("Decoded image exceeds 4096px / 16 MiB RGBA limits")
+        return bitmap
+
+    def _create_texture(self):
+        Integer = jclass("java.lang.Integer")
+        handle = int(self._future("create_texture", Integer(self.renderer_id)))
+        if handle <= 0:
+            raise RuntimeError("Native texture allocation returned 0")
+        return handle
+
+    def _upload_solid(self, handle, rgba):
+        ByteBuffer = jclass("java.nio.ByteBuffer")
+        Integer = jclass("java.lang.Integer")
+        Long = jclass("java.lang.Long")
+        buffer = ByteBuffer.allocateDirect(4)
+        for value in rgba:
+            value = int(value)
+            buffer.put(value if value < 128 else value - 256)
+        buffer.flip()
+        ok = bool(self._future("upload_texture", Integer(self.renderer_id), Long(handle),
+                               buffer, Integer(1), Integer(1)))
+        if not ok:
+            raise RuntimeError("Native overlay upload failed: " + str(self._invoke("last_error")))
+
+    def _ensure_textures(self, generation):
+        bitmap = self._decode_bitmap()
+        try:
+            if generation != self.generation or self.closed:
+                return False
+            Integer = jclass("java.lang.Integer")
+            Long = jclass("java.lang.Long")
+            self.wallpaper_texture = self._create_texture()
+            ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                   Long(self.wallpaper_texture), bitmap))
+            if not ok:
+                raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
+            if self.plugin._blur_enabled():
+                radius = self.plugin._blur_radius_px()
+                blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                            Long(self.wallpaper_texture), Integer(radius)))
+                if blurred:
+                    self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
+                else:
+                    self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
+            self.white_texture = self._create_texture()
+            self.black_texture = self._create_texture()
+            self._upload_solid(self.white_texture, (255, 255, 255, 0))
+            self._upload_solid(self.black_texture, (0, 0, 0, 0))
+            self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture" %
+                     (int(bitmap.getWidth()), int(bitmap.getHeight())))
+            return True
+        finally:
+            try:
+                bitmap.recycle()
+            except Exception:
+                pass
+
+    def _render(self, generation):
+        self._render_lock.acquire()
+        try:
+            if generation != self.generation or self.closed or not self.active or not self.surface_valid:
+                return
+            if self.wallpaper_texture <= 0 and not self._ensure_textures(generation):
+                return
+            matte = int(max(0, min(255, round(self.matte * 0.25 * 255.0 / 100.0))))
+            dim = int(max(0, min(255, round(self.dim * 255.0 / 100.0))))
+            self._upload_solid(self.white_texture, (255, 255, 255, matte))
+            self._upload_solid(self.black_texture, (0, 0, 0, dim))
+            Integer = jclass("java.lang.Integer")
+            Float = jclass("java.lang.Float")
+            Long = jclass("java.lang.Long")
+            if not bool(self._future("frame_begin", Integer(self.renderer_id),
+                                     Float(0), Float(0), Float(0), Float(1))):
+                raise RuntimeError("Native frame begin failed: " + str(self._invoke("last_error")))
+            try:
+                if not bool(self._future("draw_fit", Integer(self.renderer_id), Long(self.wallpaper_texture),
+                                         Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(2))):
+                    raise RuntimeError("Native COVER draw failed: " + str(self._invoke("last_error")))
+                if matte:
+                    self._future("draw_fit", Integer(self.renderer_id), Long(self.white_texture),
+                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+                if dim:
+                    self._future("draw_fit", Integer(self.renderer_id), Long(self.black_texture),
+                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+            finally:
+                presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+            if not presented:
+                raise RuntimeError("Native frame present failed: " + str(self._invoke("last_error")))
+            self.log("Native chat wallpaper frame presented: COVER + GPU dim/matte overlays")
+        finally:
+            self._render_lock.release()
+
+    def _attach_worker(self, surface, generation):
+        try:
+            result = self._future("attach_surface", jclass("java.lang.Integer")(self.renderer_id), surface)
+            if int(result or 0) <= 0:
+                raise RuntimeError("nativeAttachSurface returned session 0")
+            self._attached = True
+            self._attached_surface = surface
+            if generation != self.generation or self.closed or not self.active:
+                self._detach_surface_worker()
+                return
+            self._render(generation)
+        except Exception as e:
+            self.log("Native chat renderer error: " + str(e))
+
+    def on_surface_created(self, surface):
+        with self._lock:
+            if self.closed:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+                return
+            self.surface, self.surface_valid = surface, True
+            self.generation += 1
+            generation = self.generation
+        self._enqueue(self._attach_worker, surface, generation)
+
+    def on_surface_changed(self, width, height):
+        self._log_geometry("surfaceChanged %dx%d" % (width, height))
+        with self._lock:
+            if self.closed or not self.surface_valid or not self.active:
+                return
+            generation = self.generation
+        self._enqueue(self._render_worker, generation)
+
+    def _render_worker(self, generation):
+        try:
+            self._render(generation)
+        except Exception as e:
+            self.log("Native redraw error: " + str(e))
+
+    def on_surface_destroyed(self):
+        with self._lock:
+            if self.closed:
+                return
+            self.surface_valid = False
+            self.generation += 1
+        self._enqueue(self._detach_surface_worker)
+
+    def _detach_surface_worker(self):
+        if self._attached:
+            try:
+                self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
+            except Exception as e:
+                self.log("Native surface detach: " + str(e))
+            self._attached = False
+        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        attached_surface, self._attached_surface = self._attached_surface, None
+        if attached_surface is not None:
+            try:
+                attached_surface.release()
+                self.log("Native TextureView Surface wrapper released")
+            except Exception as e:
+                self.log("Native TextureView Surface release: " + str(e))
+            if self.surface is attached_surface:
+                self.surface = None
+        texture, self._surface_texture_to_release = self._surface_texture_to_release, None
+        if texture is not None:
+            try:
+                texture.release()
+                self.log("Native TextureView SurfaceTexture released")
+            except Exception as e:
+                self.log("Native TextureView SurfaceTexture release: " + str(e))
+
+    def update_dim(self, dim):
+        self.dim = int(dim)
+        self._schedule_redraw()
+
+    def update_matte(self, matte):
+        self.matte = int(matte)
+        self._schedule_redraw()
+
+    def _schedule_redraw(self):
+        with self._lock:
+            if self.closed or not self.surface_valid or not self.active:
+                return
+            generation = self.generation
+        threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
+
+    def pause(self):
+        self.active = False
+        with self._lock:
+            self.surface_valid = False
+            self.generation += 1
+        self._enqueue(self._detach_surface_worker)
+
+    def resume(self):
+        self.active = True
+        try:
+            if self.view is not None and bool(self.view.isAvailable()):
+                surface_texture = self.view.getSurfaceTexture()
+                if surface_texture is not None:
+                    self._create_surface_wrapper(surface_texture, int(self.view.getWidth()),
+                                                 int(self.view.getHeight()))
+        except Exception as e:
+            self.log("Native resume: " + str(e))
+
+    def detach(self):
+        with self._lock:
+            if self.closed:
+                return
+            self.closed, self.active, self.surface_valid = True, False, False
+            self.generation += 1
+        try:
+            if self.view is not None and self.callback is not None:
+                self.view.setSurfaceTextureListener(None)
+            if self.box is not None and self.layout_callback is not None:
+                self.box.removeOnLayoutChangeListener(self.layout_callback)
+            if self.anchor is not None and self.layout_callback is not None:
+                self.anchor.removeOnLayoutChangeListener(self.layout_callback)
+        except Exception:
+            pass
+        self._ops.put((self._destroy_renderer_worker, ()))
+        self._ops.put(None)
+
+    def _destroy_renderer_worker(self):
+        self._detach_surface_worker()
+        texture, self._surface_texture_to_release = self._surface_texture_to_release, None
+        if texture is None:
+            texture = self.surface_texture
+        self.surface_texture = None
+        if texture is not None:
+            try:
+                texture.release()
+            except Exception:
+                pass
+        try:
+            self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
+        except Exception as e:
+            self.log("Native renderer destroy: " + str(e))
+        try:
+            if self.box is not None:
+                parent = self.box.getParent()
+                if parent is not None:
+                    parent.removeView(self.box)
+        except Exception as e:
+            self.log("Native host view detach: " + str(e))
+        self.root = self.box = self.view = self.callback = self.layout_callback = None

@@ -68,6 +68,8 @@ jobs:
           grep -q 'wlc_graphics_render_target_end' build/native/exports.txt
           grep -q 'wlc_graphics_texture_upload' build/native/exports.txt
           grep -q 'wlc_graphics_texture_upload_format' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_blur' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeBlurTexture' build/native/exports.txt
           grep -q 'wlc_graphics_texture_set_sampling' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw' build/native/exports.txt
           grep -q 'wlc_graphics_texture_delete' build/native/exports.txt
