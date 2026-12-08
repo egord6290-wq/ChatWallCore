@@ -20,12 +20,16 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.18.0";
+constexpr char kVersion[] = "0.19.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
+constexpr GLenum kGlRed = 0x1903;
+constexpr GLenum kGlRg = 0x8227;
+constexpr GLint kGlR8 = 0x8229;
+constexpr GLint kGlRg8 = 0x822B;
 
 #define WLC_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kLogTag, __VA_ARGS__)
 
@@ -49,6 +53,7 @@ struct RenderSession {
     bool eglInitialized = false;
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
+    bool supportsEs3 = false;
     std::thread::id ownerThread;
     GLuint texture = 0;
     uint32_t textureWidth = 0;
@@ -257,6 +262,9 @@ bool initializeEgl(RenderSession* session) {
         setEglError("eglMakeCurrent failed");
         return false;
     }
+    const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+    session->supportsEs3 = glVersion != nullptr
+            && std::string(glVersion).find("OpenGL ES 3") != std::string::npos;
 
     return true;
 }
@@ -710,32 +718,60 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format) {
     clearLastError();
-    if (format != WLC_PIXEL_FORMAT_RGBA8 && format != WLC_PIXEL_FORMAT_RGB8) { setLastError("Unsupported texture pixel format; expected RGBA8(0) or RGB8(1)"); return false; }
-    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : 3ULL;
+    if (format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) {
+        setLastError("Unsupported texture pixel format; expected RGBA8(0), RGB8(1), R8(2) or RG8(3)");
+        return false;
+    }
+    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL
+            : format == WLC_PIXEL_FORMAT_RGB8 ? 3ULL
+            : format == WLC_PIXEL_FORMAT_RG8 ? 2ULL : 1ULL;
     const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
-    if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) { setLastError("Invalid independent texture dimensions or pixel-format byte size"); return false; }
+    if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) {
+        setLastError("Invalid independent texture dimensions or pixel-format byte size");
+        return false;
+    }
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture upload"); return false; }
     if (session->frameActive) { setLastError("Texture upload is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
+    if ((format == WLC_PIXEL_FORMAT_R8 || format == WLC_PIXEL_FORMAT_RG8) && !session->supportsEs3) {
+        setLastError("R8/RG8 texture formats require an OpenGL ES 3 context");
+        return false;
+    }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
     TextureResource& texture = it->second;
     const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
     if (!sameStorage && newTotal > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB)"); return false; }
-    const GLenum glFormat = format == WLC_PIXEL_FORMAT_RGBA8 ? GL_RGBA : GL_RGB;
-    glBindTexture(GL_TEXTURE_2D, texture.glId); glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    GLenum externalFormat = GL_RGBA;
+    GLint internalFormat = GL_RGBA;
+    if (format == WLC_PIXEL_FORMAT_RGB8) {
+        externalFormat = GL_RGB;
+        internalFormat = GL_RGB;
+    } else if (format == WLC_PIXEL_FORMAT_R8) {
+        externalFormat = kGlRed;
+        internalFormat = kGlR8;
+    } else if (format == WLC_PIXEL_FORMAT_RG8) {
+        externalFormat = kGlRg;
+        internalFormat = kGlRg8;
+    }
+    glBindTexture(GL_TEXTURE_2D, texture.glId);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     if (sameStorage) {
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), glFormat, GL_UNSIGNED_BYTE, pixels);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture update failed")) return false;
         ++texture.updates;
     } else {
-        glTexImage2D(GL_TEXTURE_2D, 0, glFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, glFormat, GL_UNSIGNED_BYTE, pixels);
+        glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), 0, externalFormat, GL_UNSIGNED_BYTE, pixels);
         if (!checkGlError("Independent texture allocation failed")) return false;
-        session->textureBytes = newTotal; texture.bytes = bytes; texture.width = width; texture.height = height;
-        texture.format = static_cast<int32_t>(format); ++texture.allocations;
+        session->textureBytes = newTotal;
+        texture.bytes = bytes;
+        texture.width = width;
+        texture.height = height;
+        texture.format = static_cast<int32_t>(format);
+        ++texture.allocations;
     }
     return true;
 }
@@ -1257,8 +1293,8 @@ Java_com_chatwallcore_NativeGraphics_nativeUploadTexture(JNIEnv* env, jclass, jl
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeUploadTextureFormat(JNIEnv* env, jclass, jlong id, jlong handle, jobject buffer, jint width, jint height, jint format) {
-    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192 || (format != WLC_PIXEL_FORMAT_RGBA8 && format != WLC_PIXEL_FORMAT_RGB8)) { setLastError("Invalid independent texture upload arguments or format"); return JNI_FALSE; }
-    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : 3ULL;
+    if (!buffer || width <= 0 || height <= 0 || width > 8192 || height > 8192 || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) { setLastError("Invalid independent texture upload arguments or format"); return JNI_FALSE; }
+    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL : format == WLC_PIXEL_FORMAT_RGB8 ? 3ULL : format == WLC_PIXEL_FORMAT_RG8 ? 2ULL : 1ULL;
     const uint64_t required = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
     if (required > kMaxTextureBytes) { setLastError("Independent texture upload exceeds 64 MiB"); return JNI_FALSE; }
     const jlong capacity = env->GetDirectBufferCapacity(buffer);
@@ -1336,10 +1372,21 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong i
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(JNIEnv* env, jclass, jlong id, jlong handle) {
-    uint32_t width = 0, height = 0; uint64_t allocations = 0, updates = 0;
-    if (!wlc_graphics_texture_get_stats(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle), &width, &height, &allocations, &updates)) return env->NewStringUTF("unavailable");
-    char stats[160];
-    std::snprintf(stats, sizeof(stats), "texture=%llu size=%ux%u allocations=%llu updates=%llu", static_cast<unsigned long long>(handle), width, height, static_cast<unsigned long long>(allocations), static_cast<unsigned long long>(updates));
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(static_cast<WlcSessionId>(id));
+    if (session == nullptr) return env->NewStringUTF("unavailable");
+    auto it = session->textures.find(static_cast<WlcTextureId>(handle));
+    if (it == session->textures.end()) return env->NewStringUTF("unavailable");
+    const TextureResource& texture = it->second;
+    const char* formatName = texture.format == WLC_PIXEL_FORMAT_RGBA8 ? "RGBA8"
+            : texture.format == WLC_PIXEL_FORMAT_RGB8 ? "RGB8"
+            : texture.format == WLC_PIXEL_FORMAT_R8 ? "R8" : "RG8";
+    char stats[192];
+    std::snprintf(stats, sizeof(stats), "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu",
+            static_cast<unsigned long long>(handle), texture.width, texture.height, formatName,
+            static_cast<unsigned long long>(texture.bytes),
+            static_cast<unsigned long long>(texture.allocations),
+            static_cast<unsigned long long>(texture.updates));
     return env->NewStringUTF(stats);
 }
 extern "C" JNIEXPORT jboolean JNICALL
