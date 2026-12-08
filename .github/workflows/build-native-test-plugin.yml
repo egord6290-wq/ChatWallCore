@@ -51,6 +51,10 @@ jobs:
         run: |
           set -euo pipefail
           test -s build/native/libwlc_graphics.so
+          if grep -Eq '\\b(glEnableVertexAttribArray|glDisableVertexAttribArray|glVertexAttribPointer|glDrawArrays)[[:space:]]*\\(' native/src/main/cpp/native_graphics.cpp; then
+            echo "Direct GLES draw submission calls remain in graphics core"
+            exit 1
+          fi
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
@@ -157,7 +161,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.31.0-build3-gles-resource-utilities
+          name: ChatWallNativeTest-0.32.0-build4-gles-draw-submission
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
