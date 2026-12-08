@@ -103,6 +103,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._log_lines = []
         self._log_view = None
         self._log_scroll = None
+        self._bottom_panel = None
         self._image_picker_hooked = False
         self._selected_image_uri = None
         self._diagnostic_running = False
@@ -149,6 +150,24 @@ class ChatWallNativeTestPlugin(BasePlugin):
             run_on_ui_thread(update)
         except Exception:
             pass
+
+    def _set_image_preview_mode(self, enabled):
+        panel = self._bottom_panel
+        if panel is None:
+            return
+        def update():
+            try:
+                panel.setVisibility(View.GONE if enabled else View.VISIBLE)
+            except Exception:
+                pass
+        try:
+            from android_utils import run_on_ui_thread
+            run_on_ui_thread(update)
+        except Exception:
+            try:
+                update()
+            except Exception:
+                pass
 
     def log_exception(self, message, exception):
         self.log(message + ": " + str(exception))
@@ -435,6 +454,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
                 self._log_view = log_text
                 self._log_scroll = log_scroll
+                self._bottom_panel = bottom_panel
                 self._log_view.setText(String("Ожидание событий Surface…"))
 
                 class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
@@ -1263,6 +1283,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if layer_id <= 0:
                 raise RuntimeError("Unable to add selected image to persistent scene")
             render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
+            self.log("Real image stage: hiding diagnostic log panel so the GPU preview is not covered.")
+            self._set_image_preview_mode(True)
             self.log("Real image stage: submitting scene render/present.")
             rendered = bool(self._surface_future(
                 generation, renderer_id, "nativeSceneRender",
@@ -1303,6 +1325,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     bitmap.recycle()
                 except Exception:
                     pass
+            self._set_image_preview_mode(False)
 
     def _run_texture_lifecycle_stress_test(self, renderer_id, generation):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
