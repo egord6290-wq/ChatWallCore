@@ -39,8 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "# build7 packaging trigger: workflow version assertion is updated.
-9.9.15-native-still-surface-build7"
+__version__ = "9.9.15-native-still-surface-build7"
 __min_version__ = "13.2.2"
 
 # ======================================================================
