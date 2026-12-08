@@ -26,7 +26,7 @@ public final class ChatWallCore {
             new HashMap<Integer, ArrayList<SceneGroup>>();
     private static int nextSceneLayerId = 1;
     private static int nextSceneGroupId = 1;
-    private static final AssetCacheManager ASSET_CACHE = new AssetCacheManager();
+    private static AssetCacheManager ASSET_CACHE = new AssetCacheManager();
 
     private static final class SceneLayer {
         final int id;
@@ -208,6 +208,7 @@ public final class ChatWallCore {
     private ChatWallCore() {}
 
     public static synchronized boolean initialize() {
+        if (ASSET_CACHE == null || ASSET_CACHE.isShutdown()) ASSET_CACHE = new AssetCacheManager();
         initialized = true;
         return true;
     }
