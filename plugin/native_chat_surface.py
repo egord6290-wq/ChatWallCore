@@ -32,6 +32,7 @@ def _read_payload(begin_marker, end_marker):
 
 
 _TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_NativeLayoutIface = jclass("android.view.View$OnLayoutChangeListener")
 
 
 class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
@@ -62,6 +63,19 @@ class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
         pass
 
 
+class _NativeLayoutCb(dynamic_proxy(_NativeLayoutIface)):
+    def __init__(self, wall):
+        super().__init__()
+        self.wall = wall
+
+    def onLayoutChange(self, view, left, top, right, bottom,
+                       old_left, old_top, old_right, old_bottom):
+        try:
+            self.wall.fit()
+        except Exception as e:
+            self.wall.log("native TextureView layout fit: " + str(e))
+
+
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
     # build11: TextureView keeps the wallpaper inside normal View-tree composition.
@@ -69,7 +83,7 @@ class _NativeStillWall:
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
         self.log, self.plugin = logger, plugin
-        self.root = self.box = self.view = self.callback = None
+        self.root = self.box = self.view = self.callback = self.layout_callback = None
         self.surface = self.surface_texture = None
         self._attached_surface = None
         self._surface_texture_to_release = None
@@ -136,9 +150,38 @@ class _NativeStillWall:
         root.addView(box, index, LP(-1, -1))
         self.root, self.box, self.view = root, box, view
         self.callback = callback
+        self.layout_callback = _NativeLayoutCb(self)
+        box.addOnLayoutChangeListener(self.layout_callback)
         self._last_geometry = None
         self.log("Native chat host: TextureView inserted into ChatActivity background container")
         self._log_geometry("insert")
+
+    def fit(self):
+        """Align the TextureView host with the decor origin using normal View transforms."""
+        box, root = self.box, self.root
+        if box is None or root is None or not int(box.getWidth()) or not int(box.getHeight()):
+            return
+        try:
+            decor = root.getRootView()
+            box_loc = jarray(jint)(2)
+            decor_loc = jarray(jint)(2)
+            box.getLocationInWindow(box_loc)
+            decor.getLocationInWindow(decor_loc)
+            dx = int(box_loc[0]) - int(decor_loc[0])
+            dy = int(box_loc[1]) - int(decor_loc[1])
+            if max(abs(dx), abs(dy)) < 1:
+                return
+            before = (float(box.getTranslationX()), float(box.getTranslationY()))
+            after = (before[0] - dx, before[1] - dy)
+            box.setTranslationX(after[0])
+            box.setTranslationY(after[1])
+            check = jarray(jint)(2)
+            box.getLocationInWindow(check)
+            self.log("native TextureView fit: offset=%d,%d translation=%s->%s result=%d,%d size=%dx%d" % (
+                dx, dy, str(before), str(after), int(check[0]) - int(decor_loc[0]),
+                int(check[1]) - int(decor_loc[1]), int(box.getWidth()), int(box.getHeight())))
+        except Exception as e:
+            self.log("native TextureView fit failed: " + str(e))
 
     def on_texture_available(self, surface_texture, width, height):
         self.surface_texture = surface_texture
@@ -495,6 +538,8 @@ class _NativeStillWall:
         try:
             if self.view is not None and self.callback is not None:
                 self.view.setSurfaceTextureListener(None)
+            if self.box is not None and self.layout_callback is not None:
+                self.box.removeOnLayoutChangeListener(self.layout_callback)
         except Exception:
             pass
         self._ops.put((self._destroy_renderer_worker, ()))
@@ -522,4 +567,4 @@ class _NativeStillWall:
                     parent.removeView(self.box)
         except Exception as e:
             self.log("Native host view detach: " + str(e))
-        self.root = self.box = self.view = self.callback = None
+        self.root = self.box = self.view = self.callback = self.layout_callback = None
