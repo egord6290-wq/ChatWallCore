@@ -779,7 +779,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Image-fit visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = False
             self.log("GPU image-fit visual frame presented: three equal destination boxes compare STRETCH, CONTAIN and COVER using one unchanged 96x64 texture.")
-            self.log("Compositor state verified: layer draws outside an active frame are rejected.")            self.log("Compositor state verified: layer draws outside an active frame are rejected.")
+            self.log("Compositor state verified: layer draws outside an active frame are rejected.")
             self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes; визуальные кадры выведены."
             self.log(self._status)
         finally:
