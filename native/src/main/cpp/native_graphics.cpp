@@ -1120,11 +1120,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             "uniform vec2 uTexelSize;\n"
             "uniform vec2 uDirection;\n"
             "uniform float uRadius;\n"
+            "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }\n"
             "void main(){\n"
             " vec2 stepv=uTexelSize*uDirection*uRadius;\n"
-            " vec4 c=texture2D(uTexture,vTexCoord)*0.227027;\n"
-            " c+=(texture2D(uTexture,vTexCoord+stepv*1.384615)+texture2D(uTexture,vTexCoord-stepv*1.384615))*0.316216;\n"
-            " c+=(texture2D(uTexture,vTexCoord+stepv*3.230769)+texture2D(uTexture,vTexCoord-stepv*3.230769))*0.070270;\n"
+            " vec4 c=pm(vTexCoord)*0.227027;\n"
+            " c+=(pm(vTexCoord+stepv*1.384615)+pm(vTexCoord-stepv*1.384615))*0.316216;\n"
+            " c+=(pm(vTexCoord+stepv*3.230769)+pm(vTexCoord-stepv*3.230769))*0.070270;\n"
+            " if(c.a>0.0001) c.rgb/=c.a;\n"
             " gl_FragColor=c;\n"
             "}\n";
         const GLuint vs = compileShader(GL_VERTEX_SHADER, vertexSource);
