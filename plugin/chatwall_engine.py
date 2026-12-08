@@ -579,6 +579,7 @@ class ChatWallEngineDiagnostics(object):
 
     def _hold_visual_frame(self, generation, renderer_id):
         """Keep a diagnostic frame visible briefly, without long blocking pauses."""
+        self._ensure_surface_test_active(generation, renderer_id)
         threading.Event().wait(DIAGNOSTIC_VISUAL_HOLD_SECONDS)
         self._ensure_surface_test_active(generation, renderer_id)
 
