@@ -87,6 +87,9 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
     }
 
     if (backend->context == EGL_NO_CONTEXT) {
+        // A failed ES3 probe must not leak its EGL error into the ES2 path.
+        while (eglGetError() != EGL_SUCCESS) {
+        }
         config = nullptr;
         config_count = 0;
         if (eglChooseConfig(backend->display, es2_attributes, &config, 1,
