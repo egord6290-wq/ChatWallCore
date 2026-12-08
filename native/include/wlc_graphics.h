@@ -31,6 +31,7 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId session_id
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
 /** Creates an RGBA8 framebuffer-backed texture; returned handle is also sampleable. */
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(WlcSessionId session_id, uint32_t width, uint32_t height);
+/** Render targets are pooled on deletion (up to 4 entries / 32 MiB per session); exact-size targets are reused. Pool memory counts toward the 128 MiB session budget. */
 /** Begins drawing into a render target inside an active frame; nesting is limited to four levels. */
 WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(WlcSessionId session_id, WlcTextureId target_id, float red, float green, float blue, float alpha);
 /** Ends the current target and restores its parent target or the window framebuffer. */
