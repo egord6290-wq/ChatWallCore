@@ -461,6 +461,62 @@ public final class NativeGraphics {
             }
         }
 
+        /**
+         * Converts a software Android Bitmap to RGBA8 and uploads it into an
+         * independently owned GPU texture handle. The Bitmap is read before
+         * this method returns and may then be recycled by the caller.
+         */
+        public synchronized Future<Boolean> uploadBitmapTexture(
+                final long textureId, Object bitmap) {
+            if (textureId == 0L || bitmap == null) {
+                throw new IllegalArgumentException("Texture handle and Bitmap are required");
+            }
+            try {
+                Class<?> type = bitmap.getClass();
+                int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
+                int height = ((Number) type.getMethod("getHeight").invoke(bitmap)).intValue();
+                if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+                    throw new IllegalArgumentException("Bitmap dimensions are invalid");
+                }
+                long required = (long) width * (long) height * 4L;
+                if (required > 64L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                }
+                int[] argb = new int[(int) ((long) width * height)];
+                Method getPixels = type.getMethod("getPixels", int[].class,
+                        int.class, int.class, int.class, int.class, int.class, int.class);
+                getPixels.invoke(bitmap, new Object[] {argb, Integer.valueOf(0),
+                        Integer.valueOf(width), Integer.valueOf(0), Integer.valueOf(0),
+                        Integer.valueOf(width), Integer.valueOf(height)});
+                ByteBuffer rgba = ByteBuffer.allocateDirect((int) required);
+                for (int color : argb) {
+                    rgba.put((byte) ((color >>> 16) & 0xff));
+                    rgba.put((byte) ((color >>> 8) & 0xff));
+                    rgba.put((byte) (color & 0xff));
+                    rgba.put((byte) ((color >>> 24) & 0xff));
+                }
+                rgba.flip();
+                return enqueueOwnedTextureRgba(textureId, rgba, width, height);
+            } catch (IllegalArgumentException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new IllegalArgumentException(
+                        "Unable to read Bitmap pixels; use a software ARGB_8888 bitmap", failure);
+            }
+        }
+
+        /** Queues an RGBA buffer owned exclusively by this renderer for a texture handle. */
+        private Future<Boolean> enqueueOwnedTextureRgba(final long textureId,
+                final ByteBuffer ownedPixels, final int width, final int height) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && textureId != 0L
+                            && NativeGraphics.nativeUploadTexture(
+                                    sessionId, textureId, ownedPixels, width, height));
+                }
+            });
+        }
+
         /** Queues a buffer owned exclusively by this renderer. */
         private Future<Boolean> enqueueOwnedRgba(
                 final ByteBuffer ownedPixels, final int width, final int height) {
