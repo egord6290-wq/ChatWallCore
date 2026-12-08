@@ -60,17 +60,21 @@ public final class AssetCacheManagerSmoke {
             long oldGeneration = manager.assign("chat-stale", "stale");
             final CountDownLatch staleEntered = new CountDownLatch(1);
             final CountDownLatch staleRelease = new CountDownLatch(1);
+            final CountDownLatch staleFinished = new CountDownLatch(1);
             check(manager.preload("chat-stale", "stale", oldGeneration,
                     AssetCacheManager.PRIORITY_NEAR_TERM, new Callable<Object>() {
                         @Override public Object call() throws Exception {
                             staleEntered.countDown();
-                            staleRelease.await(3, TimeUnit.SECONDS);
-                            return new FakeBitmap(128 * 1024);
+                            try {
+                                staleRelease.await(3, TimeUnit.SECONDS);
+                                return new FakeBitmap(128 * 1024);
+                            } finally { staleFinished.countDown(); }
                         }
                     }), "stale preload rejected");
             check(staleEntered.await(2, TimeUnit.SECONDS), "stale decoder did not start");
             manager.assign("chat-stale", "replacement");
             staleRelease.countDown();
+            check(staleFinished.await(2, TimeUnit.SECONDS), "stale decoder did not finish");
             awaitState(manager, "stale", 0);
             check(manager.get("stale") == null, "stale decode result was published");
 
