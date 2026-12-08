@@ -163,20 +163,20 @@ class _NativeStillWall:
                 return
             loc = jarray(jint)(2)
             box.getLocationInWindow(loc)
-            dt, dl = int(loc[1]), int(box.getLeft())
-            dr = int(root.getWidth()) - int(box.getRight())
-            db = int(root.getHeight()) - int(box.getBottom())
-            if max(abs(dt), abs(dl), abs(dr), abs(db)) < 2:
+            dx, dy = int(loc[0]), int(loc[1])
+            if max(abs(dx), abs(dy)) < 2:
                 self.fit_tries = 0
                 return
             if self.fit_tries >= 20:
                 return
             self.fit_tries += 1
             lp = box.getLayoutParams()
-            lp.topMargin = int(lp.topMargin) - dt
-            lp.leftMargin = int(lp.leftMargin) - dl
-            lp.rightMargin = int(lp.rightMargin) - dr
-            lp.bottomMargin = int(lp.bottomMargin) - db
+            # Compensate the complete window-space offset. Opposing margins
+            # preserve the measured viewport size while moving its origin.
+            lp.leftMargin = int(lp.leftMargin) - dx
+            lp.rightMargin = int(lp.rightMargin) + dx
+            lp.topMargin = int(lp.topMargin) - dy
+            lp.bottomMargin = int(lp.bottomMargin) + dy
             box.setLayoutParams(lp)
         except Exception as e:
             self.log("native fit: " + str(e))
