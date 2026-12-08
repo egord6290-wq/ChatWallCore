@@ -822,11 +822,11 @@ class ChatWallEngineDiagnostics(object):
             with self._lock:
                 content = "\n".join(self._log_lines)
             if not content:
-                content = "ChatWall Native Test: лог пуст."
+                content = "ChatWallEngine diagnostics: лог пуст."
             clipboard = context.getSystemService(String("clipboard"))
             clipboard.setPrimaryClip(
                 ClipData.newPlainText(
-                    String("ChatWall Native Test logs"),
+                    String("ChatWallEngine diagnostics logs"),
                     String(content),
                 )
             )
