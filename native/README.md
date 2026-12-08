@@ -178,4 +178,7 @@ live independent textures, so pooling cannot bypass memory limits. Session
 teardown deletes both live resources and cached targets. Per-texture diagnostics
 include physical render-target allocation/reuse counters, cache entry count,
 cached bytes and active texture bytes. The plugin regression verifies exact-size
-reuse, framebuffer bind/restore, the four-entry cap and cache accounting.
+reuse, framebuffer bind/restore, the four-entry cap and cache accounting. It also
+checks shared-budget rejection with a 49 MiB live texture and 16 MiB pooled target:
+a further 64 MiB render target must be rejected before GPU allocation, without
+changing either active or cached byte accounting.
