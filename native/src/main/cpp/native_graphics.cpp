@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.26.3";
+constexpr char kVersion[] = "0.26.4";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
