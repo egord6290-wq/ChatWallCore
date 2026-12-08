@@ -123,6 +123,8 @@ jobs:
           grep -q '0.27.0-build2-engine-diagnostics' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'отдельный графический движок' build/plugin/ChatWallEngine.plugin
+          grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
+          grep -q 'Diagnostics bound to existing ChatWallEngine DEX/native runtime' build/plugin/ChatWallEngine.plugin
       - name: Package ChatLiveWallpapers consumer plugin
         run: |
           set -euo pipefail
@@ -142,7 +144,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.27.0-build1-separate-engine-plugin
+          name: ChatWallEngine-0.27.0-build2-engine-diagnostics
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
