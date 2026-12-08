@@ -369,7 +369,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     const int32_t windowWidth = platformWidth(session);
     const int32_t windowHeight = platformHeight(session);
     if (windowWidth <= 0 || windowHeight <= 0) {
-        setLastError("Native window has invalid dimensions");
+        setLastError("Render surface has invalid dimensions");
         return false;
     }
     glViewport(0, 0, windowWidth, windowHeight);
@@ -419,7 +419,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
     if (platformSwapBuffers(session) == false) {
-        setPlatformError(session, "eglSwapBuffers after texture render failed");
+        setPlatformError(session, "Platform swap after texture render failed");
         return false;
     }
     return true;
@@ -428,7 +428,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
-    if (width <= 0 || height <= 0) { setLastError("Native window has invalid dimensions"); return false; }
+    if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
     glViewport(0, 0, width, height);
     glUseProgram(session->shaderProgram);
     glActiveTexture(GL_TEXTURE0);
@@ -451,7 +451,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Independent texture draw failed")) return false;
-    if (platformSwapBuffers(session) == false) { setPlatformError(session, "eglSwapBuffers after independent texture draw failed"); return false; }
+    if (platformSwapBuffers(session) == false) { setPlatformError(session, "Platform swap after independent texture draw failed"); return false; }
     return true;
 }
 bool validChannel(float value) {
@@ -560,15 +560,15 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     }
 
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during render failed");
+        setPlatformError(session, "Platform make-current during render failed");
         return false;
     }
 
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) {
-        WLC_LOGE("Native window has invalid dimensions: %d x %d", width, height);
-        setLastError("Native window has invalid dimensions");
+        WLC_LOGE("Render surface has invalid dimensions: %d x %d", width, height);
+        setLastError("Render surface has invalid dimensions");
         return false;
     }
 
@@ -583,7 +583,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     if (!checkGlError("glClear failed")) return false;
 
     if (platformSwapBuffers(session) == false) {
-        setPlatformError(session, "eglSwapBuffers failed");
+        setPlatformError(session, "Platform swap failed");
         return false;
     }
     return true;
@@ -603,7 +603,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
         return false;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during texture render failed");
+        setPlatformError(session, "Platform make-current during texture render failed");
         return false;
     }
     return renderRgbaOnSession(session, pixels, width, height);
@@ -636,7 +636,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
     if (session->frameActive) { setLastError("Texture creation is not allowed during an active compositor frame"); return 0; }
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
-    if (platformMakeCurrent(session) == false) { setPlatformError(session, "eglMakeCurrent during texture create failed"); return 0; }
+    if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
     GLuint glId = 0; glGenTextures(1, &glId);
     if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
@@ -677,7 +677,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         return 0;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during render-target create failed");
+        setPlatformError(session, "Platform make-current during render-target create failed");
         return 0;
     }
 
@@ -774,7 +774,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
         setLastError("A render target cannot be sampled while it is already active for drawing"); return false;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during render-target begin failed"); return false;
+        setPlatformError(session, "Platform make-current during render-target begin failed"); return false;
     }
     try { session->renderTargetStack.push_back(targetId); }
     catch (const std::bad_alloc&) { setLastError("Unable to grow render-target nesting stack"); return false; }
@@ -807,7 +807,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
         setLastError("No active render target to end"); return false;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during render-target end failed"); return false;
+        setPlatformError(session, "Platform make-current during render-target end failed"); return false;
     }
     session->renderTargetStack.pop_back();
     if (session->renderTargetStack.empty()) {
@@ -890,7 +890,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("R8/RG8 texture formats require an OpenGL ES 3 context");
         return false;
     }
-    if (platformMakeCurrent(session) == false) { setPlatformError(session, "eglMakeCurrent during texture upload failed"); return false; }
+    if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture upload failed"); return false; }
     TextureResource& texture = it->second;
     const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
@@ -954,7 +954,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         return false;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during Gaussian blur failed");
+        setPlatformError(session, "Platform make-current during Gaussian blur failed");
         return false;
     }
     if (!ensureTexturePipeline(session)) return false;
@@ -1157,7 +1157,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (session->frameActive) { setLastError("Fullscreen texture draw is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
-    if (platformMakeCurrent(session) == false) { setPlatformError(session, "eglMakeCurrent during texture draw failed"); return false; }
+    if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
@@ -1186,13 +1186,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
         return false;
     }
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during frame begin failed");
+        setPlatformError(session, "Platform make-current during frame begin failed");
         return false;
     }
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) {
-        setLastError("Native window has invalid dimensions");
+        setLastError("Render surface has invalid dimensions");
         return false;
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1272,7 +1272,7 @@ static bool drawTextureRegionUvTintMultiMask(
     // 4..7 map to premultiplied Normal/Additive/Multiply/Screen respectively.
     const int effectiveBlendMode = it->second.isRenderTarget ? blendMode + 4 : blendMode;
     if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "eglMakeCurrent during compositor layer draw failed");
+        setPlatformError(session, "Platform make-current during compositor layer draw failed");
         return false;
     }
     if (!ensureTexturePipeline(session)) return false;
@@ -1505,7 +1505,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
         viewportHeight = platformHeight(session);
     }
     if (viewportWidth <= 0 || viewportHeight <= 0) {
-        setLastError("Native window has invalid dimensions for image-fit draw");
+        setLastError("Render surface has invalid dimensions for image-fit draw");
         return false;
     }
     float drawX=x, drawY=y, drawWidth=width, drawHeight=height;
@@ -1587,7 +1587,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
     const bool swapped = platformSwapBuffers(session);
     session->frameActive = false;
     if (!swapped) {
-        setPlatformError(session, "eglSwapBuffers after compositor frame failed");
+        setPlatformError(session, "Platform swap after compositor frame failed");
         return false;
     }
     glDisable(GL_BLEND);
@@ -1601,7 +1601,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     if (session->frameActive) { setLastError("Texture deletion is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
-    if (platformMakeCurrent(session) == false) { setPlatformError(session, "eglMakeCurrent during texture delete failed"); return false; }
+    if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture delete failed"); return false; }
     auto framebuffer = session->renderTargets.find(handle);
     if (framebuffer != session->renderTargets.end() && it->second.isRenderTarget) {
         const bool poolHasRoom = session->renderTargetPool.size() < 4
