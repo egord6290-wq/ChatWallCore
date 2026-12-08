@@ -37,9 +37,9 @@ except Exception:
 
 __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
-__description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
+__description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build19-glass-drawable-release"
+__version__ = "9.9.16-native-core-status-settings-build20"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -1661,6 +1661,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._chatwall_video_class = None
         self._chatwall_core_ready = False
         self._native_core_ready = False
+        self._native_core_version = None
+        self._native_status = "Нативное ядро не загружено"
         self._native_api = {}
 
     def log(self, msg):
@@ -1695,6 +1697,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _chatwall_core_load(self):
         """Load the current ChatWallCore DEX and GLES backend; retain VideoEngine compatibility."""
+        self._native_status = "Загружаю нативное ядро…"
+        self._native_core_version = None
         try:
             raw = _read_payload(DEX_BEGIN, DEX_END)
             if not raw or len(raw) < 100 or raw[:8] != b"dex\n035\0":
@@ -1772,12 +1776,16 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._native_api = native_api
             self._native_core_ready = True
             self._chatwall_core_ready = True
-            self.log("ChatWallCore DEX + native graphics " + version + " загружены; VideoEngine bridge доступен")
+            self._native_core_version = version
+            self._native_status = "Нативное ядро загружено"
+            self.log("Нативное ядро загружено: ChatWallCore GLES " + version + "; DEX и VideoEngine bridge доступны")
         except Exception as e:
             self._chatwall_core_ready = False
             self._native_core_ready = False
+            self._native_core_version = None
+            self._native_status = "Нативное ядро недоступно"
             self._native_api = {}
-            self.log("ChatWallCore/native load failed; legacy Python/DEX path remains: " + str(e))
+            self.log("Не удалось загрузить нативное ядро; совместимый путь остаётся доступен: " + str(e))
 
     def on_plugin_load(self):
         self.ctx = ApplicationLoader.applicationContext
@@ -3065,5 +3073,13 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                  on_click=lambda *a: self.copy_logs_to_clipboard()),
             Text(text="Очистить логи",
                  on_click=lambda *a: self.clear_logs()),
+            Divider(),
+            Header(text="О плагине"),
+            Text(text=self._native_status,
+                 subtext=("ChatWallCore GLES " + self._native_core_version)
+                 if self._native_core_version else
+                 "Нативный графический модуль не активен; совместимый режим продолжает работать."),
+            Text(text="Как пользоваться",
+                 subtext="Выбери видео, GIF, WebP или изображение PNG/JPEG в разделе «Общие обои» либо открой меню ⋮ нужного чата → «Живые обои». Нативное ядро аппаратно отрисовывает статичные PNG/JPEG и GPU-эффекты; видео и анимация используют совместимый медиапуть."),
         ]
         return items
