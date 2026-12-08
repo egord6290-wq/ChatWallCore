@@ -141,17 +141,90 @@ class _NativeStillWall:
         self._log_geometry("insert")
 
     def _log_geometry(self, reason):
+        """Capture the full Android view-coordinate chain; diagnostics only."""
         try:
-            def snap(view):
+            def safe(call, fallback="?"):
+                try:
+                    return call()
+                except Exception:
+                    return fallback
+
+            def describe(view):
                 if view is None:
                     return "none"
-                pos = jarray(jint)([0, 0])
-                view.getLocationOnScreen(pos)
-                return "%dx%d@%d,%d" % (
-                    int(view.getWidth()), int(view.getHeight()), int(pos[0]), int(pos[1]))
+                cls = safe(lambda: str(view.getClass().getName()), "<?>")
+                screen = jarray(jint)([0, 0])
+                window = jarray(jint)([0, 0])
+                safe(lambda: view.getLocationOnScreen(screen))
+                safe(lambda: view.getLocationInWindow(window))
+                lp = safe(lambda: view.getLayoutParams(), None)
+                margins = "-"
+                if lp is not None:
+                    margins = "%s,%s,%s,%s" % (
+                        safe(lambda: int(lp.leftMargin), 0),
+                        safe(lambda: int(lp.topMargin), 0),
+                        safe(lambda: int(lp.rightMargin), 0),
+                        safe(lambda: int(lp.bottomMargin), 0))
+                matrix = safe(lambda: str(view.getMatrix().toShortString()), "?")
+                return (
+                    "%s size=%dx%d measured=%dx%d screen=%d,%d window=%d,%d "
+                    "bounds=%d,%d,%d,%d xy=%.1f,%.1f trans=%.1f,%.1f "
+                    "scroll=%d,%d pad=%d,%d,%d,%d margins=%s matrix=%s"
+                ) % (
+                    cls,
+                    safe(lambda: int(view.getWidth()), 0),
+                    safe(lambda: int(view.getHeight()), 0),
+                    safe(lambda: int(view.getMeasuredWidth()), 0),
+                    safe(lambda: int(view.getMeasuredHeight()), 0),
+                    int(screen[0]), int(screen[1]), int(window[0]), int(window[1]),
+                    safe(lambda: int(view.getLeft()), 0),
+                    safe(lambda: int(view.getTop()), 0),
+                    safe(lambda: int(view.getRight()), 0),
+                    safe(lambda: int(view.getBottom()), 0),
+                    safe(lambda: float(view.getX()), 0.0),
+                    safe(lambda: float(view.getY()), 0.0),
+                    safe(lambda: float(view.getTranslationX()), 0.0),
+                    safe(lambda: float(view.getTranslationY()), 0.0),
+                    safe(lambda: int(view.getScrollX()), 0),
+                    safe(lambda: int(view.getScrollY()), 0),
+                    safe(lambda: int(view.getPaddingLeft()), 0),
+                    safe(lambda: int(view.getPaddingTop()), 0),
+                    safe(lambda: int(view.getPaddingRight()), 0),
+                    safe(lambda: int(view.getPaddingBottom()), 0),
+                    margins, matrix
+                )
+
+            chain = []
+            node = self.root
+            for depth in range(8):
+                if node is None:
+                    break
+                chain.append("#%d %s" % (depth, describe(node)))
+                node = safe(lambda n=node: n.getParent(), None)
+                if node is not None and not safe(lambda n=node: hasattr(n, "getLocationOnScreen"), False):
+                    chain.append("#%d parent=%s" % (
+                        depth + 1, safe(lambda n=node: str(n.getClass().getName()), "<?>")))
+                    break
+
             decor = self.root.getRootView() if self.root is not None else None
-            state = "parent=%s box=%s surface=%s decor=%s" % (
-                snap(self.root), snap(self.box), snap(self.view), snap(decor))
+            insets = "unavailable"
+            if decor is not None:
+                wi = safe(lambda: decor.getRootWindowInsets(), None)
+                if wi is not None:
+                    insets = "system=%s,%s,%s,%s stable=%s,%s,%s,%s" % (
+                        safe(lambda: int(wi.getSystemWindowInsetLeft()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetTop()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetRight()), 0),
+                        safe(lambda: int(wi.getSystemWindowInsetBottom()), 0),
+                        safe(lambda: int(wi.getStableInsetLeft()), 0),
+                        safe(lambda: int(wi.getStableInsetTop()), 0),
+                        safe(lambda: int(wi.getStableInsetRight()), 0),
+                        safe(lambda: int(wi.getStableInsetBottom()), 0))
+            state = (
+                "host=%s box=%s surface=%s decor=%s insets={%s} chain=[%s]"
+                % (describe(self.root), describe(self.box), describe(self.view),
+                   describe(decor), insets, " || ".join(chain))
+            )
             if state != self._last_geometry:
                 self._last_geometry = state
                 self.log("Native geometry (%s): %s" % (reason, state))
