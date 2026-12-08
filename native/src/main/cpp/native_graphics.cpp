@@ -322,6 +322,8 @@ bool ensureTexturePipeline(RenderSession* session) {
         return false;
     }
 
+    const double programMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - programStart).count();
     static const GLfloat vertices[] = {
         -1.0f, -1.0f, 0.0f, 1.0f,
          1.0f, -1.0f, 1.0f, 1.0f,
@@ -1001,6 +1003,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, Wl
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         WlcSessionId id, WlcTextureId handle, int32_t radius) {
     clearLastError();
+    const auto blurTotalStart = std::chrono::steady_clock::now();
     if (radius < 1 || radius > 24) {
         setLastError("Gaussian blur radius must be between 1 and 24 pixels");
         return false;
@@ -1022,11 +1025,18 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur requires an uploaded RGBA8 independent texture");
         return false;
     }
+    const auto makeCurrentStart = std::chrono::steady_clock::now();
     if (platformMakeCurrent(session) == false) {
         setPlatformError(session, "Platform make-current during Gaussian blur failed");
         return false;
     }
+    const double makeCurrentMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - makeCurrentStart).count();
+    const auto pipelineStart = std::chrono::steady_clock::now();
     if (!ensureTexturePipeline(session)) return false;
+    const double pipelineMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - pipelineStart).count();
+    const auto scratchStart = std::chrono::steady_clock::now();
 
     const uint32_t width = it->second.width;
     const uint32_t height = it->second.height;
@@ -1069,6 +1079,9 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         session->textureBytes += bytes;
     }
 
+    const double scratchMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - scratchStart).count();
+    const auto programStart = std::chrono::steady_clock::now();
     if (session->blurProgram == 0) {
         static const char* vertexSource =
             "attribute vec2 aPosition;\n"
@@ -1153,6 +1166,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
 
     // Each iteration is a separable 13-tap Gaussian pass. Wide radii use
     // two smaller convolutions to reduce visible sampling bands.
+    const auto passesStart = std::chrono::steady_clock::now();
     for (int32_t pass = 0; pass < iterations; ++pass) {
         wlc_gles_framebuffer_bind(session->blurFramebuffer);
         wlc_gles_framebuffer_attach_texture(session->blurTexture);
@@ -1196,6 +1210,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
                platformHeight(session));
     if (!checkGlError("Gaussian blur vertical pass failed")) return false;
     ++it->second.updates;
+    const double passesMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - passesStart).count();
+    const double totalMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - blurTotalStart).count();
+    logError("PERF: native_blur total=%.3fms make_current=%.3fms pipeline=%.3fms "
+            "scratch=%.3fms program=%.3fms passes=%.3fms size=%ux%u radius=%d iterations=%d",
+            totalMs, makeCurrentMs, pipelineMs, scratchMs, programMs, passesMs,
+            width, height, radius, iterations);
     return true;
 }
 
