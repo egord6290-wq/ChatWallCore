@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.Locale;
 
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
@@ -25,6 +26,9 @@ public final class NativeGraphics {
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
+    private static volatile String LAST_BITMAP_UPLOAD_STATS = "bitmap_stages=unavailable";
+
+    public static String getLastBitmapUploadStats() { return LAST_BITMAP_UPLOAD_STATS; }
 
     static {
         try {
@@ -642,21 +646,37 @@ public final class NativeGraphics {
                 if (required > 16L * 1024L * 1024L) {
                     throw new IllegalArgumentException("Bitmap exceeds the 16 MiB RGBA upload limit");
                 }
+                long stageStart = System.nanoTime();
                 int[] argb = new int[(int) ((long) width * height)];
+                long arrayAllocNs = System.nanoTime() - stageStart;
                 Method getPixels = type.getMethod("getPixels", int[].class,
                         int.class, int.class, int.class, int.class, int.class, int.class);
+                stageStart = System.nanoTime();
                 getPixels.invoke(bitmap, new Object[] {argb, Integer.valueOf(0),
                         Integer.valueOf(width), Integer.valueOf(0), Integer.valueOf(0),
                         Integer.valueOf(width), Integer.valueOf(height)});
+                long getPixelsNs = System.nanoTime() - stageStart;
+                stageStart = System.nanoTime();
                 ByteBuffer rgba = ByteBuffer.allocateDirect((int) required);
+                long directAllocNs = System.nanoTime() - stageStart;
+                stageStart = System.nanoTime();
                 for (int color : argb) {
                     rgba.put((byte) ((color >>> 16) & 0xff));
                     rgba.put((byte) ((color >>> 8) & 0xff));
                     rgba.put((byte) (color & 0xff));
                     rgba.put((byte) ((color >>> 24) & 0xff));
                 }
+                long convertNs = System.nanoTime() - stageStart;
                 rgba.flip();
-                return enqueueOwnedTextureRgba(textureId, rgba, width, height);
+                stageStart = System.nanoTime();
+                Future<Boolean> queued = enqueueOwnedTextureRgba(textureId, rgba, width, height);
+                long enqueueNs = System.nanoTime() - stageStart;
+                LAST_BITMAP_UPLOAD_STATS = String.format(Locale.US,
+                        "bitmap_array_alloc=%.3fms bitmap_get_pixels=%.3fms bitmap_direct_alloc=%.3fms bitmap_argb_to_rgba=%.3fms bitmap_enqueue=%.3fms",
+                        arrayAllocNs / 1000000.0, getPixelsNs / 1000000.0,
+                        directAllocNs / 1000000.0, convertNs / 1000000.0,
+                        enqueueNs / 1000000.0);
+                return queued;
             } catch (IllegalArgumentException failure) {
                 throw failure;
             } catch (Exception failure) {

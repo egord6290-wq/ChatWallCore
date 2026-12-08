@@ -21,10 +21,11 @@
 #include <vector>
 #include <algorithm>
 #include <cstdarg>
+#include <chrono>
 
 namespace {
 
-constexpr char kVersion[] = "0.26.0";
+constexpr char kVersion[] = "0.26.1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -626,7 +627,11 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
+    const auto textureCreateStart = std::chrono::steady_clock::now();
     GLuint glId = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+    const double textureCreateMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - textureCreateStart).count();
+    logError("PERF: native_texture_object_create=%.3fms", textureCreateMs);
     if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
     if (!checkGlError("Independent texture initialization failed")) { wlc_gles_texture_delete(glId); return 0; }
     const WlcTextureId handle = session->nextTextureId++;
@@ -886,12 +891,21 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
     }
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture.glId);
     wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
+    const auto gpuUploadStart = std::chrono::steady_clock::now();
     if (sameStorage) {
         wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
+        const double gpuUploadMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - gpuUploadStart).count();
+        logError("PERF: native_texture_subimage=%.3fms size=%ux%u format=%d",
+                gpuUploadMs, width, height, static_cast<int>(format));
         if (!checkGlError("Independent texture update failed")) return false;
         ++texture.updates;
     } else {
         wlc_gles_texture_allocate(internalFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
+        const double gpuStorageUploadMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - gpuUploadStart).count();
+        logError("PERF: native_texture_storage_and_upload=%.3fms size=%ux%u format=%d",
+                gpuStorageUploadMs, width, height, static_cast<int>(format));
         if (!checkGlError("Independent texture allocation failed")) return false;
         session->textureBytes = newTotal;
         texture.bytes = bytes;

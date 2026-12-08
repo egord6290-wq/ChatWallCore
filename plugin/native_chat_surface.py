@@ -619,13 +619,18 @@ class _NativeStillWall:
             if not self._perf_first_frame_logged:
                 self._perf_first_frame_logged = True
                 since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
+                try:
+                    bitmap_stage_stats = str(self._invoke("bitmap_upload_stats"))
+                except Exception as stats_error:
+                    bitmap_stage_stats = "bitmap_stages=unavailable(" + str(stats_error) + ")"
                 self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_prepare=%dms "
                          "gpu_upload_wait=%dms bitmap_to_gpu=%dms texture_alloc=%dms overlay_upload=%dms "
-                         "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms" %
+                         "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms %s" %
                          (self._perf_decode_ms, self._perf_bitmap_cache,
                           self._perf_bitmap_prepare_ms, self._perf_gpu_upload_wait_ms, self._perf_upload_ms,
                           self._perf_texture_alloc_ms, self._perf_overlay_upload_ms,
-                          self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach))
+                          self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach,
+                          bitmap_stage_stats))
         finally:
             self._render_lock.release()
 

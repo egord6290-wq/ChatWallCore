@@ -659,6 +659,11 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.uploadBitmapTexture(textureId, bitmap);
     }
 
+    /** Returns the most recent CPU Bitmap-to-RGBA preparation stage timings. */
+    public static String nativeGetBitmapUploadStats() {
+        return NativeGraphics.getLastBitmapUploadStats();
+    }
+
     /** Uploads RGBA8 pixels to one independent texture handle. */
     public static synchronized Future<Boolean> nativeUploadTexture(int id, long textureId, ByteBuffer pixels, int width, int height) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
