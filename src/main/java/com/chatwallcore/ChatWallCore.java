@@ -640,6 +640,12 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.createTexture();
     }
 
+    /** Creates independent GPU texture handles in one render-thread batch. */
+    public static synchronized Future<long[]> nativeCreateTextures(int id, int count) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.createTextures(count);
+    }
+
     /** Configures filtering and wrapping for an independent GPU texture. */
     public static synchronized Future<Boolean> nativeSetTextureSampling(int id, long textureId,
             int minFilter, int magFilter, int wrapS, int wrapT) {
@@ -657,6 +663,11 @@ public final class ChatWallCore {
             int id, long textureId, Object bitmap) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.uploadBitmapTexture(textureId, bitmap);
+    }
+
+    /** Returns the most recent CPU Bitmap-to-RGBA preparation stage timings. */
+    public static String nativeGetBitmapUploadStats() {
+        return NativeGraphics.getLastBitmapUploadStats();
     }
 
     /** Uploads RGBA8 pixels to one independent texture handle. */

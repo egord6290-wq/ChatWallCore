@@ -23,8 +23,8 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES texture utility boundary
 
-- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, sampler parameter initialization, storage allocation, and sub-image updates.
-- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
+- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, binding, sampler parameter initialization/updates, storage allocation, and sub-image updates.
+- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; the utility performs only explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
 ### GLES buffer utility
@@ -44,6 +44,20 @@ The native library is split into four layers. The split is intentionally increme
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
 - The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and render policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
+
+### GLES program and uniform utility
+
+- `src/main/cpp/wlc_gles_program.h/.cpp` owns program attribute/uniform lookup, program activation/deletion, and typed uniform submission.
+- The utility requires an already-current GLES context on the render thread. Program handles and cached locations remain owned by the graphics core/session.
+- The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
+- This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
+
+### GLES fixed-function state utility
+
+- `src/main/cpp/wlc_gles_state.h/.cpp` owns the core's viewport, pixel-store, active texture-unit, capability enable/disable, clear-color/clear, and blend-function commands.
+- The utility is stateless and requires the caller's current GLES context on the render thread; it does not cache, restore, or implicitly reorder state.
+- The graphics core retains responsibility for choosing state values and command order. Texture binding and sampling parameters remain in the texture utility/core boundary.
+- The core no longer invokes these fixed-function state APIs directly.
 
 ### Android/EGL adapter
 
@@ -68,7 +82,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next architectural boundary is GLES device state and shader-program interaction. Extract uniform/program and fixed-function state operations behind cohesive private utilities while keeping session ownership, public handles, scene composition, geometry generation, and resource policy in the core.
+The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. Keep texture records, resource policy, session ownership, and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 

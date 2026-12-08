@@ -13,6 +13,15 @@ extern "C" GLuint wlc_gles_texture_create(GLint min_filter, GLint mag_filter,
     return texture;
 }
 
+extern "C" void wlc_gles_texture_bind(GLenum target, GLuint texture) {
+    glBindTexture(target, texture);
+}
+
+extern "C" void wlc_gles_texture_set_parameter(GLenum target, GLenum parameter,
+                                                  GLint value) {
+    glTexParameteri(target, parameter, value);
+}
+
 extern "C" void wlc_gles_texture_delete(GLuint texture) {
     if (texture != 0) glDeleteTextures(1, &texture);
 }

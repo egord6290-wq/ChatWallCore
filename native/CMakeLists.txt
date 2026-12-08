@@ -11,6 +11,8 @@ add_library(
     src/main/cpp/wlc_gles_framebuffer.cpp
     src/main/cpp/wlc_gles_buffer.cpp
     src/main/cpp/wlc_gles_draw.cpp
+    src/main/cpp/wlc_gles_program.cpp
+    src/main/cpp/wlc_gles_state.cpp
     src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
@@ -34,12 +36,14 @@ target_link_options(wlc_graphics PRIVATE
 
 find_library(log-lib log)
 find_library(android-lib android)
+find_library(jnigraphics-lib jnigraphics)
 find_library(egl-lib EGL)
 find_library(gles-lib GLESv2)
 
 target_link_libraries(wlc_graphics PRIVATE
     ${log-lib}
     ${android-lib}
+    ${jnigraphics-lib}
     ${egl-lib}
     ${gles-lib}
 )

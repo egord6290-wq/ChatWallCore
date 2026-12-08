@@ -34,6 +34,69 @@ def _read_payload(begin_marker, end_marker):
 _TextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
 _NativeLayoutIface = jclass("android.view.View$OnLayoutChangeListener")
 
+# Small process-wide CPU bitmap cache. GPU texture handles remain renderer-owned.
+_NATIVE_BITMAP_CACHE = {}
+_NATIVE_BITMAP_CACHE_LOCK = threading.RLock()
+_NATIVE_BITMAP_CACHE_BYTES = 0
+_NATIVE_BITMAP_CACHE_LIMIT = 32 * 1024 * 1024
+
+
+def _native_bitmap_cache_key(path):
+    try:
+        canonical = os.path.realpath(str(path))
+        stat = os.stat(canonical)
+        modified = getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1000000000))
+        return (canonical, int(stat.st_size), int(modified))
+    except Exception:
+        return None
+
+
+def _native_bitmap_cache_get(key):
+    if key is None:
+        return None
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        entry = _NATIVE_BITMAP_CACHE.pop(key, None)
+        if entry is None:
+            return None
+        _NATIVE_BITMAP_CACHE[key] = entry
+        return entry[0]
+
+
+def _native_bitmap_cache_put(key, bitmap):
+    global _NATIVE_BITMAP_CACHE_BYTES
+    if key is None or bitmap is None:
+        return False
+    try:
+        size = int(bitmap.getByteCount())
+    except Exception:
+        return False
+    if size <= 0 or size > _NATIVE_BITMAP_CACHE_LIMIT:
+        return False
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        previous = _NATIVE_BITMAP_CACHE.pop(key, None)
+        if previous is not None:
+            _NATIVE_BITMAP_CACHE_BYTES -= previous[1]
+        _NATIVE_BITMAP_CACHE[key] = (bitmap, size)
+        _NATIVE_BITMAP_CACHE_BYTES += size
+        while _NATIVE_BITMAP_CACHE_BYTES > _NATIVE_BITMAP_CACHE_LIMIT and _NATIVE_BITMAP_CACHE:
+            old_key = next(iter(_NATIVE_BITMAP_CACHE))
+            old_bitmap, old_size = _NATIVE_BITMAP_CACHE.pop(old_key)
+            _NATIVE_BITMAP_CACHE_BYTES -= old_size
+    return True
+
+
+def _invalidate_native_bitmap_cache(path):
+    global _NATIVE_BITMAP_CACHE_BYTES
+    try:
+        canonical = os.path.realpath(str(path))
+    except Exception:
+        return
+    with _NATIVE_BITMAP_CACHE_LOCK:
+        for key in list(_NATIVE_BITMAP_CACHE):
+            if key[0] == canonical:
+                bitmap, size = _NATIVE_BITMAP_CACHE.pop(key)
+                _NATIVE_BITMAP_CACHE_BYTES -= size
+
 
 class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
     def __init__(self, wall):
@@ -96,9 +159,20 @@ class _NativeStillWall:
         self.renderer_id = int(plugin._native_call("create_renderer"))
         if self.renderer_id <= 0:
             raise RuntimeError("ChatWallCore createNativeRenderer returned 0")
-        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        self.wallpaper_texture = self.overlay_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self._perf_first_frame_logged = False
+        self._perf_attach_at = None
+        self._perf_decode_ms = -1
+        self._perf_upload_ms = -1
+        self._perf_bitmap_prepare_ms = -1
+        self._perf_gpu_upload_wait_ms = -1
+        self._perf_blur_ms = 0
+        self._perf_bitmap_cache = "none"
+        self._perf_texture_alloc_ms = 0
+        self._perf_overlay_upload_ms = 0
+        self._perf_overlay_draw_ms = 0
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -433,12 +507,15 @@ class _NativeStillWall:
             raise RuntimeError("Decoded image exceeds 4096px / 16 MiB RGBA limits")
         return bitmap
 
-    def _create_texture(self):
+    def _create_textures(self, count):
         Integer = jclass("java.lang.Integer")
-        handle = int(self._future("create_texture", Integer(self.renderer_id)))
-        if handle <= 0:
-            raise RuntimeError("Native texture allocation returned 0")
-        return handle
+        handles = self._future("create_textures", Integer(self.renderer_id), Integer(count))
+        if handles is None:
+            raise RuntimeError("Native texture batch allocation returned null")
+        result = tuple(int(handles[i]) for i in range(count))
+        if len(result) != count or any(handle <= 0 for handle in result):
+            raise RuntimeError("Native texture batch allocation returned invalid handles")
+        return result
 
     def _upload_solid(self, handle, rgba):
         ByteBuffer = jclass("java.nio.ByteBuffer")
@@ -455,37 +532,52 @@ class _NativeStillWall:
             raise RuntimeError("Native overlay upload failed: " + str(self._invoke("last_error")))
 
     def _ensure_textures(self, generation):
-        bitmap = self._decode_bitmap()
-        try:
-            if generation != self.generation or self.closed:
-                return False
-            Integer = jclass("java.lang.Integer")
-            Long = jclass("java.lang.Long")
-            self.wallpaper_texture = self._create_texture()
-            ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
-                                   Long(self.wallpaper_texture), bitmap))
-            if not ok:
-                raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
-            if self.plugin._blur_enabled():
-                radius = self.plugin._blur_radius_px()
-                blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
-                                            Long(self.wallpaper_texture), Integer(radius)))
-                if blurred:
-                    self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
-                else:
-                    self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
-            self.white_texture = self._create_texture()
-            self.black_texture = self._create_texture()
-            self._upload_solid(self.white_texture, (255, 255, 255, 0))
-            self._upload_solid(self.black_texture, (0, 0, 0, 0))
-            self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture" %
-                     (int(bitmap.getWidth()), int(bitmap.getHeight())))
-            return True
-        finally:
-            try:
-                bitmap.recycle()
-            except Exception:
-                pass
+        decode_started = time.monotonic()
+        cache_key = _native_bitmap_cache_key(self.path)
+        bitmap = _native_bitmap_cache_get(cache_key)
+        cache_hit = bitmap is not None
+        if not cache_hit:
+            bitmap = self._decode_bitmap()
+            _native_bitmap_cache_put(cache_key, bitmap)
+        self._perf_decode_ms = int((time.monotonic() - decode_started) * 1000)
+        self._perf_bitmap_cache = "hit" if cache_hit else "miss"
+        if generation != self.generation or self.closed:
+            return False
+        Integer = jclass("java.lang.Integer")
+        Long = jclass("java.lang.Long")
+        texture_alloc_started = time.monotonic()
+        (self.wallpaper_texture, self.overlay_texture) = self._create_textures(2)
+        self._perf_texture_alloc_ms = int((time.monotonic() - texture_alloc_started) * 1000)
+        # Bitmap conversion happens synchronously inside upload_bitmap before
+        # its Future is returned; Future.get() then waits for queued GLES upload.
+        upload_prepare_started = time.monotonic()
+        upload_future = self._invoke("upload_bitmap", Integer(self.renderer_id),
+                                     Long(self.wallpaper_texture), bitmap)
+        self._perf_bitmap_prepare_ms = int((time.monotonic() - upload_prepare_started) * 1000)
+        if upload_future is None:
+            raise RuntimeError("Native Bitmap upload returned no Future")
+        gpu_wait_started = time.monotonic()
+        ok = bool(upload_future.get())
+        self._perf_gpu_upload_wait_ms = int((time.monotonic() - gpu_wait_started) * 1000)
+        self._perf_upload_ms = self._perf_bitmap_prepare_ms + self._perf_gpu_upload_wait_ms
+        if not ok:
+            raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
+        if self.plugin._blur_enabled():
+            radius = self.plugin._blur_radius_px()
+            blur_started = time.monotonic()
+            blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                        Long(self.wallpaper_texture), Integer(radius)))
+            self._perf_blur_ms = int((time.monotonic() - blur_started) * 1000)
+            if blurred:
+                self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
+            else:
+                self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
+        overlay_started = time.monotonic()
+        self._upload_solid(self.overlay_texture, (255, 255, 255, 255))
+        self._perf_overlay_upload_ms = int((time.monotonic() - overlay_started) * 1000)
+        self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture (%s cache)" %
+                 (int(bitmap.getWidth()), int(bitmap.getHeight()), self._perf_bitmap_cache))
+        return True
 
     def _render(self, generation):
         self._render_lock.acquire()
@@ -496,29 +588,57 @@ class _NativeStillWall:
                 return
             matte = int(max(0, min(255, round(self.matte * 0.25 * 255.0 / 100.0))))
             dim = int(max(0, min(255, round(self.dim * 255.0 / 100.0))))
-            self._upload_solid(self.white_texture, (255, 255, 255, matte))
-            self._upload_solid(self.black_texture, (0, 0, 0, dim))
             Integer = jclass("java.lang.Integer")
             Float = jclass("java.lang.Float")
             Long = jclass("java.lang.Long")
+            frame_begin_started = time.monotonic()
             if not bool(self._future("frame_begin", Integer(self.renderer_id),
                                      Float(0), Float(0), Float(0), Float(1))):
                 raise RuntimeError("Native frame begin failed: " + str(self._invoke("last_error")))
+            frame_begin_ms = int((time.monotonic() - frame_begin_started) * 1000)
+            composition_started = time.monotonic()
             try:
                 if not bool(self._future("draw_fit", Integer(self.renderer_id), Long(self.wallpaper_texture),
                                          Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(2))):
                     raise RuntimeError("Native COVER draw failed: " + str(self._invoke("last_error")))
+                overlay_draw_started = time.monotonic()
                 if matte:
-                    self._future("draw_fit", Integer(self.renderer_id), Long(self.white_texture),
-                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+                    if not bool(self._future("draw_texture_tint", Integer(self.renderer_id),
+                            Long(self.overlay_texture), Float(0), Float(0), Float(1), Float(1),
+                            Float(0), Float(1), Float(1), Float(1), Float(1),
+                            Float(matte / 255.0))):
+                        raise RuntimeError("Native matte overlay draw failed: " + str(self._invoke("last_error")))
                 if dim:
-                    self._future("draw_fit", Integer(self.renderer_id), Long(self.black_texture),
-                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+                    if not bool(self._future("draw_texture_tint", Integer(self.renderer_id),
+                            Long(self.overlay_texture), Float(0), Float(0), Float(1), Float(1),
+                            Float(0), Float(1), Float(0), Float(0), Float(0),
+                            Float(dim / 255.0))):
+                        raise RuntimeError("Native dim overlay draw failed: " + str(self._invoke("last_error")))
+                overlay_draw_ms = int((time.monotonic() - overlay_draw_started) * 1000)
+                self._perf_overlay_draw_ms = overlay_draw_ms
             finally:
+                composition_ms = int((time.monotonic() - composition_started) * 1000)
+                present_started = time.monotonic()
                 presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+                present_ms = int((time.monotonic() - present_started) * 1000)
             if not presented:
                 raise RuntimeError("Native frame present failed: " + str(self._invoke("last_error")))
             self.log("Native chat wallpaper frame presented: COVER + GPU dim/matte overlays")
+            if not self._perf_first_frame_logged:
+                self._perf_first_frame_logged = True
+                since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
+                try:
+                    bitmap_stage_stats = str(self._invoke("bitmap_upload_stats"))
+                except Exception as stats_error:
+                    bitmap_stage_stats = "bitmap_stages=unavailable(" + str(stats_error) + ")"
+                self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_prepare=%dms "
+                         "gpu_upload_wait=%dms bitmap_to_gpu=%dms texture_alloc=%dms overlay_upload=%dms overlay_draw=%dms "
+                         "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms %s" %
+                         (self._perf_decode_ms, self._perf_bitmap_cache,
+                          self._perf_bitmap_prepare_ms, self._perf_gpu_upload_wait_ms, self._perf_upload_ms,
+                          self._perf_texture_alloc_ms, self._perf_overlay_upload_ms, self._perf_overlay_draw_ms,
+                          self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach,
+                          bitmap_stage_stats))
         finally:
             self._render_lock.release()
 
@@ -529,6 +649,7 @@ class _NativeStillWall:
                 raise RuntimeError("nativeAttachSurface returned session 0")
             self._attached = True
             self._attached_surface = surface
+            self._perf_attach_at = time.monotonic()
             if generation != self.generation or self.closed or not self.active:
                 self._detach_surface_worker()
                 return
@@ -578,7 +699,7 @@ class _NativeStillWall:
             except Exception as e:
                 self.log("Native surface detach: " + str(e))
             self._attached = False
-        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        self.wallpaper_texture = self.overlay_texture = 0
         attached_surface, self._attached_surface = self._attached_surface, None
         if attached_surface is not None:
             try:
@@ -662,11 +783,20 @@ class _NativeStillWall:
             self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
         except Exception as e:
             self.log("Native renderer destroy: " + str(e))
-        try:
-            if self.box is not None:
-                parent = self.box.getParent()
-                if parent is not None:
-                    parent.removeView(self.box)
-        except Exception as e:
-            self.log("Native host view detach: " + str(e))
+        # View hierarchy mutations must run on Android's UI thread. This
+        # teardown worker owns EGL/native cleanup only; removing TextureView
+        # here could race TextureView.destroyHardwareLayer during detach.
+        box = self.box
+        if box is not None:
+            def remove_host_view():
+                try:
+                    parent = box.getParent()
+                    if parent is not None:
+                        parent.removeView(box)
+                except Exception as e:
+                    self.log("Native host view detach: " + str(e))
+            try:
+                run_on_ui_thread(remove_host_view)
+            except Exception as e:
+                self.log("Native host view detach scheduling: " + str(e))
         self.root = self.box = self.view = self.callback = self.layout_callback = None

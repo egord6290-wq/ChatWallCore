@@ -20,18 +20,48 @@ from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
 from java.lang import Class, Double, Float, Integer, Long, Runnable, String, Thread
-from hook_utils import get_method
+try:
+    from hook_utils import get_method as _sdk_get_method
+except Exception:
+    # AyuGram builds may ship hook_utils without get_method; keep plugin importable.
+    _sdk_get_method = None
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui import LaunchActivity
 from android_utils import run_on_ui_thread
 from ui.settings import Header, Text
 
+def get_method(class_name, name, *parameter_types):
+    """Use the SDK helper when available, otherwise resolve the method through Java reflection."""
+    if _sdk_get_method is not None:
+        try:
+            method = _sdk_get_method(class_name, name, *parameter_types)
+            if method is not None:
+                return method
+        except Exception:
+            pass
+    try:
+        current = Class.forName(String(class_name))
+    except Exception:
+        return None
+    while current is not None:
+        try:
+            method = current.getDeclaredMethod(String(name), *parameter_types)
+            method.setAccessible(True)
+            return method
+        except Exception:
+            try:
+                current = current.getSuperclass()
+            except Exception:
+                current = None
+    return None
+
+
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.32.0-build4: GLES draw submission utility extraction"
+__description__ = "ChatWall Native 0.33.0-build1: texture binding and sampler state extraction"
 __author__ = "@DeathSpank17"
-__version__ = "0.32.0-build4"
+__version__ = "0.33.0-build1-texture-state"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__

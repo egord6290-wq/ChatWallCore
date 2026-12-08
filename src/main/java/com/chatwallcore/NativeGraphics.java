@@ -8,6 +8,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
+import java.util.Locale;
 
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
@@ -25,6 +26,9 @@ public final class NativeGraphics {
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
+    private static volatile String LAST_BITMAP_UPLOAD_STATS = "bitmap_stages=unavailable";
+
+    public static String getLastBitmapUploadStats() { return LAST_BITMAP_UPLOAD_STATS; }
 
     static {
         try {
@@ -622,46 +626,41 @@ public final class NativeGraphics {
         }
 
         /**
-         * Converts a software Android Bitmap to RGBA8 and uploads it into an
-         * independently owned GPU texture handle. The Bitmap is read before
-         * this method returns and may then be recycled by the caller.
+         * Queues a software Android Bitmap for direct NDK pixel access and GLES upload.
+         * The Bitmap remains strongly referenced until the render-thread Future completes.
          */
         public synchronized Future<Boolean> uploadBitmapTexture(
-                final long textureId, Object bitmap) {
+                final long textureId, final Object bitmap) {
             if (textureId == 0L || bitmap == null) {
                 throw new IllegalArgumentException("Texture handle and Bitmap are required");
             }
             try {
                 Class<?> type = bitmap.getClass();
-                int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
-                int height = ((Number) type.getMethod("getHeight").invoke(bitmap)).intValue();
+                final int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
+                final int height = ((Number) type.getMethod("getHeight").invoke(bitmap)).intValue();
                 if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
                     throw new IllegalArgumentException("Bitmap dimensions are invalid");
                 }
-                long required = (long) width * (long) height * 4L;
+                final long required = (long) width * (long) height * 4L;
                 if (required > 16L * 1024L * 1024L) {
                     throw new IllegalArgumentException("Bitmap exceeds the 16 MiB RGBA upload limit");
                 }
-                int[] argb = new int[(int) ((long) width * height)];
-                Method getPixels = type.getMethod("getPixels", int[].class,
-                        int.class, int.class, int.class, int.class, int.class, int.class);
-                getPixels.invoke(bitmap, new Object[] {argb, Integer.valueOf(0),
-                        Integer.valueOf(width), Integer.valueOf(0), Integer.valueOf(0),
-                        Integer.valueOf(width), Integer.valueOf(height)});
-                ByteBuffer rgba = ByteBuffer.allocateDirect((int) required);
-                for (int color : argb) {
-                    rgba.put((byte) ((color >>> 16) & 0xff));
-                    rgba.put((byte) ((color >>> 8) & 0xff));
-                    rgba.put((byte) (color & 0xff));
-                    rgba.put((byte) ((color >>> 24) & 0xff));
-                }
-                rgba.flip();
-                return enqueueOwnedTextureRgba(textureId, rgba, width, height);
+                final long enqueueStart = System.nanoTime();
+                Future<Boolean> queued = executor.submit(new Callable<Boolean>() {
+                    @Override public Boolean call() {
+                        return Boolean.valueOf(sessionId != 0L && textureId != 0L
+                                && NativeGraphics.nativeUploadBitmapTexture(
+                                        sessionId, textureId, bitmap, width, height));
+                    }
+                });
+                LAST_BITMAP_UPLOAD_STATS = String.format(Locale.US,
+                        "bitmap_native_enqueue=%.3fms",
+                        (System.nanoTime() - enqueueStart) / 1000000.0);
+                return queued;
             } catch (IllegalArgumentException failure) {
                 throw failure;
             } catch (Exception failure) {
-                throw new IllegalArgumentException(
-                        "Unable to read Bitmap pixels; use a software ARGB_8888 bitmap", failure);
+                throw new IllegalArgumentException("Unable to inspect Android Bitmap", failure);
             }
         }
 
@@ -916,6 +915,18 @@ public final class NativeGraphics {
             });
         }
 
+        /** Creates several independently owned GPU textures in one render-thread task. */
+        public synchronized Future<long[]> createTextures(final int count) {
+            if (count <= 0 || count > 16) {
+                throw new IllegalArgumentException("Texture batch count must be 1..16");
+            }
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    return sessionId == 0L ? null : NativeGraphics.nativeCreateTextures(sessionId, count);
+                }
+            });
+        }
+
         /** Uploads RGBA8 pixels to one independent texture handle. */
         /** Sets per-texture min/mag filters (0 nearest, 1 linear) and wrap modes (0 clamp, 1 repeat, 2 mirrored repeat). */
         public synchronized Future<Boolean> setTextureSampling(final long textureId, final int minFilter,
@@ -1080,10 +1091,12 @@ public final class NativeGraphics {
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
+    private static native long[] nativeCreateTextures(long sessionId, int count);
     private static native long nativeRenderTargetCreate(long sessionId, int width, int height);
     private static native boolean nativeRenderTargetBegin(long sessionId, long targetId, float red, float green, float blue, float alpha);
     private static native boolean nativeRenderTargetEnd(long sessionId);
     private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
+    private static native boolean nativeUploadBitmapTexture(long sessionId, long textureId, Object bitmap, int width, int height);
     private static native boolean nativeUploadTextureFormat(long sessionId, long textureId, ByteBuffer pixels, int width, int height, int format);
     private static native boolean nativeSetTextureSampling(long sessionId, long textureId, int minFilter, int magFilter, int wrapS, int wrapT);
     private static native boolean nativeFrameBegin(long sessionId, float red, float green, float blue, float alpha);
