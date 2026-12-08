@@ -2329,7 +2329,7 @@ class ChatWallEngineDiagnostics(object):
             method = get_method(class_name, name, *parameter_types)
             if method is None:
                 raise RuntimeError("Метод " + class_name + "." + name + " не найден")
-            self.hook_method(method, after=after_callback)
+            self._engine.hook_method(method, after=after_callback)
             return True
         except Exception as exception:
             self.log_exception("Hook " + name + " skipped", exception)
