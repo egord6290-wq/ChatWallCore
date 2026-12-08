@@ -47,6 +47,8 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_pivot(WlcSessionId sessio
  * mask_channel: 0 alpha, 1 luminance, 2 red, 3 green. */
 /** Draws through two independent masks. combineMode: 0 multiply, 1 minimum, 2 maximum, 3 clamped add. */
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_multi_mask(WlcSessionId session_id, WlcTextureId texture_id, WlcTextureId mask1_id, WlcTextureId mask2_id, int32_t mask1_channel, int32_t mask2_channel, int32_t combine_mode, int32_t channel_mode, float x, float y, float width, float height, float rotation_radians, float opacity, float u0, float v0, float u1, float v1);
+/** Draws a compositor layer using blend mode: 0 normal, 1 additive, 2 multiply, 3 screen. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_blend(WlcSessionId session_id, WlcTextureId texture_id, int32_t blend_mode, float x, float y, float width, float height, float rotation_radians, float opacity);
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_channels(WlcSessionId session_id,
         WlcTextureId texture_id, WlcTextureId mask_texture_id, int32_t channel_mode,
         int32_t mask_channel, float x, float y, float width, float height,
