@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.29.0-build1: group masks and blend modes"
+__description__ = "ChatWall Native 0.30.0-build1: premultiplied group blend modes"
 __author__ = "@DeathSpank17"
-__version__ = "0.29.0-build1"
+__version__ = "0.30.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.29.0-build1 | group-mask-blend-composition | Native core 0.23.0 | DEX 0.27.0")
+            self.log("Plugin build: 0.30.0-build1 | premultiplied-group-blend-modes | Native core 0.23.0 | DEX 0.27.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
