@@ -484,6 +484,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     clearLastError();
     if (platform == nullptr) {
         setLastError("Cannot attach a null graphics platform");
+        logError("Cannot attach a null graphics platform");
         return 0;
     }
 
@@ -491,6 +492,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     if (session == nullptr) {
         if (platform->destroy != nullptr) platform->destroy(platform->context);
         setLastError("Unable to allocate render session");
+        logError("Unable to allocate render session");
         return 0;
     }
     session->platform = *platform;
@@ -504,6 +506,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
             || session->platform.destroy == nullptr
             || !platformMakeCurrent(session)) {
         setLastError("Graphics platform is incomplete or could not make its context current");
+        logError("Graphics platform is incomplete or could not make its context current");
         destroySession(session);
         return 0;
     }
@@ -511,6 +514,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     const WlcSessionId id = gNextSessionId.fetch_add(1);
     if (id == 0) {
         setLastError("Render session ID space exhausted");
+        logError("Render session ID space exhausted");
         destroySession(session);
         return 0;
     }
@@ -521,11 +525,13 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
         inserted = gSessions.emplace(id, session).second;
     } catch (const std::bad_alloc&) {
         setLastError("Unable to register render session");
+        logError("Unable to register render session");
         destroySession(session);
         return 0;
     }
     if (!inserted) {
         setLastError("Duplicate render session ID");
+        logError("Duplicate render session ID");
         destroySession(session);
         return 0;
     }
@@ -539,10 +545,12 @@ extern "C" bool wlc_graphics_internal_detach_platform(WlcSessionId id) {
         session = findSessionLocked(id);
         if (session == nullptr) {
             setLastError("Detach called with unknown session ID");
+            logError("Detach called with unknown session ID");
             return false;
         }
         if (session->ownerThread != std::this_thread::get_id()) {
             setLastError("Detach called from a different thread");
+            logError("Detach called from a different thread");
             return false;
         }
         gSessions.erase(id);
