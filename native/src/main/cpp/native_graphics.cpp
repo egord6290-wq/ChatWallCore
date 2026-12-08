@@ -22,7 +22,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.25.0";
+constexpr char kVersion[] = "0.26.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -82,6 +82,7 @@ struct RenderSession {
     GLint blurTexelSizeUniform = -1;
     GLint blurDirectionUniform = -1;
     GLint blurRadiusUniform = -1;
+    GLint blurWeightsUniform = -1;
     uint32_t blurWidth = 0;
     uint32_t blurHeight = 0;
     uint64_t blurScratchBytes = 0;
@@ -397,8 +398,7 @@ bool ensureTexturePipeline(RenderSession* session) {
     if (fragmentShader == 0) {
         glDeleteShader(vertexShader);
         return false;
-    }
-    const GLuint program = glCreateProgram();
+    }    const GLuint program = glCreateProgram();
     if (program == 0) {
         glDeleteShader(vertexShader);
         glDeleteShader(fragmentShader);
@@ -797,8 +797,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
             setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
             return 0;
         }
-        glGenTextures(1, &textureId);
-        if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
+        glGenTextures(1, &textureId);        if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
         glBindTexture(GL_TEXTURE_2D, textureId);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1114,18 +1113,27 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             "varying vec2 vTexCoord;\n"
             "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
         static const char* fragmentSource =
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+            "precision highp float;\n"
+            "#else\n"
             "precision mediump float;\n"
+            "#endif\n"
             "varying vec2 vTexCoord;\n"
             "uniform sampler2D uTexture;\n"
             "uniform vec2 uTexelSize;\n"
             "uniform vec2 uDirection;\n"
             "uniform float uRadius;\n"
+            "uniform float uWeights[7];\n"
             "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }\n"
             "void main(){\n"
-            " vec2 stepv=uTexelSize*uDirection*uRadius;\n"
-            " vec4 c=pm(vTexCoord)*0.227027;\n"
-            " c+=(pm(vTexCoord+stepv*1.384615)+pm(vTexCoord-stepv*1.384615))*0.316216;\n"
-            " c+=(pm(vTexCoord+stepv*3.230769)+pm(vTexCoord-stepv*3.230769))*0.070270;\n"
+            " vec2 d=uTexelSize*uDirection*uRadius;\n"
+            " vec4 c=pm(vTexCoord)*uWeights[0];\n"
+            " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];\n"
+            " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];\n"
+            " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];\n"
+            " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];\n"
+            " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];\n"
+            " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];\n"
             " if(c.a>0.0001) c.rgb/=c.a;\n"
             " gl_FragColor=c;\n"
             "}\n";
@@ -1160,6 +1168,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         session->blurTexelSizeUniform = glGetUniformLocation(session->blurProgram, "uTexelSize");
         session->blurDirectionUniform = glGetUniformLocation(session->blurProgram, "uDirection");
         session->blurRadiusUniform = glGetUniformLocation(session->blurProgram, "uRadius");
+        session->blurWeightsUniform = glGetUniformLocation(session->blurProgram, "uWeights");
     }
 
     static const GLfloat vertices[] = {
@@ -1181,33 +1190,52 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     glUniform1i(session->blurSamplerUniform, 0);
     glUniform2f(session->blurTexelSizeUniform, 1.0f / static_cast<float>(width),
                 1.0f / static_cast<float>(height));
-    glUniform1f(session->blurRadiusUniform, static_cast<float>(radius) * 0.25f);
+    const int32_t iterations = radius > 8 ? 2 : 1;
+    const float sigma = std::max(0.65f, static_cast<float>(radius) /
+            (3.0f * std::sqrt(static_cast<float>(iterations))));
+    const float sampleStep = std::max(0.75f, static_cast<float>(radius) /
+            (6.0f * std::sqrt(static_cast<float>(iterations))));
+    GLfloat weights[7];
+    float weightSum = 0.0f;
+    for (int i = 0; i <= 6; ++i) {
+        const float distance = static_cast<float>(i) * sampleStep;
+        weights[i] = std::exp(-(distance * distance) / (2.0f * sigma * sigma));
+        weightSum += (i == 0 ? 1.0f : 2.0f) * weights[i];
+    }
+    for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
+    glUniform1f(session->blurRadiusUniform, sampleStep);
+    glUniform1fv(session->blurWeightsUniform, 7, weights);
     glViewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
 
-    // Horizontal pass: source texture -> reusable scratch framebuffer.
-    glBindFramebuffer(GL_FRAMEBUFFER, session->blurFramebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           session->blurTexture, 0);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, it->second.glId);
-    glUniform2f(session->blurDirectionUniform, 1.0f, 0.0f);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    if (!checkGlError("Gaussian blur horizontal pass failed")) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return false;
+    // Each iteration is a separable 13-tap Gaussian pass. Wide radii use
+    // two smaller convolutions to reduce visible sampling bands.
+    for (int32_t pass = 0; pass < iterations; ++pass) {
+        glBindFramebuffer(GL_FRAMEBUFFER, session->blurFramebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               session->blurTexture, 0);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, it->second.glId);
+        glUniform2f(session->blurDirectionUniform, 1.0f, 0.0f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (!checkGlError("Gaussian blur horizontal pass failed")) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               it->second.glId, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            setLastError("Gaussian blur destination framebuffer is incomplete");
+            return false;
+        }
+        glBindTexture(GL_TEXTURE_2D, session->blurTexture);
+        glUniform2f(session->blurDirectionUniform, 0.0f, 1.0f);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        if (!checkGlError("Gaussian blur vertical pass failed")) {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
     }
-
-    // Vertical pass: scratch texture -> source texture, in place.
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                           it->second.glId, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        setLastError("Gaussian blur destination framebuffer is incomplete");
-        return false;
-    }
-    glBindTexture(GL_TEXTURE_2D, session->blurTexture);
-    glUniform2f(session->blurDirectionUniform, 0.0f, 1.0f);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     glDisableVertexAttribArray(static_cast<GLuint>(session->blurPositionAttribute));
     glDisableVertexAttribArray(static_cast<GLuint>(session->blurTexCoordAttribute));
     glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -1597,8 +1625,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
             u0=inset; u1=1.0f-inset;
         } else {
             const float visible=sourceAspect/targetAspect, inset=(1.0f-visible)*0.5f;
-            v0=inset; v1=1.0f-inset;
-        }
+            v0=inset; v1=1.0f-inset;        }
     }
     return drawTextureRegionUvTintMaskPivot(id,handle,0,0,0,drawX,drawY,drawWidth,drawHeight,
             rotationRadians,0.5f,0.5f,opacity,1.0f,1.0f,1.0f,1.0f,u0,v0,u1,v1);
@@ -1998,41 +2025,3 @@ Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong 
     return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
 }
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_chatwallcore_NativeGraphics_nativeGetLiveTextureCount(JNIEnv*, jclass) {
-    return static_cast<jlong>(wlc_graphics_live_texture_count());
-}
-extern "C" JNIEXPORT jint JNICALL
-Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong id) {
-    return static_cast<jint>(wlc_graphics_texture_count(static_cast<WlcSessionId>(id)));
-}
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(JNIEnv* env, jclass, jlong id, jlong handle) {
-    std::lock_guard<std::mutex> lock(gSessionsMutex);
-    RenderSession* session = findSessionLocked(static_cast<WlcSessionId>(id));
-    if (session == nullptr) return env->NewStringUTF("unavailable");
-    auto it = session->textures.find(static_cast<WlcTextureId>(handle));
-    if (it == session->textures.end()) return env->NewStringUTF("unavailable");
-    const TextureResource& texture = it->second;
-    const char* formatName = texture.format == WLC_PIXEL_FORMAT_RGBA8 ? "RGBA8"
-            : texture.format == WLC_PIXEL_FORMAT_RGB8 ? "RGB8"
-            : texture.format == WLC_PIXEL_FORMAT_R8 ? "R8" : "RG8";
-    char stats[320];
-    std::snprintf(stats, sizeof(stats),
-            "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_count=%llu rt_pool_bytes=%llu rt_active_bytes=%llu",
-            static_cast<unsigned long long>(handle), texture.width, texture.height, formatName,
-            static_cast<unsigned long long>(texture.bytes),
-            static_cast<unsigned long long>(texture.allocations),
-            static_cast<unsigned long long>(texture.updates),
-            static_cast<unsigned long long>(session->renderTargetAllocations),
-            static_cast<unsigned long long>(session->renderTargetReuses),
-            static_cast<unsigned long long>(session->renderTargetPool.size()),
-            static_cast<unsigned long long>(session->renderTargetPoolBytes),
-            static_cast<unsigned long long>(session->textureBytes));
-    return env->NewStringUTF(stats);
-}
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(
-        JNIEnv* /* env */, jclass /* clazz */, jlong id) {
-    return wlc_graphics_detach_surface(static_cast<WlcSessionId>(id))
-            ? JNI_TRUE : JNI_FALSE;
-}
