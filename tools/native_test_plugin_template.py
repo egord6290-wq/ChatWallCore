@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.19.0-build3: Android URI image to GPU scene"
+__description__ = "ChatWall Native 0.20.0-build1: fullscreen image preview"
 __author__ = "@DeathSpank17"
-__version__ = "0.19.0-build3"
+__version__ = "0.20.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -196,7 +196,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.19.0-build3 | bitmap-uri-hook-fix | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.20.0-build1 | fullscreen-image-preview | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -334,8 +334,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     raise RuntimeError("No active fragment to host SurfaceView")
                 context = fragment.getContext()
                 view = SurfaceView(context)
-                height = int(220 * context.getResources().getDisplayMetrics().density)
-                view.setLayoutParams(LinearLayout.LayoutParams(-1, height))
+                view.setLayoutParams(LinearLayout.LayoutParams(-1, 0, 1.0))
                 plugin = self
                 root = LinearLayout(context)
                 root.setOrientation(1)
@@ -343,7 +342,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 root.addView(view)
 
                 log_scroll = ScrollView(context)
-                log_height = int(180 * context.getResources().getDisplayMetrics().density)
+                log_height = int(120 * context.getResources().getDisplayMetrics().density)
                 log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
                 log_text = TextView(context)
                 log_text.setTextSize(12)
@@ -404,6 +403,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self.log("Диагностическое окно открыто; лог ниже обновляется в реальном времени.")
                 self._refresh_log_view()
                 dialog.show()
+                window = dialog.getWindow()
+                if window is not None:
+                    # Expand the diagnostic Surface to the available screen area.
+                    window.setLayout(-1, -1)
+                    self.log("Диагностический просмотр развёрнут на весь экран; Surface занимает доступную область.")
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
                 self.log_exception("Surface test UI failed", exception)
