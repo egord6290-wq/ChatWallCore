@@ -1,6 +1,6 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build30 batches native GPU texture-handle creation; NativeTest remains untouched.
+# Build31 uses GPU-tinted overlays and instruments blur stages; NativeTest remains untouched.
 
 on:
   push:
@@ -122,7 +122,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.27.6-batched-texture-create-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.27.7-gpu-overlay-blur-diagnostics-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
@@ -141,7 +141,7 @@ jobs:
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile tools/native_test_plugin_template.py
-          grep -q '9.9.25-batched-texture-create-build29' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.26-gpu-tinted-overlay-build30' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
@@ -152,13 +152,13 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.27.6-batched-texture-create-build1
+          name: ChatWallEngine-0.27.7-gpu-overlay-blur-diagnostics-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.25-batched-texture-create-build29
+          name: ChatLiveWallpapers-9.9.26-gpu-tinted-overlay-build30
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
