@@ -412,7 +412,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
-    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_swap_buffers(&session->backend) == false) {
         setEglError("eglSwapBuffers after texture render failed");
         return false;
     }
@@ -445,7 +445,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Independent texture draw failed")) return false;
-    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) { setEglError("eglSwapBuffers after independent texture draw failed"); return false; }
+    if (wlc_egl_backend_swap_buffers(&session->backend) == false) { setEglError("eglSwapBuffers after independent texture draw failed"); return false; }
     return true;
 }
 bool validChannel(float value) {
@@ -531,7 +531,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during render failed");
         return false;
     }
@@ -554,7 +554,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     glClear(GL_COLOR_BUFFER_BIT);
     if (!checkGlError("glClear failed")) return false;
 
-    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_swap_buffers(&session->backend) == false) {
         setEglError("eglSwapBuffers failed");
         return false;
     }
@@ -574,7 +574,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
         setLastError("Standalone texture render is not allowed during an active compositor frame");
         return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during texture render failed");
         return false;
     }
@@ -608,7 +608,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
     if (session->frameActive) { setLastError("Texture creation is not allowed during an active compositor frame"); return 0; }
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
+    if (wlc_egl_backend_make_current(&session->backend) == false) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
     GLuint glId = 0; glGenTextures(1, &glId);
     if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
@@ -648,7 +648,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         setLastError("Session texture limit reached (16)");
         return 0;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during render-target create failed");
         return 0;
     }
@@ -745,7 +745,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
             != session->renderTargetStack.end()) {
         setLastError("A render target cannot be sampled while it is already active for drawing"); return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during render-target begin failed"); return false;
     }
     try { session->renderTargetStack.push_back(targetId); }
@@ -778,7 +778,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
     if (session->renderTargetStack.empty()) {
         setLastError("No active render target to end"); return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during render-target end failed"); return false;
     }
     session->renderTargetStack.pop_back();
@@ -862,7 +862,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("R8/RG8 texture formats require an OpenGL ES 3 context");
         return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) == false) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
     TextureResource& texture = it->second;
     const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
@@ -925,7 +925,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur requires an uploaded RGBA8 independent texture");
         return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during Gaussian blur failed");
         return false;
     }
@@ -1129,7 +1129,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (session->frameActive) { setLastError("Fullscreen texture draw is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) == false) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
@@ -1157,7 +1157,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
         setLastError("A compositor frame is already active");
         return false;
     }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during frame begin failed");
         return false;
     }
@@ -1243,7 +1243,7 @@ static bool drawTextureRegionUvTintMultiMask(
     // blend operation, but select its premultiplied shader/blend-factor variant.
     // 4..7 map to premultiplied Normal/Additive/Multiply/Screen respectively.
     const int effectiveBlendMode = it->second.isRenderTarget ? blendMode + 4 : blendMode;
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) == false) {
         setEglError("eglMakeCurrent during compositor layer draw failed");
         return false;
     }
@@ -1556,7 +1556,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
     glUseProgram(0);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    const bool swapped = wlc_egl_backend_swap_buffers(&session->backend) == EGL_TRUE;
+    const bool swapped = wlc_egl_backend_swap_buffers(&session->backend);
     session->frameActive = false;
     if (!swapped) {
         setEglError("eglSwapBuffers after compositor frame failed");
@@ -1573,7 +1573,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     if (session->frameActive) { setLastError("Texture deletion is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
-    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) == false) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
     auto framebuffer = session->renderTargets.find(handle);
     if (framebuffer != session->renderTargets.end() && it->second.isRenderTarget) {
         const bool poolHasRoom = session->renderTargetPool.size() < 4
