@@ -126,6 +126,9 @@ jobs:
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
+          grep -q 'DIAGNOSTIC_VISUAL_HOLD_SECONDS = 1.0' build/plugin/ChatWallEngine.plugin
+          grep -q 'def _finish_successful_diagnostic' build/plugin/ChatWallEngine.plugin
+          ! grep -q 'Thread.sleep(' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
           grep -q 'Custom(factory=factory.instance.java)' build/plugin/ChatWallEngine.plugin
           grep -q 'usage_note = self._create_usage_note()' build/plugin/ChatWallEngine.plugin
