@@ -19,7 +19,7 @@ from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
 from java.lang import Class, Double, Float, Integer, Long, String, Thread
-from hook_utils import Hook
+from hook_utils import get_method
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui import LaunchActivity
@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.19.0-build2: Android URI image to GPU scene"
+__description__ = "ChatWall Native 0.19.0-build3: Android URI image to GPU scene"
 __author__ = "@DeathSpank17"
-__version__ = "0.19.0-build2"
+__version__ = "0.19.0-build3"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -196,7 +196,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.18.0-build4 | scene-cancel-handling | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.19.0-build3 | bitmap-uri-hook-fix | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -1029,13 +1029,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     except Exception:
                         pass
 
-    def hook_private(self, cls, name, types, hook):
-        if cls is None:
-            return None
+    def hook_private(self, class_name, name, parameter_types, after_callback):
         try:
-            method = cls.getClass().getDeclaredMethod(name, *types)
-            method.setAccessible(True)
-            self.hook_method(method, hook)
+            method = get_method(class_name, name, *parameter_types)
+            if method is None:
+                raise RuntimeError("Метод " + class_name + "." + name + " не найден")
+            self.hook_method(method, after=after_callback)
             return True
         except Exception as exception:
             self.log_exception("Hook " + name + " skipped", exception)
@@ -1053,10 +1052,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
             if not self._image_picker_hooked:
                 self._image_picker_hooked = self.hook_private(
-                    LaunchActivity,
+                    "org.telegram.ui.LaunchActivity",
                     "onActivityResult",
-                    (INT_CLASS, INT_CLASS, Intent),
-                    Hook(after=self._on_image_picker_result),
+                    ("int", "int", "android.content.Intent"),
+                    self._on_image_picker_result,
                 )
             if not self._image_picker_hooked:
                 raise RuntimeError("Не удалось подключить обработчик выбора изображения")
