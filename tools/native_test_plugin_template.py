@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.26.0-build1: compositor layer blend modes"
+__description__ = "ChatWall Native 0.27.0-build1: hierarchical scene groups"
 __author__ = "@DeathSpank17"
-__version__ = "0.26.0-build1"
+__version__ = "0.27.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.26.0-build1 | compositor-layer-blend-modes | Native core 0.22.0 | DEX 0.25.0")
+            self.log("Plugin build: 0.27.0-build1 | hierarchical-scene-groups | Native core 0.22.0 | DEX 0.26.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -1516,8 +1516,101 @@ class ChatWallNativeTestPlugin(BasePlugin):
             )):
                 raise RuntimeError("Removing an already removed scene layer unexpectedly succeeded")
             self.log("Persistent scene management verified: 3 stable layer IDs, initial render, parameter update, explicit reorder, invalid bounds rejected, updated render, single-layer removal, second render, clear; GPU textures remain independently owned.")
+            # Hierarchical scene groups: nested order, inherited opacity/visibility and safe reparenting.
+            group_add_sig = (INT_CLASS, INT_CLASS, INT_CLASS, DOUBLE_CLASS, INT_CLASS)
+            group_a = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(0), Integer(0), Double(0.75), Integer(1)), group_add_sig))
+            group_b = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(group_a), Integer(1), Double(0.50), Integer(1)), group_add_sig))
+            group_c = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(0), Integer(1), Double(0.90), Integer(1)), group_add_sig))
+            group_d = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(group_b), Integer(0), Double(0.80), Integer(1)), group_add_sig))
+            group_e = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(group_d), Integer(0), Double(0.90), Integer(1)), group_add_sig))
+            group_f = int(self._surface_future(generation, renderer_id, "nativeSceneGroupAdd",
+                (Integer(renderer_id), Integer(group_e), Integer(0), Double(1.0), Integer(1)), group_add_sig))
+            if min(group_a, group_b, group_c, group_d, group_e) <= 0 or group_f != 0:
+                raise RuntimeError("Scene group creation/depth limit validation failed")
+            group_layer_ids = []
+            for index, group_id in enumerate((group_a, group_d, group_c)):
+                spec = layer_specs[index]
+                layer_id = int(self._surface_future(generation, renderer_id, "nativeSceneLayerAdd",
+                    (Integer(renderer_id), Long(handles[index])) + tuple(Double(v) for v in spec[:6]) + (Integer(spec[6]),),
+                    add_signature))
+                if layer_id <= 0:
+                    raise RuntimeError("Scene group layer creation failed")
+                group_layer_ids.append(layer_id)
+                if not bool(self._surface_future(generation, renderer_id, "nativeSceneLayerSetGroup",
+                    (Integer(renderer_id), Integer(layer_id), Integer(group_id)),
+                    (INT_CLASS, INT_CLASS, INT_CLASS))):
+                    raise RuntimeError("Scene layer group assignment failed")
+            if int(self._surface_future(generation, renderer_id, "nativeSceneGroupCount",
+                    (Integer(renderer_id),), (INT_CLASS,))) != 5:
+                raise RuntimeError("Scene group count mismatch")
+            if bool(self._surface_future(generation, renderer_id, "nativeSceneGroupSetParent",
+                    (Integer(renderer_id), Integer(group_a), Integer(group_e)),
+                    (INT_CLASS, INT_CLASS, INT_CLASS))):
+                raise RuntimeError("Scene group cycle was accepted")
+            if bool(self._surface_future(generation, renderer_id, "nativeSceneGroupRemove",
+                    (Integer(renderer_id), Integer(group_a)), (INT_CLASS, INT_CLASS))):
+                raise RuntimeError("Non-leaf scene group removal was accepted")
+            group_render = self._surface_future(generation, renderer_id, "nativeSceneRender",
+                scene_background, render_signature)
+            if group_render is None or not bool(group_render):
+                raise RuntimeError("Initial hierarchical scene group render failed")
+            self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 2 seconds.")
+            Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
+
+            group_update_sig = (INT_CLASS, INT_CLASS, INT_CLASS, DOUBLE_CLASS, INT_CLASS)
+            if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
+                (Integer(renderer_id), Integer(group_a), Integer(0), Double(0.35), Integer(1)), group_update_sig)):
+                raise RuntimeError("Scene group inherited-opacity update failed")
+            group_render = self._surface_future(generation, renderer_id, "nativeSceneRender",
+                scene_background, render_signature)
+            if group_render is None or not bool(group_render):
+                raise RuntimeError("Scene group opacity render failed")
+            self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 2 seconds.")
+            Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
+
+            if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
+                (Integer(renderer_id), Integer(group_a), Integer(0), Double(0.35), Integer(0)), group_update_sig)):
+                raise RuntimeError("Scene group visibility update failed")
+            group_render = self._surface_future(generation, renderer_id, "nativeSceneRender",
+                scene_background, render_signature)
+            if group_render is None or not bool(group_render):
+                raise RuntimeError("Scene group visibility render failed")
+            self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 2 seconds.")
+            Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
+
+            if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
+                (Integer(renderer_id), Integer(group_a), Integer(0), Double(0.75), Integer(1)), group_update_sig)):
+                raise RuntimeError("Scene group visibility restore failed")
+            if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupSetParent",
+                (Integer(renderer_id), Integer(group_b), Integer(group_c)),
+                (INT_CLASS, INT_CLASS, INT_CLASS))):
+                raise RuntimeError("Scene group reparent operation failed")
+            group_render = self._surface_future(generation, renderer_id, "nativeSceneRender",
+                scene_background, render_signature)
+            if group_render is None or not bool(group_render):
+                raise RuntimeError("Reparented scene group render failed")
+            for layer_id in group_layer_ids:
+                if not bool(self._surface_future(generation, renderer_id, "nativeSceneLayerRemove",
+                    (Integer(renderer_id), Integer(layer_id)), (INT_CLASS, INT_CLASS))):
+                    raise RuntimeError("Scene group test layer cleanup failed")
+            for group_id in (group_e, group_d, group_b, group_a, group_c):
+                if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupRemove",
+                    (Integer(renderer_id), Integer(group_id)), (INT_CLASS, INT_CLASS))):
+                    raise RuntimeError("Scene group cleanup failed for group " + str(group_id))
+            if int(self._surface_future(generation, renderer_id, "nativeSceneGroupCount",
+                    (Integer(renderer_id),), (INT_CLASS,))) != 0:
+                raise RuntimeError("Scene group registry did not return to zero")
+            self.log("Успех: иерархия групп до 4 уровней, стабильный порядок, inherited opacity/visibility, reparent, cycle/depth guards and independent texture ownership.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management; визуальные кадры выведены."
+            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER + persistent layers + hierarchical scene groups; визуальные кадры выведены."
             self.log(self._status)
         finally:
             with self._lock:

@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.19.0";
+    public static final String VERSION = "0.20.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -22,18 +22,32 @@ public final class ChatWallCore {
     private static int nextNativeRendererId = 1;
     private static final Map<Integer, ArrayList<SceneLayer>> SCENE_LAYERS =
             new HashMap<Integer, ArrayList<SceneLayer>>();
+    private static final Map<Integer, ArrayList<SceneGroup>> SCENE_GROUPS =
+            new HashMap<Integer, ArrayList<SceneGroup>>();
     private static int nextSceneLayerId = 1;
+    private static int nextSceneGroupId = 1;
 
     private static final class SceneLayer {
         final int id;
         final long textureId;
         float x, y, width, height, rotation, opacity;
-        int fitMode, order;
+        int fitMode, order, groupId;
         SceneLayer(int id, long textureId, float x, float y, float width, float height,
                 float rotation, float opacity, int fitMode, int order) {
             this.id = id; this.textureId = textureId; this.x = x; this.y = y;
             this.width = width; this.height = height; this.rotation = rotation;
             this.opacity = opacity; this.fitMode = fitMode; this.order = order;
+        }
+    }
+
+    private static final class SceneGroup {
+        final int id;
+        int parentId, order;
+        float opacity;
+        boolean visible;
+        SceneGroup(int id, int parentId, int order, float opacity, boolean visible) {
+            this.id = id; this.parentId = parentId; this.order = order;
+            this.opacity = opacity; this.visible = visible;
         }
     }
 
@@ -59,6 +73,97 @@ public final class ChatWallCore {
             SCENE_LAYERS.put(key, layers);
         }
         return layers;
+    }
+
+    private static ArrayList<SceneGroup> groupsFor(int rendererId, boolean create) {
+        Integer key = Integer.valueOf(rendererId);
+        ArrayList<SceneGroup> groups = SCENE_GROUPS.get(key);
+        if (groups == null && create) {
+            groups = new ArrayList<SceneGroup>();
+            SCENE_GROUPS.put(key, groups);
+        }
+        return groups;
+    }
+
+    private static SceneGroup findSceneGroup(ArrayList<SceneGroup> groups, int id) {
+        if (groups == null || id == 0) return null;
+        for (SceneGroup group : groups) if (group.id == id) return group;
+        return null;
+    }
+
+    private static int sceneGroupDepth(ArrayList<SceneGroup> groups, int id) {
+        int depth = 0;
+        int current = id;
+        while (current != 0) {
+            SceneGroup group = findSceneGroup(groups, current);
+            if (group == null || ++depth > 4) return -1;
+            current = group.parentId;
+        }
+        return depth;
+    }
+
+    private static boolean sceneGroupHasChild(ArrayList<SceneGroup> groups, int id) {
+        if (groups == null) return false;
+        for (SceneGroup group : groups) if (group.parentId == id) return true;
+        return false;
+    }
+
+    private static boolean sceneGroupSubtreeContains(ArrayList<SceneGroup> groups, int root, int target) {
+        if (root == target) return true;
+        if (groups == null) return false;
+        for (SceneGroup group : groups) {
+            if (group.parentId == root && sceneGroupSubtreeContains(groups, group.id, target)) return true;
+        }
+        return false;
+    }
+
+    private static int sceneGroupSubtreeDepth(ArrayList<SceneGroup> groups, int root) {
+        int max = 1;
+        if (groups != null) for (SceneGroup group : groups) {
+            if (group.parentId == root) max = Math.max(max, 1 + sceneGroupSubtreeDepth(groups, group.id));
+        }
+        return max;
+    }
+
+    private static boolean resolveSceneLayerState(SceneLayer layer, ArrayList<SceneGroup> groups,
+            float[] opacityOut) {
+        float opacity = layer.opacity;
+        int current = layer.groupId;
+        int depth = 0;
+        while (current != 0) {
+            SceneGroup group = findSceneGroup(groups, current);
+            if (group == null || ++depth > 4 || !group.visible) return false;
+            opacity *= group.opacity;
+            current = group.parentId;
+        }
+        opacityOut[0] = opacity;
+        return opacity > 0.0f;
+    }
+
+    private static int[] sceneLayerOrderPath(SceneLayer layer, ArrayList<SceneGroup> groups) {
+        int[] reversed = new int[5];
+        int count = 0;
+        int current = layer.groupId;
+        while (current != 0) {
+            SceneGroup group = findSceneGroup(groups, current);
+            if (group == null || count >= 4) return null;
+            reversed[count++] = group.order;
+            current = group.parentId;
+        }
+        int[] path = new int[count + 1];
+        for (int i = 0; i < count; i++) path[i] = reversed[count - i - 1];
+        path[count] = layer.order;
+        return path;
+    }
+
+    private static int compareSceneLayerOrder(SceneLayer a, SceneLayer b, ArrayList<SceneGroup> groups) {
+        int[] pa = sceneLayerOrderPath(a, groups);
+        int[] pb = sceneLayerOrderPath(b, groups);
+        if (pa == null || pb == null) return a.id < b.id ? -1 : (a.id == b.id ? 0 : 1);
+        int length = Math.min(pa.length, pb.length);
+        for (int i = 0; i < length; i++) if (pa[i] != pb[i]) return pa[i] < pb[i] ? -1 : 1;
+        if (pa.length != pb.length) return pa.length < pb.length ? -1 : 1;
+        return a.id < b.id ? -1 : (a.id == b.id ? 0 : 1);
     }
 
     private ChatWallCore() {}
@@ -347,6 +452,78 @@ public final class ChatWallCore {
         return false;
     }
 
+    /** Creates a scene group. Parent 0 means the scene root; nesting is limited to four levels. */
+    public static synchronized int nativeSceneGroupAdd(int rendererId, int parentGroupId,
+            int order, double opacity, int visible) {
+        if (findNativeRenderer(rendererId) == null || !validUnit(opacity)
+                || (visible != 0 && visible != 1)) return 0;
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, true);
+        if (groups.size() >= 16) return 0;
+        if (parentGroupId != 0 && findSceneGroup(groups, parentGroupId) == null) return 0;
+        int parentDepth = parentGroupId == 0 ? 0 : sceneGroupDepth(groups, parentGroupId);
+        if (parentDepth < 0 || parentDepth >= 4) return 0;
+        int id = nextSceneGroupId++;
+        if (nextSceneGroupId <= 0) nextSceneGroupId = 1;
+        groups.add(new SceneGroup(id, parentGroupId, order, (float)opacity, visible != 0));
+        return id;
+    }
+
+    /** Updates group order, inherited opacity and visibility without changing its children. */
+    public static synchronized boolean nativeSceneGroupUpdate(int rendererId, int groupId,
+            int order, double opacity, int visible) {
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        if (!validUnit(opacity) || (visible != 0 && visible != 1)) return false;
+        SceneGroup group = findSceneGroup(groups, groupId);
+        if (group == null) return false;
+        group.order = order; group.opacity = (float)opacity; group.visible = visible != 0;
+        return true;
+    }
+
+    /** Reparents a group while rejecting cycles and hierarchies deeper than four levels. */
+    public static synchronized boolean nativeSceneGroupSetParent(int rendererId, int groupId, int parentGroupId) {
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        SceneGroup group = findSceneGroup(groups, groupId);
+        if (group == null || groupId == parentGroupId) return false;
+        if (parentGroupId != 0 && findSceneGroup(groups, parentGroupId) == null) return false;
+        if (parentGroupId != 0 && sceneGroupSubtreeContains(groups, groupId, parentGroupId)) return false;
+        int parentDepth = parentGroupId == 0 ? 0 : sceneGroupDepth(groups, parentGroupId);
+        int subtreeDepth = sceneGroupSubtreeDepth(groups, groupId);
+        if (parentDepth < 0 || parentDepth + subtreeDepth > 4) return false;
+        group.parentId = parentGroupId;
+        return true;
+    }
+
+    /** Assigns a layer to a group; group 0 means the scene root. */
+    public static synchronized boolean nativeSceneLayerSetGroup(int rendererId, int layerId, int groupId) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        if (layers == null || (groupId != 0 && findSceneGroup(groups, groupId) == null)) return false;
+        for (SceneLayer layer : layers) if (layer.id == layerId) {
+            layer.groupId = groupId;
+            return true;
+        }
+        return false;
+    }
+
+    /** Removes an empty leaf group; groups containing layers or child groups are retained. */
+    public static synchronized boolean nativeSceneGroupRemove(int rendererId, int groupId) {
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (groups == null || sceneGroupHasChild(groups, groupId)) return false;
+        if (layers != null) for (SceneLayer layer : layers) if (layer.groupId == groupId) return false;
+        for (int i = 0; i < groups.size(); i++) if (groups.get(i).id == groupId) {
+            groups.remove(i);
+            if (groups.isEmpty()) SCENE_GROUPS.remove(Integer.valueOf(rendererId));
+            return true;
+        }
+        return false;
+    }
+
+    public static synchronized int nativeSceneGroupCount(int rendererId) {
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        return groups == null ? 0 : groups.size();
+    }
+
     public static synchronized int nativeSceneLayerCount(int rendererId) {
         ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
         return layers == null ? 0 : layers.size();
@@ -355,6 +532,7 @@ public final class ChatWallCore {
     /** Clears scene entries but deliberately leaves all GPU texture handles alive. */
     public static synchronized int nativeSceneClear(int rendererId) {
         ArrayList<SceneLayer> layers = SCENE_LAYERS.remove(Integer.valueOf(rendererId));
+        SCENE_GROUPS.remove(Integer.valueOf(rendererId));
         return layers == null ? 0 : layers.size();
     }
 
@@ -366,13 +544,22 @@ public final class ChatWallCore {
         if (renderer == null || layers == null || layers.isEmpty()
                 || !validUnit(clearRed) || !validUnit(clearGreen)
                 || !validUnit(clearBlue) || !validUnit(clearAlpha)) return null;
-        ArrayList<SceneLayer> snapshot = new ArrayList<SceneLayer>(layers);
-        // Stable insertion sort: explicit order first, then stable layer ID.
+        ArrayList<SceneGroup> groups = groupsFor(rendererId, false);
+        ArrayList<SceneLayer> snapshot = new ArrayList<SceneLayer>();
+        final Map<Integer, Float> effectiveOpacity = new HashMap<Integer, Float>();
+        for (SceneLayer layer : layers) {
+            float[] opacity = new float[] { layer.opacity };
+            if (resolveSceneLayerState(layer, groups, opacity)) {
+                snapshot.add(layer);
+                effectiveOpacity.put(Integer.valueOf(layer.id), Float.valueOf(opacity[0]));
+            }
+        }
+        if (snapshot.isEmpty()) return null;
+        // Hierarchical order path: ancestor group orders followed by the layer order.
         for (int i = 1; i < snapshot.size(); i++) {
             SceneLayer value = snapshot.get(i);
             int j = i - 1;
-            while (j >= 0 && (snapshot.get(j).order > value.order
-                    || (snapshot.get(j).order == value.order && snapshot.get(j).id > value.id))) {
+            while (j >= 0 && compareSceneLayerOrder(snapshot.get(j), value, groups) > 0) {
                 snapshot.set(j + 1, snapshot.get(j));
                 j--;
             }
@@ -387,7 +574,8 @@ public final class ChatWallCore {
             int offset = i * 6;
             data[offset] = layer.x; data[offset + 1] = layer.y;
             data[offset + 2] = layer.width; data[offset + 3] = layer.height;
-            data[offset + 4] = layer.rotation; data[offset + 5] = layer.opacity;
+            data[offset + 4] = layer.rotation;
+            data[offset + 5] = effectiveOpacity.get(Integer.valueOf(layer.id)).floatValue();
             fits[i] = layer.fitMode;
         }
         return renderer.renderScene((float)clearRed, (float)clearGreen, (float)clearBlue,
@@ -519,6 +707,7 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer =
                 NATIVE_RENDERERS.remove(Integer.valueOf(id));
         SCENE_LAYERS.remove(Integer.valueOf(id));
+        SCENE_GROUPS.remove(Integer.valueOf(id));
         if (renderer != null) renderer.close();
     }
 
@@ -530,6 +719,7 @@ public final class ChatWallCore {
         }
         NATIVE_RENDERERS.clear();
         SCENE_LAYERS.clear();
+        SCENE_GROUPS.clear();
         initialized = false;
     }
 }
