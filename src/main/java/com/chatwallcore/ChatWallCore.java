@@ -29,6 +29,7 @@ public final class ChatWallCore {
         final long textureId;
         float x, y, width, height, rotation, opacity;
         int fitMode, order;
+        boolean visible = true;
         SceneLayer(int id, long textureId, float x, float y, float width, float height,
                 float rotation, float opacity, int fitMode, int order) {
             this.id = id; this.textureId = textureId; this.x = x; this.y = y;
@@ -305,6 +306,17 @@ public final class ChatWallCore {
         return false;
     }
 
+    /** Sets layer visibility without removing the scene entry or releasing its GPU texture. */
+    public static synchronized boolean nativeSceneLayerSetVisible(int rendererId, int layerId, boolean visible) {
+        ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
+        if (layers == null) return false;
+        for (SceneLayer layer : layers) if (layer.id == layerId) {
+            layer.visible = visible;
+            return true;
+        }
+        return false;
+    }
+
     /** Removes only the scene entry; the caller retains ownership of its GPU texture. */
     public static synchronized boolean nativeSceneLayerRemove(int rendererId, int layerId) {
         ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
@@ -333,7 +345,7 @@ public final class ChatWallCore {
             double clearRed, double clearGreen, double clearBlue, double clearAlpha) {
         NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
         ArrayList<SceneLayer> layers = sceneFor(rendererId, false);
-        if (renderer == null || layers == null || layers.isEmpty()
+        if (renderer == null || layers == null
                 || !validUnit(clearRed) || !validUnit(clearGreen)
                 || !validUnit(clearBlue) || !validUnit(clearAlpha)) return null;
         ArrayList<SceneLayer> snapshot = new ArrayList<SceneLayer>(layers);
@@ -348,6 +360,9 @@ public final class ChatWallCore {
             }
             snapshot.set(j + 1, value);
         }
+        ArrayList<SceneLayer> visibleSnapshot = new ArrayList<SceneLayer>();
+        for (SceneLayer layer : snapshot) if (layer.visible) visibleSnapshot.add(layer);
+        snapshot = visibleSnapshot;
         long[] textures = new long[snapshot.size()];
         float[] data = new float[snapshot.size() * 6];
         int[] fits = new int[snapshot.size()];
