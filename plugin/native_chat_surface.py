@@ -60,7 +60,7 @@ class _NativeSurfaceCb(dynamic_proxy(_NativeSurfaceIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES into ChatActivity."""
-    # build9: align with a translation in window coordinates; never mutate layout margins.
+    # build10: align the host with decor coordinates using a stable translation.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
@@ -80,7 +80,7 @@ class _NativeStillWall:
         self._render_lock = threading.Lock()
         self._layout_cb = None
         self._run_cb = None
-                self._ops = queue.Queue()
+        self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
