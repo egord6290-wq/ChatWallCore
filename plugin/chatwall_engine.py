@@ -2357,10 +2357,8 @@ class ChatWallEngineDiagnostics(object):
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
 
-            # Activity.onActivityResult is not a stable hook point in current
-            # ExteraGram builds. Fragment.startActivityForResult dispatches the
-            # result to the fragment that launched the picker, so hook that
-            # concrete fragment implementation (or its inherited method).
+            # Telegram's LaunchActivity forwards picker results to the current
+            # BaseFragment.onActivityResultFragment implementation.
             if not self._image_picker_hooked:
                 fragment_class = fragment.getClass()
                 fragment_class_name = str(fragment_class.getName())
@@ -2374,7 +2372,7 @@ class ChatWallEngineDiagnostics(object):
                     self._on_image_picker_result,
                 )
             if not self._image_picker_hooked:
-                raise RuntimeError("У текущего fragment не найден onActivityResult(int, int, Intent)")
+                raise RuntimeError("У текущего fragment не найден onActivityResultFragment(int, int, Intent)")
             run_on_ui_thread(lambda: fragment.startActivityForResult(intent, IMAGE_PICKER_REQUEST))
             self.log("Image picker: открыт системный выбор изображения.")
         except Exception as exception:
