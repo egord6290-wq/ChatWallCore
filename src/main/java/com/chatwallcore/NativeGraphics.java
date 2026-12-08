@@ -18,6 +18,8 @@ import java.util.concurrent.ThreadFactory;
  * without an Android SDK dependency; Android's native bridge validates it.
  */
 public final class NativeGraphics {
+    public static final int PIXEL_FORMAT_RGBA8 = 0;
+    public static final int PIXEL_FORMAT_RGB8 = 1;
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
@@ -787,6 +789,18 @@ public final class NativeGraphics {
             });
         }
 
+        public synchronized Future<Boolean> uploadTextureFormat(final long textureId, final ByteBuffer pixels, final int width, final int height, final int format) {
+            if (pixels == null || !pixels.isDirect() || textureId == 0L || width <= 0 || height <= 0 || width > 8192 || height > 8192 || (format != PIXEL_FORMAT_RGBA8 && format != PIXEL_FORMAT_RGB8)) throw new IllegalArgumentException("Invalid independent texture upload arguments or format");
+            final int bpp = format == PIXEL_FORMAT_RGBA8 ? 4 : 3;
+            final long required = (long) width * (long) height * bpp;
+            if (required > 64L * 1024L * 1024L || pixels.remaining() < required) throw new IllegalArgumentException("Texture ByteBuffer too small or exceeds 64 MiB");
+            ByteBuffer source = pixels.slice(); source.limit((int) required);
+            final ByteBuffer owned = ByteBuffer.allocateDirect((int) required); owned.put(source); owned.flip();
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.nativeUploadTextureFormat(sessionId, textureId, owned, width, height, format)); }
+            });
+        }
+
         public synchronized Future<Boolean> drawTexture(final long textureId) {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDrawTexture(sessionId, textureId)); }
@@ -901,6 +915,7 @@ public final class NativeGraphics {
     private static native String nativeGetTextureStats(long sessionId);
     private static native long nativeCreateTexture(long sessionId);
     private static native boolean nativeUploadTexture(long sessionId, long textureId, ByteBuffer pixels, int width, int height);
+    private static native boolean nativeUploadTextureFormat(long sessionId, long textureId, ByteBuffer pixels, int width, int height, int format);
     private static native boolean nativeSetTextureSampling(long sessionId, long textureId, int minFilter, int magFilter, int wrapS, int wrapT);
     private static native boolean nativeFrameBegin(long sessionId, float red, float green, float blue, float alpha);
     private static native boolean nativeTextureDrawRegion(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity);
