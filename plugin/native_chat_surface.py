@@ -60,7 +60,7 @@ class _NativeSurfaceCb(dynamic_proxy(_NativeSurfaceIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES into ChatActivity."""
-    # build6: apply the same post-layout bounds correction as the legacy host.
+    # build8: instrument post-layout bounds correction; preserve full viewport dimensions.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
@@ -171,12 +171,26 @@ class _NativeStillWall:
                 return
             self.fit_tries += 1
             lp = box.getLayoutParams()
+            before = (int(lp.leftMargin), int(lp.topMargin),
+                      int(lp.rightMargin), int(lp.bottomMargin))
+            parent = box.getParent()
+            parent_loc = jarray(jint)(2)
+            if parent is not None:
+                parent.getLocationInWindow(parent_loc)
             # Compensate the complete window-space offset. Opposing margins
             # preserve the measured viewport size while moving its origin.
-            lp.leftMargin = int(lp.leftMargin) - dx
-            lp.rightMargin = int(lp.rightMargin) + dx
-            lp.topMargin = int(lp.topMargin) - dy
-            lp.bottomMargin = int(lp.bottomMargin) + dy
+            lp.leftMargin = before[0] - dx
+            lp.rightMargin = before[2] + dx
+            lp.topMargin = before[1] - dy
+            lp.bottomMargin = before[3] + dy
+            after = (int(lp.leftMargin), int(lp.topMargin),
+                     int(lp.rightMargin), int(lp.bottomMargin))
+            self.log("native fit: attempt=%d offset=%d,%d parent=%s parentWindow=%d,%d "
+                     "margins=%s->%s size=%dx%d" % (
+                         self.fit_tries, dx, dy,
+                         str(parent.getClass().getSimpleName()) if parent is not None else "None",
+                         int(parent_loc[0]), int(parent_loc[1]), str(before), str(after),
+                         int(box.getWidth()), int(box.getHeight())))
             box.setLayoutParams(lp)
         except Exception as e:
             self.log("native fit: " + str(e))
