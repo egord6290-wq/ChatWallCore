@@ -72,11 +72,32 @@ public final class AssetCacheManagerSmoke {
                         }
                     }), "stale preload rejected");
             check(staleEntered.await(2, TimeUnit.SECONDS), "stale decoder did not start");
-            manager.assign("chat-stale", "replacement");
+            manager.removeAssignment("chat-stale");
+            long replacementGeneration = manager.assign("chat-stale", "stale");
+            check(replacementGeneration != oldGeneration,
+                    "assignment generation was reused after removal");
+            final CountDownLatch replacementEntered = new CountDownLatch(1);
+            final CountDownLatch replacementRelease = new CountDownLatch(1);
+            check(manager.preload("chat-stale", "stale", replacementGeneration,
+                    AssetCacheManager.PRIORITY_IMMEDIATE, new Callable<Object>() {
+                        @Override public Object call() throws Exception {
+                            replacementEntered.countDown();
+                            if (!replacementRelease.await(3, TimeUnit.SECONDS))
+                                throw new IllegalStateException("replacement release timeout");
+                            return new FakeBitmap(256 * 1024);
+                        }
+                    }), "replacement preload rejected");
+            check(replacementEntered.await(2, TimeUnit.SECONDS),
+                    "replacement decoder did not start");
             staleRelease.countDown();
             check(staleFinished.await(2, TimeUnit.SECONDS), "stale decoder did not finish");
-            awaitState(manager, "stale", 0);
-            check(manager.get("stale") == null, "stale decode result was published");
+            check(manager.get("stale") == null,
+                    "stale completion was published over a newer same-key assignment");
+            replacementRelease.countDown();
+            awaitState(manager, "stale", 3);
+            FakeBitmap replacementBitmap = (FakeBitmap) manager.get("stale");
+            check(replacementBitmap.getAllocationByteCount() == 256 * 1024,
+                    "new generation did not publish its own prepared asset");
 
             long first = manager.assign("chat-lru-1", "lru-1");
             check(manager.preload("chat-lru-1", "lru-1", first,
@@ -93,7 +114,7 @@ public final class AssetCacheManagerSmoke {
             awaitState(manager, "lru-2", 3);
             check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
             check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
-            System.out.println("AssetCacheManager smoke passed: dedupe, priority promotion, generation guard, LRU; "
+            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU; "
                     + manager.stats());
         } finally {
             manager.shutdown();

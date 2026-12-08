@@ -74,7 +74,9 @@ Work is decoded on a bounded worker executor. The render thread must never wait 
 
 Every assignment/preload request carries a monotonically increasing generation.
 
-- Replacing a chat assignment invalidates older queued/in-flight results for that chat.
+- Assignment generations remain monotonic across removal and reassignment; a token is never reused, including when the same chat receives the same cache key again.
+- Replacing or removing a chat assignment detaches that subscriber from the old job. Queued work is removed when no current subscribers remain; an already-running decode may finish but cannot publish.
+- Priority promotion requeues a job only when it was successfully removed from the priority queue. If a worker already dequeued it, the updated priority is observed before the job starts; duplicate execution is avoided.
 - Closing a chat releases its assignment pin; it does not necessarily evict a shared asset still used elsewhere.
 - Cancelling a job prevents its result from being published, even if an underlying decode cannot be interrupted immediately.
 - A decode completion is accepted only if its generation and cache key are still current.
@@ -97,7 +99,7 @@ Do not expose Android Bitmap, URI, Java objects, EGL handles, or GLuint values t
 
 ## Implementation sequence
 
-1. **Contract and tests:** define cache key, entry states, assignment/reference semantics, priority ordering, generation invalidation, and LRU admission with host-side unit tests. No rendering-path changes.
+1. **Contract and tests:** define cache key, entry states, assignment/reference semantics, priority ordering, generation invalidation (including remove/reassign with the same cache key), and LRU admission with host-side unit tests. No rendering-path changes.
 2. **CPU cache and queue:** implement bounded decode workers, deduplication, priority promotion, pinning, and statistics in Engine DEX.
 3. **Session upload bridge:** upload prepared bitmaps through the existing JNI/native texture API on the render executor; keep per-session mappings separate from CPU cache entries.
 4. **Host integration:** preload assigned wallpapers at safe lifecycle points and request immediate priority on chat activation. Preserve the existing synchronous/legacy path as fallback until parity is proven.
@@ -142,4 +144,4 @@ The host must provide a decoder Callable that performs URI permission checks and
 
 ### Current smoke coverage
 
-`AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, generation invalidation, cache retrieval, and LRU eviction. Priority promotion is implemented but not yet asserted by the smoke test. It does not replace Android device validation or test host URI decoding / GPU upload.
+`AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, non-reused assignment generations, rejection of stale same-key completions after remove/reassign, cache retrieval, and LRU eviction. Priority promotion is implemented; the smoke test does not claim to verify its scheduling order. It does not replace Android device validation or test host URI decoding / GPU upload.

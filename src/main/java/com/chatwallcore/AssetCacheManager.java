@@ -45,6 +45,8 @@ final class AssetCacheManager {
     private final LinkedHashMap<String, Entry> cache = new LinkedHashMap<String, Entry>(16, 0.75f, true);
     private final Map<String, Job> jobs = new HashMap<String, Job>();
     private final Map<String, Assignment> assignments = new HashMap<String, Assignment>();
+    // Kept after removal so a chat can never reuse an old in-flight generation.
+    private final Map<String, Long> generations = new HashMap<String, Long>();
     private final Map<String, Integer> states = new HashMap<String, Integer>();
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
@@ -164,13 +166,30 @@ final class AssetCacheManager {
         return false;
     }
 
-    /** Assigns a source cache key to a chat and returns its new generation token. */
+    /** Removes a subscriber from its old job and cancels queued work when nobody remains. */
+    private void detachSubscriberLocked(String chatId, Assignment assignment) {
+        if (assignment == null) return;
+        Job job = jobs.get(assignment.key);
+        if (job == null) return;
+        job.subscribers.remove(chatId);
+        if (!hasCurrentSubscriberLocked(job)) {
+            jobs.remove(assignment.key);
+            if (!job.started) workers.getQueue().remove(job);
+            states.put(assignment.key, STATE_MISSING);
+        }
+    }
+
+    /** Assigns a source cache key to a chat and returns a never-reused generation token. */
     long assign(String chatId, String cacheKey) {
         if (chatId == null || chatId.length() == 0 || cacheKey == null || cacheKey.length() == 0) return 0L;
         synchronized (lock) {
             Assignment previous = assignments.get(chatId);
-            long generation = previous == null ? 1L : previous.generation + 1L;
-            if (generation <= 0L) generation = 1L;
+            Long last = generations.get(chatId);
+            // Never wrap and reuse a token: zero means generation space is exhausted.
+            if (last != null && last.longValue() == Long.MAX_VALUE) return 0L;
+            detachSubscriberLocked(chatId, previous);
+            long generation = last == null ? 1L : last.longValue() + 1L;
+            generations.put(chatId, Long.valueOf(generation));
             assignments.put(chatId, new Assignment(cacheKey, generation));
             return generation;
         }
@@ -178,7 +197,10 @@ final class AssetCacheManager {
 
     void removeAssignment(String chatId) {
         if (chatId == null) return;
-        synchronized (lock) { assignments.remove(chatId); }
+        synchronized (lock) {
+            Assignment previous = assignments.remove(chatId);
+            detachSubscriberLocked(chatId, previous);
+        }
     }
 
     /** Queues one decode. Requests for the same key share the in-flight job. */
@@ -197,9 +219,11 @@ final class AssetCacheManager {
             if (existing != null) {
                 existing.subscribers.put(chatId, Long.valueOf(generation));
                 if (!existing.started && priority > existing.priority) {
-                    workers.getQueue().remove(existing);
+                    // If remove() fails, a worker has already dequeued the job and
+                    // will observe the promoted priority after acquiring lock.
+                    boolean wasQueued = workers.getQueue().remove(existing);
                     existing.priority = priority;
-                    workers.execute(existing);
+                    if (wasQueued) workers.execute(existing);
                 }
                 return true;
             }
@@ -273,6 +297,7 @@ final class AssetCacheManager {
             workers.shutdownNow();
             jobs.clear();
             assignments.clear();
+            generations.clear();
             cache.clear();
             states.clear();
             cachedBytes = 0L;
