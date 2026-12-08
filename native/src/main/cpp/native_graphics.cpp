@@ -1,7 +1,6 @@
 #include "wlc_graphics_internal.h"
 
 #include <GLES2/gl2.h>
-#include <android/log.h>
 
 #include <atomic>
 #include <cmath>
@@ -14,11 +13,11 @@
 #include <unordered_map>
 #include <vector>
 #include <algorithm>
+#include <cstdarg>
 
 namespace {
 
 constexpr char kVersion[] = "0.26.0";
-constexpr char kLogTag[] = "ChatWallNative";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -27,7 +26,6 @@ constexpr GLenum kGlRg = 0x8227;
 constexpr GLint kGlR8 = 0x8229;
 constexpr GLint kGlRg8 = 0x822B;
 
-#define WLC_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, kLogTag, __VA_ARGS__)
 
 struct TextureResource {
     GLuint glId = 0;
@@ -108,10 +106,26 @@ std::atomic<WlcSessionId> gNextSessionId{1};
 std::atomic<uint64_t> gLiveIndependentTextures{0};
 std::mutex gErrorMutex;
 std::string gLastError;
+std::atomic<WlcGraphicsLogCallback> gLogCallback{nullptr};
 
 void setLastError(const char* message) {
     std::lock_guard<std::mutex> lock(gErrorMutex);
     gLastError = message == nullptr ? "Unknown native error" : message;
+}
+
+void logError(const char* format, ...) {
+    char message[512] = {};
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(message, sizeof(message), format == nullptr ? "" : format, args);
+    va_end(args);
+
+    const WlcGraphicsLogCallback callback = gLogCallback.load();
+    if (callback != nullptr) {
+        callback(message);
+    } else {
+        std::fprintf(stderr, "%s\\n", message);
+    }
 }
 
 bool platformMakeCurrent(RenderSession* session) {
@@ -142,7 +156,7 @@ void setPlatformError(RenderSession* session, const char* operation) {
                   operation == nullptr ? "Platform operation failed" : operation,
                   static_cast<unsigned int>(error));
     setLastError(message);
-    WLC_LOGE("%s", message);
+    logError("%s", message);
 }
 
 std::string getLastError() {
@@ -216,7 +230,7 @@ bool checkGlError(const char* operation) {
                   operation == nullptr ? "OpenGL ES operation failed" : operation,
                   static_cast<unsigned int>(error));
     setLastError(message);
-    WLC_LOGE("%s", message);
+    logError("%s", message);
     while (glGetError() != GL_NO_ERROR) {
         // Drain the remaining GL error flags so they do not contaminate
         // the next frame's diagnostics.
@@ -240,7 +254,7 @@ GLuint compileShader(GLenum type, const char* source) {
         std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
         glGetShaderInfoLog(shader, length, nullptr, &log[0]);
         setLastError(("Shader compilation failed: " + log).c_str());
-        WLC_LOGE("Shader compilation failed: %s", log.c_str());
+        logError("Shader compilation failed: %s", log.c_str());
         glDeleteShader(shader);
         return 0;
     }
@@ -303,7 +317,7 @@ bool ensureTexturePipeline(RenderSession* session) {
         std::string log(length > 1 ? static_cast<size_t>(length) : 1, '\0');
         glGetProgramInfoLog(program, length, nullptr, &log[0]);
         setLastError(("Shader link failed: " + log).c_str());
-        WLC_LOGE("Shader link failed: %s", log.c_str());
+        logError("Shader link failed: %s", log.c_str());
         glDeleteProgram(program);
         return false;
     }
@@ -550,7 +564,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     RenderSession* session = findSessionLocked(id);
     if (session == nullptr ||
         session->ownerThread != std::this_thread::get_id()) {
-        WLC_LOGE("render called with invalid session or wrong thread");
+        logError("render called with invalid session or wrong thread");
         setLastError("Render called with invalid session or wrong thread");
         return false;
     }
@@ -567,7 +581,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) {
-        WLC_LOGE("Render surface has invalid dimensions: %d x %d", width, height);
+        logError("Render surface has invalid dimensions: %d x %d", width, height);
         setLastError("Render surface has invalid dimensions");
         return false;
     }
@@ -1663,6 +1677,11 @@ extern "C" WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void) {
     return static_cast<uint32_t>(gSessions.size());
 }
 
+
+extern "C" void wlc_graphics_internal_set_logger(
+        WlcGraphicsLogCallback callback) {
+    gLogCallback.store(callback);
+}
 
 extern "C" void wlc_graphics_internal_set_last_error(const char* message) {
     setLastError(message);
