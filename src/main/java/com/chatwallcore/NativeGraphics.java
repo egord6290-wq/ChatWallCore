@@ -20,6 +20,8 @@ import java.util.concurrent.ThreadFactory;
 public final class NativeGraphics {
     public static final int PIXEL_FORMAT_RGBA8 = 0;
     public static final int PIXEL_FORMAT_RGB8 = 1;
+    public static final int PIXEL_FORMAT_R8 = 2;
+    public static final int PIXEL_FORMAT_RG8 = 3;
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
@@ -790,8 +792,8 @@ public final class NativeGraphics {
         }
 
         public synchronized Future<Boolean> uploadTextureFormat(final long textureId, final ByteBuffer pixels, final int width, final int height, final int format) {
-            if (pixels == null || !pixels.isDirect() || textureId == 0L || width <= 0 || height <= 0 || width > 8192 || height > 8192 || (format != PIXEL_FORMAT_RGBA8 && format != PIXEL_FORMAT_RGB8)) throw new IllegalArgumentException("Invalid independent texture upload arguments or format");
-            final int bpp = format == PIXEL_FORMAT_RGBA8 ? 4 : 3;
+            if (pixels == null || !pixels.isDirect() || textureId == 0L || width <= 0 || height <= 0 || width > 8192 || height > 8192 || (format < PIXEL_FORMAT_RGBA8 || format > PIXEL_FORMAT_RG8)) throw new IllegalArgumentException("Invalid independent texture upload arguments or format");
+            final int bpp = format == PIXEL_FORMAT_RGBA8 ? 4 : format == PIXEL_FORMAT_RGB8 ? 3 : format == PIXEL_FORMAT_RG8 ? 2 : 1;
             final long required = (long) width * (long) height * bpp;
             if (required > 64L * 1024L * 1024L || pixels.remaining() < required) throw new IllegalArgumentException("Texture ByteBuffer too small or exceeds 64 MiB");
             ByteBuffer source = pixels.slice(); source.limit((int) required);
