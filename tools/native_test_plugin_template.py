@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.18.0-build3: scene clear diagnostics"
+__description__ = "ChatWall Native 0.18.0-build4: safe Surface cancellation"
 __author__ = "@DeathSpank17"
-__version__ = "0.18.0-build3"
+__version__ = "0.18.0-build4"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -70,6 +70,11 @@ def _read_payload(begin_marker, end_marker):
         return lzma.decompress(bytes(encoded))
     except Exception:
         return None
+
+
+class _SurfaceTestCancelled(Exception):
+    """Raised when Android destroys or replaces the diagnostic Surface."""
+    pass
 
 
 class ChatWallNativeTestPlugin(BasePlugin):
@@ -143,9 +148,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
         method = self._core_class.getDeclaredMethod(String(name), *types)
         return method.invoke(None, *args)
 
+    def _ensure_surface_test_active(self, generation, renderer_id):
+        with self._lock:
+            active = (
+                not self._unloading
+                and self._surface_generation == generation
+                and self._renderer_id == renderer_id
+            )
+        if not active:
+            raise _SurfaceTestCancelled(
+                "Surface уничтожен или заменён; диагностический сценарий отменён"
+            )
+
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.18.0-build3 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.18.0-build4 | scene-cancel-handling | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -456,7 +473,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 except Exception:
                     pass
 
-    def _run_compositor_test(self, renderer_id):
+    def _run_compositor_test(self, renderer_id, generation):
+        self._ensure_surface_test_active(generation, renderer_id)
         self.log("Frame compositor: composing three overlapping GPU texture layers in one presented frame.")
         handles = []
         frame_started = False
@@ -820,6 +838,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Initial persistent scene render failed")
             self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
             Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
                                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
@@ -852,6 +871,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Updated persistent scene render failed")
             self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
             Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
 
             removed = bool(self._call(
                 "nativeSceneLayerRemove",
@@ -865,6 +885,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Scene render after removing one layer failed")
             self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
+            self._ensure_surface_test_active(generation, renderer_id)
             count_before_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
             cleared_raw = self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,))
@@ -894,11 +915,20 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)).get()
                 except Exception:
                     pass
-            for handle in list(handles):
-                try:
-                    self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
-                except Exception:
-                    pass
+            with self._lock:
+                renderer_still_owned = (
+                    not self._unloading
+                    and self._renderer_id == renderer_id
+                    and self._surface_generation == generation
+                )
+            # Once Surface teardown starts, nativeDetachSurface owns GPU cleanup.
+            # Do not race it with late per-texture deletes from this worker.
+            if renderer_still_owned:
+                for handle in list(handles):
+                    try:
+                        self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
+                    except Exception:
+                        pass
 
     def _run_texture_lifecycle_stress_test(self, renderer_id):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
@@ -1069,12 +1099,34 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
+                self._ensure_surface_test_active(generation, renderer_id)
                 self._run_independent_texture_test(renderer_id)
-                self._run_compositor_test(renderer_id)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self._run_compositor_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
                 self._run_texture_lifecycle_stress_test(renderer_id)
+            except _SurfaceTestCancelled as cancellation:
+                self.log(
+                    "Lifecycle: диагностический тест штатно отменён — "
+                    + str(cancellation)
+                    + "; это не ошибка графического ядра."
+                )
             except Exception as exception:
-                self._status = "EGL test failed: " + str(exception)
-                self.log_exception("Surface attach/render failed", exception)
+                with self._lock:
+                    surface_still_active = (
+                        not self._unloading
+                        and self._surface_generation == generation
+                        and self._renderer_id == renderer_id
+                    )
+                if not surface_still_active:
+                    self.log(
+                        "Lifecycle: тест прерван уничтожением Surface; "
+                        "ошибка операции не засчитывается как сбой графического ядра: "
+                        + str(exception)
+                    )
+                else:
+                    self._status = "EGL test failed: " + str(exception)
+                    self.log_exception("Surface attach/render failed", exception)
                 self._destroy_renderer_async(renderer_id)
 
         threading.Thread(
