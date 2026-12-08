@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build2"
+__version__ = "9.9.15-native-still-surface-build3"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -1726,7 +1726,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
-                "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer")),
+                "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer"), Integer.TYPE, Integer.TYPE),
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
                 "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
