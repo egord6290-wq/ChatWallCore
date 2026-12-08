@@ -258,6 +258,17 @@ public final class ChatWallCore {
                 u0, v0, u1, v1);
     }
 
+    /** Queues one layer through two masks; combineMode: multiply, min, max, or clamped add. */
+    public static synchronized Future<Boolean> nativeDrawTextureRegionMultiMask(int id, long textureId,
+            long mask1Id, long mask2Id, int mask1Channel, int mask2Channel, int combineMode, int channelMode,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.drawTextureRegionMultiMask(textureId, mask1Id, mask2Id,
+                mask1Channel, mask2Channel, combineMode, channelMode, x, y, width, height,
+                rotationRadians, opacity, u0, v0, u1, v1);
+    }
+
     public static synchronized Future<Boolean> nativeDrawTextureRegionPivot(int id, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float pivotX, float pivotY) {

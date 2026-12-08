@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.24.0-build1: R8/RG8 channel semantics and mask channels"
+__description__ = "ChatWall Native 0.25.0-build1: GPU dual-mask composition"
 __author__ = "@DeathSpank17"
-__version__ = "0.24.0-build1"
+__version__ = "0.25.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -254,7 +254,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.24.0-build1 | explicit-r-rg-channel-semantics | Native core 0.20.0 | DEX 0.23.0")
+            self.log("Plugin build: 0.25.0-build1 | gpu-dual-mask-composition | Native core 0.21.0 | DEX 0.24.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -741,6 +741,103 @@ class ChatWallNativeTestPlugin(BasePlugin):
             Thread.sleep(3000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: явная интерпретация R/RG-каналов и выбор красного/зелёного канала маски."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                still_owned = (not self._unloading and self._renderer_id == renderer_id
+                               and self._surface_generation == generation)
+            if still_owned:
+                for handle in handles:
+                    try:
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                    except Exception:
+                        break
+
+    def _run_multi_mask_test(self, renderer_id, generation):
+        self.log("Multi-mask composition: two independent R8 masks combined in one GPU shader pass.")
+        handles = []
+        width, height = 96, 64
+
+        def create_texture():
+            handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if handle <= 0:
+                raise RuntimeError("Multi-mask texture allocation failed")
+            handles.append(handle)
+            return handle
+
+        def upload(handle, values, pixel_format):
+            buffer = ByteBuffer.allocateDirect(len(values))
+            for value in values:
+                buffer.put(value if value < 128 else value - 256)
+            buffer.flip()
+            ok = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
+                (Integer(renderer_id), Long(handle), buffer, Integer(width), Integer(height), Integer(pixel_format)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
+            if not ok:
+                raise RuntimeError("Multi-mask upload failed: " + str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError")))
+
+        try:
+            source = create_texture()
+            mask_x = create_texture()
+            mask_y = create_texture()
+            source_pixels = []
+            mask_x_pixels = []
+            mask_y_pixels = []
+            for y in range(height):
+                for x in range(width):
+                    source_pixels.extend((255, 190, 55, 255))
+                    mask_x_pixels.append((x * 255) // (width - 1))
+                    mask_y_pixels.append((y * 255) // (height - 1))
+            upload(source, source_pixels, 0)
+            upload(mask_x, mask_x_pixels, 2)
+            upload(mask_y, mask_y_pixels, 2)
+
+            began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not began:
+                raise RuntimeError("Unable to begin multi-mask frame")
+            try:
+                regions = [
+                    (0, 0.04, 0.10, "multiply"),
+                    (1, 0.52, 0.10, "minimum"),
+                    (2, 0.04, 0.54, "maximum"),
+                    (3, 0.52, 0.54, "clamped-add"),
+                ]
+                for mode, x, y, label in regions:
+                    drawn = bool(self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMultiMask",
+                        (Integer(renderer_id), Long(source), Long(mask_x), Long(mask_y),
+                         Integer(2), Integer(2), Integer(mode), Integer(0),
+                         Float(x), Float(y), Float(0.44), Float(0.34), Float(0.0), Float(1.0),
+                         Float(0.0), Float(0.0), Float(1.0), Float(1.0)),
+                        (INT_CLASS, LONG_CLASS, LONG_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS,
+                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+                    if not drawn:
+                        raise RuntimeError("Multi-mask " + label + " draw failed: " + str(self._surface_future(
+                            generation, renderer_id, "nativeGraphicsLastError")))
+                invalid = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMultiMask",
+                    (Integer(renderer_id), Long(source), Long(mask_x), Long(mask_y),
+                     Integer(2), Integer(2), Integer(4), Integer(0),
+                     Float(0.1), Float(0.1), Float(0.2), Float(0.2), Float(0.0), Float(1.0),
+                     Float(0.0), Float(0.0), Float(1.0), Float(1.0)),
+                    (INT_CLASS, LONG_CLASS, LONG_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if bool(invalid):
+                    raise RuntimeError("Multi-mask API accepted an invalid combine mode.")
+            finally:
+                ended = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                    (Integer(renderer_id),), (INT_CLASS,)))
+            if not ended:
+                raise RuntimeError("Multi-mask frame present failed")
+            self.log("Multi-mask visual frame presented: multiply, minimum, maximum and clamped-add; two R8 masks sampled in one GPU pass.")
+            Thread.sleep(3500)
+            self._ensure_surface_test_active(generation, renderer_id)
+            self._status = "Успех: две независимые GPU-маски и четыре режима объединения."
             self.log(self._status)
         finally:
             with self._lock:
@@ -1736,6 +1833,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: R/RG channel semantics and mask-channel tests starting.")
                 self._run_channel_semantics_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: multi-mask composition tests starting.")
+                self._run_multi_mask_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: independent texture tests starting.")
                 self._run_independent_texture_test(renderer_id, generation)

@@ -211,6 +211,27 @@ public final class NativeGraphics {
                         opacity, u0, v0, u1, v1);
     }
 
+    /** Draws a layer through two GPU masks. combineMode: 0 multiply, 1 min, 2 max, 3 clamped add. */
+    public static boolean textureDrawRegionMultiMask(long sessionId, long textureId, long mask1Id, long mask2Id,
+            int mask1Channel, int mask2Channel, int combineMode, int channelMode,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L && mask1Id != 0L && mask2Id != 0L
+                && mask1Id != mask2Id && mask1Channel >= 0 && mask1Channel <= 3
+                && mask2Channel >= 0 && mask2Channel <= 3 && combineMode >= 0 && combineMode <= 3
+                && channelMode >= 0 && channelMode <= 3
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && isFinite(u0) && isFinite(v0) && isFinite(u1) && isFinite(v1)
+                && u0 >= 0.0f && v0 >= 0.0f && u1 <= 1.0f && v1 <= 1.0f
+                && u1 > u0 && v1 > v0
+                && nativeTextureDrawRegionMultiMask(sessionId, textureId, mask1Id, mask2Id,
+                        mask1Channel, mask2Channel, combineMode, channelMode, x, y, width, height,
+                        rotationRadians, opacity, u0, v0, u1, v1);
+    }
+
     /** Draws a layer rotated around a normalized pivot within its own bounds. */
     public static boolean textureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
@@ -697,6 +718,22 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a layer draw through two independent GPU masks. */
+        public synchronized Future<Boolean> drawTextureRegionMultiMask(final long textureId,
+                final long mask1Id, final long mask2Id, final int mask1Channel, final int mask2Channel,
+                final int combineMode, final int channelMode, final float x, final float y,
+                final float width, final float height, final float rotationRadians, final float opacity,
+                final float u0, final float v0, final float u1, final float v1) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionMultiMask(
+                            sessionId, textureId, mask1Id, mask2Id, mask1Channel, mask2Channel,
+                            combineMode, channelMode, x, y, width, height, rotationRadians,
+                            opacity, u0, v0, u1, v1));
+                }
+            });
+        }
+
         /** Queues a layer draw using a custom normalized rotation pivot. */
         public synchronized Future<Boolean> drawTextureRegionPivot(final long textureId,
                 final float x, final float y, final float width, final float height,
@@ -965,6 +1002,10 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionChannels(long sessionId, long textureId, long maskTextureId,
             int channelMode, int maskChannel, float x, float y, float width, float height,
             float rotationRadians, float opacity, float u0, float v0, float u1, float v1);
+    private static native boolean nativeTextureDrawRegionMultiMask(long sessionId, long textureId,
+            long mask1Id, long mask2Id, int mask1Channel, int mask2Channel, int combineMode, int channelMode,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float u0, float v0, float u1, float v1);
     private static native boolean nativeTextureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float pivotX, float pivotY);
