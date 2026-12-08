@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build14"
+__version__ = "9.9.15-native-still-surface-build15-gaussian-blur"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -53,6 +53,7 @@ MENU_ITEM_ID = "chat_live_wallpapers_menu"
 MENU_TEXT = "Живые обои"
 
 DIM_VALUES = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100]
+BLUR_RADIUS_VALUES = [2, 4, 6, 8, 12, 16, 20, 24]
 MIME_EXT = {
     "video/mp4": "mp4", "video/webm": "webm", "video/x-matroska": "mkv",
     "video/3gpp": "3gp", "video/quicktime": "mov",
@@ -1727,6 +1728,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
                 "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer"), Integer.TYPE, Integer.TYPE),
+                "blur_texture": core.getDeclaredMethod("nativeBlurTexture", Integer.TYPE, Long.TYPE, Integer.TYPE),
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
                 "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
@@ -2401,6 +2403,25 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         raw = self._get_cached_setting("matte", 0)
         return DIM_VALUES[self._parse_idx(raw, len(DIM_VALUES), 0)]
 
+    def _blur_enabled(self):
+        return bool(self._get_cached_setting("blur_enabled", False))
+
+    def _blur_radius_px(self):
+        raw = self._get_cached_setting("blur_radius", 2)
+        try:
+            index = int(raw)
+            if 0 <= index < len(BLUR_RADIUS_VALUES):
+                return BLUR_RADIUS_VALUES[index]
+        except Exception:
+            pass
+        try:
+            value = int(str(raw).replace("px", "").strip())
+            if value in BLUR_RADIUS_VALUES:
+                return value
+        except Exception:
+            pass
+        return BLUR_RADIUS_VALUES[2]
+
     # ---------- обои чатов ----------
     def _hide_standard_background(self, frag):
         try:
@@ -2965,6 +2986,13 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             Selector(key="matte", text="Матовость обоев", default=0,
                      items=dim_items,
                      on_change=lambda v: self._on_setting_changed("matte", v)),
+            Divider(),
+            Header(text="Размытие обоев"),
+            Switch(key="blur_enabled", text="Включить Gaussian Blur", default=False,
+                   on_change=lambda v: self._on_setting_changed("blur_enabled", v)),
+            Selector(key="blur_radius", text="Сила размытия", default=2,
+                     items=[str(v) + " px" for v in BLUR_RADIUS_VALUES],
+                     on_change=lambda v: self._on_setting_changed("blur_radius", v)),
             Divider(),
 
             Header(text="Стекло"),
