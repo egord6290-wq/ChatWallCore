@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.16.0-build1: GPU image fit modes"
+__description__ = "ChatWall Native 0.17.0-build1: ordered scene composition"
 __author__ = "@DeathSpank17"
-__version__ = "0.16.0-build1"
+__version__ = "0.17.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.16.0-build1 | image-fit-modes | Native core 0.17.0")
+            self.log("Plugin build: 0.17.0-build1 | scene-composition | Native core 0.17.0 | DEX 0.19.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -779,8 +779,18 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Image-fit visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
             frame_started = False
             self.log("GPU image-fit visual frame presented: three equal destination boxes compare STRETCH, CONTAIN and COVER using one unchanged 96x64 texture.")
+
+            # Submit a declarative three-layer scene as one render-thread task.
+            scene_future = self._call(
+                "nativeRenderSceneDiagnostic",
+                (Integer(renderer_id), Long(handles[0]), Long(handles[1]), Long(handles[2])),
+                (INT_CLASS, LONG_CLASS, LONG_CLASS, LONG_CLASS),
+            )
+            if scene_future is None or not bool(scene_future.get()):
+                raise RuntimeError("Ordered scene composition failed: " + str(self._call("nativeGraphicsLastError")))
+            self.log("Scene composition verified: 3 ordered overlapping layers, independent texture handles, per-layer fit modes, one frame begin/present, one render-executor task.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes; визуальные кадры выведены."
+            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition; визуальные кадры выведены."
             self.log(self._status)
         finally:
             if frame_started:
