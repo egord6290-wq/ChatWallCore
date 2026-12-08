@@ -1,6 +1,6 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build21 packages the engine separately and verifies that the wallpaper consumer contains no engine payload.
+# Build22 packages the engine separately, verifies both plugin icons and the wallpaper consumer boundary.
 
 on:
   push:
@@ -149,13 +149,13 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.27.0-build4-picker-settings-layout
+          name: ChatWallEngine-0.27.0-build5-picker-metadata
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.17-engine-api-consumer-build21
+          name: ChatLiveWallpapers-9.9.18-engine-api-consumer-build22
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
