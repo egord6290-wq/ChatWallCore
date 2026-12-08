@@ -9,6 +9,7 @@ add_library(
     src/main/cpp/wlc_gles_shader.cpp
     src/main/cpp/wlc_gles_texture.cpp
     src/main/cpp/wlc_gles_framebuffer.cpp
+    src/main/cpp/wlc_gles_buffer.cpp
     src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
