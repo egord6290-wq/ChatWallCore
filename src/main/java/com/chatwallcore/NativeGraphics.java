@@ -553,6 +553,68 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Submits an entire ordered scene as one render-thread operation.
+         * layerData uses six floats per layer: x, y, width, height, rotationRadians, opacity.
+         * fitModes uses 0=stretch, 1=contain, 2=cover. Array order is back-to-front.
+         */
+        public synchronized Future<Boolean> renderScene(
+                final float clearRed, final float clearGreen, final float clearBlue, final float clearAlpha,
+                final long[] textureIds, final float[] layerData, final int[] fitModes) {
+            if (textureIds == null || layerData == null || fitModes == null
+                    || textureIds.length == 0 || textureIds.length > 16
+                    || layerData.length != textureIds.length * 6
+                    || fitModes.length != textureIds.length
+                    || !isUnit(clearRed) || !isUnit(clearGreen)
+                    || !isUnit(clearBlue) || !isUnit(clearAlpha)) {
+                throw new IllegalArgumentException("Invalid scene arrays, layer count, or clear color");
+            }
+            final long[] ownedTextureIds = textureIds.clone();
+            final float[] ownedLayerData = layerData.clone();
+            final int[] ownedFitModes = fitModes.clone();
+            for (int i = 0; i < ownedTextureIds.length; i++) {
+                int offset = i * 6;
+                float x = ownedLayerData[offset];
+                float y = ownedLayerData[offset + 1];
+                float width = ownedLayerData[offset + 2];
+                float height = ownedLayerData[offset + 3];
+                float rotation = ownedLayerData[offset + 4];
+                float opacity = ownedLayerData[offset + 5];
+                if (ownedTextureIds[i] == 0L || !isFinite(x) || !isFinite(y)
+                        || !isFinite(width) || !isFinite(height) || !isFinite(rotation)
+                        || !isUnit(opacity) || x < 0.0f || y < 0.0f
+                        || width <= 0.0f || height <= 0.0f
+                        || x + width > 1.0f || y + height > 1.0f
+                        || ownedFitModes[i] < 0 || ownedFitModes[i] > 2) {
+                    throw new IllegalArgumentException("Invalid scene layer at index " + i);
+                }
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    if (sessionId == 0L || !NativeGraphics.frameBegin(
+                            sessionId, clearRed, clearGreen, clearBlue, clearAlpha)) {
+                        return Boolean.FALSE;
+                    }
+                    boolean allLayersDrawn = true;
+                    for (int i = 0; i < ownedTextureIds.length; i++) {
+                        int offset = i * 6;
+                        boolean drawn = NativeGraphics.textureDrawRegionFit(
+                                sessionId, ownedTextureIds[i],
+                                ownedLayerData[offset], ownedLayerData[offset + 1],
+                                ownedLayerData[offset + 2], ownedLayerData[offset + 3],
+                                ownedLayerData[offset + 4], ownedLayerData[offset + 5],
+                                ownedFitModes[i]);
+                        if (!drawn) {
+                            allLayersDrawn = false;
+                            break;
+                        }
+                    }
+                    boolean presented = NativeGraphics.frameEnd(sessionId);
+                    return Boolean.valueOf(allLayersDrawn && presented);
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
