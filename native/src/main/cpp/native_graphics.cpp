@@ -1093,14 +1093,10 @@ static bool drawTextureRegionUvTintMultiMask(
             return false;
         }
     }
-    int effectiveBlendMode = blendMode;
-    if (it->second.isRenderTarget) {
-        if (blendMode != 0) {
-            setLastError("Render-target textures currently support normal premultiplied composition only");
-            return false;
-        }
-        effectiveBlendMode = 4;
-    }
+    // Render-target textures contain premultiplied RGBA. Keep the requested
+    // blend operation, but select its premultiplied shader/blend-factor variant.
+    // 4..7 map to premultiplied Normal/Additive/Multiply/Screen respectively.
+    const int effectiveBlendMode = it->second.isRenderTarget ? blendMode + 4 : blendMode;
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
         setEglError("eglMakeCurrent during compositor layer draw failed");
         return false;
@@ -1174,7 +1170,17 @@ static bool drawTextureRegionUvTintMultiMask(
     }
     glEnable(GL_BLEND);
     if (effectiveBlendMode == 4) {
+        // Premultiplied Normal.
         glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    } else if (effectiveBlendMode == 5) {
+        // Premultiplied Additive.
+        glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
+    } else if (effectiveBlendMode == 6) {
+        // Premultiplied Multiply.
+        glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    } else if (effectiveBlendMode == 7) {
+        // Premultiplied Screen.
+        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     } else if (blendMode == 0) {
         if (!session->renderTargetStack.empty()) {
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
