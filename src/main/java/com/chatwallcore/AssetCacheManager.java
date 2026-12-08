@@ -184,11 +184,11 @@ final class AssetCacheManager {
         if (chatId == null || chatId.length() == 0 || cacheKey == null || cacheKey.length() == 0) return 0L;
         synchronized (lock) {
             Assignment previous = assignments.get(chatId);
-            detachSubscriberLocked(chatId, previous);
             Long last = generations.get(chatId);
+            // Never wrap and reuse a token: zero means generation space is exhausted.
+            if (last != null && last.longValue() == Long.MAX_VALUE) return 0L;
+            detachSubscriberLocked(chatId, previous);
             long generation = last == null ? 1L : last.longValue() + 1L;
-            // A wrap is practically unreachable; zero remains reserved as invalid.
-            if (generation <= 0L) generation = 1L;
             generations.put(chatId, Long.valueOf(generation));
             assignments.put(chatId, new Assignment(cacheKey, generation));
             return generation;
