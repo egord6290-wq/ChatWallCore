@@ -6,6 +6,7 @@ on:
     paths:
       - 'native/**'
       - 'src/main/java/**'
+      - 'tools/**'
       - 'tools/native_test_plugin_template.py'
       - 'tools/package_native_test_plugin.py'
       - '.github/workflows/build-native-test-plugin.yml'
