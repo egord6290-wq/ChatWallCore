@@ -769,6 +769,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if not bool(fit_draw.get()):
                     raise RuntimeError("Image-fit draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
                 self.log("Image fit " + label + ": source=96x64, destination x=" + str(fit_x) + ", y=0.40, w=0.30, h=0.18.")
+            fit_stats_after_draws = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            if fit_stats_before != fit_stats_after_draws:
+                raise RuntimeError("Image-fit draws unexpectedly changed texture allocation/update stats.")
+            self.log("Image-fit modes: all three draws reused the same GPU texture storage.")
             fit_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
             if not bool(fit_present.get()):
                 raise RuntimeError("Image-fit visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
