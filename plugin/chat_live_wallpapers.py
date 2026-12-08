@@ -11,6 +11,7 @@ import io
 import json
 import lzma
 import os
+import sys
 import queue
 import threading
 import zipfile
@@ -37,10 +38,12 @@ except Exception:
 
 __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
-__description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
+__description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build19-glass-drawable-release"
+__version__ = "9.9.17-engine-api-consumer-build21"
 __min_version__ = "13.2.2"
+
+# Build20 release: native-core status and concise usage guidance in plugin settings.
 
 # ======================================================================
 #  Живые обои: константы
@@ -1661,6 +1664,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._chatwall_video_class = None
         self._chatwall_core_ready = False
         self._native_core_ready = False
+        self._native_core_version = None
+        self._native_status = "ChatWallEngine не подключён"
         self._native_api = {}
 
     def log(self, msg):
@@ -1672,117 +1677,46 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             raise RuntimeError("Native bridge method unavailable: " + name)
         return method.invoke(None, *args)
 
-    def _native_extract_library(self, archive_data):
-        supported = [str(abi) for abi in jclass("android.os.Build").SUPPORTED_ABIS]
-        with zipfile.ZipFile(io.BytesIO(archive_data), "r") as archive:
-            names = set(archive.namelist())
-            selected = next(("lib/" + abi + "/libwlc_graphics.so" for abi in supported
-                             if "lib/" + abi + "/libwlc_graphics.so" in names), None)
-            if selected is None:
-                raise RuntimeError("No native library for supported ABIs: " + repr(supported))
-            binary = archive.read(selected)
-        directory = os.path.join(str(self.ctx.getFilesDir().getAbsolutePath()), "chatwall_native")
-        os.makedirs(directory, exist_ok=True)
-        target = os.path.join(directory, "libwlc_graphics.so")
-        tmp = target + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(binary)
-        os.replace(tmp, target)
-        if os.path.getsize(target) != len(binary):
-            raise RuntimeError("Native library extraction size mismatch")
-        self.log("Native library extracted: " + target + " (" + str(len(binary)) + " bytes; ABI=" + selected.split("/")[1] + ")")
-        return target
-
-    def _chatwall_core_load(self):
-        """Load the current ChatWallCore DEX and GLES backend; retain VideoEngine compatibility."""
+    def _connect_chatwall_engine(self):
+        """Connect to the separately installed ChatWallEngine plugin; never load a private engine copy."""
         try:
-            raw = _read_payload(DEX_BEGIN, DEX_END)
-            if not raw or len(raw) < 100 or raw[:8] != b"dex\n035\0":
-                raise RuntimeError("Embedded ChatWallCore DEX is missing or invalid")
-            dex_dir = self.ctx.getDir("chatwallcore_native_dex", 0).getAbsolutePath()
-            opt_dir = self.ctx.getDir("chatwallcore_native_opt", 0).getAbsolutePath()
-            os.makedirs(dex_dir, exist_ok=True)
-            dex_path = os.path.join(dex_dir, "ChatWallCore.dex")
-            if not os.path.isfile(dex_path) or os.path.getsize(dex_path) != len(raw):
-                tmp = dex_path + ".tmp"
-                with open(tmp, "wb") as f:
-                    f.write(raw)
-                os.replace(tmp, dex_path)
-            try:
-                os.chmod(dex_path, 0o444)
-            except Exception:
-                pass
-            loader = _J("dalvik.system.DexClassLoader")(dex_path, opt_dir, None, self.ctx.getClassLoader())
-            core = loader.loadClass("com.chatwallcore.ChatWallCore")
-            Object = _J("java.lang.Object")
-            String = _J("java.lang.String")
-            Integer = _J("java.lang.Integer")
-            Long = _J("java.lang.Long")
-            Float = _J("java.lang.Float")
-            Double = _J("java.lang.Double")
-            init = core.getDeclaredMethod("initialize")
-            init.setAccessible(True)
-            init.invoke(None)
-
-            video_api = {
-                "create": core.getDeclaredMethod("createVideoEngine"),
-                "createSession": core.getDeclaredMethod("videoCreateSession", Integer.TYPE, String, Object, Object, Object, Object, Double.TYPE),
-                "start": core.getDeclaredMethod("videoStart", Integer.TYPE),
-                "onPrepared": core.getDeclaredMethod("videoOnPrepared", Integer.TYPE, Integer.TYPE, Integer.TYPE),
-                "markError": core.getDeclaredMethod("videoMarkError", Integer.TYPE),
-                "release": core.getDeclaredMethod("videoRelease", Integer.TYPE),
-                "pause": core.getDeclaredMethod("videoPause", Integer.TYPE),
-                "resume": core.getDeclaredMethod("videoResume", Integer.TYPE),
-                "destroy": core.getDeclaredMethod("videoDestroy", Integer.TYPE),
-            }
-            for method in video_api.values():
-                method.setAccessible(True)
-            self._chatwall_core_loader = loader
-            self._chatwall_core_class = core
-            self._chatwall_video_class = video_api
-
-            native_api = {
-                "create_renderer": core.getDeclaredMethod("createNativeRenderer"),
-                "available": core.getDeclaredMethod("nativeGraphicsAvailable"),
-                "load_library": core.getDeclaredMethod("nativeGraphicsLoadFromPath", String),
-                "version": core.getDeclaredMethod("nativeGraphicsVersion"),
-                "last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
-                "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
-                "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
-                "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
-                "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer"), Integer.TYPE, Integer.TYPE),
-                "blur_texture": core.getDeclaredMethod("nativeBlurTexture", Integer.TYPE, Long.TYPE, Integer.TYPE),
-                "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
-                "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
-                "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
-                "detach_surface": core.getDeclaredMethod("nativeDetachSurface", Integer.TYPE),
-                "destroy_renderer": core.getDeclaredMethod("nativeDestroyRenderer", Integer.TYPE),
-            }
-            for method in native_api.values():
-                method.setAccessible(True)
-            if not bool(native_api["available"].invoke(None)):
-                archive_data = _read_payload(NATIVE_BEGIN, NATIVE_END)
-                if not archive_data:
-                    raise RuntimeError("Embedded native ABI bundle is missing")
-                library_path = self._native_extract_library(archive_data)
-                loaded = bool(native_api["load_library"].invoke(None, String(library_path)))
-                if not loaded:
-                    raise RuntimeError("System.load failed: " + str(native_api["last_error"].invoke(None)))
-            version = str(native_api["version"].invoke(None))
+            module = sys.modules.get("chatwall_engine")
+            engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+            getter = getattr(engine, "get_runtime_api", None) if engine is not None else None
+            runtime_api = getter() if callable(getter) else None
+            if not isinstance(runtime_api, dict):
+                raise RuntimeError("ChatWallEngine is not active or does not expose its runtime API")
+            if int(runtime_api.get("api_version", 0)) != 1:
+                raise RuntimeError("Unsupported ChatWallEngine API version: " + str(runtime_api.get("api_version")))
+            native_api = runtime_api.get("native_api")
+            if not isinstance(native_api, dict) or not native_api:
+                raise RuntimeError("ChatWallEngine native API is incomplete")
+            version = runtime_api.get("version")
+            if not version:
+                raise RuntimeError("ChatWallEngine did not report its GLES version")
             self._native_api = native_api
-            self._native_core_ready = True
+            self._chatwall_video_class = runtime_api.get("video_api")
             self._chatwall_core_ready = True
-            self.log("ChatWallCore DEX + native graphics " + version + " загружены; VideoEngine bridge доступен")
+            self._native_core_ready = True
+            self._native_core_version = str(version)
+            self._native_status = "ChatWallEngine подключён"
+            self.log("ChatWallEngine API подключён: GLES " + self._native_core_version)
+            return True
         except Exception as e:
             self._chatwall_core_ready = False
             self._native_core_ready = False
+            self._native_core_version = None
+            self._native_status = "ChatWallEngine API недоступен"
             self._native_api = {}
-            self.log("ChatWallCore/native load failed; legacy Python/DEX path remains: " + str(e))
+            self._chatwall_video_class = None
+            if "chatwall_engine" in sys.modules:
+                self.log("Не удалось подключиться к ChatWallEngine: " + str(e))
+            return False
 
     def on_plugin_load(self):
         self.ctx = ApplicationLoader.applicationContext
         self._legacy_blur_load_dex()
-        self._chatwall_core_load()
+        self._connect_chatwall_engine()
         self.store = Store(lambda: self.get_setting("cfg", ""), lambda text: self.set_setting("cfg", text))
         self.frags = {}
         self.walls = {}
@@ -2581,6 +2515,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             return None
         target_parent, insert_idx, anchor_view = self._find_chat_bg_container(root, frag)
         self._hide_standard_background(frag)
+        if kind == "still" and not self._native_core_ready:
+            self._connect_chatwall_engine()
         if kind == "still" and self._native_core_ready:
             wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct())
         else:
@@ -3065,5 +3001,11 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                  on_click=lambda *a: self.copy_logs_to_clipboard()),
             Text(text="Очистить логи",
                  on_click=lambda *a: self.clear_logs()),
+            Divider(),
+            Header(text="Графическое ядро"),
+            Text(text=self._native_status,
+                 subtext=("ChatWallEngine GLES " + self._native_core_version)
+                 if self._native_core_version else
+                 "Для аппаратной отрисовки PNG/JPEG установи и включи отдельный плагин ChatWallEngine."),
         ]
         return items

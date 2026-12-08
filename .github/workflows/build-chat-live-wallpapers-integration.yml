@@ -1,10 +1,10 @@
-name: Build ChatLiveWallpapers Native Integration
+name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build19 package verification must match the plugin's explicit release marker.
+# Build21 packages the engine separately and verifies that the wallpaper consumer contains no engine payload.
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -13,7 +13,7 @@ on:
       - '.github/workflows/build-chat-live-wallpapers-integration.yml'
       - 'build.gradle'
   pull_request:
-    branches: [ native/render-target-pooling ]
+    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -111,20 +111,45 @@ jobs:
           done
           cd build/native-bundle
           zip -qr ../chatwall-native-libs.zip lib
-      - name: Package self-contained ExteraGram plugin
+      - name: Package standalone ChatWallEngine plugin
+        run: |
+          set -euo pipefail
+          python3 tools/package_chatwall_engine.py \
+            --source plugin/chatwall_engine.py \
+            --dex build/dex/classes.dex \
+            --native-zip build/chatwall-native-libs.zip \
+            --output build/plugin/ChatWallEngine.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine.plugin
+          grep -q '0.27.0-build1-separate-engine-plugin' build/plugin/ChatWallEngine.plugin
+          grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
+          grep -q 'Как пользоваться' build/plugin/ChatWallEngine.plugin
+      - name: Package ChatLiveWallpapers consumer plugin
         run: |
           set -euo pipefail
           python3 tools/package_chat_live_wallpapers.py \
             --source plugin/chat_live_wallpapers.py \
             --host-module plugin/native_chat_surface.py \
-            --dex build/dex/classes.dex \
-            --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.15-native-still-surface-build19-glass-drawable-release' build/plugin/ChatLiveWallpapers.plugin
+          python3 -m py_compile tools/native_test_plugin_template.py
+          grep -q '9.9.17-engine-api-consumer-build21' build/plugin/ChatLiveWallpapers.plugin
+          grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
+          python3 - <<'PY'
+          from pathlib import Path
+          source = Path("build/plugin/ChatLiveWallpapers.plugin").read_text(encoding="utf-8")
+          assert "\n# === CHATWALL DEX BEGIN ===\n#" not in source
+          assert "\n# === CHATWALL NATIVE BEGIN ===\n#" not in source
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.15-native-still-surface-build19-glass-drawable-release
+          name: ChatWallEngine-0.27.0-build1-separate-engine-plugin
+          path: build/plugin/ChatWallEngine.plugin
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatLiveWallpapers-9.9.17-engine-api-consumer-build21
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
+
