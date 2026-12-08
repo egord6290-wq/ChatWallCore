@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.24.0-build1: R8/RG8 channel semantics and mask channels"
+__description__ = "ChatWall Native 0.25.0-build1: GPU dual-mask composition"
 __author__ = "@DeathSpank17"
-__version__ = "0.24.0-build1"
+__version__ = "0.25.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
