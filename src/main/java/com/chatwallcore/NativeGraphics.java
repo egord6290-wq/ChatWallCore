@@ -232,6 +232,18 @@ public final class NativeGraphics {
                         rotationRadians, opacity, u0, v0, u1, v1);
     }
 
+    /** Draws a layer with blend mode: 0 normal, 1 additive, 2 multiply, 3 screen. */
+    public static boolean textureDrawRegionBlend(long sessionId, long textureId, int blendMode,
+            float x, float y, float width, float height, float rotationRadians, float opacity) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L && blendMode >= 0 && blendMode <= 3
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && nativeTextureDrawRegionBlend(sessionId, textureId, blendMode,
+                        x, y, width, height, rotationRadians, opacity);
+    }
+
     /** Draws a layer rotated around a normalized pivot within its own bounds. */
     public static boolean textureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
@@ -734,6 +746,19 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a compositor layer with normal, additive, multiply, or screen blending. */
+        public synchronized Future<Boolean> drawTextureRegionBlend(final long textureId,
+                final int blendMode, final float x, final float y, final float width, final float height,
+                final float rotationRadians, final float opacity) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionBlend(
+                            sessionId, textureId, blendMode, x, y, width, height,
+                            rotationRadians, opacity));
+                }
+            });
+        }
+
         /** Queues a layer draw using a custom normalized rotation pivot. */
         public synchronized Future<Boolean> drawTextureRegionPivot(final long textureId,
                 final float x, final float y, final float width, final float height,
@@ -1006,6 +1031,8 @@ public final class NativeGraphics {
             long mask1Id, long mask2Id, int mask1Channel, int mask2Channel, int combineMode, int channelMode,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float u0, float v0, float u1, float v1);
+    private static native boolean nativeTextureDrawRegionBlend(long sessionId, long textureId, int blendMode,
+            float x, float y, float width, float height, float rotationRadians, float opacity);
     private static native boolean nativeTextureDrawRegionPivot(long sessionId, long textureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float pivotX, float pivotY);
