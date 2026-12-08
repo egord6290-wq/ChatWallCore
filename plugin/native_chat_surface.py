@@ -636,7 +636,7 @@ class _NativeStillWall:
                          "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms %s" %
                          (self._perf_decode_ms, self._perf_bitmap_cache,
                           self._perf_bitmap_prepare_ms, self._perf_gpu_upload_wait_ms, self._perf_upload_ms,
-                          self._perf_texture_alloc_ms, self._perf_overlay_upload_ms,
+                          self._perf_texture_alloc_ms, self._perf_overlay_upload_ms, self._perf_overlay_draw_ms,
                           self._perf_blur_ms, frame_begin_ms, composition_ms, present_ms, since_attach,
                           bitmap_stage_stats))
         finally:
@@ -699,7 +699,7 @@ class _NativeStillWall:
             except Exception as e:
                 self.log("Native surface detach: " + str(e))
             self._attached = False
-        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        self.wallpaper_texture = self.overlay_texture = 0
         attached_surface, self._attached_surface = self._attached_surface, None
         if attached_surface is not None:
             try:
