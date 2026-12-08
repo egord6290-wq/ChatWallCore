@@ -42,6 +42,13 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_uv(WlcSessionId session_i
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_tint(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float red, float green, float blue, float tint_alpha);
 /** Draws a texture rotated around a normalized pivot inside its bounds (0,0 top-left; 0.5,0.5 center). */
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_pivot(WlcSessionId session_id, WlcTextureId texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float pivot_x, float pivot_y);
+/** Draws a layer with explicit sampled-channel interpretation and mask-channel selection.
+ * channel_mode: 0 native RGBA, 1 R as grayscale, 2 R as alpha, 3 R as grayscale + G as alpha.
+ * mask_channel: 0 alpha, 1 luminance, 2 red, 3 green. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_channels(WlcSessionId session_id,
+        WlcTextureId texture_id, WlcTextureId mask_texture_id, int32_t channel_mode,
+        int32_t mask_channel, float x, float y, float width, float height,
+        float rotation_radians, float opacity, float u0, float v0, float u1, float v1);
 /** Draws through a second GPU texture: mode 0 uses mask alpha, mode 1 uses Rec.601 luminance. */
 WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_mask(WlcSessionId session_id, WlcTextureId texture_id, WlcTextureId mask_texture_id, float x, float y, float width, float height, float rotation_radians, float opacity, float u0, float v0, float u1, float v1, int mask_mode);
 /** Draws into a destination rectangle: 0 stretch, 1 contain, 2 cover. */
