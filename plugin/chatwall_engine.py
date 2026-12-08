@@ -42,12 +42,13 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.28.0-asset-cache-hardening-build1"
+__version__ = "0.28.1-diagnostic-fast-close-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
 
 LOG_TAG = __id__
+DIAGNOSTIC_VISUAL_HOLD_SECONDS = 1.0
 IMAGE_PICKER_REQUEST = 62019
 
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
@@ -576,6 +577,11 @@ class ChatWallEngineDiagnostics(object):
         method = self._core_class.getDeclaredMethod(String(name), *types)
         return method.invoke(None, *args)
 
+    def _hold_visual_frame(self, generation, renderer_id):
+        """Keep a diagnostic frame visible briefly, without long blocking pauses."""
+        threading.Event().wait(DIAGNOSTIC_VISUAL_HOLD_SECONDS)
+        self._ensure_surface_test_active(generation, renderer_id)
+
     def _ensure_surface_test_active(self, generation, renderer_id):
         with self._lock:
             active = (
@@ -795,7 +801,7 @@ class ChatWallEngineDiagnostics(object):
                 return
             self._dialog = None
             self._surface_generation += 1
-        self.log("UI: окно диагностики закрыто; отменяю этап и освобождаю EGL/Surface.")
+        self.log("UI: окно диагностики закрыто; освобождаю EGL/Surface.")
         self._destroy_renderer_async()
 
     def _close_diagnostic_dialog(self):
@@ -875,7 +881,7 @@ class ChatWallEngineDiagnostics(object):
             if not ended:
                 raise RuntimeError(label + " frame present failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log(label + " visual frame presented through the existing compositor shader.")
-            threading.Event().wait(1.5)
+            self._hold_visual_frame(generation, renderer_id)
 
         try:
             texture_id = int(self._surface_future(
@@ -1037,7 +1043,7 @@ class ChatWallEngineDiagnostics(object):
             if not ended:
                 raise RuntimeError("Channel semantics frame present failed")
             self.log("Channel semantics visual frame presented: R8 grayscale, R8-as-alpha, RG8 R-as-gray/G-as-alpha, R8 red-channel mask.")
-            Thread.sleep(3000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: явная интерпретация R/RG-каналов и выбор красного/зелёного канала маски."
             self.log(self._status)
@@ -1134,7 +1140,7 @@ class ChatWallEngineDiagnostics(object):
             if not ended:
                 raise RuntimeError("Multi-mask frame present failed")
             self.log("Multi-mask visual frame presented: multiply, minimum, maximum and clamped-add; two R8 masks sampled in one GPU pass.")
-            Thread.sleep(3500)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: две независимые GPU-маски и четыре режима объединения."
             self.log(self._status)
@@ -1228,7 +1234,7 @@ class ChatWallEngineDiagnostics(object):
             if not ended:
                 raise RuntimeError("Blend-mode frame present failed")
             self.log("Blend-mode visual frame presented: normal, additive, multiply and screen; translucent overlay over a shared backdrop.")
-            Thread.sleep(4000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: четыре режима смешивания слоёв."
             self.log(self._status)
@@ -1366,7 +1372,7 @@ class ChatWallEngineDiagnostics(object):
                 raise RuntimeError("Render-target diagnostic frame present failed: " + str(
                     self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Render-target visual frame presented: isolated overlapping group at 62% opacity vs per-layer 62% opacity; nested FBO texture composited into its parent.")
-            Thread.sleep(4500)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: вложенные GPU render targets, premultiplied alpha, group opacity и восстановление родительского FBO."
             self.log(self._status)
@@ -1633,7 +1639,7 @@ class ChatWallEngineDiagnostics(object):
                 raise RuntimeError("Group mask/blend frame present failed: " + str(
                     self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Group composition visual frame presented: two child layers -> isolated FBO -> two independent R8 masks -> one masked group texture -> Normal/Additive/Multiply/Screen group blend.")
-            Thread.sleep(4500)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: маски применены к результату группы, затем вся группа смешана с фоном четырьмя режимами."
             self.log(self._status)
@@ -2163,7 +2169,7 @@ class ChatWallEngineDiagnostics(object):
             if scene_render_initial is None or not bool(scene_render_initial):
                 raise RuntimeError("Initial persistent scene render failed")
             self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
@@ -2196,7 +2202,7 @@ class ChatWallEngineDiagnostics(object):
             if scene_render is None or not bool(scene_render):
                 raise RuntimeError("Updated persistent scene render failed")
             self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
 
             removed = bool(self._surface_future(generation, renderer_id, 
@@ -2210,7 +2216,7 @@ class ChatWallEngineDiagnostics(object):
             if scene_render_after_remove is None or not bool(scene_render_after_remove):
                 raise RuntimeError("Scene render after removing one layer failed")
             self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             count_before_clear = int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
@@ -2276,7 +2282,7 @@ class ChatWallEngineDiagnostics(object):
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Initial hierarchical scene group render failed")
             self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
 
             group_update_sig = (INT_CLASS, INT_CLASS, INT_CLASS, DOUBLE_CLASS, INT_CLASS)
@@ -2288,7 +2294,7 @@ class ChatWallEngineDiagnostics(object):
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group opacity render failed")
             self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
@@ -2299,7 +2305,7 @@ class ChatWallEngineDiagnostics(object):
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group visibility render failed")
             self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 2 seconds.")
-            Thread.sleep(2000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
@@ -2492,7 +2498,7 @@ class ChatWallEngineDiagnostics(object):
             if not rendered:
                 raise RuntimeError("Selected image scene render failed")
             self.log("REAL IMAGE VISUAL CHECK: selected photo fills the Surface using COVER; hold 6 seconds.")
-            Thread.sleep(6000)
+            self._hold_visual_frame(generation, renderer_id)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: выбранное Android-изображение декодировано, загружено в GPU и выведено через persistent scene."
             self.log(self._status)
@@ -2636,6 +2642,51 @@ class ChatWallEngineDiagnostics(object):
                         except Exception:
                             pass
 
+    def _finish_successful_diagnostic(self, generation, renderer_id):
+        """Detach EGL fully, then close the fullscreen diagnostic window on success."""
+        self._ensure_surface_test_active(generation, renderer_id)
+        self.log("Diagnostic cleanup: detaching EGL before automatic window close.")
+        self._destroy_renderer_async(renderer_id)
+        with self._lock:
+            cleanup = self._cleanup_thread
+        if cleanup is not None:
+            cleanup.join(10.0)
+            if cleanup.is_alive():
+                self.log("Diagnostic cleanup WARNING: EGL detach did not finish in 10 seconds; window left open.")
+                return
+        try:
+            remaining = int(self._call("nativeGraphicsActiveSessionCount"))
+        except Exception as exception:
+            self.log("Diagnostic cleanup WARNING: unable to verify EGL session count; window left open: " + str(exception))
+            return
+        if remaining != 0:
+            self.log("Diagnostic cleanup WARNING: active EGL sessions remain (" + str(remaining) + "); window left open.")
+            return
+        self.log("Diagnostic cleanup: EGL sessions=0; scheduling automatic window close.")
+
+        def close_after_success():
+            with self._lock:
+                dialog = self._dialog
+                active = (
+                    dialog is not None
+                    and not self._unloading
+                    and self._surface_generation == generation
+                    and self._renderer_id == 0
+                )
+            if not active:
+                return
+            self.log("UI: automatic diagnostic window close after successful completion.")
+            try:
+                dialog.dismiss()
+            except Exception as exception:
+                self.log("Diagnostic auto-close warning: " + str(exception))
+
+        try:
+            from android_utils import run_on_ui_thread
+            run_on_ui_thread(close_after_success)
+        except Exception as exception:
+            self.log("Diagnostic auto-close scheduling failed: " + str(exception))
+
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
@@ -2777,6 +2828,7 @@ class ChatWallEngineDiagnostics(object):
                 self.log("Diagnostic stage: texture lifecycle stress starting.")
                 self._run_texture_lifecycle_stress_test(renderer_id, generation)
                 self.log("Diagnostic worker: all stages completed.")
+                self._finish_successful_diagnostic(generation, renderer_id)
             except _SurfaceTestCancelled as cancellation:
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
