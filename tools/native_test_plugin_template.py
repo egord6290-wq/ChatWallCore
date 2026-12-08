@@ -339,6 +339,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 root = LinearLayout(context)
                 root.setOrientation(1)
                 root.setPadding(0, 0, 0, 0)
+                # AlertDialog initially measures its custom content with a wrap-content
+                # parent. Give the root an explicit full-window size so the weighted
+                # SurfaceView receives a real, non-zero viewport after setLayout().
+                root.setLayoutParams(LinearLayout.LayoutParams(-1, -1))
                 root.addView(view)
 
                 log_scroll = ScrollView(context)
