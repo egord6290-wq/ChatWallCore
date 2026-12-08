@@ -1030,7 +1030,6 @@ class _GlassPreview:
             self.wall.update_dim(dim)
             self.wall.update_matte(matte)
             return
-        kind = media_kind(path)
         if kind == "image" and int(jclass("android.os.Build$VERSION").SDK_INT) < 28:
             return
         wall = _Wall((path,), path, kind, dim, owner.log, matte=matte, fit=False,
@@ -2499,7 +2498,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             return None
         enabled, dim = self._chat_settings()
         path = resolve_path(self.store.load(), did) if enabled else None
-        sig = (path,)
+        kind = media_kind(path) if path else None
+        blur_enabled = bool(kind == "still" and self._blur_enabled())
+        blur_signature = (blur_enabled, self._blur_radius_px() if blur_enabled else 0)
+        sig = (path, blur_signature)
         old = self.walls.get(key)
         if old is not None and old.sig == sig:
             old.update_dim(dim)
