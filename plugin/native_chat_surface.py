@@ -64,7 +64,7 @@ class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
 
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
-    # build11: use TextureView for normal View-tree composition.
+    # build11: TextureView keeps the wallpaper inside normal View-tree composition.
     def __init__(self, sig, path, dim, logger, plugin, matte=0):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
