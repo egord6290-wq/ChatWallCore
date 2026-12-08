@@ -50,6 +50,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         ANativeWindow* window) {
     wlc_graphics_internal_set_logger(androidLogError);
     if (window == nullptr) {
+        androidLogError("attach_window received null ANativeWindow");
         wlc_graphics_internal_set_last_error(
                 "attach_window received null ANativeWindow");
         return 0;
@@ -57,6 +58,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
 
     WlcEglBackend* backend = new (std::nothrow) WlcEglBackend();
     if (backend == nullptr) {
+        androidLogError("Unable to allocate EGL platform backend");
         wlc_graphics_internal_set_last_error(
                 "Unable to allocate EGL platform backend");
         return 0;
@@ -64,8 +66,10 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
 
     char error[192] = {};
     if (!wlc_egl_backend_initialize(backend, window, error, sizeof(error))) {
-        wlc_graphics_internal_set_last_error(
-                error[0] == '\0' ? "EGL backend initialization failed" : error);
+        const char* message = error[0] == '\0'
+                ? "EGL backend initialization failed" : error;
+        androidLogError(message);
+        wlc_graphics_internal_set_last_error(message);
         delete backend;
         return 0;
     }
