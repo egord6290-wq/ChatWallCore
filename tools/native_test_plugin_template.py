@@ -1155,22 +1155,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             delete(reused)
 
             # Exercise the shared 128 MiB budget without allocating the rejected 64 MiB target:
-            # 49 MiB active texture + 16 MiB pooled target leaves less than 64 MiB available.
-            budget_texture = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
-                (Integer(renderer_id),), (INT_CLASS,)))
-            if budget_texture <= 0:
-                raise RuntimeError("Unable to create texture for shared GPU budget test")
-            handles.append(budget_texture)
-            budget_buffer = ByteBuffer.allocateDirect(49 * 1024 * 1024)
-            budget_upload = bool(self._surface_future(generation, renderer_id, "nativeUploadTextureFormat",
-                (Integer(renderer_id), Long(budget_texture), budget_buffer,
-                 Integer(3584), Integer(3584), Integer(0)),
-                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS, INT_CLASS)))
-            budget_buffer = None
-            if not budget_upload:
-                raise RuntimeError("49 MiB budget-test texture upload failed: " + str(
-                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
-
+            # 49 MiB active FBO texture + 16 MiB pooled target leaves less than 64 MiB available.
+            budget_texture = create(3584, 3584)
             budget_pool_target = create(2048, 2048)
             delete(budget_pool_target)
             expected_pool_bytes = 16 * 1024 * 1024 + (128 * 96 * 4)
@@ -1195,7 +1181,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     or "rt_pool_bytes=" + str(expected_pool_bytes) not in after_rejection
                     or "rt_active_bytes=" + str(expected_active_bytes) not in after_rejection):
                 raise RuntimeError("Rejected allocation changed shared GPU budget accounting: " + after_rejection)
-            self.log("Успех: общий лимит 128 MiB учитывает активную текстуру (49 MiB) и FBO-пул (16 MiB); запрос ещё 64 MiB отклонён до GPU-аллокации, статистика не изменилась.")
+            self.log("Успех: общий лимит 128 MiB учитывает активный FBO (49 MiB) и FBO-пул (16 MiB); запрос ещё 64 MiB отклонён до GPU-аллокации, статистика не изменилась.")
             delete(budget_texture)
 
             probe = create(112, 48)
