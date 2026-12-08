@@ -125,7 +125,7 @@ jobs:
           grep -q 'отдельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
-          grep -q 'Отдельное графическое ядро GLES' build/plugin/ChatWallEngine.plugin
+          grep -q 'Custom(factory=factory.instance.java)' build/plugin/ChatWallEngine.plugin
           grep -q 'usage_note = self._create_usage_note()' build/plugin/ChatWallEngine.plugin
           grep -q 'fragment_class = fragment.getClass()' build/plugin/ChatWallEngine.plugin
           grep -q 'onActivityResultFragment' build/plugin/ChatWallEngine.plugin
