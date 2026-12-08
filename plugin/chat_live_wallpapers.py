@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build7"
+__version__ = "9.9.15-native-still-surface-build8"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -2130,6 +2130,13 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _h_create(self, param):
         frag = param.thisObject
         key = _key(frag)
+        try:
+            did = int(frag.getDialogId())
+        except Exception:
+            did = "?"
+        view = _result(param)
+        self.log("Native lifecycle: create fragment=%s dialog=%s view=%s existingWall=%s" % (
+            key, did, _key(view) if view is not None else "None", key in self.walls))
         self.frags[key] = frag
         old = self.walls.pop(key, None)  # экран пересоздан: старый слой обоев остался в старом дереве
         if old is not None:
@@ -2149,6 +2156,14 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _h_resume(self, param):
         frag = param.thisObject
+        key = _key(frag)
+        try:
+            did = int(frag.getDialogId())
+        except Exception:
+            did = "?"
+        view = frag.getFragmentView()
+        self.log("Native lifecycle: resume fragment=%s dialog=%s view=%s existingWall=%s" % (
+            key, did, _key(view) if view is not None else "None", key in self.walls))
         self._chat_frag = frag
         self.frags[_key(frag)] = frag
         wall = self._sync(frag)
@@ -2161,6 +2176,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._ensure_header_item(frag)
 
     def _h_pause(self, param):
+        self.log("Native lifecycle: pause fragment=%s hasWall=%s" % (
+            _key(param.thisObject), _key(param.thisObject) in self.walls))
         if self._chat_frag is not None and _key(self._chat_frag) == _key(param.thisObject):
             self._chat_frag = None
         wall = self.walls.get(_key(param.thisObject))
@@ -2169,6 +2186,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _h_destroy(self, param):
         key = _key(param.thisObject)
+        self.log("Native lifecycle: destroy fragment=%s hasWall=%s" % (key, key in self.walls))
         self.frags.pop(key, None)
         self.headers.pop(key, None)
         self.root_bg.pop(key, None)
