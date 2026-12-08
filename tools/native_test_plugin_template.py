@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.19.0-build1: scene layer visibility"
+__description__ = "ChatWall Native 0.19.0-build2: safe Surface-detach handling"
 __author__ = "@DeathSpank17"
-__version__ = "0.19.0-build1"
+__version__ = "0.19.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -145,7 +145,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.19.0-build1 | scene-layer-visibility | Native core 0.17.0 | DEX 0.21.0")
+            self.log("Plugin build: 0.19.0-build2 | scene-layer-visibility | Native core 0.17.0 | DEX 0.21.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
