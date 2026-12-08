@@ -30,9 +30,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build4: FrameLayout SurfaceView sizing"
+__description__ = "ChatWall Native 0.21.0-build5: single Surface UI and reachable controls"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build4"
+__version__ = "0.21.0-build5"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -201,7 +201,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build4 | framelayout-surface-sizing | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build5 | single-surface-ui-controls | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -355,6 +355,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
                 view = SurfaceView(context)
                 view.setLayoutParams(FrameLayout.LayoutParams(-1, -1))
+                view.setZOrderOnTop(False)
+                view.setZOrderMediaOverlay(False)
+                view.setClickable(False)
+                view.setFocusable(False)
                 root.addView(view)
 
                 header = LinearLayout(context)
@@ -379,6 +383,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
                 class CloseDiagnosticClickListener(dynamic_proxy(View.OnClickListener)):
                     def onClick(self, clicked_view):
+                        plugin.log("UI: нажата кнопка закрытия диагностики.")
                         plugin._close_diagnostic_dialog()
 
                 close_listener = CloseDiagnosticClickListener()
@@ -393,7 +398,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 bottom_panel = LinearLayout(context)
                 bottom_panel.setOrientation(1)
                 log_scroll = ScrollView(context)
-                log_height = int(120 * context.getResources().getDisplayMetrics().density)
+                log_height = int(56 * context.getResources().getDisplayMetrics().density)
                 log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
                 log_text = TextView(context)
                 log_text.setTextSize(12)
@@ -424,6 +429,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM),
                 )
                 self._copy_logs_listener = copy_listener
+                header.setClickable(True)
+                bottom_panel.setClickable(True)
+                header.bringToFront()
 
                 self._log_view = log_text
                 self._log_scroll = log_scroll
@@ -447,8 +455,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 view.getHolder().addCallback(callback)
                 dialog = (
                     AlertDialog.Builder(context)
-                    .setView(root)
-                    .create()
+                    .setView(root)                    .create()
                 )
 
                 class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
@@ -489,106 +496,6 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 posted = root.post(metrics)
                 self.log("Surface metrics callback queued: " + str(bool(posted)))
 
-                self._log_view = log_text
-                self._log_scroll = log_scroll
-                self._log_view.setText(String("Ожидание событий Surface…"))
-
-                class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
-                    def surfaceCreated(self, holder):
-                        plugin._surface_created(holder.getSurface())
-
-                    def surfaceChanged(self, holder, fmt, width, height):
-                        plugin.log(
-                            "Surface: surfaceChanged "
-                            + str(width) + "x" + str(height)
-                            + " format=" + str(fmt)
-                        )
-
-                    def surfaceDestroyed(self, holder):
-                        plugin._surface_destroyed()
-
-                callback = HolderCallback()
-                view.getHolder().addCallback(callback)
-                dialog = (
-                    AlertDialog.Builder(context)
-                    .setView(root)
-                    .create()
-                )
-
-                class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
-                    def onDismiss(self, dismissed_dialog):
-                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
-
-                dismiss_listener = DiagnosticDismissListener()
-                dialog.setOnDismissListener(dismiss_listener)
-                self._dismiss_listener = dismiss_listener
-                self._surface_view = view
-                self._surface_callback = callback
-                self._dialog = dialog
-                self.log("Диагностическое окно открыто; лог ниже обновляется в реальном времени.")
-                self._refresh_log_view()
-                dialog.show()
-                window = dialog.getWindow()
-                if window is not None:
-                    # Expand the diagnostic Surface to the available screen area.
-                    window.setLayout(-1, -1)
-                    self.log("Диагностический просмотр развёрнут на весь экран; Surface занимает доступную область.")
-                class SurfaceMetricsRunnable(dynamic_proxy(Runnable)):
-                    def run(self):
-                        try:
-                            holder = view.getHolder()
-                            valid = bool(holder.getSurface().isValid())
-                            plugin.log(
-                                "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
-                                + "; header=" + str(header.getHeight())
-                                + "; log=" + str(log_scroll.getHeight())
-                                + "; copy=" + str(copy_button.getHeight())
-                                + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
-                                + "; surfaceValid=" + str(valid)
-                            )
-                        except Exception as layout_error:
-                            plugin.log("Layout metrics unavailable: " + str(layout_error))
-
-                class LayoutReportRunnable(dynamic_proxy(Runnable)):
-                    def run(self):
-                        try:
-                            root_height = int(root.getHeight())
-                            reserved_height = (
-                                int(header.getHeight())
-                                + int(log_scroll.getHeight())
-                                + int(copy_button.getHeight())
-                                + int(root.getPaddingTop())
-                                + int(root.getPaddingBottom())
-                            )
-                            available_height = root_height - reserved_height
-                            if root_height <= 0 or available_height <= 0:
-                                plugin.log(
-                                    "Layout allocation failed: rootHeight=" + str(root_height)
-                                    + "; reservedHeight=" + str(reserved_height)
-                                )
-                                return
-                            params = view.getLayoutParams()
-                            params.height = available_height
-                            params.width = -1
-                            view.setLayoutParams(params)
-                            view.requestLayout()
-                            root.requestLayout()
-                            plugin.log(
-                                "Layout allocation: SurfaceView fixed height="
-                                + str(available_height) + "px (root=" + str(root_height)
-                                + "; reserved=" + str(reserved_height) + ")."
-                            )
-                            metrics = SurfaceMetricsRunnable()
-                            plugin._layout_report_listener = metrics
-                            posted_metrics = view.post(metrics)
-                            plugin.log("Surface metrics callback queued: " + str(bool(posted_metrics)))
-                        except Exception as layout_error:
-                            plugin.log("Layout allocation unavailable: " + str(layout_error))
-
-                layout_report = LayoutReportRunnable()
-                self._layout_report_listener = layout_report
-                posted = root.post(layout_report)
-                self.log("Layout allocation callback queued: " + str(bool(posted)))
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
                 self.log_exception("Surface test UI failed", exception)
@@ -897,8 +804,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             ]
             for x, y, u0, v0, u1, v1 in atlas_cells:
                 atlas_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionUv",
-                    (Integer(renderer_id), Long(atlas_handle),
-                     Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
+                    (Integer(renderer_id), Long(atlas_handle),                     Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(u0), Float(v0), Float(u1), Float(v1)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
@@ -1347,8 +1253,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS,
             )
             self.log("Real image stage: adding COVER layer to persistent scene.")
-            layer_id = int(self._surface_future(
-                generation, renderer_id, "nativeSceneLayerAdd",
+            layer_id = int(self._surface_future(                generation, renderer_id, "nativeSceneLayerAdd",
                 (Integer(renderer_id), Long(texture_id),
                  Double(0.0), Double(0.0), Double(1.0), Double(1.0),
                  Double(0.0), Double(1.0), Integer(2)),
