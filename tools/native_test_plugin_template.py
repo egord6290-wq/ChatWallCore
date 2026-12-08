@@ -18,7 +18,7 @@ from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Double, Float, Integer, Long, String, Thread
+from java.lang import Class, Double, Float, Integer, Long, Runnable, String, Thread
 from hook_utils import get_method
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build1: diagnostic controls and image-stage tracing"
+__description__ = "ChatWall Native 0.21.0-build2: Runnable layout callback fix"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build1"
+__version__ = "0.21.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -107,6 +107,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._diagnostic_running = False
         self._close_listener = None
         self._dismiss_listener = None
+        self._layout_report_listener = None
 
     def log(self, message):
         text = str(message)
@@ -199,7 +200,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build1 | diagnostic-close-stage-tracing | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build2 | runnable-layout-callback-fix | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -460,19 +461,23 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     # Expand the diagnostic Surface to the available screen area.
                     window.setLayout(-1, -1)
                     self.log("Диагностический просмотр развёрнут на весь экран; Surface занимает доступную область.")
-                def report_layout():
-                    try:
-                        holder = view.getHolder()
-                        valid = bool(holder.getSurface().isValid())
-                        plugin.log(
-                            "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
-                            + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
-                            + "; surfaceValid=" + str(valid)
-                        )
-                    except Exception as layout_error:
-                        plugin.log("Layout metrics unavailable: " + str(layout_error))
-                root.post(report_layout)
-                view.post(report_layout)
+                class LayoutReportRunnable(dynamic_proxy(Runnable)):
+                    def run(self):
+                        try:
+                            holder = view.getHolder()
+                            valid = bool(holder.getSurface().isValid())
+                            plugin.log(
+                                "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
+                                + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
+                                + "; surfaceValid=" + str(valid)
+                            )
+                        except Exception as layout_error:
+                            plugin.log("Layout metrics unavailable: " + str(layout_error))
+
+                layout_report = LayoutReportRunnable()
+                self._layout_report_listener = layout_report
+                posted = view.post(layout_report)
+                self.log("Layout metrics callback queued: " + str(bool(posted)))
             except Exception as exception:
                 self._status = "Не удалось открыть SurfaceView: " + str(exception)
                 self.log_exception("Surface test UI failed", exception)
