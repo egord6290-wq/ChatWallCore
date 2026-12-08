@@ -1,10 +1,9 @@
 #include "wlc_graphics_android.h"
 #include "wlc_graphics_internal.h"
 
-#include <EGL/egl.h>
 #include <GLES2/gl2.h>
-#include <android/native_window.h>
 #include <android/log.h>
+#include "wlc_egl_backend.h"
 
 #include <atomic>
 #include <cmath>
@@ -22,7 +21,6 @@ namespace {
 
 constexpr char kVersion[] = "0.26.0";
 constexpr char kLogTag[] = "ChatWallNative";
-constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -57,11 +55,7 @@ struct RenderTargetPoolEntry {
 };
 
 struct RenderSession {
-    ANativeWindow* window = nullptr;
-    EGLDisplay display = EGL_NO_DISPLAY;
-    bool eglInitialized = false;
-    EGLContext context = EGL_NO_CONTEXT;
-    EGLSurface surface = EGL_NO_SURFACE;
+    WlcEglBackend backend;
     bool supportsEs3 = false;
     std::thread::id ownerThread;
     GLuint texture = 0;
@@ -123,7 +117,7 @@ void setLastError(const char* message) {
 }
 
 void setEglError(const char* operation) {
-    const EGLint error = eglGetError();
+    const uint32_t error = static_cast<uint32_t>(wlc_egl_backend_last_error());
     char message[192];
     std::snprintf(message, sizeof(message), "%s (EGL error 0x%04x)",
                   operation == nullptr ? "EGL operation failed" : operation,
@@ -146,176 +140,60 @@ void destroySession(RenderSession* session) {
     if (session == nullptr) return;
     const uint64_t remainingTextures = static_cast<uint64_t>(session->textures.size());
 
-    if (session->display != EGL_NO_DISPLAY) {
-        if (session->eglInitialized) {
-            if (eglMakeCurrent(session->display, session->surface,
-                               session->surface, session->context) == EGL_TRUE) {
-                if (session->vertexBuffer != 0) {
-                    glDeleteBuffers(1, &session->vertexBuffer);
-                    session->vertexBuffer = 0;
-                }
-                for (auto& target : session->renderTargets) {
-                    if (target.second != 0) glDeleteFramebuffers(1, &target.second);
-                }
-                session->renderTargets.clear();
-                session->renderTargetStack.clear();
-                for (auto& pooled : session->renderTargetPool) {
-                    if (pooled.framebufferId != 0) glDeleteFramebuffers(1, &pooled.framebufferId);
-                    if (pooled.textureId != 0) glDeleteTextures(1, &pooled.textureId);
-                }
-                session->renderTargetPool.clear();
-                session->renderTargetPoolBytes = 0;
-                if (session->blurFramebuffer != 0) glDeleteFramebuffers(1, &session->blurFramebuffer);
-                if (session->blurTexture != 0) glDeleteTextures(1, &session->blurTexture);
-                if (session->blurProgram != 0) glDeleteProgram(session->blurProgram);
-                session->blurFramebuffer = session->blurTexture = session->blurProgram = 0;
-                session->blurScratchBytes = 0;
-                for (auto& entry : session->textures) {
-                    if (entry.second.glId != 0) glDeleteTextures(1, &entry.second.glId);
-                }
-                session->textures.clear();
-                session->textureBytes = 0;
-                if (session->texture != 0) {
-                    glDeleteTextures(1, &session->texture);
-                    session->texture = 0;
-                }
-                if (session->shaderProgram != 0) {
-                    glDeleteProgram(session->shaderProgram);
-                    session->shaderProgram = 0;
-                }
-            }
-            eglMakeCurrent(session->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
-                           EGL_NO_CONTEXT);
-
-            if (session->surface != EGL_NO_SURFACE) {
-                eglDestroySurface(session->display, session->surface);
-                session->surface = EGL_NO_SURFACE;
-            }
-
-            if (session->context != EGL_NO_CONTEXT) {
-                eglDestroyContext(session->display, session->context);
-                session->context = EGL_NO_CONTEXT;
-            }
-
-            eglTerminate(session->display);
-            session->eglInitialized = false;
+    if (session->backend.initialized
+            && wlc_egl_backend_make_current(&session->backend)) {
+        if (session->vertexBuffer != 0) {
+            glDeleteBuffers(1, &session->vertexBuffer);
+            session->vertexBuffer = 0;
         }
-        session->display = EGL_NO_DISPLAY;
+        for (auto& target : session->renderTargets) {
+            if (target.second != 0) glDeleteFramebuffers(1, &target.second);
+        }
+        session->renderTargets.clear();
+        session->renderTargetStack.clear();
+        for (auto& pooled : session->renderTargetPool) {
+            if (pooled.framebufferId != 0) glDeleteFramebuffers(1, &pooled.framebufferId);
+            if (pooled.textureId != 0) glDeleteTextures(1, &pooled.textureId);
+        }
+        session->renderTargetPool.clear();
+        session->renderTargetPoolBytes = 0;
+        if (session->blurFramebuffer != 0) glDeleteFramebuffers(1, &session->blurFramebuffer);
+        if (session->blurTexture != 0) glDeleteTextures(1, &session->blurTexture);
+        if (session->blurProgram != 0) glDeleteProgram(session->blurProgram);
+        session->blurFramebuffer = session->blurTexture = session->blurProgram = 0;
+        session->blurScratchBytes = 0;
+        for (auto& entry : session->textures) {
+            if (entry.second.glId != 0) glDeleteTextures(1, &entry.second.glId);
+        }
+        session->textures.clear();
+        session->textureBytes = 0;
+        if (session->texture != 0) {
+            glDeleteTextures(1, &session->texture);
+            session->texture = 0;
+        }
+        if (session->shaderProgram != 0) {
+            glDeleteProgram(session->shaderProgram);
+            session->shaderProgram = 0;
+        }
     }
 
-    if (session->window != nullptr) {
-        ANativeWindow_release(session->window);
-        session->window = nullptr;
-    }
-
+    wlc_egl_backend_destroy(&session->backend);
     if (remainingTextures != 0) gLiveIndependentTextures.fetch_sub(remainingTextures);
     delete session;
 }
 
 bool initializeEgl(RenderSession* session) {
-    session->display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (session->display == EGL_NO_DISPLAY) {
-        setEglError("eglGetDisplay failed");
+    char error[192] = {};
+    if (!wlc_egl_backend_initialize(&session->backend, window,
+                                    error, sizeof(error))) {
+        setLastError(error[0] == '\0' ? "EGL backend initialization failed" : error);
+        WLC_LOGE("%s", error[0] == '\0' ? "EGL backend initialization failed" : error);
         return false;
     }
 
-    EGLint major = 0;
-    EGLint minor = 0;
-    if (eglInitialize(session->display, &major, &minor) != EGL_TRUE) {
-        setEglError("eglInitialize failed");
-        return false;
-    }
-    session->eglInitialized = true;
-
-    const EGLint es3Attributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, kEglEs3Bit,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_NONE
-    };
-    const EGLint es2Attributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_NONE
-    };
-
-    EGLConfig config = nullptr;
-    EGLint configCount = 0;
-    const bool hasEs3Config =
-        eglChooseConfig(session->display, es3Attributes, &config, 1,
-                        &configCount) == EGL_TRUE && configCount > 0;
-
-    if (hasEs3Config) {
-        const EGLint es3ContextAttributes[] = {
-            EGL_CONTEXT_CLIENT_VERSION, 3,
-            EGL_NONE
-        };
-        session->context = eglCreateContext(
-            session->display, config, EGL_NO_CONTEXT, es3ContextAttributes);
-        if (session->context == EGL_NO_CONTEXT) {
-            WLC_LOGE("ES3 context creation failed; trying ES2: 0x%x",
-                     eglGetError());
-        }
-    }
-
-    if (session->context == EGL_NO_CONTEXT) {
-        config = nullptr;
-        configCount = 0;
-        if (eglChooseConfig(session->display, es2Attributes, &config, 1,
-                            &configCount) != EGL_TRUE || configCount == 0) {
-            setEglError("No compatible EGL config for ES2/ES3");
-            return false;
-        }
-
-        const EGLint es2ContextAttributes[] = {
-            EGL_CONTEXT_CLIENT_VERSION, 2,
-            EGL_NONE
-        };
-        session->context = eglCreateContext(
-            session->display, config, EGL_NO_CONTEXT, es2ContextAttributes);
-        if (session->context == EGL_NO_CONTEXT) {
-            setEglError("eglCreateContext failed for ES2");
-            return false;
-        }
-    }
-
-    EGLint nativeVisualId = 0;
-    if (eglGetConfigAttrib(session->display, config, EGL_NATIVE_VISUAL_ID,
-                           &nativeVisualId) != EGL_TRUE) {
-        setEglError("eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) failed");
-        return false;
-    }
-
-    if (ANativeWindow_setBuffersGeometry(session->window, 0, 0,
-                                         nativeVisualId) != 0) {
-        WLC_LOGE("ANativeWindow_setBuffersGeometry failed");
-        setLastError("ANativeWindow_setBuffersGeometry failed");
-        return false;
-    }
-
-    session->surface = eglCreateWindowSurface(session->display, config,
-                                               session->window, nullptr);
-    if (session->surface == EGL_NO_SURFACE) {
-        setEglError("eglCreateWindowSurface failed");
-        return false;
-    }
-
-    if (eglMakeCurrent(session->display, session->surface, session->surface,
-                       session->context) != EGL_TRUE) {
-        setEglError("eglMakeCurrent failed");
-        return false;
-    }
     const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
     session->supportsEs3 = glVersion != nullptr
             && std::string(glVersion).find("OpenGL ES 3") != std::string::npos;
-
     return true;
 }
 
@@ -482,8 +360,8 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     }
     if (!ensureTexturePipeline(session)) return false;
 
-    const int32_t windowWidth = ANativeWindow_getWidth(session->window);
-    const int32_t windowHeight = ANativeWindow_getHeight(session->window);
+    const int32_t windowWidth = wlc_egl_backend_width(&session->backend);
+    const int32_t windowHeight = wlc_egl_backend_height(&session->backend);
     if (windowWidth <= 0 || windowHeight <= 0) {
         setLastError("Native window has invalid dimensions");
         return false;
@@ -534,7 +412,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Textured quad draw failed")) return false;
-    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
+    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) {
         setEglError("eglSwapBuffers after texture render failed");
         return false;
     }
@@ -542,8 +420,8 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 }
 
 bool drawTextureOnSession(RenderSession* session, GLuint texture) {
-    const int32_t width = ANativeWindow_getWidth(session->window);
-    const int32_t height = ANativeWindow_getHeight(session->window);
+    const int32_t width = wlc_egl_backend_width(&session->backend);
+    const int32_t height = wlc_egl_backend_height(&session->backend);
     if (width <= 0 || height <= 0) { setLastError("Native window has invalid dimensions"); return false; }
     glViewport(0, 0, width, height);
     glUseProgram(session->shaderProgram);
@@ -567,7 +445,7 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     glBindBuffer(GL_ARRAY_BUFFER, 0);
     glUseProgram(0);
     if (!checkGlError("Independent texture draw failed")) return false;
-    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) { setEglError("eglSwapBuffers after independent texture draw failed"); return false; }
+    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) { setEglError("eglSwapBuffers after independent texture draw failed"); return false; }
     return true;
 }
 bool validChannel(float value) {
@@ -596,8 +474,6 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         return 0;
     }
 
-    ANativeWindow_acquire(window);
-    session->window = window;
     session->ownerThread = std::this_thread::get_id();
 
     if (!initializeEgl(session)) {
@@ -655,14 +531,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    if (eglMakeCurrent(session->display, session->surface, session->surface,
-                       session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during render failed");
         return false;
     }
 
-    const int32_t width = ANativeWindow_getWidth(session->window);
-    const int32_t height = ANativeWindow_getHeight(session->window);
+    const int32_t width = wlc_egl_backend_width(&session->backend);
+    const int32_t height = wlc_egl_backend_height(&session->backend);
     if (width <= 0 || height <= 0) {
         WLC_LOGE("Native window has invalid dimensions: %d x %d", width, height);
         setLastError("Native window has invalid dimensions");
@@ -679,7 +554,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
     glClear(GL_COLOR_BUFFER_BIT);
     if (!checkGlError("glClear failed")) return false;
 
-    if (eglSwapBuffers(session->display, session->surface) != EGL_TRUE) {
+    if (wlc_egl_backend_swap_buffers(&session->backend) != EGL_TRUE) {
         setEglError("eglSwapBuffers failed");
         return false;
     }
@@ -699,8 +574,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
         setLastError("Standalone texture render is not allowed during an active compositor frame");
         return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface,
-                       session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during texture render failed");
         return false;
     }
@@ -734,7 +608,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionI
     if (!session || session->ownerThread != std::this_thread::get_id()) { setLastError("Invalid session or thread for texture create"); return 0; }
     if (session->frameActive) { setLastError("Texture creation is not allowed during an active compositor frame"); return 0; }
     if (session->textures.size() >= kMaxSessionTextures) { setLastError("Session texture limit reached (16)"); return 0; }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture create failed"); return 0; }
     if (!ensureTexturePipeline(session)) return 0;
     GLuint glId = 0; glGenTextures(1, &glId);
     if (!glId) { setLastError("glGenTextures failed for independent texture"); return 0; }
@@ -774,7 +648,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         setLastError("Session texture limit reached (16)");
         return 0;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during render-target create failed");
         return 0;
     }
@@ -871,7 +745,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
             != session->renderTargetStack.end()) {
         setLastError("A render target cannot be sampled while it is already active for drawing"); return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during render-target begin failed"); return false;
     }
     try { session->renderTargetStack.push_back(targetId); }
@@ -883,7 +757,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
         session->renderTargetStack.pop_back();
         if (session->renderTargetStack.empty()) {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glViewport(0, 0, ANativeWindow_getWidth(session->window), ANativeWindow_getHeight(session->window));
+            glViewport(0, 0, wlc_egl_backend_width(&session->backend), wlc_egl_backend_height(&session->backend));
         } else {
             WlcTextureId parent = session->renderTargetStack.back();
             glBindFramebuffer(GL_FRAMEBUFFER, session->renderTargets[parent]);
@@ -904,13 +778,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
     if (session->renderTargetStack.empty()) {
         setLastError("No active render target to end"); return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during render-target end failed"); return false;
     }
     session->renderTargetStack.pop_back();
     if (session->renderTargetStack.empty()) {
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, ANativeWindow_getWidth(session->window), ANativeWindow_getHeight(session->window));
+        glViewport(0, 0, wlc_egl_backend_width(&session->backend), wlc_egl_backend_height(&session->backend));
     } else {
         const WlcTextureId parentId = session->renderTargetStack.back();
         auto parentFbo = session->renderTargets.find(parentId);
@@ -988,7 +862,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("R8/RG8 texture formats require an OpenGL ES 3 context");
         return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture upload failed"); return false; }
     TextureResource& texture = it->second;
     const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
@@ -1051,8 +925,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur requires an uploaded RGBA8 independent texture");
         return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface,
-                       session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during Gaussian blur failed");
         return false;
     }
@@ -1242,8 +1115,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glViewport(0, 0, ANativeWindow_getWidth(session->window),
-               ANativeWindow_getHeight(session->window));
+    glViewport(0, 0, wlc_egl_backend_width(&session->backend),
+               wlc_egl_backend_height(&session->backend));
     if (!checkGlError("Gaussian blur vertical pass failed")) return false;
     ++it->second.updates;
     return true;
@@ -1256,7 +1129,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (session->frameActive) { setLastError("Fullscreen texture draw is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
     glBindTexture(GL_TEXTURE_2D, it->second.glId);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
@@ -1284,12 +1157,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
         setLastError("A compositor frame is already active");
         return false;
     }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during frame begin failed");
         return false;
     }
-    const int32_t width = ANativeWindow_getWidth(session->window);
-    const int32_t height = ANativeWindow_getHeight(session->window);
+    const int32_t width = wlc_egl_backend_width(&session->backend);
+    const int32_t height = wlc_egl_backend_height(&session->backend);
     if (width <= 0 || height <= 0) {
         setLastError("Native window has invalid dimensions");
         return false;
@@ -1370,7 +1243,7 @@ static bool drawTextureRegionUvTintMultiMask(
     // blend operation, but select its premultiplied shader/blend-factor variant.
     // 4..7 map to premultiplied Normal/Additive/Multiply/Screen respectively.
     const int effectiveBlendMode = it->second.isRenderTarget ? blendMode + 4 : blendMode;
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) {
         setEglError("eglMakeCurrent during compositor layer draw failed");
         return false;
     }
@@ -1600,8 +1473,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_fit(
         }
         sourceWidth = it->second.width;
         sourceHeight = it->second.height;
-        viewportWidth = ANativeWindow_getWidth(session->window);
-        viewportHeight = ANativeWindow_getHeight(session->window);
+        viewportWidth = wlc_egl_backend_width(&session->backend);
+        viewportHeight = wlc_egl_backend_height(&session->backend);
     }
     if (viewportWidth <= 0 || viewportHeight <= 0) {
         setLastError("Native window has invalid dimensions for image-fit draw");
@@ -1683,7 +1556,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
     glUseProgram(0);
     glDisable(GL_BLEND);
     glBindBuffer(GL_ARRAY_BUFFER, 0);
-    const bool swapped = eglSwapBuffers(session->display, session->surface) == EGL_TRUE;
+    const bool swapped = wlc_egl_backend_swap_buffers(&session->backend) == EGL_TRUE;
     session->frameActive = false;
     if (!swapped) {
         setEglError("eglSwapBuffers after compositor frame failed");
@@ -1700,7 +1573,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     if (session->frameActive) { setLastError("Texture deletion is not allowed during an active compositor frame"); return false; }
     auto it = session->textures.find(handle);
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
-    if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
+    if (wlc_egl_backend_make_current(&session->backend) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
     auto framebuffer = session->renderTargets.find(handle);
     if (framebuffer != session->renderTargets.end() && it->second.isRenderTarget) {
         const bool poolHasRoom = session->renderTargetPool.size() < 4
