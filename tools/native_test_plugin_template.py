@@ -559,51 +559,51 @@ class ChatWallNativeTestPlugin(BasePlugin):
         try:
             dimensions = [(128, 128), (96, 64), (64, 96)]
             for index, (width, height) in enumerate(dimensions):
-                handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+                handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)))
                 if handle <= 0:
-                    raise RuntimeError("Compositor texture creation failed: " + str(self._call("nativeGraphicsLastError")))
+                    raise RuntimeError("Compositor texture creation failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 handles.append(handle)
-                pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(width), Integer(height), Integer(index)), (INT_CLASS, INT_CLASS, INT_CLASS))
-                uploaded = self._call("nativeUploadTexture", (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-                if not bool(uploaded.get()):
-                    raise RuntimeError("Compositor texture upload failed: " + str(self._call("nativeGraphicsLastError")))
+                pixels = self._surface_future(generation, renderer_id, "nativeCreateTestRgbaBuffer", (Integer(width), Integer(height), Integer(index)), (INT_CLASS, INT_CLASS, INT_CLASS))
+                uploaded = self._surface_future(generation, renderer_id, "nativeUploadTexture", (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+                if not bool(uploaded):
+                    raise RuntimeError("Compositor texture upload failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
-            atlas_handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            atlas_handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)))
             if atlas_handle <= 0:
-                raise RuntimeError("Atlas texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+                raise RuntimeError("Atlas texture handle creation failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             handles.append(atlas_handle)
-            atlas_pixels = self._call("nativeCreateTestRgbaBuffer",
+            atlas_pixels = self._surface_future(generation, renderer_id, "nativeCreateTestRgbaBuffer",
                 (Integer(256), Integer(256), Integer(4)),
                 (INT_CLASS, INT_CLASS, INT_CLASS))
-            atlas_upload = self._call("nativeUploadTexture",
+            atlas_upload = self._surface_future(generation, renderer_id, "nativeUploadTexture",
                 (Integer(renderer_id), Long(atlas_handle), atlas_pixels, Integer(256), Integer(256)),
                 (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(atlas_upload.get()):
-                raise RuntimeError("Atlas texture upload failed: " + str(self._call("nativeGraphicsLastError")))
-            atlas_sampling = self._call("nativeSetTextureSampling",
+            if not bool(atlas_upload):
+                raise RuntimeError("Atlas texture upload failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            atlas_sampling = self._surface_future(generation, renderer_id, "nativeSetTextureSampling",
                 (Integer(renderer_id), Long(atlas_handle), Integer(1), Integer(1), Integer(0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(atlas_sampling.get()):
-                raise RuntimeError("Atlas sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(atlas_sampling):
+                raise RuntimeError("Atlas sampler configuration failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
             # Separate solid-color marker atlas; variant 3 contains four opaque flat-color quadrants.
-            marker_handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            marker_handle = int(self._surface_future(generation, renderer_id, "nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)))
             if marker_handle <= 0:
-                raise RuntimeError("Pivot marker texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+                raise RuntimeError("Pivot marker texture handle creation failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             handles.append(marker_handle)
-            marker_pixels = self._call("nativeCreateTestRgbaBuffer",
+            marker_pixels = self._surface_future(generation, renderer_id, "nativeCreateTestRgbaBuffer",
                 (Integer(256), Integer(256), Integer(3)),
                 (INT_CLASS, INT_CLASS, INT_CLASS))
-            marker_upload = self._call("nativeUploadTexture",
+            marker_upload = self._surface_future(generation, renderer_id, "nativeUploadTexture",
                 (Integer(renderer_id), Long(marker_handle), marker_pixels, Integer(256), Integer(256)),
                 (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(marker_upload.get()):
-                raise RuntimeError("Pivot marker texture upload failed: " + str(self._call("nativeGraphicsLastError")))
-            marker_sampling = self._call("nativeSetTextureSampling",
+            if not bool(marker_upload):
+                raise RuntimeError("Pivot marker texture upload failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            marker_sampling = self._surface_future(generation, renderer_id, "nativeSetTextureSampling",
                 (Integer(renderer_id), Long(marker_handle), Integer(1), Integer(1), Integer(0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(marker_sampling.get()):
-                raise RuntimeError("Pivot marker sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(marker_sampling):
+                raise RuntimeError("Pivot marker sampler configuration failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Pivot markers: separate opaque solid-color atlas uploaded; marker geometry is independent of checker texture.")
 
             sampling = [
@@ -612,30 +612,30 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (handles[2], 0, 1, 0, 0),  # nearest minification, linear magnification
             ]
             for handle, min_filter, mag_filter, wrap_s, wrap_t in sampling:
-                configured = self._call("nativeSetTextureSampling",
+                configured = self._surface_future(generation, renderer_id, "nativeSetTextureSampling",
                     (Integer(renderer_id), Long(handle), Integer(min_filter), Integer(mag_filter), Integer(wrap_s), Integer(wrap_t)),
                     (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
-                if not bool(configured.get()):
-                    raise RuntimeError("Texture sampling configuration failed: " + str(self._call("nativeGraphicsLastError")))
+                if not bool(configured):
+                    raise RuntimeError("Texture sampling configuration failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
-            invalid_sampling = self._call("nativeSetTextureSampling",
+            invalid_sampling = self._surface_future(generation, renderer_id, "nativeSetTextureSampling",
                 (Integer(renderer_id), Long(handles[0]), Integer(2), Integer(0), Integer(0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
-            if bool(invalid_sampling.get()):
+            if bool(invalid_sampling):
                 raise RuntimeError("Native texture sampler accepted an invalid filter enum.")
             self.log("Texture sampling verified: nearest/linear filters and clamp/repeat/mirrored-repeat wrap modes; invalid enums rejected.")
 
-            begin = self._call("nativeFrameBegin",
+            begin = self._surface_future(generation, renderer_id, "nativeFrameBegin",
                 (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if not bool(begin.get()):
-                raise RuntimeError("Compositor frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(begin):
+                raise RuntimeError("Compositor frame begin failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = True
 
-            mid_frame_sampling = self._call("nativeSetTextureSampling",
+            mid_frame_sampling = self._surface_future(generation, renderer_id, "nativeSetTextureSampling",
                 (Integer(renderer_id), Long(handles[0]), Integer(1), Integer(1), Integer(0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
-            if bool(mid_frame_sampling.get()):
+            if bool(mid_frame_sampling):
                 raise RuntimeError("Texture sampling changed during an active compositor frame.")
             self.log("Texture sampling state verified: sampler changes are rejected during an active frame.")
 
@@ -645,19 +645,19 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (handles[2], 0.43, 0.34, 0.46, 0.46, -0.18, 0.76),
             ]
             for handle, x, y, width, height, rotation, opacity in layers:
-                drawn = self._call("nativeDrawTextureRegion",
+                drawn = self._surface_future(generation, renderer_id, "nativeDrawTextureRegion",
                     (Integer(renderer_id), Long(handle), Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(drawn.get()):
-                    raise RuntimeError("Compositor layer draw failed: " + str(self._call("nativeGraphicsLastError")))
+                if not bool(drawn):
+                    raise RuntimeError("Compositor layer draw failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
-            invalid_uv = self._call("nativeDrawTextureRegionUv",
+            invalid_uv = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionUv",
                 (Integer(renderer_id), Long(atlas_handle), Float(0.03), Float(0.78),
                  Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(-0.1), Float(0.0), Float(0.5), Float(0.5)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if bool(invalid_uv.get()):
+            if bool(invalid_uv):
                 raise RuntimeError("Atlas renderer accepted an out-of-range UV rectangle.")
 
             # Transparent RGBA patterns use linear filtering and four-texel inset UVs.
@@ -668,17 +668,17 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (0.60, 0.78, 0.515625, 0.515625, 0.984375, 0.984375),
             ]
             for x, y, u0, v0, u1, v1 in atlas_cells:
-                atlas_draw = self._call("nativeDrawTextureRegionUv",
+                atlas_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionUv",
                     (Integer(renderer_id), Long(atlas_handle),
                      Float(x), Float(y), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(u0), Float(v0), Float(u1), Float(v1)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(atlas_draw.get()):
-                    raise RuntimeError("Atlas alpha UV cell draw failed: " + str(self._call("nativeGraphicsLastError")))
+                if not bool(atlas_draw):
+                    raise RuntimeError("Atlas alpha UV cell draw failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             # GPU-side color modulation: one atlas texture, distinct layer tints, no pixel rewrite.
-            atlas_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            atlas_stats_before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)))
             tint_layers = [
                 (0.03, 0.58, 1.0, 0.28, 0.28, 1.0),
                 (0.22, 0.58, 0.28, 1.0, 0.42, 1.0),
@@ -686,113 +686,113 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (0.60, 0.58, 1.0, 0.82, 0.30, 0.72),
             ]
             for x, y, red, green, blue, tint_alpha in tint_layers:
-                tinted = self._call("nativeDrawTextureRegionTint",
+                tinted = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionTint",
                     (Integer(renderer_id), Long(atlas_handle), Float(x), Float(y),
                      Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(red), Float(green), Float(blue), Float(tint_alpha)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(tinted.get()):
-                    raise RuntimeError("GPU layer tint draw failed: " + str(self._call("nativeGraphicsLastError")))
-            invalid_tint = self._call("nativeDrawTextureRegionTint",
+                if not bool(tinted):
+                    raise RuntimeError("GPU layer tint draw failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            invalid_tint = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionTint",
                 (Integer(renderer_id), Long(atlas_handle), Float(0.80), Float(0.58),
                  Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(1.2), Float(1.0), Float(1.0), Float(1.0)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if bool(invalid_tint.get()):
+            if bool(invalid_tint):
                 raise RuntimeError("Native compositor accepted an out-of-range tint channel.")
-            atlas_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            atlas_stats_after = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)))
             if atlas_stats_before != atlas_stats_after:
                 raise RuntimeError("GPU tint unexpectedly changed texture allocation/update stats: "
                                    + atlas_stats_before + " -> " + atlas_stats_after)
             self.log("GPU color modulation: four independent RGBA tints rendered from one atlas texture; invalid tint rejected; no texture upload/allocation/update.")
 
             # GPU mask composition: source and mask textures stay resident on the GPU.
-            source_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
-            mask_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            source_stats_before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)))
+            mask_stats_before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)))
             mask_modes = [0, 1, 0, 1]  # alpha, luminance, alpha, luminance
             for index, (x, y, u0, v0, u1, v1) in enumerate(atlas_cells):
-                masked = self._call("nativeDrawTextureRegionMask",
+                masked = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMask",
                     (Integer(renderer_id), Long(handles[0]), Long(atlas_handle),
                      Float(x), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                      Float(u0), Float(v0), Float(u1), Float(v1), Integer(mask_modes[index])),
                     (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
-                if not bool(masked.get()):
-                    raise RuntimeError("GPU alpha-mask draw failed: " + str(self._call("nativeGraphicsLastError")))
-            invalid_mask_mode = self._call("nativeDrawTextureRegionMask",
+                if not bool(masked):
+                    raise RuntimeError("GPU alpha-mask draw failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            invalid_mask_mode = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMask",
                 (Integer(renderer_id), Long(handles[0]), Long(atlas_handle),
                  Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(2)),
                 (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
-            if bool(invalid_mask_mode.get()):
+            if bool(invalid_mask_mode):
                 raise RuntimeError("Native compositor accepted an invalid mask mode.")
-            invalid_mask_handle = self._call("nativeDrawTextureRegionMask",
+            invalid_mask_handle = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionMask",
                 (Integer(renderer_id), Long(handles[0]), Long(999999),
                  Float(0.80), Float(0.78), Float(0.16), Float(0.16), Float(0.0), Float(1.0),
                  Float(0.0), Float(0.0), Float(1.0), Float(1.0), Integer(0)),
                 (INT_CLASS, LONG_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
-            if bool(invalid_mask_handle.get()):
+            if bool(invalid_mask_handle):
                 raise RuntimeError("Native compositor accepted an unknown mask texture handle.")
-            source_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)).get())
-            mask_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)).get())
+            source_stats_after = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[0])), (INT_CLASS, LONG_CLASS)))
+            mask_stats_after = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(atlas_handle)), (INT_CLASS, LONG_CLASS)))
             if source_stats_before != source_stats_after or mask_stats_before != mask_stats_after:
                 raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
             self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
 
             # Validate the pivot API while the main compositor frame is active.
-            pivot_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
-            invalid_pivot = self._call("nativeDrawTextureRegionPivot",
+            pivot_stats_before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)))
+            invalid_pivot = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionPivot",
                 (Integer(renderer_id), Long(handles[1]), Float(0.79), Float(0.36),
                  Float(0.16), Float(0.10), Float(0.95), Float(1.0), Float(1.2), Float(0.5)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if bool(invalid_pivot.get()):
+            if bool(invalid_pivot):
                 raise RuntimeError("Native compositor accepted an out-of-range rotation pivot.")
-            pivot_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            pivot_stats_after = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)))
             if pivot_stats_before != pivot_stats_after:
                 raise RuntimeError("GPU pivot transform unexpectedly changed texture allocation/update stats.")
 
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
-            end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
-            if not bool(end.get()):
-                raise RuntimeError("Compositor frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            end = self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(end):
+                raise RuntimeError("Compositor frame present failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = False
             self.log("Compositor: 3 texture layers drawn with independent bounds, rotation and alpha; one eglSwapBuffers present.")
 
-            stale_draw = self._call("nativeDrawTextureRegion",
+            stale_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegion",
                 (Integer(renderer_id), Long(handles[0]), Float(0.0), Float(0.0), Float(1.0), Float(1.0), Float(0.0), Float(1.0)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if bool(stale_draw.get()):
+            if bool(stale_draw):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
             # Dedicated final frame: isolated pivot grid with visible fixed-point markers.
             # The marker is drawn at the mathematical pivot location after each rotated quad.
-            pivot_begin = self._call("nativeFrameBegin",
+            pivot_begin = self._surface_future(generation, renderer_id, "nativeFrameBegin",
                 (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if not bool(pivot_begin.get()):
-                raise RuntimeError("Pivot visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(pivot_begin):
+                raise RuntimeError("Pivot visual frame begin failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = True
 
             baseline_x, baseline_y, baseline_w, baseline_h = 0.05, 0.08, 0.18, 0.12
-            baseline = self._call("nativeDrawTextureRegionPivot",
+            baseline = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionPivot",
                 (Integer(renderer_id), Long(handles[1]), Float(baseline_x), Float(baseline_y),
                  Float(baseline_w), Float(baseline_h), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if not bool(baseline.get()):
-                raise RuntimeError("Unrotated pivot reference draw failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(baseline):
+                raise RuntimeError("Unrotated pivot reference draw failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
             pivot_cases = [
                 ("TL", 0.08, 0.39, 0.0, 0.0),
@@ -803,88 +803,88 @@ class ChatWallNativeTestPlugin(BasePlugin):
             ]
             for label, x, y, pivot_x, pivot_y in pivot_cases:
                 width, height, angle = 0.16, 0.10, 0.7853982
-                pivot_draw = self._call("nativeDrawTextureRegionPivot",
+                pivot_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionPivot",
                     (Integer(renderer_id), Long(handles[1]), Float(x), Float(y),
                      Float(width), Float(height), Float(angle), Float(1.0),
                      Float(pivot_x), Float(pivot_y)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(pivot_draw.get()):
-                    raise RuntimeError("Visible custom-pivot draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                if not bool(pivot_draw):
+                    raise RuntimeError("Visible custom-pivot draw failed for " + label + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
 
                 # Fixed pivot marker: a small unrotated square centered on the pivot.
                 marker_x = x + width * pivot_x - 0.012
                 marker_y = y + height * pivot_y - 0.012
                 # Use the dedicated marker atlas' solid red quadrant as a high-contrast marker.
                 # This keeps the marker independent of both checker and alpha-mask textures.
-                marker = self._call("nativeDrawTextureRegionUv",
+                marker = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionUv",
                     (Integer(renderer_id), Long(marker_handle), Float(marker_x), Float(marker_y),
                      Float(0.024), Float(0.024), Float(0.0), Float(1.0),
                      Float(0.0), Float(0.0), Float(0.5), Float(0.5)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-                if not bool(marker.get()):
-                    raise RuntimeError("Pivot marker draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                if not bool(marker):
+                    raise RuntimeError("Pivot marker draw failed for " + label + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 self.log("Pivot case " + label + ": angle=0.7853982 rad (45 deg), pivot=("
                          + str(pivot_x) + "," + str(pivot_y) + "), marker=("
                          + str(marker_x) + "," + str(marker_y) + ").")
 
-            pivot_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
-            if not bool(pivot_present.get()):
-                raise RuntimeError("Pivot visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            pivot_present = self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(pivot_present):
+                raise RuntimeError("Pivot visual frame present failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = False
             self.log("GPU transform visual frame presented: one unrotated reference + five separated 45-degree pivot cases (TL/TR/BL/BR/center), each with a fixed-point solid red atlas marker.")
             
 
             # Compare STRETCH, CONTAIN and COVER with one unchanged 96x64 source texture.
-            fit_begin = self._call("nativeFrameBegin",
+            fit_begin = self._surface_future(generation, renderer_id, "nativeFrameBegin",
                 (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
-            if not bool(fit_begin.get()):
-                raise RuntimeError("Image-fit visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            if not bool(fit_begin):
+                raise RuntimeError("Image-fit visual frame begin failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = True
-            fit_stats_before = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
-            invalid_fit = self._call("nativeDrawTextureRegionFit",
+            fit_stats_before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)))
+            invalid_fit = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionFit",
                 (Integer(renderer_id), Long(handles[1]), Float(0.04), Float(0.40),
                  Float(0.30), Float(0.18), Float(0.0), Float(1.0), Integer(99)),
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                  FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
-            if bool(invalid_fit.get()):
+            if bool(invalid_fit):
                 raise RuntimeError("Native image-fit API accepted an invalid mode.")
-            fit_stats_after = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            fit_stats_after = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)))
             if fit_stats_before != fit_stats_after:
                 raise RuntimeError("Image-fit validation unexpectedly changed texture resource stats.")
             fit_cases = [("STRETCH",0.03,0),("CONTAIN",0.35,1),("COVER",0.67,2)]
             for label, fit_x, fit_mode in fit_cases:
-                fit_draw = self._call("nativeDrawTextureRegionFit",
+                fit_draw = self._surface_future(generation, renderer_id, "nativeDrawTextureRegionFit",
                     (Integer(renderer_id), Long(handles[1]), Float(fit_x), Float(0.40),
                      Float(0.30), Float(0.18), Float(0.0), Float(1.0), Integer(fit_mode)),
                     (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
                      FLOAT_CLASS, FLOAT_CLASS, INT_CLASS))
-                if not bool(fit_draw.get()):
-                    raise RuntimeError("Image-fit draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                if not bool(fit_draw):
+                    raise RuntimeError("Image-fit draw failed for " + label + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 self.log("Image fit " + label + ": source=96x64, destination x=" + str(fit_x) + ", y=0.40, w=0.30, h=0.18.")
-            fit_stats_after_draws = str(self._call("nativeTextureResourceStats",
-                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            fit_stats_after_draws = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)))
             if fit_stats_before != fit_stats_after_draws:
                 raise RuntimeError("Image-fit draws unexpectedly changed texture allocation/update stats.")
             self.log("Image-fit modes: all three draws reused the same GPU texture storage.")
-            fit_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
-            if not bool(fit_present.get()):
-                raise RuntimeError("Image-fit visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            fit_present = self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(fit_present):
+                raise RuntimeError("Image-fit visual frame present failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             frame_started = False
             self.log("GPU image-fit visual frame presented: three equal destination boxes compare STRETCH, CONTAIN and COVER using one unchanged 96x64 texture.")
 
             # Submit a declarative three-layer scene as one render-thread task.
-            scene_future = self._call(
+            scene_future = self._surface_future(generation, renderer_id, 
                 "nativeRenderSceneDiagnostic",
                 (Integer(renderer_id), Long(handles[0]), Long(handles[1]), Long(handles[2])),
                 (INT_CLASS, LONG_CLASS, LONG_CLASS, LONG_CLASS),
             )
-            if scene_future is None or not bool(scene_future.get()):
-                raise RuntimeError("Ordered scene composition failed: " + str(self._call("nativeGraphicsLastError")))
+            if scene_future is None or not bool(scene_future):
+                raise RuntimeError("Ordered scene composition failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Scene composition verified: 3 ordered overlapping layers, independent texture handles, per-layer fit modes, one frame begin/present, one render-executor task.")
 
             # Persistent scene registry: add, edit, reorder, render, remove, render again.
@@ -897,7 +897,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (0.48, 0.38, 0.46, 0.46, 0.0, 0.94, 2),
             ]
             for index, spec in enumerate(layer_specs):
-                layer_id = int(self._call(
+                layer_id = int(self._surface_future(generation, renderer_id, 
                     "nativeSceneLayerAdd",
                     (Integer(renderer_id), Long(handles[index])) + tuple(Double(v) for v in spec[:6]) + (Integer(spec[6]),),
                     add_signature,
@@ -905,14 +905,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if layer_id <= 0:
                     raise RuntimeError("Scene layer add failed at index " + str(index))
                 layer_ids.append(layer_id)
-            if int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 3:
+            if int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 3:
                 raise RuntimeError("Scene layer count after add is not 3")
 
             render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
             scene_background = (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0))
             # Hold each state long enough for a human to inspect it on a phone.
-            scene_render_initial = self._call("nativeSceneRender", scene_background, render_signature)
-            if scene_render_initial is None or not bool(scene_render_initial.get()):
+            scene_render_initial = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
+            if scene_render_initial is None or not bool(scene_render_initial):
                 raise RuntimeError("Initial persistent scene render failed")
             self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
             Thread.sleep(2000)
@@ -920,21 +920,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
                                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
-            updated = bool(self._call(
+            updated = bool(self._surface_future(generation, renderer_id, 
                 "nativeSceneLayerUpdate",
                 (Integer(renderer_id), Integer(layer_ids[1]),
                  Double(0.20), Double(0.20), Double(0.58), Double(0.58),
                  Double(0.12), Double(0.58), Integer(2)),
                 update_signature,
             ))
-            reordered = bool(self._call(
+            reordered = bool(self._surface_future(generation, renderer_id, 
                 "nativeSceneLayerSetOrder",
                 (Integer(renderer_id), Integer(layer_ids[2]), Integer(-1)),
                 (INT_CLASS, INT_CLASS, INT_CLASS),
             ))
             if not updated or not reordered:
                 raise RuntimeError("Scene layer update/reorder rejected")
-            invalid_update = bool(self._call(
+            invalid_update = bool(self._surface_future(generation, renderer_id, 
                 "nativeSceneLayerUpdate",
                 (Integer(renderer_id), Integer(layer_ids[0]),
                  Double(0.90), Double(0.90), Double(0.40), Double(0.40),
@@ -944,31 +944,31 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if invalid_update:
                 raise RuntimeError("Invalid out-of-bounds scene layer update was accepted")
 
-            scene_render = self._call("nativeSceneRender", scene_background, render_signature)
-            if scene_render is None or not bool(scene_render.get()):
+            scene_render = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
+            if scene_render is None or not bool(scene_render):
                 raise RuntimeError("Updated persistent scene render failed")
             self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
             Thread.sleep(2000)
             self._ensure_surface_test_active(generation, renderer_id)
 
-            removed = bool(self._call(
+            removed = bool(self._surface_future(generation, renderer_id, 
                 "nativeSceneLayerRemove",
                 (Integer(renderer_id), Integer(layer_ids[1])),
                 (INT_CLASS, INT_CLASS),
             ))
-            if not removed or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
+            if not removed or int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
                 raise RuntimeError("Scene layer removal/count verification failed")
-            scene_render_after_remove = self._call("nativeSceneRender", scene_background, render_signature)
-            if scene_render_after_remove is None or not bool(scene_render_after_remove.get()):
+            scene_render_after_remove = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
+            if scene_render_after_remove is None or not bool(scene_render_after_remove):
                 raise RuntimeError("Scene render after removing one layer failed")
             self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
             self._ensure_surface_test_active(generation, renderer_id)
-            count_before_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
+            count_before_clear = int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
-            cleared_raw = self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,))
+            cleared_raw = self._surface_future(generation, renderer_id, "nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,))
             cleared = int(cleared_raw)
-            count_after_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
+            count_after_clear = int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: clear returned=" + str(cleared)
                      + "; entries after clear=" + str(count_after_clear))
             if cleared != count_before_clear or count_after_clear != 0:
@@ -977,7 +977,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     + ", clear_return=" + str(cleared)
                     + ", after=" + str(count_after_clear)
                 )
-            if bool(self._call(
+            if bool(self._surface_future(generation, renderer_id, 
                 "nativeSceneLayerRemove",
                 (Integer(renderer_id), Integer(layer_ids[1])),
                 (INT_CLASS, INT_CLASS),
@@ -998,13 +998,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
             # Do not enqueue late GL work after detach has begun.
             if renderer_still_owned and frame_started:
                 try:
-                    self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,)).get()
+                    self._surface_future(generation, renderer_id, "nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
                 except Exception:
                     pass
             if renderer_still_owned:
                 for handle in list(handles):
                     try:
-                        self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
+                        self._surface_future(generation, renderer_id, "nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
                     except Exception:
                         pass
 
