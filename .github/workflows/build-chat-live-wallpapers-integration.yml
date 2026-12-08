@@ -42,10 +42,10 @@ jobs:
           packages: 'ndk;27.2.12479018 cmake;3.22.1'
       - name: Configure
         run: |
-          cmake -S native -B build/native \\
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \\
-            -DANDROID_ABI="${{ matrix.abi }}" \\
-            -DANDROID_PLATFORM=android-23 \\
+          cmake -S native -B build/native \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM=android-23 \
             -DCMAKE_BUILD_TYPE=Release
       - name: Build and verify
         run: |
@@ -114,11 +114,11 @@ jobs:
       - name: Package self-contained ExteraGram plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chat_live_wallpapers.py \\
-            --source plugin/chat_live_wallpapers.py \\
-            --host-module plugin/native_chat_surface.py \\
-            --dex build/dex/classes.dex \\
-            --native-zip build/chatwall-native-libs.zip \\
+          python3 tools/package_chat_live_wallpapers.py \
+            --source plugin/chat_live_wallpapers.py \
+            --host-module plugin/native_chat_surface.py \
+            --dex build/dex/classes.dex \
+            --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           grep -q '9.9.15-native-still-surface-build19-glass-drawable-release' build/plugin/ChatLiveWallpapers.plugin
