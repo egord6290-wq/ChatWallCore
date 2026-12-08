@@ -42,6 +42,7 @@ __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JP
 __author__ = "ChatLiveWallpapers"
 __version__ = "9.9.17-engine-api-consumer-build21"
 __min_version__ = "13.2.2"
+__icon__ = "ChatWallCorePlugins/1"
 
 # Build20 release: native-core status and concise usage guidance in plugin settings.
 
