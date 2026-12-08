@@ -22,7 +22,9 @@ typedef uint64_t WlcTextureId;
 /** Creates an independently owned GPU texture (max 16 handles, 128 MiB/session). */
 typedef enum WlcPixelFormat {
     WLC_PIXEL_FORMAT_RGBA8 = 0,
-    WLC_PIXEL_FORMAT_RGB8 = 1
+    WLC_PIXEL_FORMAT_RGB8 = 1,
+    WLC_PIXEL_FORMAT_R8 = 2,
+    WLC_PIXEL_FORMAT_RG8 = 3
 } WlcPixelFormat;
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format);
