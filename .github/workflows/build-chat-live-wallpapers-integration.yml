@@ -1,6 +1,6 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build23 packages the standalone engine, checks icon metadata references, and verifies the wallpaper consumer boundary.
+# Build24 packages the standalone engine, verifies the consumer boundary, and keeps Android view teardown on the UI thread.
 
 on:
   push:
@@ -139,7 +139,7 @@ jobs:
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile tools/native_test_plugin_template.py
-          grep -q '9.9.18-engine-api-consumer-build22' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.19-ui-thread-detach-build23' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
