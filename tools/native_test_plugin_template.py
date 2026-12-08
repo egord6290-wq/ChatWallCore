@@ -540,7 +540,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                             plugin.log(
                                 "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
                                 + "; header=" + str(header.getWidth()) + "x" + str(header.getHeight())
-                                + "; log=" + str(log_scroll.getWidth()) + "x" + str(log_scroll.getHeight())
+                                + "; controls=" + str(bottom_panel.getWidth()) + "x" + str(bottom_panel.getHeight())
                                 + "; copy=" + str(copy_button.getWidth()) + "x" + str(copy_button.getHeight())
                                 + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
                                 + "; surfaceValid=" + str(valid)
