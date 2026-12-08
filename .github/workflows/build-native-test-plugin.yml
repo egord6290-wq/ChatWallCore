@@ -82,6 +82,8 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionPivot' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_pivot' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_uv' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_draw_region_multi_mask' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMultiMask' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats' build/native/exports.txt
       - uses: actions/upload-artifact@v4
