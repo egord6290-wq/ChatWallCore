@@ -142,6 +142,13 @@ Implemented in `src/main/java/com/chatwallcore/AssetCacheManager.java` and expos
 
 The host must provide a decoder Callable that performs URI permission checks and Bitmap decoding off the render thread. The API does not itself resolve URIs or create Android Bitmap instances.
 
+### Metadata bounds hardening
+
+- Assignment generations use one manager-wide monotonic sequence instead of retaining a generation-map entry for every chat ever seen.
+- Transient queue/decode/failure states are held in an access-ordered map capped at 256 entries; active jobs are retained while old terminal states are pruned.
+- Prepared entries are represented by the cache itself and are not duplicated in the state map. Missing, evicted and invalidated keys do not leave permanent state records.
+- `assetCacheSmoke` exercises hundreds of successful and failed unique keys and asserts transient state metadata remains within its fixed bound.
+
 ### Consumer preload integration — first slice
 
 ChatLiveWallpapers now connects the Engine asset API and uses it for static PNG/JPEG/BMP assignments:
