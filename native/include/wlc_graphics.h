@@ -1,8 +1,6 @@
 #ifndef CHATWALL_WLC_GRAPHICS_H
 #define CHATWALL_WLC_GRAPHICS_H
 
-#include <android/native_window.h>
-
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -81,16 +79,6 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_get_stats(WlcSessionId session_id, Wl
 WLC_GRAPHICS_API const char* wlc_graphics_version(void);
 
 /**
- * Creates an EGL session for a borrowed Android window.
- *
- * The function acquires its own ANativeWindow reference. The caller retains
- * ownership of the supplied reference and may release it after this call.
- * Returns zero on failure. The calling thread owns the resulting EGL session.
- */
-WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
-        ANativeWindow* window);
-
-/**
  * Clears and presents a solid-color diagnostic frame.
  * All channels must be finite values in the inclusive range [0, 1].
  * Must be called from the thread that attached the window.
@@ -111,12 +99,6 @@ WLC_GRAPHICS_API bool wlc_graphics_render_rgba(
 
 /** Renders a generated checkerboard through the texture/shader pipeline. */
 WLC_GRAPHICS_API bool wlc_graphics_render_test_texture(WlcSessionId session_id);
-
-/**
- * Destroys an EGL session and releases its acquired native window reference.
- * Must be called from the thread that attached the window.
- */
-WLC_GRAPHICS_API bool wlc_graphics_detach_surface(WlcSessionId session_id);
 
 /** Returns the number of currently registered EGL sessions. */
 WLC_GRAPHICS_API uint32_t wlc_graphics_active_session_count(void);
