@@ -140,7 +140,20 @@ Implemented in `src/main/java/com/chatwallcore/AssetCacheManager.java` and expos
 - Cache stores prepared CPU objects only. It has no EGL/GLuint ownership and does not upload to GPU.
 - Engine shutdown cancels workers and clears CPU state; a subsequent initialize creates a fresh manager.
 
-The host must provide a decoder Callable that performs URI permission checks and Bitmap decoding off the render thread. The API does not itself resolve URIs or create Android Bitmap instances. The wallpaper consumer is not yet wired to these methods; existing rendering remains unchanged.
+The host must provide a decoder Callable that performs URI permission checks and Bitmap decoding off the render thread. The API does not itself resolve URIs or create Android Bitmap instances.
+
+### Consumer preload integration — first slice
+
+ChatLiveWallpapers now connects the Engine asset API and uses it for static PNG/JPEG/BMP assignments:
+
+- Configured per-chat still-image assignments are queued at background priority on plugin startup.
+- When a chat becomes active, its assignment is promoted to immediate priority before the native Surface host begins rendering.
+- Reassigning a chat advances its Engine generation; clearing/changing to a non-still wallpaper removes the prior assignment.
+- Global wallpaper changes refresh already-known chat assignments; chat-specific overrides remain associated with their own source.
+- The native still-image host first waits briefly for the Engine-prepared Bitmap, then falls back to the existing process-local Bitmap cache and decoder if preload is unavailable or late.
+- Video, GIF and WebP continue through their existing playback path. GPU textures remain renderer/session-owned and are not stored in the CPU Asset Cache.
+
+This is CPU preload integration only. It does not introduce GPU texture reuse across EGL sessions or change the native upload/render contract. Device validation must cover opening a chat before preload finishes, multiple chats sharing one source, assignment replacement during decode, cache eviction under pressure, and plugin unload/reload.
 
 ### Current smoke coverage
 

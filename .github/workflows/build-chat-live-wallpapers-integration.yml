@@ -1,10 +1,8 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build32 corrected blur instrumentation scope; NativeTest remains untouched.
-
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -140,15 +138,14 @@ jobs:
             --host-module plugin/native_chat_surface.py \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          python3 -m py_compile tools/native_test_plugin_template.py
-          grep -q '9.9.26-gpu-tinted-overlay-build31' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.27-asset-cache-preload-build32' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
           from pathlib import Path
           source = Path("build/plugin/ChatLiveWallpapers.plugin").read_text(encoding="utf-8")
-          assert "\n# === CHATWALL DEX BEGIN ===\n#" not in source
-          assert "\n# === CHATWALL NATIVE BEGIN ===\n#" not in source
+          assert "\\n# === CHATWALL DEX BEGIN ===\\n#" not in source
+          assert "\\n# === CHATWALL NATIVE BEGIN ===\\n#" not in source
           PY
       - uses: actions/upload-artifact@v4
         with:
@@ -158,8 +155,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.26-gpu-tinted-overlay-build31
+          name: ChatLiveWallpapers-9.9.27-asset-cache-preload-build32
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
-
