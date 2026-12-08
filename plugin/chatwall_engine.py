@@ -42,9 +42,12 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Общее нативное графическое ядро GLES для других плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.0-build2-engine-diagnostics"
+__version__ = "0.27.0-build3-settings-recovery"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
+
+LOG_TAG = __id__
+IMAGE_PICKER_REQUEST = 62019
 
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
 DEX_END = "# === CHATWALL DEX END ==="
@@ -261,14 +264,7 @@ class ChatWallEnginePlugin(BasePlugin):
         self._chatwall_core_ready = False
 
     def _create_usage_note(self):
-        try:
-            from ui.settings import Custom
-        except Exception:
-            Custom = None
-        # A plain, non-clickable Android TextView keeps the explanation visually
-        # secondary instead of rendering it as an inactive settings row.
-        note = TextView(self.ctx)
-        note.setText(
+        message = (
             "ChatWallEngine — отдельный графический движок. Другие плагины "
             "подключаются к нему через общий API; например, ChatLiveWallpapers "
             "использует его для аппаратной отрисовки PNG/JPEG и GPU-эффектов. "
@@ -276,25 +272,51 @@ class ChatWallEnginePlugin(BasePlugin):
             "плагинов-потребителей. Не отключай ядро, пока работают плагины, "
             "которые от него зависят."
         )
-        note.setTextSize(12)
-        note.setTextColor(0xFF888888)
-        note.setPadding(
-            AndroidUtilities.dp(16), AndroidUtilities.dp(6),
-            AndroidUtilities.dp(16), AndroidUtilities.dp(10)
-        )
-        note.setGravity(3)
-        note.setSingleLine(False)
-        note.setLayoutParams(
-            jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
-        )
-        if Custom is not None:
-            try:
-                return Custom(view=note)
-            except Exception as exception:
-                self.log("Custom settings view unavailable; using plain informational text: " + str(exception))
-        return Text(text=" ", subtext=note.getText().toString())
+        try:
+            from ui.settings import Custom
+        except Exception:
+            Custom = None
+        try:
+            context = self.ctx or ApplicationLoader.applicationContext
+            if context is None:
+                raise RuntimeError("Android context is not ready")
+            note = TextView(context)
+            note.setText(message)
+            note.setTextSize(12)
+            note.setTextColor(0xFF888888)
+            note.setPadding(
+                AndroidUtilities.dp(16), AndroidUtilities.dp(6),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(10)
+            )
+            note.setGravity(3)
+            note.setSingleLine(False)
+            note.setLayoutParams(
+                jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
+            )
+            if Custom is not None:
+                try:
+                    return Custom(view=note)
+                except Exception as exception:
+                    self.log("Custom settings view unavailable; using informational text: " + str(exception))
+        except Exception as exception:
+            self.log("Usage note view unavailable; using informational text: " + str(exception))
+        return Text(text=" ", subtext=message)
 
     def create_settings(self):
+        diagnostics = []
+        try:
+            diagnostics = self._diagnostics.create_settings()
+        except Exception as exception:
+            self.log("Diagnostics settings unavailable: " + str(exception))
+            diagnostics = [
+                Header(text="ChatWall native diagnostics"),
+                Text(text="Диагностика временно недоступна", subtext=str(exception)),
+            ]
+        try:
+            usage_note = self._create_usage_note()
+        except Exception as exception:
+            self.log("Usage note unavailable: " + str(exception))
+            usage_note = Text(text=" ", subtext="ChatWallEngine — отдельный графический движок.")
         return [
             Header(text="Состояние ядра"),
             Text(
@@ -305,9 +327,9 @@ class ChatWallEnginePlugin(BasePlugin):
             ),
             Divider(),
             Header(text="О плагине"),
-            self._create_usage_note(),
+            usage_note,
             Divider(),
-        ] + self._diagnostics.create_settings()
+        ] + diagnostics
 
 
 # Full native regression suite, bound to engine-owned DEX and .so.
