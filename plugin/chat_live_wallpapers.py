@@ -39,7 +39,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Видео/GIF/WebP + native GLES PNG/JPEG-обои и полупрозрачные пузыри сообщений"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.15-native-still-surface-build11"
+__version__ = "9.9.15-native-still-surface-build12"
 __min_version__ = "13.2.2"
 
 # ======================================================================
@@ -2405,8 +2405,11 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _hide_standard_background(self, frag):
         try:
             bg = _field(frag, "backgroundView")
-            if bg is not None and int(bg.getVisibility()) != 8:
-                bg.setVisibility(8)
+            if bg is not None:
+                # Keep Telegram's anchor in layout; GONE would discard its measured bounds.
+                if int(bg.getVisibility()) != 0:
+                    bg.setVisibility(0)
+                bg.setAlpha(0.0)
             _set_field(frag, "forceDisallowApplyWallpeper", True)
             _set_field(frag, "forceDisallowRedrawThemeDescriptions", True)
         except Exception as e:
@@ -2415,8 +2418,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _show_standard_background(self, frag):
         try:
             bg = _field(frag, "backgroundView")
-            if bg is not None and int(bg.getVisibility()) != 0:
-                bg.setVisibility(0)
+            if bg is not None:
+                if int(bg.getVisibility()) != 0:
+                    bg.setVisibility(0)
+                bg.setAlpha(1.0)
             _set_field(frag, "forceDisallowApplyWallpeper", False)
             _set_field(frag, "forceDisallowRedrawThemeDescriptions", False)
         except Exception as e:
@@ -2424,13 +2429,13 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _find_chat_bg_container(self, root, frag):
         """Где вставить слой обоев: прямо над фоном чата и ниже контейнера кружка."""
-        parent, idx = None, 0
+        parent, idx, anchor = None, 0, None
         try:
             bg = _field(frag, "backgroundView")
             if bg is not None:
                 p = bg.getParent()
                 if p is not None:
-                    parent, idx = p, int(p.indexOfChild(bg)) + 1
+                    parent, idx, anchor = p, int(p.indexOfChild(bg)) + 1, bg
         except Exception as e:
             self.log(f"find_chat_bg_container: {e}")
         if parent is None:
@@ -2444,7 +2449,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                     idx = ci
         except Exception as e:
             self.log(f"find round container: {e}")
-        return parent, idx
+        return parent, idx, anchor
 
     def _sync(self, frag, root=None):
         if not self.ready:
@@ -2478,7 +2483,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         if kind == "image" and int(jclass("android.os.Build$VERSION").SDK_INT) < 28:
             self._say("GIF/WebP работают на Android 9+. Выберите видео.", error=True)
             return None
-        target_parent, insert_idx = self._find_chat_bg_container(root, frag)
+        target_parent, insert_idx, anchor_view = self._find_chat_bg_container(root, frag)
         self._hide_standard_background(frag)
         if kind == "still" and self._native_core_ready:
             wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct())
@@ -2487,7 +2492,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                          core_video_class=self._chatwall_video_class)
         try:
             _attach_started = time.monotonic()
-            wall.attach(target_parent, insert_idx)
+            if kind == "still" and self._native_core_ready:
+                wall.attach(target_parent, insert_idx, anchor_view)
+            else:
+                wall.attach(target_parent, insert_idx)
             self.log(f"PERF: wallpaper attach {int((time.monotonic() - _attach_started) * 1000)} ms")
         except Exception as e:
             self.log(f"attach failed: {e}")
