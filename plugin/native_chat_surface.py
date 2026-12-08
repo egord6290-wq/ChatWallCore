@@ -166,15 +166,59 @@ class _NativeStillWall:
                 self.anchor = None
         self._last_geometry = None
         self._last_anchor_state = None
+        self._hierarchy_logged = False
         self.log("Native chat host: TextureView inserted; anchor=%s" %
                  ("backgroundView" if self.anchor is not None else "parent fallback"))
         self._log_geometry("insert")
         self.fit()
 
+    def _log_hierarchy(self):
+        """One-shot post-layout view tree snapshot to identify the opaque chat header."""
+        if getattr(self, "_hierarchy_logged", False) or self.root is None:
+            return
+        if int(self.root.getWidth()) <= 0 or int(self.root.getHeight()) <= 0:
+            return
+        self._hierarchy_logged = True
+        rows = []
+        def walk(view, depth):
+            if view is None or len(rows) >= 100 or depth > 5:
+                return
+            try:
+                cls = str(view.getClass().getName())
+                bounds = "%d,%d,%d,%d" % (int(view.getLeft()), int(view.getTop()),
+                                           int(view.getRight()), int(view.getBottom()))
+                size = "%dx%d" % (int(view.getWidth()), int(view.getHeight()))
+                visibility = int(view.getVisibility())
+                alpha = float(view.getAlpha())
+                vid = int(view.getId())
+                id_name = ""
+                if vid > 0:
+                    try:
+                        id_name = str(view.getResources().getResourceEntryName(vid))
+                    except Exception:
+                        id_name = str(vid)
+                bg = view.getBackground()
+                bg_name = "none" if bg is None else str(bg.getClass().getName())
+                rows.append("%s%s size=%s bounds=%s vis=%d alpha=%.2f id=%s bg=%s" %
+                            ("  " * depth, cls, size, bounds, visibility, alpha, id_name, bg_name))
+                try:
+                    count = int(view.getChildCount())
+                except Exception:
+                    count = 0
+                for index in range(min(count, 30)):
+                    walk(view.getChildAt(index), depth + 1)
+            except Exception as e:
+                rows.append("%s<view diagnostic error: %s>" % ("  " * depth, str(e)))
+        walk(self.root, 0)
+        self.log("Native chat view tree (post-layout): " + " || ".join(rows))
+
     def fit(self):
         """Match the native host to Telegram backgroundView in shared parent coordinates."""
         box, root, anchor = self.box, self.root, self.anchor
-        if box is None or root is None or anchor is None:
+        if box is None or root is None:
+            return
+        if anchor is None:
+            self._log_hierarchy()
             return
         try:
             if anchor.getParent() is not root:
