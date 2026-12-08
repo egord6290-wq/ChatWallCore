@@ -198,7 +198,6 @@ public final class NativeGraphics {
             int channelMode, int maskChannel, float x, float y, float width, float height,
             float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
         return AVAILABLE && sessionId != 0L && textureId != 0L
-                && (maskTextureId == 0L || maskTextureId != textureId)
                 && channelMode >= 0 && channelMode <= 3 && maskChannel >= 0 && maskChannel <= 3
                 && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
                 && isFinite(rotationRadians) && isUnit(opacity)
