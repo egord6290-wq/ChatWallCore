@@ -1683,9 +1683,11 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
 
     def _asset_remove_assignment(self, did):
         chat_id = str(int(did))
-        assignment = self._asset_assignments.pop(chat_id, None)
         method = self._asset_api.get("remove_assignment")
-        if assignment is not None and method is not None:
+        if method is None:
+            return
+        assignment = self._asset_assignments.pop(chat_id, None)
+        if assignment is not None:
             try:
                 method.invoke(None, jclass("java.lang.String")(chat_id))
                 self.log("AssetCache: assignment removed for chat " + chat_id)
@@ -1803,7 +1805,6 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._native_status = "ChatWallEngine API недоступен"
             self._native_api = {}
             self._asset_api = {}
-            self._asset_assignments = {}
             self._chatwall_video_class = None
             if "chatwall_engine" in sys.modules:
                 self.log("Не удалось подключиться к ChatWallEngine: " + str(e))
