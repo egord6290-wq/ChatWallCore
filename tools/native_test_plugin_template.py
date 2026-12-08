@@ -198,7 +198,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.20.0-build2 | fullscreen-surface-measurement-fix | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build1 | diagnostic-close-stage-tracing | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
