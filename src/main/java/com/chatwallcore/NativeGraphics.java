@@ -188,6 +188,19 @@ public final class NativeGraphics {
                         x, y, width, height, rotationRadians, opacity, u0, v0, u1, v1, maskMode);
     }
 
+    /** Draws a layer rotated around a normalized pivot within its own bounds. */
+    public static boolean textureDrawRegionPivot(long sessionId, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float pivotX, float pivotY) {
+        return AVAILABLE && sessionId != 0L && textureId != 0L
+                && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
+                && isFinite(rotationRadians) && isUnit(opacity) && isUnit(pivotX) && isUnit(pivotY)
+                && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
+                && x + width <= 1.0f && y + height <= 1.0f
+                && nativeTextureDrawRegionPivot(sessionId, textureId, x, y, width, height,
+                        rotationRadians, opacity, pivotX, pivotY);
+    }
+
     /** Presents the active composited frame. */
     public static boolean frameEnd(long sessionId) {
         return AVAILABLE && sessionId != 0L && nativeFrameEnd(sessionId);
@@ -503,6 +516,18 @@ public final class NativeGraphics {
             });
         }
 
+        /** Queues a layer draw using a custom normalized rotation pivot. */
+        public synchronized Future<Boolean> drawTextureRegionPivot(final long textureId,
+                final float x, final float y, final float width, final float height,
+                final float rotationRadians, final float opacity, final float pivotX, final float pivotY) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && NativeGraphics.textureDrawRegionPivot(
+                            sessionId, textureId, x, y, width, height, rotationRadians, opacity, pivotX, pivotY));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> frameEnd() {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && NativeGraphics.frameEnd(sessionId)); }
@@ -668,6 +693,9 @@ public final class NativeGraphics {
     private static native boolean nativeTextureDrawRegionMask(long sessionId, long textureId, long maskTextureId,
             float x, float y, float width, float height, float rotationRadians, float opacity,
             float u0, float v0, float u1, float v1, int maskMode);
+    private static native boolean nativeTextureDrawRegionPivot(long sessionId, long textureId,
+            float x, float y, float width, float height, float rotationRadians, float opacity,
+            float pivotX, float pivotY);
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);

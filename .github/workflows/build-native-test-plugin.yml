@@ -2,7 +2,7 @@ name: Build ChatWall Native Test Plugin
 
 on:
   push:
-    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition ]
+    branches: [ native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -76,6 +76,8 @@ jobs:
           grep -q 'wlc_graphics_texture_draw_region_tint' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_mask' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionMask' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionPivot' build/native/exports.txt
+          grep -q 'wlc_graphics_texture_draw_region_pivot' build/native/exports.txt
           grep -q 'wlc_graphics_texture_draw_region_uv' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats' build/native/exports.txt
@@ -113,7 +115,7 @@ jobs:
           set -euo pipefail
           gradle --no-daemon clean jar
           mkdir -p build/dex
-          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.16.0.jar
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.17.0.jar
           test -s build/dex/classes.dex
       - name: Download ABI libraries
         uses: actions/download-artifact@v4
@@ -140,7 +142,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.14.0-build1-alpha-mask-composition
+          name: ChatWallNativeTest-0.15.0-build4-solid-pivot-markers
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30

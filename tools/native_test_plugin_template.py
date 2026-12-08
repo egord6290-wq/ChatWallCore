@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.14.0: GPU alpha/luminance mask diagnostic"
+__description__ = "ChatWall Native 0.15.0-build4: high-contrast solid pivot markers"
 __author__ = "@DeathSpank17"
-__version__ = "0.14.0-build1"
+__version__ = "0.15.0-build4"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -144,7 +144,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.14.0-build1 | alpha-mask-composition | Native core 0.15.0")
+            self.log("Plugin build: 0.15.0-build4 | layer-transform-pivot | Native core 0.16.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -489,6 +489,26 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if not bool(atlas_sampling.get()):
                 raise RuntimeError("Atlas sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
 
+            # Separate solid-color marker atlas; variant 3 contains four opaque flat-color quadrants.
+            marker_handle = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            if marker_handle <= 0:
+                raise RuntimeError("Pivot marker texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+            handles.append(marker_handle)
+            marker_pixels = self._call("nativeCreateTestRgbaBuffer",
+                (Integer(256), Integer(256), Integer(3)),
+                (INT_CLASS, INT_CLASS, INT_CLASS))
+            marker_upload = self._call("nativeUploadTexture",
+                (Integer(renderer_id), Long(marker_handle), marker_pixels, Integer(256), Integer(256)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(marker_upload.get()):
+                raise RuntimeError("Pivot marker texture upload failed: " + str(self._call("nativeGraphicsLastError")))
+            marker_sampling = self._call("nativeSetTextureSampling",
+                (Integer(renderer_id), Long(marker_handle), Integer(1), Integer(1), Integer(0), Integer(0)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS, INT_CLASS, INT_CLASS, INT_CLASS))
+            if not bool(marker_sampling.get()):
+                raise RuntimeError("Pivot marker sampler configuration failed: " + str(self._call("nativeGraphicsLastError")))
+            self.log("Pivot markers: separate opaque solid-color atlas uploaded; marker geometry is independent of checker texture.")
+
             sampling = [
                 (handles[0], 0, 0, 1, 2),  # nearest + repeat/mirrored repeat on POT texture
                 (handles[1], 1, 1, 0, 0),  # linear + clamp on NPOT texture
@@ -631,6 +651,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("GPU mask composition unexpectedly changed texture allocation/update stats.")
             self.log("GPU alpha masking: four layers use alpha/luminance from a separate atlas texture; invalid mode/handle rejected; no texture upload/allocation/update.")
 
+            # Validate the pivot API while the main compositor frame is active.
+            pivot_stats_before = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            invalid_pivot = self._call("nativeDrawTextureRegionPivot",
+                (Integer(renderer_id), Long(handles[1]), Float(0.79), Float(0.36),
+                 Float(0.16), Float(0.10), Float(0.95), Float(1.0), Float(1.2), Float(0.5)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if bool(invalid_pivot.get()):
+                raise RuntimeError("Native compositor accepted an out-of-range rotation pivot.")
+            pivot_stats_after = str(self._call("nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handles[1])), (INT_CLASS, LONG_CLASS)).get())
+            if pivot_stats_before != pivot_stats_after:
+                raise RuntimeError("GPU pivot transform unexpectedly changed texture allocation/update stats.")
+
             self.log("Atlas alpha/bleed diagnostic: 256x256 RGBA atlas, four transparent patterns, linear filtering, 4px inset UV; invalid bounds rejected.")
 
             end = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
@@ -644,8 +679,67 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if bool(stale_draw.get()):
                 raise RuntimeError("Compositor accepted a layer draw outside an active frame.")
+            # Dedicated final frame: isolated pivot grid with visible fixed-point markers.
+            # The marker is drawn at the mathematical pivot location after each rotated quad.
+            pivot_begin = self._call("nativeFrameBegin",
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(pivot_begin.get()):
+                raise RuntimeError("Pivot visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = True
+
+            baseline_x, baseline_y, baseline_w, baseline_h = 0.05, 0.08, 0.18, 0.12
+            baseline = self._call("nativeDrawTextureRegionPivot",
+                (Integer(renderer_id), Long(handles[1]), Float(baseline_x), Float(baseline_y),
+                 Float(baseline_w), Float(baseline_h), Float(0.0), Float(1.0), Float(0.5), Float(0.5)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                 FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+            if not bool(baseline.get()):
+                raise RuntimeError("Unrotated pivot reference draw failed: " + str(self._call("nativeGraphicsLastError")))
+
+            pivot_cases = [
+                ("TL", 0.08, 0.39, 0.0, 0.0),
+                ("TR", 0.40, 0.39, 1.0, 0.0),
+                ("BL", 0.72, 0.39, 0.0, 1.0),
+                ("BR", 0.24, 0.70, 1.0, 1.0),
+                ("C",  0.56, 0.70, 0.5, 0.5),
+            ]
+            for label, x, y, pivot_x, pivot_y in pivot_cases:
+                width, height, angle = 0.16, 0.10, 0.7853982
+                pivot_draw = self._call("nativeDrawTextureRegionPivot",
+                    (Integer(renderer_id), Long(handles[1]), Float(x), Float(y),
+                     Float(width), Float(height), Float(angle), Float(1.0),
+                     Float(pivot_x), Float(pivot_y)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(pivot_draw.get()):
+                    raise RuntimeError("Visible custom-pivot draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+
+                # Fixed pivot marker: a small unrotated square centered on the pivot.
+                marker_x = x + width * pivot_x - 0.012
+                marker_y = y + height * pivot_y - 0.012
+                # Use the dedicated marker atlas' solid red quadrant as a high-contrast marker.
+                # This keeps the marker independent of both checker and alpha-mask textures.
+                marker = self._call("nativeDrawTextureRegionUv",
+                    (Integer(renderer_id), Long(marker_handle), Float(marker_x), Float(marker_y),
+                     Float(0.024), Float(0.024), Float(0.0), Float(1.0),
+                     Float(0.0), Float(0.0), Float(0.5), Float(0.5)),
+                    (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                     FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
+                if not bool(marker.get()):
+                    raise RuntimeError("Pivot marker draw failed for " + label + ": " + str(self._call("nativeGraphicsLastError")))
+                self.log("Pivot case " + label + ": angle=0.7853982 rad (45 deg), pivot=("
+                         + str(pivot_x) + "," + str(pivot_y) + "), marker=("
+                         + str(marker_x) + "," + str(marker_y) + ").")
+
+            pivot_present = self._call("nativeFrameEnd", (Integer(renderer_id),), (INT_CLASS,))
+            if not bool(pivot_present.get()):
+                raise RuntimeError("Pivot visual frame present failed: " + str(self._call("nativeGraphicsLastError")))
+            frame_started = False
+            self.log("GPU transform visual frame presented: one unrotated reference + five separated 45-degree pivot cases (TL/TR/BL/BR/center), each with a fixed-point solid red atlas marker.")
+            
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas alpha/UV + RGBA tint + GPU alpha/luminance masks; без дополнительных texture uploads."
+            self._status = "Успех: compositor + atlas + RGBA tint + alpha/luminance masks + custom rotation pivots; отдельный pivot-кадр с контрастными маркерами выведен на экран."
             self.log(self._status)
         finally:
             if frame_started:
