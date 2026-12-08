@@ -15,7 +15,14 @@ The native library is split into four layers. The split is intentionally increme
 - The core does not include EGL or Android window types.
 - The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking, texture object/storage operations, framebuffer/buffer resources, and vertex draw submission have been moved into private GLES utilities, but this is still an incremental extraction. The core is not yet a renderer-independent GPU abstraction.
 
-### GLES utility boundary
+### Resource manager boundary
+
+- `src/main/cpp/wlc_resource_manager.h` owns the per-session resource registry: independent texture metadata, render-target framebuffer handles, render-target pool entries, handle allocation, and GPU memory accounting.
+- The manager is deliberately backend-command-free. It never calls GLES, activates contexts, or destroys GPU objects; the graphics core performs those operations on the owning render thread and commits the corresponding metadata changes.
+- Active texture/scratch bytes and pooled render-target bytes share the existing 128 MiB session budget. The render-target pool remains limited to four entries and 32 MiB. Texture handles remain monotonic and are not recycled.
+- Resource admission and storage replacement use overflow-safe budget checks. Pool take/cache operations update the pool ledger together with the metadata operation.
+
+## GLES utility boundary
 
 - `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
 - The utility requires an already-current GLES context and returns program handles to the caller; session ownership, uniform lookup, vertex buffers, and draw state remain in the graphics core for now.
@@ -82,7 +89,7 @@ The core takes ownership of `platform.context` when `wlc_graphics_internal_attac
 
 ## Next separation step
 
-The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. Keep texture records, resource policy, session ownership, and composition decisions in the core until a backend-neutral command boundary is justified.
+The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep texture records, resource policy, session ownership, and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 

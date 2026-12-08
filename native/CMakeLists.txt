@@ -6,6 +6,7 @@ add_library(
     wlc_graphics
     SHARED
     src/main/cpp/native_graphics.cpp
+    src/main/cpp/wlc_resource_manager.cpp
     src/main/cpp/wlc_gles_shader.cpp
     src/main/cpp/wlc_gles_texture.cpp
     src/main/cpp/wlc_gles_framebuffer.cpp
@@ -53,12 +54,18 @@ target_link_libraries(wlc_graphics PRIVATE
 add_library(wlc_c_api_header_smoke OBJECT
     src/test/c_api_header_smoke.c
 )
+add_library(wlc_resource_manager_smoke OBJECT
+    src/test/resource_manager_smoke.cpp
+)
 add_library(wlc_android_api_header_smoke OBJECT
     src/test/android_api_header_smoke.c
 )
-foreach(target wlc_c_api_header_smoke wlc_android_api_header_smoke)
-    target_include_directories(${target} PRIVATE include)
+foreach(target wlc_c_api_header_smoke wlc_android_api_header_smoke wlc_resource_manager_smoke)
+    target_include_directories(${target} PRIVATE include src/main/cpp)
     target_compile_features(${target} PRIVATE c_std_11)
+    if(target STREQUAL "wlc_resource_manager_smoke")
+        target_compile_features(${target} PRIVATE cxx_std_17)
+    endif()
     target_compile_options(${target} PRIVATE
         -Wall
         -Wextra
