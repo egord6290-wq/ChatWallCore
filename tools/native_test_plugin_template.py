@@ -1352,8 +1352,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
         return thread
 
     def on_plugin_unload(self):
-        self._unloading = True
-        self._core_loaded = False
+        with self._lock:
+            self._unloading = True
+            self._surface_generation += 1
+            self._core_loaded = False
         self._destroy_renderer_async()
         dialog = self._dialog
         self._dialog = None
