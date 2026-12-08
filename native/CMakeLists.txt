@@ -6,6 +6,7 @@ add_library(
     wlc_graphics
     SHARED
     src/main/cpp/native_graphics.cpp
+    src/main/cpp/native_graphics_jni.cpp
 )
 
 target_compile_features(wlc_graphics PRIVATE cxx_std_17)
