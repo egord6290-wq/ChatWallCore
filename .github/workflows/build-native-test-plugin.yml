@@ -157,7 +157,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.31.0-build2-render-target-budget-guard
+          name: ChatWallNativeTest-0.31.0-build3-gles-resource-utilities
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
