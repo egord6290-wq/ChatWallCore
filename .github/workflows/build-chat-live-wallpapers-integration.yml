@@ -156,7 +156,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.20-first-frame-perf-build24
+          name: ChatLiveWallpapers-9.9.21-decoded-bitmap-cache-build25
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
