@@ -12,7 +12,8 @@ from android.content import ClipData, DialogInterface, Intent
 from android.graphics import Bitmap
 from android.os import Build
 from android.util import Log
-from android.view import SurfaceHolder, SurfaceView, View
+from android.view import Gravity, SurfaceHolder, SurfaceView, View
+from android.widget import FrameLayout
 from android.widget import Button, LinearLayout, ScrollView, TextView
 from base_plugin import BasePlugin
 from client_utils import get_last_fragment
@@ -29,9 +30,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.21.0-build3: explicit SurfaceView height allocation"
+__description__ = "ChatWall Native 0.21.0-build4: FrameLayout SurfaceView sizing"
 __author__ = "@DeathSpank17"
-__version__ = "0.21.0-build3"
+__version__ = "0.21.0-build4"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -200,7 +201,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.21.0-build3 | explicit-surface-height | Native core 0.17.0 | DEX 0.20.0")
+            self.log("Plugin build: 0.21.0-build4 | framelayout-surface-sizing | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -347,16 +348,18 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     raise RuntimeError("No active fragment to host SurfaceView")
                 context = fragment.getContext()
                 plugin = self
-                root = LinearLayout(context)
-                root.setOrientation(1)
-                root.setPadding(0, 0, 0, 0)
-                # The custom root and SurfaceView receive explicit measurable bounds.
-                root.setLayoutParams(LinearLayout.LayoutParams(-1, -1))
+                # FrameLayout avoids AlertDialog/LinearLayout weight measurement quirks.
+                # SurfaceView fills the dialog; diagnostics controls overlay top/bottom.
+                root = FrameLayout(context)
+                root.setLayoutParams(FrameLayout.LayoutParams(-1, -1))
+
+                view = SurfaceView(context)
+                view.setLayoutParams(FrameLayout.LayoutParams(-1, -1))
+                root.addView(view)
 
                 header = LinearLayout(context)
                 header.setOrientation(0)
                 header.setGravity(16)
-                header.setLayoutParams(LinearLayout.LayoutParams(-1, -2))
                 title = TextView(context)
                 title.setText(String("ChatWall EGL test"))
                 title.setTextSize(18)
@@ -381,13 +384,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 close_listener = CloseDiagnosticClickListener()
                 close_button.setOnClickListener(close_listener)
                 header.addView(close_button)
-                root.addView(header)
-
-                view = SurfaceView(context)
-                view.setLayoutParams(LinearLayout.LayoutParams(-1, 0, 1.0))
-                root.addView(view)
+                root.addView(
+                    header,
+                    FrameLayout.LayoutParams(-1, -2, Gravity.TOP),
+                )
                 self._close_listener = close_listener
 
+                bottom_panel = LinearLayout(context)
+                bottom_panel.setOrientation(1)
                 log_scroll = ScrollView(context)
                 log_height = int(120 * context.getResources().getDisplayMetrics().density)
                 log_scroll.setLayoutParams(LinearLayout.LayoutParams(-1, log_height))
@@ -401,7 +405,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     int(8 * context.getResources().getDisplayMetrics().density),
                 )
                 log_scroll.addView(log_text)
-                root.addView(log_scroll)
+                bottom_panel.addView(log_scroll)
 
                 copy_button = Button(context)
                 copy_button.setText(String("Скопировать логи"))
@@ -414,8 +418,76 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
                 copy_listener = CopyLogsClickListener()
                 copy_button.setOnClickListener(copy_listener)
-                root.addView(copy_button)
+                bottom_panel.addView(copy_button)
+                root.addView(
+                    bottom_panel,
+                    FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM),
+                )
                 self._copy_logs_listener = copy_listener
+
+                self._log_view = log_text
+                self._log_scroll = log_scroll
+                self._log_view.setText(String("Ожидание событий Surface…"))
+
+                class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
+                    def surfaceCreated(self, holder):
+                        plugin._surface_created(holder.getSurface())
+
+                    def surfaceChanged(self, holder, fmt, width, height):
+                        plugin.log(
+                            "Surface: surfaceChanged "
+                            + str(width) + "x" + str(height)
+                            + " format=" + str(fmt)
+                        )
+
+                    def surfaceDestroyed(self, holder):
+                        plugin._surface_destroyed()
+
+                callback = HolderCallback()
+                view.getHolder().addCallback(callback)
+                dialog = (
+                    AlertDialog.Builder(context)
+                    .setView(root)
+                    .create()
+                )
+
+                class DiagnosticDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
+                    def onDismiss(self, dismissed_dialog):
+                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
+
+                dismiss_listener = DiagnosticDismissListener()
+                dialog.setOnDismissListener(dismiss_listener)
+                self._dismiss_listener = dismiss_listener
+                self._surface_view = view
+                self._surface_callback = callback
+                self._dialog = dialog
+                self.log("Диагностическое окно открыто; лог ниже обновляется в реальном времени.")
+                self._refresh_log_view()
+                dialog.show()
+                window = dialog.getWindow()
+                if window is not None:
+                    window.setLayout(-1, -1)
+                    self.log("Диагностический просмотр развёрнут на весь экран; SurfaceView закреплён на всю область окна.")
+                class SurfaceMetricsRunnable(dynamic_proxy(Runnable)):
+                    def run(self):
+                        try:
+                            holder = view.getHolder()
+                            valid = bool(holder.getSurface().isValid())
+                            plugin.log(
+                                "Layout metrics: root=" + str(root.getWidth()) + "x" + str(root.getHeight())
+                                + "; header=" + str(header.getWidth()) + "x" + str(header.getHeight())
+                                + "; log=" + str(log_scroll.getWidth()) + "x" + str(log_scroll.getHeight())
+                                + "; copy=" + str(copy_button.getWidth()) + "x" + str(copy_button.getHeight())
+                                + "; SurfaceView=" + str(view.getWidth()) + "x" + str(view.getHeight())
+                                + "; surfaceValid=" + str(valid)
+                            )
+                        except Exception as layout_error:
+                            plugin.log("Layout metrics unavailable: " + str(layout_error))
+
+                metrics = SurfaceMetricsRunnable()
+                self._layout_report_listener = metrics
+                posted = root.post(metrics)
+                self.log("Surface metrics callback queued: " + str(bool(posted)))
 
                 self._log_view = log_text
                 self._log_scroll = log_scroll
