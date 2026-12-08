@@ -29,6 +29,8 @@ typedef enum WlcPixelFormat {
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_texture_create(WlcSessionId session_id);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height, WlcPixelFormat format);
 WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTextureId texture_id, const uint8_t* pixels, uint32_t width, uint32_t height);
+/** Applies a separable GPU Gaussian blur in-place to an RGBA8 texture. Radius is 1..24 pixels. */
+WLC_GRAPHICS_API bool wlc_graphics_texture_blur(WlcSessionId session_id, WlcTextureId texture_id, int32_t radius);
 /** Creates an RGBA8 framebuffer-backed texture; returned handle is also sampleable. */
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(WlcSessionId session_id, uint32_t width, uint32_t height);
 /** Render targets are pooled on deletion (up to 4 entries / 32 MiB per session); exact-size targets are reused. Pool memory counts toward the 128 MiB session budget. */
