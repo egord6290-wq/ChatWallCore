@@ -1161,18 +1161,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     native_error = str(self._call("nativeGraphicsLastError"))
                     raise RuntimeError("EGL Surface attach failed: " + native_error)
 
-                with self._lock:
-                    if (self._renderer_id != renderer_id or self._unloading
-                            or generation != self._surface_generation):
-                        self.log("Lifecycle: Surface сменился во время attach; кадр не отправляю.")
-                        return
-                    frame = self._call(
-                        "nativeRenderTestBuffer",
-                        (Integer(renderer_id),),
-                        (INT_CLASS,),
-                    )
+                self._ensure_surface_test_active(generation, renderer_id)
+                frame = self._surface_future(
+                    generation, renderer_id, "nativeRenderTestBuffer",
+                    (Integer(renderer_id),), (INT_CLASS,),
+                )
                 self.log("Java direct ByteBuffer с RGBA8 отправлен через JNI в OpenGL ES; проверяю upload, shader и quad.")
-                if not bool(frame.get()):
+                if not bool(frame):
                     native_error = str(self._call("nativeGraphicsLastError"))
                     raise RuntimeError("OpenGL ES ByteBuffer frame failed: " + native_error)
                 self.log("Успех: Java ByteBuffer -> JNI -> OpenGL ES.")
@@ -1184,13 +1179,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         (bitmap, Integer(0)),
                         (OBJECT_CLASS, INT_CLASS),
                     )
-                    bitmap_future = self._call(
-                        "nativeRenderBitmap",
+                    bitmap_future = self._surface_future(
+                        generation, renderer_id, "nativeRenderBitmap",
                         (Integer(renderer_id), bitmap),
                         (INT_CLASS, OBJECT_CLASS),
                     )
                     self.log("Bitmap upload 1: ARGB_8888 → RGBA8; создаю GPU texture 256x256.")
-                    if not bool(bitmap_future.get()):
+                    if not bool(bitmap_future):
                         native_error = str(self._call("nativeGraphicsLastError"))
                         raise RuntimeError("Android Bitmap allocation upload failed: " + native_error)
                     self.log("Успех: Bitmap upload 1; texture storage allocated.")
@@ -1200,22 +1195,20 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         (bitmap, Integer(1)),
                         (OBJECT_CLASS, INT_CLASS),
                     )
-                    update_future = self._call(
-                        "nativeRenderBitmap",
+                    update_future = self._surface_future(
+                        generation, renderer_id, "nativeRenderBitmap",
                         (Integer(renderer_id), bitmap),
                         (INT_CLASS, OBJECT_CLASS),
                     )
                     self.log("Bitmap upload 2: те же 256x256, новые пиксели; проверяю обновление существующей GPU texture.")
-                    if not bool(update_future.get()):
+                    if not bool(update_future):
                         native_error = str(self._call("nativeGraphicsLastError"))
                         raise RuntimeError("Android Bitmap texture update failed: " + native_error)
 
-                    stats_future = self._call(
-                        "nativeTextureStats",
-                        (Integer(renderer_id),),
-                        (INT_CLASS,),
-                    )
-                    stats = str(stats_future.get())
+                    stats = str(self._surface_future(
+                        generation, renderer_id, "nativeTextureStats",
+                        (Integer(renderer_id),), (INT_CLASS,),
+                    ))
                     self.log("GPU texture stats: " + stats)
                     if "allocations=2" not in stats or "updates=1" not in stats or "size=256x256" not in stats:
                         raise RuntimeError("Texture reuse counters mismatch; expected allocations=2 updates=1 size=256x256, got: " + stats)
