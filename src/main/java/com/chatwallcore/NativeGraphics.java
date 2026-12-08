@@ -2,6 +2,7 @@ package com.chatwallcore;
 
 import java.nio.ByteBuffer;
 import java.lang.reflect.Method;
+import java.io.InputStream;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -431,8 +432,8 @@ public final class NativeGraphics {
                     throw new IllegalArgumentException("Bitmap dimensions are invalid");
                 }
                 long required = (long) width * (long) height * 4L;
-                if (required > 64L * 1024L * 1024L) {
-                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                if (required > 16L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 16 MiB RGBA upload limit");
                 }
 
                 int[] argb = new int[(int) ((long) width * height)];
@@ -459,6 +460,138 @@ public final class NativeGraphics {
                 throw new IllegalArgumentException(
                         "Unable to read Bitmap pixels; use a software ARGB_8888 bitmap", failure);
             }
+        }
+
+        /**
+         * Decodes an image content URI into a bounded software ARGB_8888 Bitmap.
+         * Bounds are read first; the actual decode is sampled to stay within
+         * maxDimension and a 16 MiB RGBA decode limit.
+         */
+        public static Object decodeImageUri(Object context, Object uri, int maxDimension) {
+            if (context == null || uri == null) {
+                throw new IllegalArgumentException("Context and image URI are required");
+            }
+            if (maxDimension <= 0) maxDimension = 4096;
+            maxDimension = Math.min(maxDimension, 4096);
+            Object boundsStream = null;
+            Object imageStream = null;
+            try {
+                Class<?> uriClass = Class.forName("android.net.Uri");
+                Class<?> resolverClass = Class.forName("android.content.ContentResolver");
+                Class<?> factoryClass = Class.forName("android.graphics.BitmapFactory");
+                Class<?> optionsClass = Class.forName("android.graphics.BitmapFactory$Options");
+                Class<?> rectClass = Class.forName("android.graphics.Rect");
+                Class<?> inputStreamClass = Class.forName("java.io.InputStream");
+                Object resolver = context.getClass().getMethod("getContentResolver").invoke(context);
+                Method openStream = resolverClass.getMethod("openInputStream", uriClass);
+                Method decodeStream = factoryClass.getMethod("decodeStream", inputStreamClass, rectClass, optionsClass);
+                Object bounds = optionsClass.getConstructor().newInstance();
+                optionsClass.getField("inJustDecodeBounds").setBoolean(bounds, true);
+                boundsStream = openStream.invoke(resolver, uri);
+                if (boundsStream == null) throw new IllegalArgumentException("Unable to open image URI");
+                decodeStream.invoke(null, boundsStream, null, bounds);
+                ((InputStream) boundsStream).close();
+                boundsStream = null;
+
+                int sourceWidth = optionsClass.getField("outWidth").getInt(bounds);
+                int sourceHeight = optionsClass.getField("outHeight").getInt(bounds);
+                if (sourceWidth <= 0 || sourceHeight <= 0) {
+                    throw new IllegalArgumentException("Unsupported or corrupt image source");
+                }
+                int sample = 1;
+                while (((long) sourceWidth + sample - 1L) / sample > maxDimension
+                        || ((long) sourceHeight + sample - 1L) / sample > maxDimension
+                        || (((long) sourceWidth + sample - 1L) / sample)
+                                * (((long) sourceHeight + sample - 1L) / sample) > 4L * 1024L * 1024L) {
+                    if (sample >= 128) throw new IllegalArgumentException("Image dimensions exceed decode limits");
+                    sample <<= 1;
+                }
+
+                Object options = optionsClass.getConstructor().newInstance();
+                optionsClass.getField("inJustDecodeBounds").setBoolean(options, false);
+                optionsClass.getField("inSampleSize").setInt(options, sample);
+                optionsClass.getField("inMutable").setBoolean(options, true);
+                Class<?> configClass = Class.forName("android.graphics.Bitmap$Config");
+                Object argb8888 = configClass.getField("ARGB_8888").get(null);
+                optionsClass.getField("inPreferredConfig").set(options, argb8888);
+                imageStream = openStream.invoke(resolver, uri);
+                if (imageStream == null) throw new IllegalArgumentException("Unable to reopen image URI");
+                Object bitmap = decodeStream.invoke(null, imageStream, null, options);
+                ((InputStream) imageStream).close();
+                imageStream = null;
+                if (bitmap == null) throw new IllegalArgumentException("BitmapFactory could not decode image URI");
+                int decodedWidth = ((Number) bitmap.getClass().getMethod("getWidth").invoke(bitmap)).intValue();
+                int decodedHeight = ((Number) bitmap.getClass().getMethod("getHeight").invoke(bitmap)).intValue();
+                long decodedBytes = (long) decodedWidth * (long) decodedHeight * 4L;
+                if (decodedWidth <= 0 || decodedHeight <= 0 || decodedBytes > 16L * 1024L * 1024L) {
+                    bitmap.getClass().getMethod("recycle").invoke(bitmap);
+                    throw new IllegalArgumentException("Decoded image exceeds the 16 MiB RGBA limit");
+                }
+                return bitmap;
+            } catch (IllegalArgumentException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new IllegalArgumentException("Unable to decode image URI", failure);
+            } finally {
+                try { if (boundsStream != null) ((InputStream) boundsStream).close(); } catch (Exception ignored) { }
+                try { if (imageStream != null) ((InputStream) imageStream).close(); } catch (Exception ignored) { }
+            }
+        }
+
+        /**
+         * Converts a software Android Bitmap to RGBA8 and uploads it into an
+         * independently owned GPU texture handle. The Bitmap is read before
+         * this method returns and may then be recycled by the caller.
+         */
+        public synchronized Future<Boolean> uploadBitmapTexture(
+                final long textureId, Object bitmap) {
+            if (textureId == 0L || bitmap == null) {
+                throw new IllegalArgumentException("Texture handle and Bitmap are required");
+            }
+            try {
+                Class<?> type = bitmap.getClass();
+                int width = ((Number) type.getMethod("getWidth").invoke(bitmap)).intValue();
+                int height = ((Number) type.getMethod("getHeight").invoke(bitmap)).intValue();
+                if (width <= 0 || height <= 0 || width > 8192 || height > 8192) {
+                    throw new IllegalArgumentException("Bitmap dimensions are invalid");
+                }
+                long required = (long) width * (long) height * 4L;
+                if (required > 64L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                }
+                int[] argb = new int[(int) ((long) width * height)];
+                Method getPixels = type.getMethod("getPixels", int[].class,
+                        int.class, int.class, int.class, int.class, int.class, int.class);
+                getPixels.invoke(bitmap, new Object[] {argb, Integer.valueOf(0),
+                        Integer.valueOf(width), Integer.valueOf(0), Integer.valueOf(0),
+                        Integer.valueOf(width), Integer.valueOf(height)});
+                ByteBuffer rgba = ByteBuffer.allocateDirect((int) required);
+                for (int color : argb) {
+                    rgba.put((byte) ((color >>> 16) & 0xff));
+                    rgba.put((byte) ((color >>> 8) & 0xff));
+                    rgba.put((byte) (color & 0xff));
+                    rgba.put((byte) ((color >>> 24) & 0xff));
+                }
+                rgba.flip();
+                return enqueueOwnedTextureRgba(textureId, rgba, width, height);
+            } catch (IllegalArgumentException failure) {
+                throw failure;
+            } catch (Exception failure) {
+                throw new IllegalArgumentException(
+                        "Unable to read Bitmap pixels; use a software ARGB_8888 bitmap", failure);
+            }
+        }
+
+        /** Queues an RGBA buffer owned exclusively by this renderer for a texture handle. */
+        private Future<Boolean> enqueueOwnedTextureRgba(final long textureId,
+                final ByteBuffer ownedPixels, final int width, final int height) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L && textureId != 0L
+                            && NativeGraphics.nativeUploadTexture(
+                                    sessionId, textureId, ownedPixels, width, height));
+                }
+            });
         }
 
         /** Queues a buffer owned exclusively by this renderer. */

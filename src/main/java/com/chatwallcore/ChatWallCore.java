@@ -413,6 +413,18 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.setTextureSampling(textureId, minFilter, magFilter, wrapS, wrapT);
     }
 
+    /** Decodes a content URI into a bounded software ARGB_8888 Bitmap. */
+    public static Object nativeDecodeImageUri(Object context, Object uri, int maxDimension) {
+        return NativeGraphics.Renderer.decodeImageUri(context, uri, maxDimension);
+    }
+
+    /** Converts an Android Bitmap to RGBA8 and uploads it to an independent GPU texture. */
+    public static synchronized Future<Boolean> nativeUploadBitmapTexture(
+            int id, long textureId, Object bitmap) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.uploadBitmapTexture(textureId, bitmap);
+    }
+
     /** Uploads RGBA8 pixels to one independent texture handle. */
     public static synchronized Future<Boolean> nativeUploadTexture(int id, long textureId, ByteBuffer pixels, int width, int height) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
