@@ -274,41 +274,69 @@ class ChatWallEnginePlugin(BasePlugin):
     def _create_usage_note(self):
         message = (
             "ChatWallEngine — отдельный графический движок. Другие плагины "
-            "подключаются к нему через общий API; например, ChatLiveWallpapers "
-            "использует его для аппаратной отрисовки PNG/JPEG и GPU-эффектов. "
-            "Устанавливай и включай ядро отдельно, а обновляй независимо от "
-            "плагинов-потребителей. Не отключай ядро, пока работают плагины, "
-            "которые от него зависят."
+            "подключаются к нему через общий API. ChatLiveWallpapers использует "
+            "его для аппаратной отрисовки изображений и GPU-эффектов. "
+            "Устанавливай и обновляй ядро отдельно от плагинов-потребителей. "
+            "Не отключай его, пока работают зависимые плагины."
         )
         try:
-            from ui.settings import Custom
-        except Exception:
-            Custom = None
-        try:
-            context = self.ctx or ApplicationLoader.applicationContext
-            if context is None:
-                raise RuntimeError("Android context is not ready")
-            note = TextView(context)
-            note.setText(message)
-            note.setTextSize(12)
-            note.setTextColor(0xFF888888)
-            note.setPadding(
-                AndroidUtilities.dp(16), AndroidUtilities.dp(6),
-                AndroidUtilities.dp(16), AndroidUtilities.dp(10)
-            )
-            note.setGravity(3)
-            note.setSingleLine(False)
-            note.setLayoutParams(
-                jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
-            )
-            if Custom is not None:
-                try:
-                    return Custom(view=note)
-                except Exception as exception:
-                    self.log("Custom settings view unavailable; using informational text: " + str(exception))
+            from ui.settings import Custom, SimpleSettingFactory
+            from android.widget import LinearLayout
+
+            factory = getattr(self, "_usage_note_factory", None)
+            if factory is None:
+                def create_view(context, list_view, current_account, class_guid, resources_provider):
+                    container = LinearLayout(context)
+                    container.setOrientation(LinearLayout.VERTICAL)
+                    container.setPadding(
+                        AndroidUtilities.dp(16), AndroidUtilities.dp(10),
+                        AndroidUtilities.dp(16), AndroidUtilities.dp(14)
+                    )
+                    label = TextView(context)
+                    label.setTextSize(13)
+                    label.setTextColor(0xFF888888)
+                    label.setSingleLine(False)
+                    label.setMaxLines(8)
+                    label.setHorizontallyScrolling(False)
+                    label.setIncludeFontPadding(False)
+                    label.setLineSpacing(AndroidUtilities.dp(2), 1.0)
+                    container.addView(
+                        label,
+                        jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
+                    )
+                    return container
+
+                def bind_view(view, item, divider, adapter, list_view):
+                    view.getChildAt(0).setText(message)
+
+                factory = SimpleSettingFactory(
+                    create_view,
+                    bind_view,
+                    is_clickable=False,
+                    is_shadow=False,
+                )
+                self._usage_note_factory = factory
+            return Custom(factory=factory.instance.java)
         except Exception as exception:
-            self.log("Usage note view unavailable; using informational text: " + str(exception))
-        return Text(text=" ", subtext=message)
+            self.log("Multiline usage note factory unavailable: " + str(exception))
+            try:
+                context = self.ctx or ApplicationLoader.applicationContext
+                note = TextView(context)
+                note.setText(message)
+                note.setTextSize(13)
+                note.setTextColor(0xFF888888)
+                note.setSingleLine(False)
+                note.setMaxLines(8)
+                note.setPadding(
+                    AndroidUtilities.dp(16), AndroidUtilities.dp(10),
+                    AndroidUtilities.dp(16), AndroidUtilities.dp(14)
+                )
+                note.setLayoutParams(
+                    jclass("android.widget.LinearLayout$LayoutParams")(-1, -2)
+                )
+                return Custom(view=note)
+            except Exception:
+                return Text(text=" ", subtext="ChatWallEngine — отдельный графический движок.")
 
     def create_settings(self):
         diagnostics = []
