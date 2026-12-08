@@ -17,7 +17,7 @@ from base_plugin import BasePlugin
 from client_utils import get_last_fragment
 from dalvik.system import InMemoryDexClassLoader
 from java import dynamic_proxy
-from java.lang import Class, Float, Integer, Long, String
+from java.lang import Class, Double, Float, Integer, Long, String
 from java.nio import ByteBuffer
 from org.telegram.messenger import ApplicationLoader
 from org.telegram.ui.ActionBar import AlertDialog
@@ -25,9 +25,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.17.0-build1: ordered scene composition"
+__description__ = "ChatWall Native 0.18.0-build1: persistent scene layer management"
 __author__ = "@DeathSpank17"
-__version__ = "0.17.0-build1"
+__version__ = "0.18.0-build1"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -40,6 +40,7 @@ OBJECT_CLASS = Class.forName(String("java.lang.Object"))
 STRING_CLASS = String.getClass()
 INT_CLASS = Integer.TYPE
 FLOAT_CLASS = Float.TYPE
+DOUBLE_CLASS = Double.TYPE
 LONG_CLASS = Long.TYPE
 BYTEBUFFER_CLASS = Class.forName(String("java.nio.ByteBuffer"))
 
@@ -144,7 +145,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: 0.17.0-build1 | scene-composition | Native core 0.17.0 | DEX 0.19.0")
+            self.log("Plugin build: 0.18.0-build1 | scene-layer-management | Native core 0.17.0 | DEX 0.20.0")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -789,8 +790,89 @@ class ChatWallNativeTestPlugin(BasePlugin):
             if scene_future is None or not bool(scene_future.get()):
                 raise RuntimeError("Ordered scene composition failed: " + str(self._call("nativeGraphicsLastError")))
             self.log("Scene composition verified: 3 ordered overlapping layers, independent texture handles, per-layer fit modes, one frame begin/present, one render-executor task.")
+
+            # Persistent scene registry: add, edit, reorder, render, remove, render again.
+            layer_ids = []
+            add_signature = (INT_CLASS, LONG_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
+                             DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
+            layer_specs = [
+                (0.04, 0.12, 0.52, 0.52, 0.0, 0.96, 0),
+                (0.24, 0.25, 0.52, 0.52, 0.0, 0.88, 1),
+                (0.48, 0.38, 0.46, 0.46, 0.0, 0.94, 2),
+            ]
+            for index, spec in enumerate(layer_specs):
+                layer_id = int(self._call(
+                    "nativeSceneLayerAdd",
+                    (Integer(renderer_id), Long(handles[index])) + tuple(Double(v) for v in spec[:6]) + (Integer(spec[6]),),
+                    add_signature,
+                ))
+                if layer_id <= 0:
+                    raise RuntimeError("Scene layer add failed at index " + str(index))
+                layer_ids.append(layer_id)
+            if int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 3:
+                raise RuntimeError("Scene layer count after add is not 3")
+
+            update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
+                                DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
+            updated = bool(self._call(
+                "nativeSceneLayerUpdate",
+                (Integer(renderer_id), Integer(layer_ids[1]),
+                 Double(0.20), Double(0.20), Double(0.58), Double(0.58),
+                 Double(0.12), Double(0.72), Integer(1)),
+                update_signature,
+            ))
+            reordered = bool(self._call(
+                "nativeSceneLayerSetOrder",
+                (Integer(renderer_id), Integer(layer_ids[2]), Integer(-1)),
+                (INT_CLASS, INT_CLASS, INT_CLASS),
+            ))
+            if not updated or not reordered:
+                raise RuntimeError("Scene layer update/reorder rejected")
+            invalid_update = bool(self._call(
+                "nativeSceneLayerUpdate",
+                (Integer(renderer_id), Integer(layer_ids[0]),
+                 Double(0.90), Double(0.90), Double(0.40), Double(0.40),
+                 Double(0.0), Double(1.0), Integer(0)),
+                update_signature,
+            ))
+            if invalid_update:
+                raise RuntimeError("Invalid out-of-bounds scene layer update was accepted")
+
+            render_signature = (INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS)
+            scene_render = self._call(
+                "nativeSceneRender",
+                (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0)),
+                render_signature,
+            )
+            if scene_render is None or not bool(scene_render.get()):
+                raise RuntimeError("Persistent scene render failed")
+
+            removed = bool(self._call(
+                "nativeSceneLayerRemove",
+                (Integer(renderer_id), Integer(layer_ids[1])),
+                (INT_CLASS, INT_CLASS),
+            ))
+            if not removed or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 2:
+                raise RuntimeError("Scene layer removal/count verification failed")
+            scene_render_after_remove = self._call(
+                "nativeSceneRender",
+                (Integer(renderer_id), Double(0.025), Double(0.035), Double(0.055), Double(1.0)),
+                render_signature,
+            )
+            if scene_render_after_remove is None or not bool(scene_render_after_remove.get()):
+                raise RuntimeError("Scene render after removing one layer failed")
+            cleared = int(self._call("nativeSceneClear", (Integer(renderer_id),), (INT_CLASS,)))
+            if cleared != 2 or int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,))) != 0:
+                raise RuntimeError("Scene clear did not remove the remaining two layer entries")
+            if bool(self._call(
+                "nativeSceneLayerRemove",
+                (Integer(renderer_id), Integer(layer_ids[1])),
+                (INT_CLASS, INT_CLASS),
+            )):
+                raise RuntimeError("Removing an already removed scene layer unexpectedly succeeded")
+            self.log("Persistent scene management verified: 3 stable layer IDs, parameter update, explicit reorder, invalid bounds rejected, render, single-layer removal, second render, clear; GPU textures remain independently owned.")
             self.log("Compositor state verified: layer draws outside an active frame are rejected.")
-            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition; визуальные кадры выведены."
+            self._status = "Успех: compositor + atlas + tint + alpha/luminance masks + custom pivots + STRETCH/CONTAIN/COVER fit modes + ordered scene composition + persistent scene layer management; визуальные кадры выведены."
             self.log(self._status)
         finally:
             if frame_started:
