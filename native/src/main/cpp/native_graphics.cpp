@@ -1,6 +1,6 @@
 #include <jni.h>
 
-#include "wlc_graphics.h"
+#include "wlc_graphics_android.h"
 
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
