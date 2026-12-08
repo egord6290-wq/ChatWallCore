@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.31.0-build2: render-target pooling and shared GPU budget guard"
+__description__ = "ChatWall Native 0.31.0-build3: GLES framebuffer and buffer utility extraction"
 __author__ = "@DeathSpank17"
-__version__ = "0.31.0-build2"
+__version__ = "0.31.0-build3"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
