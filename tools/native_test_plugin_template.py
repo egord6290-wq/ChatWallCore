@@ -59,9 +59,9 @@ def get_method(class_name, name, *parameter_types):
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.33.0-build1: texture binding and sampler state extraction"
+__description__ = "ChatWall Native 0.33.1-build1: one-second visual checks and automatic success close"
 __author__ = "@DeathSpank17"
-__version__ = "0.33.0-build1-texture-state"
+__version__ = "0.33.1-build1-one-second-auto-close"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -125,6 +125,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._renderer_id = 0
         self._surface_generation = 0
         self._cleanup_thread = None
+        self._last_cleanup_success = False
         self._surface_view = None
         self._surface_callback = None
         self._dialog = None
@@ -1893,8 +1894,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render_initial = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render_initial is None or not bool(scene_render_initial):
                 raise RuntimeError("Initial persistent scene render failed")
-            self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 1/3: three original layers — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
@@ -1926,8 +1927,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render is None or not bool(scene_render):
                 raise RuntimeError("Updated persistent scene render failed")
-            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
 
             removed = bool(self._surface_future(generation, renderer_id, 
@@ -1940,8 +1941,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             scene_render_after_remove = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render_after_remove is None or not bool(scene_render_after_remove):
                 raise RuntimeError("Scene render after removing one layer failed")
-            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             count_before_clear = int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
@@ -2006,8 +2007,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Initial hierarchical scene group render failed")
-            self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
 
             group_update_sig = (INT_CLASS, INT_CLASS, INT_CLASS, DOUBLE_CLASS, INT_CLASS)
@@ -2018,8 +2019,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group opacity render failed")
-            self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
@@ -2029,8 +2030,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group visibility render failed")
-            self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
@@ -2209,8 +2210,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
             ))
             if not rendered:
                 raise RuntimeError("Selected image scene render failed")
-            self.log("REAL IMAGE VISUAL CHECK: selected photo fills the Surface using COVER; hold 6 seconds.")
-            Thread.sleep(6000)
+            self.log("REAL IMAGE VISUAL CHECK: selected photo fills the Surface using COVER; hold 1 second.")
+            Thread.sleep(1000)
             self._ensure_surface_test_active(generation, renderer_id)
             self._status = "Успех: выбранное Android-изображение декодировано, загружено в GPU и выведено через persistent scene."
             self.log(self._status)
@@ -2372,6 +2373,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
         def attach_and_render():
             renderer_id = 0
+            completed_successfully = False
             self.log("Diagnostic worker: started for generation " + str(generation) + ".")
             try:
                 # Snapshot cleanup under the same lock used by Surface teardown.
@@ -2495,6 +2497,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self.log("Diagnostic stage: texture lifecycle stress starting.")
                 self._run_texture_lifecycle_stress_test(renderer_id, generation)
                 self.log("Diagnostic worker: all stages completed.")
+                completed_successfully = True
             except _SurfaceTestCancelled as cancellation:
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
@@ -2523,6 +2526,8 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     if self._surface_generation == generation:
                         self._diagnostic_running = False
                 self.log("Diagnostic worker: finished for generation " + str(generation) + ".")
+                if completed_successfully:
+                    self._close_after_successful_run(generation, renderer_id)
 
         threading.Thread(
             target=attach_and_render,
@@ -2537,17 +2542,64 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self._diagnostic_running = False
         self._destroy_renderer_async()
 
+    def _close_after_successful_run(self, generation, renderer_id):
+        """Close the diagnostic window only after native EGL teardown is verified."""
+        self.log("Diagnostic success: начинаю EGL cleanup перед автоматическим закрытием окна.")
+        cleanup = self._destroy_renderer_async(renderer_id)
+        if cleanup is None:
+            self.log("Diagnostic auto-close skipped: cleanup worker was not created.")
+            return
+        cleanup.join()
+        with self._lock:
+            cleanup_ok = self._last_cleanup_success
+            dialog = self._dialog
+            still_current = (
+                not self._unloading
+                and self._surface_generation == generation
+                and dialog is not None
+            )
+        if not cleanup_ok:
+            self.log("Diagnostic auto-close skipped: EGL cleanup не подтверждён; окно оставлено открытым.")
+            return
+        if not still_current:
+            self.log("Diagnostic auto-close skipped: окно уже закрыто или Surface заменён.")
+            return
+
+        def dismiss_on_ui():
+            with self._lock:
+                if (
+                    self._unloading
+                    or self._surface_generation != generation
+                    or self._dialog is not dialog
+                    or self._diagnostic_running
+                ):
+                    return
+            self.log("Diagnostic success: EGL cleanup подтверждён; автоматически закрываю окно.")
+            try:
+                dialog.dismiss()
+            except Exception as exception:
+                self.log("Diagnostic auto-close warning: " + str(exception))
+
+        try:
+            run_on_ui_thread(dismiss_on_ui)
+        except Exception as exception:
+            self.log("Diagnostic auto-close dispatch failed: " + str(exception))
+
     def _destroy_renderer_async(self, expected_renderer_id=None):
         with self._lock:
             renderer_id = self._renderer_id
             if expected_renderer_id is not None and renderer_id != expected_renderer_id:
-                return
+                return None
             self._renderer_id = 0
         if not renderer_id or self._core_class is None:
-            return
+            return None
+        self._last_cleanup_success = False
         self.log("Renderer cleanup запрошен: " + str(renderer_id))
 
         def detach():
+            detached = False
+            texture_cleanup_ok = True
+            remaining = -1
             try:
                 future = self._call(
                     "nativeDetachSurface",
@@ -2563,17 +2615,20 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         live_after = int(live_future.get())
                         self.log("Native independent texture handles after session teardown: " + str(live_after))
                         if live_after != int(expected_live):
+                            texture_cleanup_ok = False
                             self.log("Renderer cleanup WARNING: expected " + str(expected_live) + " live handles after detach.")
                         else:
                             self.log("Renderer cleanup: all session-owned GPU texture handles released.")
                         self._expected_live_texture_count_after_cleanup = None
                 else:
+                    texture_cleanup_ok = False
                     native_error = str(self._call("nativeGraphicsLastError"))
                     self.log(
                         "Renderer cleanup WARNING: EGL detach вернул false: "
                         + native_error
                     )
             except Exception as exception:
+                texture_cleanup_ok = False
                 self.log_exception("Surface detach failed", exception)
             try:
                 self._call(
@@ -2582,7 +2637,6 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (INT_CLASS,),
                 )
                 self.log("Renderer cleanup: renderer закрыт; проверяю число EGL-сессий.")
-                remaining = -1
                 for attempt in range(10):
                     remaining = int(self._call("nativeGraphicsActiveSessionCount"))
                     if remaining == 0:
@@ -2597,7 +2651,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 elif remaining < 0:
                     self.log("Native diagnostics WARNING: не удалось получить число EGL-сессий.")
             except Exception as exception:
+                texture_cleanup_ok = False
                 self.log_exception("Renderer destroy failed", exception)
+            with self._lock:
+                self._last_cleanup_success = bool(detached and texture_cleanup_ok and remaining == 0)
 
         cleanup = threading.Thread(
             target=detach,
@@ -2607,6 +2664,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         with self._lock:
             self._cleanup_thread = cleanup
         cleanup.start()
+        return cleanup
 
     def on_plugin_load(self):
         self._unloading = False
