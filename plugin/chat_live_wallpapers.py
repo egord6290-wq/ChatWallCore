@@ -9,6 +9,7 @@ import base64
 import datetime
 import io
 import json
+import lzma
 import os
 import threading
 import zipfile
