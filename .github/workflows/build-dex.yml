@@ -31,7 +31,7 @@ jobs:
           "$SDKMANAGER" --install "build-tools;35.0.0"
           test -x "$ANDROID_HOME/build-tools/35.0.0/d8"
       - name: Compile Java
-        run: gradle --no-daemon clean jar
+        run: gradle --no-daemon clean jar assetCacheSmoke
       - name: Convert JAR to DEX
         shell: bash
         run: |
