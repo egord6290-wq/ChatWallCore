@@ -432,8 +432,8 @@ public final class NativeGraphics {
                     throw new IllegalArgumentException("Bitmap dimensions are invalid");
                 }
                 long required = (long) width * (long) height * 4L;
-                if (required > 64L * 1024L * 1024L) {
-                    throw new IllegalArgumentException("Bitmap exceeds the 64 MiB RGBA upload limit");
+                if (required > 16L * 1024L * 1024L) {
+                    throw new IllegalArgumentException("Bitmap exceeds the 16 MiB RGBA upload limit");
                 }
 
                 int[] argb = new int[(int) ((long) width * height)];
@@ -465,7 +465,7 @@ public final class NativeGraphics {
         /**
          * Decodes an image content URI into a bounded software ARGB_8888 Bitmap.
          * Bounds are read first; the actual decode is sampled to stay within
-         * maxDimension and the 64 MiB RGBA working-set limit.
+         * maxDimension and a 16 MiB RGBA decode limit.
          */
         public static Object decodeImageUri(Object context, Object uri, int maxDimension) {
             if (context == null || uri == null) {
