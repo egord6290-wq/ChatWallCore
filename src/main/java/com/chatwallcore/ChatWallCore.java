@@ -674,6 +674,12 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.drawTexture(textureId);
     }
 
+    /** Applies a GPU Gaussian blur to an uploaded texture before presentation. */
+    public static synchronized Future<Boolean> nativeBlurTexture(int id, long textureId, int radius) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.blurTexture(textureId, radius);
+    }
+
     public static synchronized Future<Boolean> nativeDeleteTexture(int id, long textureId) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.deleteTexture(textureId);
