@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Общее нативное графическое ядро GLES для других плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.27.0-build5-picker-metadata"
+__version__ = "0.27.1-settings-note"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -349,13 +349,9 @@ class ChatWallEnginePlugin(BasePlugin):
                 Header(text="ChatWall native diagnostics"),
                 Text(text="Диагностика временно недоступна", subtext=str(exception)),
             ]
-        usage_note = Text(
-            text="Отдельное графическое ядро GLES",
-            subtext=(
-                "ChatLiveWallpapers и другие плагины подключаются через общий API. "
-                "Ядро обновляется отдельно; не отключай его, пока работают зависимые плагины."
-            ),
-        )
+        # A multiline, non-clickable Custom row prevents the explanatory text
+        # from being clipped by the standard single-line Text setting.
+        usage_note = self._create_usage_note()
         # Keep the diagnostic tools together near the top. The plugin
         # description is informational and belongs at the very bottom.
         return [
