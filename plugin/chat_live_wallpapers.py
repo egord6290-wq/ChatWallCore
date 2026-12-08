@@ -2515,7 +2515,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             return None
         target_parent, insert_idx, anchor_view = self._find_chat_bg_container(root, frag)
         self._hide_standard_background(frag)
-        if kind == "still" and not self._native_core_ready:
+        if not self._native_core_ready:
             self._connect_chatwall_engine()
         if kind == "still" and self._native_core_ready:
             wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct())
