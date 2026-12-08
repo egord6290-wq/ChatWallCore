@@ -1,6 +1,6 @@
 name: Build ChatWallEngine and ChatLiveWallpapers
 
-# Build26 packages first-frame performance instrumentation in the production consumer; standalone engine and NativeTest are unchanged.
+# Build27 adds a bounded process-wide decoded-bitmap cache and first-frame allocation timings to the production consumer; standalone engine and NativeTest are unchanged.
 
 on:
   push:
@@ -139,7 +139,7 @@ jobs:
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile tools/native_test_plugin_template.py
-          grep -q '9.9.20-first-frame-perf-build24' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.21-decoded-bitmap-cache-build25' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
