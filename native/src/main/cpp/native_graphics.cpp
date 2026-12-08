@@ -124,7 +124,7 @@ void logError(const char* format, ...) {
     if (callback != nullptr) {
         callback(message);
     } else {
-        std::fprintf(stderr, "%s\\n", message);
+        std::fprintf(stderr, "%s\n", message);
     }
 }
 
