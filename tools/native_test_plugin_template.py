@@ -431,7 +431,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (Integer(renderer_id),), (INT_CLASS,)
                 ))
                 if handle <= 0:
-                    raise RuntimeError("Native texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
+                    raise RuntimeError("Native texture handle creation failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 handles.append(handle)
                 self.log("Texture handle created: " + str(handle))
 
@@ -447,7 +447,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             for index, handle in enumerate(handles):
                 self._ensure_surface_test_active(generation, renderer_id)
                 width, height = dimensions[index]
-                pixels = self._call(
+                pixels = self._surface_future(generation, renderer_id, 
                     "nativeCreateTestRgbaBuffer",
                     (Integer(width), Integer(height), Integer(index)),
                     (INT_CLASS, INT_CLASS, INT_CLASS)
@@ -458,13 +458,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
                 )
                 if not bool(uploaded):
-                    raise RuntimeError("Texture upload failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
+                    raise RuntimeError("Texture upload failed for handle " + str(handle) + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 drawn = self._surface_future(
                     generation, renderer_id, "nativeDrawTexture",
                     (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
                 )
                 if not bool(drawn):
-                    raise RuntimeError("Texture draw failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
+                    raise RuntimeError("Texture draw failed for handle " + str(handle) + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
                 stats = str(self._surface_future(
                     generation, renderer_id, "nativeTextureResourceStats",
                     (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
@@ -474,7 +474,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     raise RuntimeError("Unexpected initial texture stats: " + stats)
 
             update_handle = handles[1]
-            pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(96), Integer(64), Integer(2)), (INT_CLASS, INT_CLASS, INT_CLASS))
+            pixels = self._surface_future(generation, renderer_id, "nativeCreateTestRgbaBuffer", (Integer(96), Integer(64), Integer(2)), (INT_CLASS, INT_CLASS, INT_CLASS))
             updated = self._surface_future(
                 generation, renderer_id, "nativeUploadTexture",
                 (Integer(renderer_id), Long(update_handle), pixels, Integer(96), Integer(64)),
@@ -491,7 +491,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Same-size update did not reuse GPU storage: " + stats)
 
             resize_handle = handles[2]
-            pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(128), Integer(96), Integer(0)), (INT_CLASS, INT_CLASS, INT_CLASS))
+            pixels = self._surface_future(generation, renderer_id, "nativeCreateTestRgbaBuffer", (Integer(128), Integer(96), Integer(0)), (INT_CLASS, INT_CLASS, INT_CLASS))
             resized = self._surface_future(
                 generation, renderer_id, "nativeUploadTexture",
                 (Integer(renderer_id), Long(resize_handle), pixels, Integer(128), Integer(96)),
@@ -1053,7 +1053,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 (Integer(renderer_id),), (INT_CLASS,)
             ))
             self._ensure_surface_test_active(generation, renderer_id)
-            error = str(self._call("nativeGraphicsLastError"))
+            error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
             if rejected != 0 or "limit reached" not in error.lower():
                 raise RuntimeError("17th texture was not rejected by the 16-handle limit; handle=" + str(rejected) + " error=" + error)
             self.log("Texture handle limit verified: 17th create rejected.")
@@ -1158,16 +1158,15 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         raise RuntimeError("ChatWallCore не создал renderer")
                     self._renderer_id = renderer_id
 
-                future = self._call(
-                    "nativeAttachSurface",
+                self.log("Renderer создан; отправляю Surface в EGL.")
+                session_id = int(self._surface_future(
+                    generation, renderer_id, "nativeAttachSurface",
                     (Integer(renderer_id), surface),
                     (INT_CLASS, OBJECT_CLASS),
-                )
-                self.log("Renderer создан; отправляю Surface в EGL.")
-                session_id = int(future.get())
+                ))
                 self.log("EGL attach вернул session id: " + str(session_id))
                 if session_id <= 0:
-                    native_error = str(self._call("nativeGraphicsLastError"))
+                    native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                     raise RuntimeError("EGL Surface attach failed: " + native_error)
 
                 self._ensure_surface_test_active(generation, renderer_id)
@@ -1177,14 +1176,14 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 )
                 self.log("Java direct ByteBuffer с RGBA8 отправлен через JNI в OpenGL ES; проверяю upload, shader и quad.")
                 if not bool(frame):
-                    native_error = str(self._call("nativeGraphicsLastError"))
+                    native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                     raise RuntimeError("OpenGL ES ByteBuffer frame failed: " + native_error)
                 self.log("Успех: Java ByteBuffer -> JNI -> OpenGL ES.")
 
                 bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
                 try:
-                    self._call(
-                        "nativePrepareTestBitmap",
+                    self._surface_future(
+                        generation, renderer_id, "nativePrepareTestBitmap",
                         (bitmap, Integer(0)),
                         (OBJECT_CLASS, INT_CLASS),
                     )
@@ -1195,12 +1194,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     )
                     self.log("Bitmap upload 1: ARGB_8888 → RGBA8; создаю GPU texture 256x256.")
                     if not bool(bitmap_future):
-                        native_error = str(self._call("nativeGraphicsLastError"))
+                        native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                         raise RuntimeError("Android Bitmap allocation upload failed: " + native_error)
                     self.log("Успех: Bitmap upload 1; texture storage allocated.")
 
-                    self._call(
-                        "nativePrepareTestBitmap",
+                    self._surface_future(
+                        generation, renderer_id, "nativePrepareTestBitmap",
                         (bitmap, Integer(1)),
                         (OBJECT_CLASS, INT_CLASS),
                     )
@@ -1211,7 +1210,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     )
                     self.log("Bitmap upload 2: те же 256x256, новые пиксели; проверяю обновление существующей GPU texture.")
                     if not bool(update_future):
-                        native_error = str(self._call("nativeGraphicsLastError"))
+                        native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                         raise RuntimeError("Android Bitmap texture update failed: " + native_error)
 
                     stats = str(self._surface_future(
@@ -1301,7 +1300,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
                             self.log("Renderer cleanup: all session-owned GPU texture handles released.")
                         self._expected_live_texture_count_after_cleanup = None
                 else:
-                    native_error = str(self._call("nativeGraphicsLastError"))
+                    native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                     self.log(
                         "Renderer cleanup WARNING: EGL detach вернул false: "
                         + native_error
