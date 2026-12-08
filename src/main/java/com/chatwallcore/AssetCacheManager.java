@@ -69,8 +69,10 @@ final class AssetCacheManager {
         @Override public void run() {
             synchronized (lock) {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
-                    jobs.remove(key);
-                    states.put(key, STATE_MISSING);
+                    if (jobs.get(key) == this) {
+                        jobs.remove(key);
+                        states.put(key, STATE_MISSING);
+                    }
                     return;
                 }
                 started = true;
@@ -94,8 +96,10 @@ final class AssetCacheManager {
             }
             synchronized (lock) {
                 if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
-                    jobs.remove(key);
-                    states.put(key, STATE_MISSING);
+                    if (jobs.get(key) == this) {
+                        jobs.remove(key);
+                        states.put(key, STATE_MISSING);
+                    }
                     return;
                 }
                 jobs.remove(key);
