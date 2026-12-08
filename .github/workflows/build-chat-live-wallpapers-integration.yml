@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   native:
-    name: Build native \${{ matrix.abi }}
+    name: Build native ${{ matrix.abi }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -42,7 +42,7 @@ jobs:
         run: |
           cmake -S native -B build/native \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI="\${{ matrix.abi }}" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
             -DANDROID_PLATFORM=android-23 \
             -DCMAKE_BUILD_TYPE=Release
       - name: Build and verify
@@ -58,7 +58,7 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit' build/native/exports.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-\${{ matrix.abi }}
+          name: ChatWallNative-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 14
