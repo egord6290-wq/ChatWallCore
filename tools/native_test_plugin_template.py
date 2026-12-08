@@ -662,7 +662,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             # Dedicated final frame: isolated pivot grid with visible fixed-point markers.
             # The marker is drawn at the mathematical pivot location after each rotated quad.
             pivot_begin = self._call("nativeFrameBegin",
-                (Integer(renderer_id), Float(0..025), Float(0.035), Float(0.055), Float(1.0)),
+                (Integer(renderer_id), Float(0.025), Float(0.035), Float(0.055), Float(1.0)),
                 (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS))
             if not bool(pivot_begin.get()):
                 raise RuntimeError("Pivot visual frame begin failed: " + str(self._call("nativeGraphicsLastError")))
