@@ -99,6 +99,11 @@ class _NativeStillWall:
         self.wallpaper_texture = self.white_texture = self.black_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self._perf_first_frame_logged = False
+        self._perf_attach_at = None
+        self._perf_decode_ms = -1
+        self._perf_upload_ms = -1
+        self._perf_blur_ms = 0
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -455,21 +460,27 @@ class _NativeStillWall:
             raise RuntimeError("Native overlay upload failed: " + str(self._invoke("last_error")))
 
     def _ensure_textures(self, generation):
+        decode_started = time.monotonic()
         bitmap = self._decode_bitmap()
+        self._perf_decode_ms = int((time.monotonic() - decode_started) * 1000)
         try:
             if generation != self.generation or self.closed:
                 return False
             Integer = jclass("java.lang.Integer")
             Long = jclass("java.lang.Long")
             self.wallpaper_texture = self._create_texture()
+            upload_started = time.monotonic()
             ok = bool(self._future("upload_bitmap", Integer(self.renderer_id),
                                    Long(self.wallpaper_texture), bitmap))
+            self._perf_upload_ms = int((time.monotonic() - upload_started) * 1000)
             if not ok:
                 raise RuntimeError("Native Bitmap upload failed: " + str(self._invoke("last_error")))
             if self.plugin._blur_enabled():
                 radius = self.plugin._blur_radius_px()
+                blur_started = time.monotonic()
                 blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
                                             Long(self.wallpaper_texture), Integer(radius)))
+                self._perf_blur_ms = int((time.monotonic() - blur_started) * 1000)
                 if blurred:
                     self.log("Native Gaussian blur applied: separable GPU passes, radius=%d px" % radius)
                 else:
@@ -501,9 +512,12 @@ class _NativeStillWall:
             Integer = jclass("java.lang.Integer")
             Float = jclass("java.lang.Float")
             Long = jclass("java.lang.Long")
+            frame_begin_started = time.monotonic()
             if not bool(self._future("frame_begin", Integer(self.renderer_id),
                                      Float(0), Float(0), Float(0), Float(1))):
                 raise RuntimeError("Native frame begin failed: " + str(self._invoke("last_error")))
+            frame_begin_ms = int((time.monotonic() - frame_begin_started) * 1000)
+            composition_started = time.monotonic()
             try:
                 if not bool(self._future("draw_fit", Integer(self.renderer_id), Long(self.wallpaper_texture),
                                          Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(2))):
@@ -515,10 +529,20 @@ class _NativeStillWall:
                     self._future("draw_fit", Integer(self.renderer_id), Long(self.black_texture),
                                  Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
             finally:
+                composition_ms = int((time.monotonic() - composition_started) * 1000)
+                present_started = time.monotonic()
                 presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+                present_ms = int((time.monotonic() - present_started) * 1000)
             if not presented:
                 raise RuntimeError("Native frame present failed: " + str(self._invoke("last_error")))
             self.log("Native chat wallpaper frame presented: COVER + GPU dim/matte overlays")
+            if not self._perf_first_frame_logged:
+                self._perf_first_frame_logged = True
+                since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
+                self.log("PERF: native first frame decode=%dms bitmap_to_gpu=%dms blur=%dms "
+                         "frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms" %
+                         (self._perf_decode_ms, self._perf_upload_ms, self._perf_blur_ms,
+                          frame_begin_ms, composition_ms, present_ms, since_attach))
         finally:
             self._render_lock.release()
 
@@ -529,6 +553,7 @@ class _NativeStillWall:
                 raise RuntimeError("nativeAttachSurface returned session 0")
             self._attached = True
             self._attached_surface = surface
+            self._perf_attach_at = time.monotonic()
             if generation != self.generation or self.closed or not self.active:
                 self._detach_surface_worker()
                 return
