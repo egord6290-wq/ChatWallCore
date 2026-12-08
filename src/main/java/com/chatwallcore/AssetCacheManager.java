@@ -1,0 +1,281 @@
+package com.chatwallcore;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Bounded CPU-side prepared asset cache. Android URI resolution and decoding are
+ * supplied by a host Callable and therefore stay outside the graphics/render thread.
+ * GPU objects are deliberately not stored here.
+ */
+final class AssetCacheManager {
+    static final int PRIORITY_BACKGROUND = 0;
+    static final int PRIORITY_NEAR_TERM = 1;
+    static final int PRIORITY_IMMEDIATE = 2;
+
+    private static final int STATE_MISSING = 0;
+    private static final int STATE_QUEUED = 1;
+    private static final int STATE_DECODING = 2;
+    private static final int STATE_PREPARED = 3;
+    private static final int STATE_FAILED = 4;
+    private static final long DEFAULT_BUDGET = 32L * 1024L * 1024L;
+
+    private static final class Entry {
+        final Object value;
+        final long bytes;
+        Entry(Object value, long bytes) { this.value = value; this.bytes = bytes; }
+    }
+
+    private static final class Assignment {
+        final String key;
+        final long generation;
+        Assignment(String key, long generation) { this.key = key; this.generation = generation; }
+    }
+
+    private final Object lock = new Object();
+    private final LinkedHashMap<String, Entry> cache = new LinkedHashMap<String, Entry>(16, 0.75f, true);
+    private final Map<String, Job> jobs = new HashMap<String, Job>();
+    private final Map<String, Assignment> assignments = new HashMap<String, Assignment>();
+    private final Map<String, Integer> states = new HashMap<String, Integer>();
+    private final AtomicLong sequence = new AtomicLong();
+    private final ThreadPoolExecutor workers;
+    private long budgetBytes = DEFAULT_BUDGET;
+    private long cachedBytes;
+    private long hits, misses, evictions, failures;
+
+    private final class Job implements Runnable, Comparable<Job> {
+        final String key;
+        final Callable<?> decoder;
+        final Map<String, Long> subscribers = new HashMap<String, Long>();
+        final long order = sequence.incrementAndGet();
+        volatile int priority;
+        volatile boolean started;
+        Job(String key, int priority, Callable<?> decoder) {
+            this.key = key; this.priority = priority; this.decoder = decoder;
+        }
+        @Override public int compareTo(Job other) {
+            if (priority != other.priority) return priority > other.priority ? -1 : 1;
+            return order < other.order ? -1 : (order == other.order ? 0 : 1);
+        }
+        @Override public void run() {
+            synchronized (lock) {
+                if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
+                    if (jobs.get(key) == this) {
+                        jobs.remove(key);
+                        states.put(key, STATE_MISSING);
+                    }
+                    return;
+                }
+                started = true;
+                states.put(key, STATE_DECODING);
+            }
+            Object decoded = null;
+            long bytes = 0L;
+            try {
+                decoded = decoder.call();
+                bytes = bitmapBytes(decoded);
+                if (decoded == null || bytes <= 0L) throw new IllegalStateException("Decoder returned no sized Bitmap");
+            } catch (Throwable failure) {
+                synchronized (lock) {
+                    failures++;
+                    if (jobs.get(key) == this) {
+                        jobs.remove(key);
+                        states.put(key, STATE_FAILED);
+                    }
+                }
+                return;
+            }
+            synchronized (lock) {
+                if (jobs.get(key) != this || !hasCurrentSubscriberLocked(this)) {
+                    if (jobs.get(key) == this) {
+                        jobs.remove(key);
+                        states.put(key, STATE_MISSING);
+                    }
+                    return;
+                }
+                jobs.remove(key);
+                if (bytes <= budgetBytes && makeRoomLocked(bytes, key)) {
+                    Entry old = cache.put(key, new Entry(decoded, bytes));
+                    if (old != null) cachedBytes -= old.bytes;
+                    cachedBytes += bytes;
+                    states.put(key, STATE_PREPARED);
+                } else {
+                    states.put(key, STATE_FAILED);
+                    failures++;
+                }
+            }
+        }
+    }
+
+    AssetCacheManager() {
+        workers = new ThreadPoolExecutor(2, 2, 30L, TimeUnit.SECONDS,
+                new PriorityBlockingQueue<Runnable>(), new ThreadPoolExecutor.AbortPolicy());
+        workers.allowCoreThreadTimeOut(false);
+    }
+
+    private static long bitmapBytes(Object bitmap) {
+        if (bitmap == null) return 0L;
+        String[] methods = new String[] { "getAllocationByteCount", "getByteCount" };
+        for (String name : methods) {
+            try {
+                Method method = bitmap.getClass().getMethod(name);
+                Object result = method.invoke(bitmap);
+                if (result instanceof Number) return Math.max(0L, ((Number) result).longValue());
+            } catch (Throwable ignored) { }
+        }
+        return 0L;
+    }
+
+    private boolean hasCurrentSubscriberLocked(Job job) {
+        for (Map.Entry<String, Long> subscriber : job.subscribers.entrySet()) {
+            Assignment assignment = assignments.get(subscriber.getKey());
+            if (assignment != null && assignment.key.equals(job.key)
+                    && assignment.generation == subscriber.getValue().longValue()) return true;
+        }
+        return false;
+    }
+
+    private boolean makeRoomLocked(long needed, String protectedKey) {
+        if (needed < 0L || needed > budgetBytes) return false;
+        Iterator<Map.Entry<String, Entry>> iterator = cache.entrySet().iterator();
+        while (cachedBytes > budgetBytes - needed && iterator.hasNext()) {
+            Map.Entry<String, Entry> candidate = iterator.next();
+            String key = candidate.getKey();
+            if (key.equals(protectedKey) || isAssignedLocked(key)) continue;
+            cachedBytes -= candidate.getValue().bytes;
+            iterator.remove();
+            states.put(key, STATE_MISSING);
+            evictions++;
+        }
+        return cachedBytes <= budgetBytes - needed;
+    }
+
+    private boolean isAssignedLocked(String key) {
+        for (Assignment assignment : assignments.values()) if (assignment.key.equals(key)) return true;
+        return false;
+    }
+
+    /** Assigns a source cache key to a chat and returns its new generation token. */
+    long assign(String chatId, String cacheKey) {
+        if (chatId == null || chatId.length() == 0 || cacheKey == null || cacheKey.length() == 0) return 0L;
+        synchronized (lock) {
+            Assignment previous = assignments.get(chatId);
+            long generation = previous == null ? 1L : previous.generation + 1L;
+            if (generation <= 0L) generation = 1L;
+            assignments.put(chatId, new Assignment(cacheKey, generation));
+            return generation;
+        }
+    }
+
+    void removeAssignment(String chatId) {
+        if (chatId == null) return;
+        synchronized (lock) { assignments.remove(chatId); }
+    }
+
+    /** Queues one decode. Requests for the same key share the in-flight job. */
+    boolean preload(final String chatId, final String key, long generation,
+            int priority, Callable<?> decoder) {
+        if (chatId == null || key == null || decoder == null
+                || priority < PRIORITY_BACKGROUND || priority > PRIORITY_IMMEDIATE) return false;
+        synchronized (lock) {
+            Assignment assignment = assignments.get(chatId);
+            if (assignment == null || !assignment.key.equals(key)
+                    || assignment.generation != generation) return false;
+            Entry ready = cache.get(key);
+            if (ready != null) { hits++; states.put(key, STATE_PREPARED); return true; }
+            misses++;
+            Job existing = jobs.get(key);
+            if (existing != null) {
+                existing.subscribers.put(chatId, Long.valueOf(generation));
+                if (!existing.started && priority > existing.priority) {
+                    workers.getQueue().remove(existing);
+                    existing.priority = priority;
+                    workers.execute(existing);
+                }
+                return true;
+            }
+            if (jobs.size() >= 64) { failures++; states.put(key, STATE_FAILED); return false; }
+            Job job = new Job(key, priority, decoder);
+            job.subscribers.put(chatId, Long.valueOf(generation));
+            jobs.put(key, job);
+            states.put(key, STATE_QUEUED);
+            try { workers.execute(job); }
+            catch (RuntimeException rejected) {
+                jobs.remove(key);
+                states.put(key, STATE_FAILED);
+                failures++;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    Object get(String key) {
+        if (key == null) return null;
+        synchronized (lock) {
+            Entry entry = cache.get(key);
+            if (entry == null) return null;
+            hits++;
+            return entry.value;
+        }
+    }
+
+    int state(String key) {
+        if (key == null) return STATE_MISSING;
+        synchronized (lock) {
+            if (cache.containsKey(key)) return STATE_PREPARED;
+            Integer state = states.get(key);
+            return state == null ? STATE_MISSING : state.intValue();
+        }
+    }
+
+    void invalidate(String key) {
+        if (key == null) return;
+        synchronized (lock) {
+            Entry removed = cache.remove(key);
+            if (removed != null) cachedBytes -= removed.bytes;
+            Job job = jobs.remove(key);
+            if (job != null && !job.started) workers.getQueue().remove(job);
+            states.put(key, STATE_MISSING);
+        }
+    }
+
+    void setBudget(long bytes) {
+        if (bytes < 1024L * 1024L || bytes > 512L * 1024L * 1024L) return;
+        synchronized (lock) {
+            budgetBytes = bytes;
+            makeRoomLocked(0L, null);
+        }
+    }
+
+    String stats() {
+        synchronized (lock) {
+            return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
+                    + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
+                    + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
+                    + " decode_failures=" + failures;
+        }
+    }
+
+    boolean isShutdown() { return workers.isShutdown(); }
+
+    void shutdown() {
+        synchronized (lock) {
+            workers.shutdownNow();
+            jobs.clear();
+            assignments.clear();
+            cache.clear();
+            states.clear();
+            cachedBytes = 0L;
+        }
+    }
+}

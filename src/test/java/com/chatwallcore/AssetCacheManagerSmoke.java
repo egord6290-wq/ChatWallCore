@@ -1,0 +1,102 @@
+package com.chatwallcore;
+
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Dependency-free runtime smoke test for CPU cache, deduplication, generations and LRU. */
+public final class AssetCacheManagerSmoke {
+    public static final class FakeBitmap {
+        private final int bytes;
+        FakeBitmap(int bytes) { this.bytes = bytes; }
+        public int getAllocationByteCount() { return bytes; }
+    }
+
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    private static void awaitState(AssetCacheManager manager, String key, int expected)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + 5000L;
+        while (System.currentTimeMillis() < deadline) {
+            if (manager.state(key) == expected) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("Timed out waiting for state " + expected + " of " + key
+                + "; stats=" + manager.stats());
+    }
+
+    public static void main(String[] args) throws Exception {
+        AssetCacheManager manager = new AssetCacheManager();
+        try {
+            final AtomicInteger decodes = new AtomicInteger();
+            final CountDownLatch entered = new CountDownLatch(1);
+            final CountDownLatch release = new CountDownLatch(1);
+            long a = manager.assign("chat-A", "shared");
+            long b = manager.assign("chat-B", "shared");
+            Callable<Object> sharedDecoder = new Callable<Object>() {
+                @Override public Object call() throws Exception {
+                    decodes.incrementAndGet();
+                    entered.countDown();
+                    if (!release.await(3, TimeUnit.SECONDS)) throw new IllegalStateException("release timeout");
+                    return new FakeBitmap(256 * 1024);
+                }
+            };
+            check(manager.preload("chat-A", "shared", a, AssetCacheManager.PRIORITY_BACKGROUND,
+                    sharedDecoder), "first shared preload rejected");
+            check(entered.await(2, TimeUnit.SECONDS), "decoder did not start");
+            check(manager.preload("chat-B", "shared", b, AssetCacheManager.PRIORITY_IMMEDIATE,
+                    sharedDecoder), "deduplicated preload rejected");
+            release.countDown();
+            awaitState(manager, "shared", 3);
+            check(decodes.get() == 1, "same cache key decoded more than once");
+            check(manager.get("shared") instanceof FakeBitmap, "prepared asset missing");
+
+            manager.removeAssignment("chat-A");
+            manager.removeAssignment("chat-B");
+            manager.setBudget(1024L * 1024L);
+            long oldGeneration = manager.assign("chat-stale", "stale");
+            final CountDownLatch staleEntered = new CountDownLatch(1);
+            final CountDownLatch staleRelease = new CountDownLatch(1);
+            final CountDownLatch staleFinished = new CountDownLatch(1);
+            check(manager.preload("chat-stale", "stale", oldGeneration,
+                    AssetCacheManager.PRIORITY_NEAR_TERM, new Callable<Object>() {
+                        @Override public Object call() throws Exception {
+                            staleEntered.countDown();
+                            try {
+                                staleRelease.await(3, TimeUnit.SECONDS);
+                                return new FakeBitmap(128 * 1024);
+                            } finally { staleFinished.countDown(); }
+                        }
+                    }), "stale preload rejected");
+            check(staleEntered.await(2, TimeUnit.SECONDS), "stale decoder did not start");
+            manager.assign("chat-stale", "replacement");
+            staleRelease.countDown();
+            check(staleFinished.await(2, TimeUnit.SECONDS), "stale decoder did not finish");
+            awaitState(manager, "stale", 0);
+            check(manager.get("stale") == null, "stale decode result was published");
+
+            long first = manager.assign("chat-lru-1", "lru-1");
+            check(manager.preload("chat-lru-1", "lru-1", first,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "first LRU preload rejected");
+            awaitState(manager, "lru-1", 3);
+            manager.removeAssignment("chat-lru-1");
+            long second = manager.assign("chat-lru-2", "lru-2");
+            check(manager.preload("chat-lru-2", "lru-2", second,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "second LRU preload rejected");
+            awaitState(manager, "lru-2", 3);
+            check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
+            check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
+            System.out.println("AssetCacheManager smoke passed: dedupe, priority promotion, generation guard, LRU; "
+                    + manager.stats());
+        } finally {
+            manager.shutdown();
+        }
+    }
+}
