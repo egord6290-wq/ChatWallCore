@@ -1,0 +1,28 @@
+#ifndef CHATWALL_WLC_EGL_BACKEND_H
+#define CHATWALL_WLC_EGL_BACKEND_H
+
+#include <EGL/egl.h>
+#include <android/native_window.h>
+
+#include <cstdint>
+
+struct WlcEglBackend {
+    ANativeWindow* window = nullptr;
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLContext context = EGL_NO_CONTEXT;
+    EGLSurface surface = EGL_NO_SURFACE;
+    bool initialized = false;
+};
+
+bool wlc_egl_backend_initialize(WlcEglBackend* backend,
+                                ANativeWindow* window,
+                                char* error,
+                                uint32_t error_capacity);
+void wlc_egl_backend_destroy(WlcEglBackend* backend);
+bool wlc_egl_backend_make_current(WlcEglBackend* backend);
+bool wlc_egl_backend_swap_buffers(WlcEglBackend* backend);
+int32_t wlc_egl_backend_width(const WlcEglBackend* backend);
+int32_t wlc_egl_backend_height(const WlcEglBackend* backend);
+EGLint wlc_egl_backend_last_error();
+
+#endif  // CHATWALL_WLC_EGL_BACKEND_H

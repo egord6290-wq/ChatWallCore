@@ -1,0 +1,81 @@
+# Native graphics architecture
+
+## Current module boundaries
+
+The native library is split into four layers. The split is intentionally incremental: the public graphics API and existing GLES rendering behavior remain unchanged while platform dependencies are moved behind private interfaces.
+
+### Public graphics API
+
+- `include/wlc_graphics.h` is the platform-independent C API for sessions, textures, layers, groups, render targets, and composition.
+- `include/wlc_graphics_android.h` contains Android-only window attach/detach entry points. These are adapters around the public graphics API, not part of the platform-neutral surface.
+
+### Graphics core
+
+- `src/main/cpp/native_graphics.cpp` owns sessions, texture handles, resource accounting, scene/compositor state, and the GLES rendering implementation.
+- The core does not include EGL or Android window types.
+- The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking, texture object/storage operations, framebuffer/buffer resources, and vertex draw submission have been moved into private GLES utilities, but this is still an incremental extraction. The core is not yet a renderer-independent GPU abstraction.
+
+### GLES utility boundary
+
+- `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
+- The utility requires an already-current GLES context and returns program handles to the caller; session ownership, uniform lookup, vertex buffers, and draw state remain in the graphics core for now.
+- Both the standard texture pipeline and Gaussian blur pipeline use this shared utility, so shader lifecycle/error handling is no longer duplicated in the core.
+
+### GLES texture utility boundary
+
+- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, sampler parameter initialization, storage allocation, and sub-image updates.
+- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; binding, sampling state changes, framebuffer attachment, and draw submission remain in the core for now.
+- The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
+
+### GLES buffer utility
+
+- `src/main/cpp/wlc_gles_buffer.h/.cpp` owns buffer object creation/deletion, binding, storage allocation, and sub-data updates.
+- The helper requires an already-current GLES context on the render thread. Vertex-buffer handles, layouts, upload timing, and draw submission remain owned by the graphics core.
+- The presentation pipeline, compositor vertex updates, and Gaussian-blur quad uploads use this utility; the core no longer calls the GLES buffer-object API directly.
+
+### GLES framebuffer utility
+
+- `src/main/cpp/wlc_gles_framebuffer.h/.cpp` owns framebuffer object creation/deletion, binding, color-texture attachment, and completeness queries.
+- The helper requires an already-current GLES context on the render thread. Framebuffer handles, render-target pooling, nesting, and GPU budget accounting remain owned by the graphics core.
+- Render-target allocation, nested target switching, blur scratch setup/passes, and teardown use this utility; the core no longer calls the GLES framebuffer object API directly.
+
+### GLES draw utility
+
+- `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
+- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and render policy.
+- Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
+
+### Android/EGL adapter
+
+- `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
+- `src/main/cpp/wlc_egl_backend.cpp` owns EGL display/config/context/surface setup, ES3-to-ES2 fallback, buffer geometry, swap, dimensions, and teardown.
+- `src/main/cpp/native_graphics_jni.cpp` is the Java/Surface bridge. JNI and Android types must remain outside the graphics core.
+
+### Private platform boundary
+
+`include/wlc_graphics_internal.h` defines the private `WlcGraphicsPlatform` callback table. It intentionally contains no Android or EGL types.
+
+The core takes ownership of `platform.context` when `wlc_graphics_internal_attach_platform` is called. The supplied `destroy` callback is responsible for releasing that context and is invoked on successful detach and on attach failure after ownership has been accepted.
+
+## Thread and lifetime invariants
+
+1. A session is owned by the thread that attaches it. Rendering, resource mutation, and detach must happen on that thread.
+2. The platform callback context must remain valid until the core invokes `destroy`.
+3. The platform adapter is responsible for making its graphics context current before the core performs GL work.
+4. During teardown, the core attempts to make the context current, releases its GL resources when possible, and always invokes the platform destroy callback.
+5. The Android adapter owns EGL and native-window lifetime. The core must never acquire, release, or retain an `ANativeWindow`.
+6. The public C API and Android attach/detach signatures remain stable during this internal refactor.
+
+## Next separation step
+
+The next architectural boundary is GLES device state and shader-program interaction. Extract uniform/program and fixed-function state operations behind cohesive private utilities while keeping session ownership, public handles, scene composition, geometry generation, and resource policy in the core.
+
+That extraction must preserve:
+
+- GLES 3.0 with GLES 2.0 fallback;
+- existing texture formats, sampling, masks, blending, and atlas behavior;
+- render-target pooling and the shared GPU memory budget;
+- render-thread affinity and deterministic resource destruction;
+- the existing public C ABI and Android integration.
+
+A renderer-independent or Vulkan backend should only be considered after this GLES boundary is explicit and the existing behavior can be validated against it.

@@ -17,6 +17,15 @@ the existing Java/Dex build and does not change the current VideoEngine.
 - Keep native loading optional: the Java/Dex core remains usable without the
   shared library.
 
+## Public API boundary
+
+`wlc_graphics.h` is the platform-neutral public graphics contract. It does not
+include Android SDK headers. `wlc_graphics_android.h` is the Android Surface/
+ANativeWindow adapter used by the current EGL backend. CI compiles both headers
+as C11 translation units: one generic consumer and one Android host consumer.
+Keep Telegram, ExteraGram, plugin settings, chat/view discovery and wallpaper
+policy outside `native/`; those belong in host adapters.
+
 ## Build locally
 
 From the repository root, with Android NDK installed:
@@ -44,9 +53,15 @@ Do not call `Future.get()` from Android's UI thread. If the plugin extracts the
 `NativeGraphics.loadFromPath(absolutePath)` before `createRenderer()`. A later
 native milestone may move command ownership fully into C++ if profiling justifies it.
 
-The C API is declared in `native/include/wlc_graphics.h`; it accepts a borrowed
-`ANativeWindow*` and manages its own reference. The JNI layer is now a thin
-adapter over that C API. `wlc_graphics_active_session_count()` exposes a
+The platform-neutral graphics API is declared in `native/include/wlc_graphics.h`.
+It contains texture, sampling, blur, compositor, render-target and session-level
+operations without including Android headers. Android window ownership is kept
+in the adapter header `native/include/wlc_graphics_android.h`, which declares
+`wlc_graphics_attach_window(ANativeWindow*)` and `wlc_graphics_detach_surface()`.
+The current EGL backend implements that Android adapter; future host backends can
+provide their own session creation/lifecycle adapter without pulling Telegram or
+ExteraGram into the graphics ABI. The JNI layer remains a thin Android adapter
+on top of the C APIs. `wlc_graphics_active_session_count()` exposes a
 thread-safe count of registered sessions for lifecycle/leak diagnostics. CI verifies both the JNI and C ABI exports and also
 compiles the public header from a C11 translation unit.
 
