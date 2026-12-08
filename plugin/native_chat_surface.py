@@ -662,11 +662,20 @@ class _NativeStillWall:
             self._invoke("destroy_renderer", jclass("java.lang.Integer")(self.renderer_id))
         except Exception as e:
             self.log("Native renderer destroy: " + str(e))
-        try:
-            if self.box is not None:
-                parent = self.box.getParent()
-                if parent is not None:
-                    parent.removeView(self.box)
-        except Exception as e:
-            self.log("Native host view detach: " + str(e))
+        # View hierarchy mutations must run on Android's UI thread. This
+        # teardown worker owns EGL/native cleanup only; removing TextureView
+        # here could race TextureView.destroyHardwareLayer during detach.
+        box = self.box
+        if box is not None:
+            def remove_host_view():
+                try:
+                    parent = box.getParent()
+                    if parent is not None:
+                        parent.removeView(box)
+                except Exception as e:
+                    self.log("Native host view detach: " + str(e))
+            try:
+                run_on_ui_thread(remove_host_view)
+            except Exception as e:
+                self.log("Native host view detach scheduling: " + str(e))
         self.root = self.box = self.view = self.callback = self.layout_callback = None
