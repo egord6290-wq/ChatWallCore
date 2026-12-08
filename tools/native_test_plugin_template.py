@@ -456,6 +456,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 except Exception:
                     pass
 
+    def _renderer_is_active(self, renderer_id):
+        with self._lock:
+            return self._renderer_id == renderer_id
+
     def _run_compositor_test(self, renderer_id):
         self.log("Frame compositor: composing three overlapping GPU texture layers in one presented frame.")
         handles = []
@@ -820,6 +824,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Initial persistent scene render failed")
             self.log("Scene visual stage 1/6: three original layers — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
                                 DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, INT_CLASS)
@@ -852,6 +859,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Updated persistent scene render failed")
             self.log("Scene visual stage 2/6: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
 
             removed = bool(self._call(
                 "nativeSceneLayerRemove",
@@ -865,6 +875,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Scene render after removing one layer failed")
             self.log("Scene visual stage 3/6: middle layer removed; two layers remain — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
             # Visibility is independent from registry membership and texture ownership.
             visible_signature = (INT_CLASS, INT_CLASS, Boolean.TYPE)
             hidden = bool(self._call(
@@ -886,6 +899,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Scene render after hiding one layer failed")
             self.log("Scene visual stage 4/6: first layer hidden; registry still contains two layers — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
 
             hidden_second = bool(self._call(
                 "nativeSceneLayerSetVisible",
@@ -899,6 +915,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Rendering a scene with zero visible layers failed")
             self.log("Scene visual stage 5/6: both layers hidden; scene clears to background while registry still contains two layers — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
 
             restored_first = bool(self._call(
                 "nativeSceneLayerSetVisible",
@@ -919,6 +938,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise RuntimeError("Visibility restore changed scene registry membership")
             self.log("Scene visual stage 6/6: both original layers visible again; stable IDs and registry entries preserved — hold 2 seconds.")
             Thread.sleep(2000)
+            if not self._renderer_is_active(renderer_id):
+                self.log("Surface detached during scene diagnostics; stopping remaining checks safely.")
+                return
 
             count_before_clear = int(self._call("nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
@@ -1125,7 +1147,13 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 finally:
                     bitmap.recycle()
                 self._run_independent_texture_test(renderer_id)
+                if not self._renderer_is_active(renderer_id):
+                    self.log("Surface detached during diagnostics; remaining tests skipped safely.")
+                    return
                 self._run_compositor_test(renderer_id)
+                if not self._renderer_is_active(renderer_id):
+                    self.log("Surface detached during diagnostics; texture lifecycle stress skipped safely.")
+                    return
                 self._run_texture_lifecycle_stress_test(renderer_id)
             except Exception as exception:
                 self._status = "EGL test failed: " + str(exception)
