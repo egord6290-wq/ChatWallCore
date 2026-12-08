@@ -160,6 +160,24 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 "Surface уничтожен или заменён; диагностический сценарий отменён"
             )
 
+    def _surface_future(self, generation, renderer_id, name, args=(), types=()):
+        # Enqueue while holding the lifecycle lock. Surface teardown invalidates
+        # the generation under the same lock before it schedules native detach.
+        with self._lock:
+            active = (
+                not self._unloading
+                and self._surface_generation == generation
+                and self._renderer_id == renderer_id
+            )
+            if not active:
+                raise _SurfaceTestCancelled(
+                    "Surface уничтожен или заменён; диагностический сценарий отменён"
+                )
+            result = self._call(name, args, types)
+        value = result.get() if hasattr(result, "get") else result
+        self._ensure_surface_test_active(generation, renderer_id)
+        return value
+
     def _load_engine(self):
         try:
             self.log("Plugin build: 0.18.0-build4 | scene-cancel-handling | Native core 0.17.0 | DEX 0.20.0")
@@ -394,84 +412,144 @@ class ChatWallNativeTestPlugin(BasePlugin):
         except Exception as exception:
             self.log_exception("Не удалось скопировать логи", exception)
 
-    def _run_independent_texture_test(self, renderer_id):
+    def _run_independent_texture_test(self, renderer_id, generation):
         self.log("Independent GPU textures: creating three separate handles.")
         handles = []
         try:
             for index in range(3):
-                future = self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,))
-                handle = int(future.get())
+                handle = int(self._surface_future(
+                    generation, renderer_id, "nativeCreateTexture",
+                    (Integer(renderer_id),), (INT_CLASS,)
+                ))
                 if handle <= 0:
                     raise RuntimeError("Native texture handle creation failed: " + str(self._call("nativeGraphicsLastError")))
                 handles.append(handle)
                 self.log("Texture handle created: " + str(handle))
 
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 3:
                 raise RuntimeError("Expected 3 independent textures, got " + str(count))
             self.log("Independent texture count: 3")
 
             dimensions = [(128, 128), (96, 64), (64, 96)]
             for index, handle in enumerate(handles):
+                self._ensure_surface_test_active(generation, renderer_id)
                 width, height = dimensions[index]
-                pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(width), Integer(height), Integer(index)), (INT_CLASS, INT_CLASS, INT_CLASS))
-                uploaded = self._call("nativeUploadTexture", (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-                if not bool(uploaded.get()):
+                pixels = self._call(
+                    "nativeCreateTestRgbaBuffer",
+                    (Integer(width), Integer(height), Integer(index)),
+                    (INT_CLASS, INT_CLASS, INT_CLASS)
+                )
+                uploaded = self._surface_future(
+                    generation, renderer_id, "nativeUploadTexture",
+                    (Integer(renderer_id), Long(handle), pixels, Integer(width), Integer(height)),
+                    (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
+                )
+                if not bool(uploaded):
                     raise RuntimeError("Texture upload failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
-                drawn = self._call("nativeDrawTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
-                if not bool(drawn.get()):
+                drawn = self._surface_future(
+                    generation, renderer_id, "nativeDrawTexture",
+                    (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                )
+                if not bool(drawn):
                     raise RuntimeError("Texture draw failed for handle " + str(handle) + ": " + str(self._call("nativeGraphicsLastError")))
-                stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get())
+                stats = str(self._surface_future(
+                    generation, renderer_id, "nativeTextureResourceStats",
+                    (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                ))
                 self.log("Texture " + str(handle) + " initial stats: " + stats)
                 if "allocations=1" not in stats or "updates=0" not in stats:
                     raise RuntimeError("Unexpected initial texture stats: " + stats)
 
             update_handle = handles[1]
             pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(96), Integer(64), Integer(2)), (INT_CLASS, INT_CLASS, INT_CLASS))
-            updated = self._call("nativeUploadTexture", (Integer(renderer_id), Long(update_handle), pixels, Integer(96), Integer(64)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(updated.get()):
+            updated = self._surface_future(
+                generation, renderer_id, "nativeUploadTexture",
+                (Integer(renderer_id), Long(update_handle), pixels, Integer(96), Integer(64)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
+            )
+            if not bool(updated):
                 raise RuntimeError("Same-size independent texture update failed")
-            stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(update_handle)), (INT_CLASS, LONG_CLASS)).get())
+            stats = str(self._surface_future(
+                generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(update_handle)), (INT_CLASS, LONG_CLASS)
+            ))
             self.log("Same-size texture update: " + stats)
             if "allocations=1" not in stats or "updates=1" not in stats:
                 raise RuntimeError("Same-size update did not reuse GPU storage: " + stats)
 
             resize_handle = handles[2]
             pixels = self._call("nativeCreateTestRgbaBuffer", (Integer(128), Integer(96), Integer(0)), (INT_CLASS, INT_CLASS, INT_CLASS))
-            resized = self._call("nativeUploadTexture", (Integer(renderer_id), Long(resize_handle), pixels, Integer(128), Integer(96)), (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS))
-            if not bool(resized.get()):
+            resized = self._surface_future(
+                generation, renderer_id, "nativeUploadTexture",
+                (Integer(renderer_id), Long(resize_handle), pixels, Integer(128), Integer(96)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
+            )
+            if not bool(resized):
                 raise RuntimeError("Independent texture resize failed")
-            stats = str(self._call("nativeTextureResourceStats", (Integer(renderer_id), Long(resize_handle)), (INT_CLASS, LONG_CLASS)).get())
+            stats = str(self._surface_future(
+                generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(resize_handle)), (INT_CLASS, LONG_CLASS)
+            ))
             self.log("Dimension-change reallocation: " + stats)
             if "allocations=2" not in stats or "updates=0" not in stats or "size=128x96" not in stats:
                 raise RuntimeError("Dimension change did not reallocate storage: " + stats)
 
             removed = handles[1]
-            deleted = self._call("nativeDeleteTexture", (Integer(renderer_id), Long(removed)), (INT_CLASS, LONG_CLASS))
-            if not bool(deleted.get()):
+            deleted = self._surface_future(
+                generation, renderer_id, "nativeDeleteTexture",
+                (Integer(renderer_id), Long(removed)), (INT_CLASS, LONG_CLASS)
+            )
+            if not bool(deleted):
                 raise RuntimeError("Independent texture delete failed for handle " + str(removed))
             handles.remove(removed)
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 2:
                 raise RuntimeError("Expected 2 textures after deleting one, got " + str(count))
             self.log("Texture deletion verified; remaining handles: 2")
 
             for handle in list(handles):
-                deleted = self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
-                if not bool(deleted.get()):
+                deleted = self._surface_future(
+                    generation, renderer_id, "nativeDeleteTexture",
+                    (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                )
+                if not bool(deleted):
                     raise RuntimeError("Final texture deletion failed for handle " + str(handle))
                 handles.remove(handle)
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 0:
                 raise RuntimeError("Texture registry is not empty after cleanup: " + str(count))
             self._status = "Успех: 3 независимые GPU-текстуры; upload/update/reallocate/draw/delete проверены."
             self.log(self._status)
         finally:
-            for handle in list(handles):
-                try:
-                    self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
-                except Exception:
-                    pass
+            # If Surface teardown has started, nativeDetachSurface owns all
+            # remaining texture cleanup. Never enqueue late GL deletes here.
+            with self._lock:
+                renderer_still_owned = (
+                    not self._unloading
+                    and self._renderer_id == renderer_id
+                    and self._surface_generation == generation
+                )
+            if renderer_still_owned:
+                for handle in list(handles):
+                    try:
+                        self._surface_future(
+                            generation, renderer_id, "nativeDeleteTexture",
+                            (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                        )
+                    except _SurfaceTestCancelled:
+                        break
+                    except Exception:
+                        pass
 
     def _run_compositor_test(self, renderer_id, generation):
         self._ensure_surface_test_active(generation, renderer_id)
@@ -930,54 +1008,91 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     except Exception:
                         pass
 
-    def _run_texture_lifecycle_stress_test(self, renderer_id):
+    def _run_texture_lifecycle_stress_test(self, renderer_id, generation):
         self.log("Texture lifecycle stress: verifying 16-handle limit and automatic session teardown.")
         handles = []
         keep_for_teardown = False
-        baseline = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+        baseline = int(self._surface_future(
+            generation, renderer_id, "nativeLiveTextureCount",
+            (Integer(renderer_id),), (INT_CLASS,)
+        ))
         try:
             for index in range(16):
-                future = self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,))
-                handle = int(future.get())
+                self._ensure_surface_test_active(generation, renderer_id)
+                handle = int(self._surface_future(
+                    generation, renderer_id, "nativeCreateTexture",
+                    (Integer(renderer_id),), (INT_CLASS,)
+                ))
                 if handle <= 0:
                     raise RuntimeError("Texture allocation stopped before the 16-handle limit at index " + str(index))
                 handles.append(handle)
 
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
-            live = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
+            live = int(self._surface_future(
+                generation, renderer_id, "nativeLiveTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 16 or live != baseline + 16:
                 raise RuntimeError("16-handle accounting mismatch: session=" + str(count) + " global=" + str(live))
             self.log("Texture handle limit: 16/16; global live handles=" + str(live))
 
-            rejected = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            rejected = int(self._surface_future(
+                generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
+            self._ensure_surface_test_active(generation, renderer_id)
             error = str(self._call("nativeGraphicsLastError"))
             if rejected != 0 or "limit reached" not in error.lower():
                 raise RuntimeError("17th texture was not rejected by the 16-handle limit; handle=" + str(rejected) + " error=" + error)
             self.log("Texture handle limit verified: 17th create rejected.")
 
             stale = handles.pop(0)
-            deleted = bool(self._call("nativeDeleteTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
+            deleted = bool(self._surface_future(
+                generation, renderer_id, "nativeDeleteTexture",
+                (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)
+            ))
             if not deleted:
                 raise RuntimeError("Unable to delete texture to test handle reuse.")
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 15:
                 raise RuntimeError("Texture count did not drop after delete: " + str(count))
 
-            double_delete = bool(self._call("nativeDeleteTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
-            stale_draw = bool(self._call("nativeDrawTexture", (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)).get())
+            double_delete = bool(self._surface_future(
+                generation, renderer_id, "nativeDeleteTexture",
+                (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)
+            ))
+            stale_draw = bool(self._surface_future(
+                generation, renderer_id, "nativeDrawTexture",
+                (Integer(renderer_id), Long(stale)), (INT_CLASS, LONG_CLASS)
+            ))
             if double_delete or stale_draw:
                 raise RuntimeError("Deleted texture handle remained usable.")
             self.log("Stale handle rejected: double-delete and draw-after-delete both fail safely.")
 
-            replacement = int(self._call("nativeCreateTexture", (Integer(renderer_id),), (INT_CLASS,)).get())
+            replacement = int(self._surface_future(
+                generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if replacement <= 0 or replacement == stale:
                 raise RuntimeError("Texture handle was not safely recreated after deletion.")
             handles.append(replacement)
-            count = int(self._call("nativeTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            count = int(self._surface_future(
+                generation, renderer_id, "nativeTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if count != 16:
                 raise RuntimeError("Texture count after replacement is not 16: " + str(count))
 
-            live = int(self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,)).get())
+            live = int(self._surface_future(
+                generation, renderer_id, "nativeLiveTextureCount",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
             if live != baseline + 16:
                 raise RuntimeError("Global texture counter mismatch before teardown: " + str(live))
             self._expected_live_texture_count_after_cleanup = baseline
@@ -987,11 +1102,23 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self.log(self._status)
         finally:
             if not keep_for_teardown:
-                for handle in list(handles):
-                    try:
-                        self._call("nativeDeleteTexture", (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)).get()
-                    except Exception:
-                        pass
+                with self._lock:
+                    renderer_still_owned = (
+                        not self._unloading
+                        and self._renderer_id == renderer_id
+                        and self._surface_generation == generation
+                    )
+                if renderer_still_owned:
+                    for handle in list(handles):
+                        try:
+                            self._surface_future(
+                                generation, renderer_id, "nativeDeleteTexture",
+                                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                            )
+                        except _SurfaceTestCancelled:
+                            break
+                        except Exception:
+                            pass
 
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
@@ -1100,11 +1227,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 finally:
                     bitmap.recycle()
                 self._ensure_surface_test_active(generation, renderer_id)
-                self._run_independent_texture_test(renderer_id)
+                self._run_independent_texture_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self._run_compositor_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
-                self._run_texture_lifecycle_stress_test(renderer_id)
+                self._run_texture_lifecycle_stress_test(renderer_id, generation)
             except _SurfaceTestCancelled as cancellation:
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
