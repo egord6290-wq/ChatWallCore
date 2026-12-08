@@ -159,7 +159,7 @@ class _NativeStillWall:
         self.renderer_id = int(plugin._native_call("create_renderer"))
         if self.renderer_id <= 0:
             raise RuntimeError("ChatWallCore createNativeRenderer returned 0")
-        self.wallpaper_texture = self.white_texture = self.black_texture = 0
+        self.wallpaper_texture = self.overlay_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
         self._perf_first_frame_logged = False
@@ -172,6 +172,7 @@ class _NativeStillWall:
         self._perf_bitmap_cache = "none"
         self._perf_texture_alloc_ms = 0
         self._perf_overlay_upload_ms = 0
+        self._perf_overlay_draw_ms = 0
         self._ops = queue.Queue()
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
@@ -545,8 +546,7 @@ class _NativeStillWall:
         Integer = jclass("java.lang.Integer")
         Long = jclass("java.lang.Long")
         texture_alloc_started = time.monotonic()
-        (self.wallpaper_texture, self.white_texture,
-         self.black_texture) = self._create_textures(3)
+        (self.wallpaper_texture, self.overlay_texture) = self._create_textures(2)
         self._perf_texture_alloc_ms = int((time.monotonic() - texture_alloc_started) * 1000)
         # Bitmap conversion happens synchronously inside upload_bitmap before
         # its Future is returned; Future.get() then waits for queued GLES upload.
@@ -573,8 +573,7 @@ class _NativeStillWall:
             else:
                 self.log("Native Gaussian blur failed; original image retained: " + str(self._invoke("last_error")))
         overlay_started = time.monotonic()
-        self._upload_solid(self.white_texture, (255, 255, 255, 0))
-        self._upload_solid(self.black_texture, (0, 0, 0, 0))
+        self._upload_solid(self.overlay_texture, (255, 255, 255, 255))
         self._perf_overlay_upload_ms = int((time.monotonic() - overlay_started) * 1000)
         self.log("Native image uploaded: %dx%d ARGB_8888 -> RGBA8 GPU texture (%s cache)" %
                  (int(bitmap.getWidth()), int(bitmap.getHeight()), self._perf_bitmap_cache))
@@ -589,8 +588,6 @@ class _NativeStillWall:
                 return
             matte = int(max(0, min(255, round(self.matte * 0.25 * 255.0 / 100.0))))
             dim = int(max(0, min(255, round(self.dim * 255.0 / 100.0))))
-            self._upload_solid(self.white_texture, (255, 255, 255, matte))
-            self._upload_solid(self.black_texture, (0, 0, 0, dim))
             Integer = jclass("java.lang.Integer")
             Float = jclass("java.lang.Float")
             Long = jclass("java.lang.Long")
@@ -604,12 +601,21 @@ class _NativeStillWall:
                 if not bool(self._future("draw_fit", Integer(self.renderer_id), Long(self.wallpaper_texture),
                                          Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(2))):
                     raise RuntimeError("Native COVER draw failed: " + str(self._invoke("last_error")))
+                overlay_draw_started = time.monotonic()
                 if matte:
-                    self._future("draw_fit", Integer(self.renderer_id), Long(self.white_texture),
-                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+                    if not bool(self._future("draw_texture_tint", Integer(self.renderer_id),
+                            Long(self.overlay_texture), Float(0), Float(0), Float(1), Float(1),
+                            Float(0), Float(1), Float(1), Float(1), Float(1),
+                            Float(matte / 255.0))):
+                        raise RuntimeError("Native matte overlay draw failed: " + str(self._invoke("last_error")))
                 if dim:
-                    self._future("draw_fit", Integer(self.renderer_id), Long(self.black_texture),
-                                 Float(0), Float(0), Float(1), Float(1), Float(0), Float(1), Integer(0))
+                    if not bool(self._future("draw_texture_tint", Integer(self.renderer_id),
+                            Long(self.overlay_texture), Float(0), Float(0), Float(1), Float(1),
+                            Float(0), Float(1), Float(0), Float(0), Float(0),
+                            Float(dim / 255.0))):
+                        raise RuntimeError("Native dim overlay draw failed: " + str(self._invoke("last_error")))
+                overlay_draw_ms = int((time.monotonic() - overlay_draw_started) * 1000)
+                self._perf_overlay_draw_ms = overlay_draw_ms
             finally:
                 composition_ms = int((time.monotonic() - composition_started) * 1000)
                 present_started = time.monotonic()
@@ -626,7 +632,7 @@ class _NativeStillWall:
                 except Exception as stats_error:
                     bitmap_stage_stats = "bitmap_stages=unavailable(" + str(stats_error) + ")"
                 self.log("PERF: native first frame decode=%dms bitmap_cache=%s bitmap_prepare=%dms "
-                         "gpu_upload_wait=%dms bitmap_to_gpu=%dms texture_alloc=%dms overlay_upload=%dms "
+                         "gpu_upload_wait=%dms bitmap_to_gpu=%dms texture_alloc=%dms overlay_upload=%dms overlay_draw=%dms "
                          "blur=%dms frame_begin=%dms composition=%dms first_present=%dms attach_to_present=%dms %s" %
                          (self._perf_decode_ms, self._perf_bitmap_cache,
                           self._perf_bitmap_prepare_ms, self._perf_gpu_upload_wait_ms, self._perf_upload_ms,
