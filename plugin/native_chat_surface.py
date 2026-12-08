@@ -230,44 +230,47 @@ class _NativeStillWall:
 
             FrameLP = jclass("android.widget.FrameLayout$LayoutParams")
             Gravity = jclass("android.view.Gravity")
-            parent_pad_left = int(root.getPaddingLeft())
-            parent_pad_top = int(root.getPaddingTop())
-            left = int(round(float(anchor.getX()))) - parent_pad_left
-            top = int(round(float(anchor.getY()))) - parent_pad_top
             lp = box.getLayoutParams()
             if lp is None:
                 lp = FrameLP(width, height)
                 box.setLayoutParams(lp)
             changed = (
                 int(lp.width) != width or int(lp.height) != height or
-                int(lp.leftMargin) != left or int(lp.topMargin) != top or
+                int(lp.leftMargin) != 0 or int(lp.topMargin) != 0 or
                 int(lp.rightMargin) != 0 or int(lp.bottomMargin) != 0 or
                 int(lp.gravity) != (Gravity.TOP | Gravity.LEFT)
             )
             if changed:
                 lp.width, lp.height = width, height
-                lp.setMargins(left, top, 0, 0)
+                lp.setMargins(0, 0, 0, 0)
                 lp.gravity = Gravity.TOP | Gravity.LEFT
                 box.setLayoutParams(lp)
 
-            # Mirror normal View transforms, but never compensate against DecorView.
-            box.setTranslationX(0.0)
-            box.setTranslationY(0.0)
+            # ChatActivityFragmentView applies its own content top offset to generic
+            # children. Align against Telegram's real full-screen BackgroundView
+            # in the same parent coordinate space instead of guessing pixel margins.
+            target_x = float(anchor.getX())
+            target_y = float(anchor.getY())
+            box.setTranslationX(target_x - float(box.getLeft()))
+            box.setTranslationY(target_y - float(box.getTop()))
             box.setScaleX(float(anchor.getScaleX()))
             box.setScaleY(float(anchor.getScaleY()))
             box.setRotation(float(anchor.getRotation()))
             box.setPivotX(float(anchor.getPivotX()))
             box.setPivotY(float(anchor.getPivotY()))
 
-            state = (left, top, width, height, float(anchor.getScaleX()),
-                     float(anchor.getScaleY()), float(anchor.getRotation()))
+            state = (target_x, target_y, width, height, float(anchor.getScaleX()),
+                     float(anchor.getScaleY()), float(anchor.getRotation()),
+                     int(box.getLeft()), int(box.getTop()))
             if state != self._last_anchor_state:
                 self._last_anchor_state = state
-                self.log("Native anchor match: backgroundView local=%d,%d size=%dx%d "
-                         "scale=%.3f,%.3f rotation=%.2f -> host LP=%d,%d %dx%d" %
-                         (int(anchor.getLeft()), int(anchor.getTop()), width, height,
+                self.log("Native anchor match: BackgroundView target=%.1f,%.1f size=%dx%d "
+                         "hostLayout=%d,%d translation=%.1f,%.1f scale=%.3f,%.3f rotation=%.2f" %
+                         (target_x, target_y, width, height,
+                          int(box.getLeft()), int(box.getTop()),
+                          float(box.getTranslationX()), float(box.getTranslationY()),
                           float(anchor.getScaleX()), float(anchor.getScaleY()),
-                          float(anchor.getRotation()), left, top, width, height))
+                          float(anchor.getRotation())))
                 self._log_geometry("anchor-match")
         except Exception as e:
             self.log("native anchor match failed: " + str(e))
