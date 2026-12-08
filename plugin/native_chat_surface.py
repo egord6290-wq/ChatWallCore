@@ -136,7 +136,27 @@ class _NativeStillWall:
         root.addView(box, index, LP(-1, -1))
         self.root, self.box, self.view = root, box, view
         self.holder, self.callback = holder, callback
+        self._last_geometry = None
         self.log("Native chat host: SurfaceView inserted into ChatActivity background container")
+        self._log_geometry("insert")
+
+    def _log_geometry(self, reason):
+        try:
+            def snap(view):
+                if view is None:
+                    return "none"
+                pos = jarray(jint)([0, 0])
+                view.getLocationOnScreen(pos)
+                return "%dx%d@%d,%d" % (
+                    int(view.getWidth()), int(view.getHeight()), int(pos[0]), int(pos[1]))
+            decor = self.root.getRootView() if self.root is not None else None
+            state = "parent=%s box=%s surface=%s decor=%s" % (
+                snap(self.root), snap(self.box), snap(self.view), snap(decor))
+            if state != self._last_geometry:
+                self._last_geometry = state
+                self.log("Native geometry (%s): %s" % (reason, state))
+        except Exception as e:
+            self.log("Native geometry diagnostic failed: " + str(e))
 
     def _decode_bitmap(self):
         BitmapFactory = jclass("android.graphics.BitmapFactory")
@@ -269,6 +289,7 @@ class _NativeStillWall:
         self._enqueue(self._attach_worker, surface, generation)
 
     def on_surface_changed(self, width, height):
+        self._log_geometry("surfaceChanged %dx%d" % (width, height))
         with self._lock:
             if self.closed or not self.surface_valid or not self.active:
                 return
