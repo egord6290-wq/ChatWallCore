@@ -116,12 +116,16 @@ blending. High-contrast opaque cell borders make accidental sampling across
 neighboring atlas cells easier to spot. This is a visual device test: CI verifies
 the Java/DEX and native packaging, while the user confirms the rendered result.
 
+## Image fit modes (native core 0.17.0)
+
+The compositor supports three per-layer image fitting policies. `STRETCH` maps the full texture to the destination rectangle; `CONTAIN` preserves the full image and centers it inside the destination; `COVER` fills the destination and center-crops the excess source axis. Aspect calculations use physical viewport dimensions, so portrait and landscape surfaces behave correctly. Mode values are 0 (stretch), 1 (contain), and 2 (cover). Invalid modes are rejected. Fit draws reuse the existing GPU texture and shader path without uploading or reallocating pixel storage.
+
 ## Next steps
 
 1. Keep the ABI build, C11 header and JNI/C ABI export checks green in CI; the workflow also packages all three ABIs into one archive.
 2. Verify texture allocations and same-size updates on-device, including repeated Surface teardown.
 3. Add explicit texture handles for multiple simultaneous images, per-texture deletion, and bounded resource ownership.
-4. Add image scaling/fit modes and pixel-format handling.
+4. Add pixel-format handling and explicit texture formats.
 5. Add explicit texture formats, pixel conversion paths and robust resource budget/failure handling.
 6. Profile the Java-managed render executor and decide whether a native command queue is warranted.
 
