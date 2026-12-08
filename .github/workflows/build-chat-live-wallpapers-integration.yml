@@ -120,9 +120,9 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.27.0-build1-separate-engine-plugin' build/plugin/ChatWallEngine.plugin
+          grep -q '0.27.0-build2-engine-diagnostics' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
-          grep -q 'Как пользоваться' build/plugin/ChatWallEngine.plugin
+          grep -q 'отдельный графический движок' build/plugin/ChatWallEngine.plugin
       - name: Package ChatLiveWallpapers consumer plugin
         run: |
           set -euo pipefail
