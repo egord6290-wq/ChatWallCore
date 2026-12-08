@@ -173,8 +173,17 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 raise _SurfaceTestCancelled(
                     "Surface уничтожен или заменён; диагностический сценарий отменён"
                 )
-            result = self._call(name, args, types)
-        value = result.get() if hasattr(result, "get") else result
+            method = self._core_class.getDeclaredMethod(String(name), *types)
+            result = method.invoke(None, *args)
+            return_type = str(method.getReturnType().getName())
+        # ByteBuffer also exposes get(), but it is a synchronous value, not a
+        # Future. Use the reflected Java return type instead of duck-typing.
+        if (return_type == "java.util.concurrent.Future"
+                or return_type.endswith("CompletableFuture")
+                or return_type.endswith("FutureTask")):
+            value = result.get()
+        else:
+            value = result
         self._ensure_surface_test_active(generation, renderer_id)
         return value
 
