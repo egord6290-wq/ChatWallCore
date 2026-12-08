@@ -29,9 +29,9 @@ from ui.settings import Header, Text
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.30.0-build1: premultiplied group blend modes"
+__description__ = "ChatWall Native 0.31.0-build2: render-target pooling and shared GPU budget guard"
 __author__ = "@DeathSpank17"
-__version__ = "0.30.0-build1"
+__version__ = "0.31.0-build2"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -1094,6 +1094,121 @@ class ChatWallNativeTestPlugin(BasePlugin):
                             (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
                     except Exception:
                         break
+
+    def _run_render_target_pool_test(self, renderer_id, generation):
+        self.log("Render-target pool: exact-size reuse, bounded cache (4 targets / 32 MiB), active-handle accounting and session memory budget.")
+        handles = []
+        frame_began = False
+        try:
+            def create(width, height):
+                handle = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                    (Integer(renderer_id), Integer(width), Integer(height)),
+                    (INT_CLASS, INT_CLASS, INT_CLASS)))
+                if handle <= 0:
+                    raise RuntimeError("Render-target pool allocation failed: " + str(
+                        self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+                handles.append(handle)
+                return handle
+
+            def delete(handle):
+                ok = bool(self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                    (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)))
+                if not ok:
+                    raise RuntimeError("Render-target pool release failed: " + str(
+                        self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+                handles.remove(handle)
+
+            first = create(128, 96)
+            before = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(first)), (INT_CLASS, LONG_CLASS)))
+            if "rt_allocations=" not in before:
+                raise RuntimeError("Render-target pool statistics are missing: " + before)
+            delete(first)
+
+            reused = create(128, 96)
+            stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(reused)), (INT_CLASS, LONG_CLASS)))
+            if "rt_reuses=1" not in stats or "rt_pool_count=0" not in stats:
+                raise RuntimeError("Exact-size render-target reuse was not observed: " + stats)
+
+            frame_began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
+                (Integer(renderer_id), Float(0.02), Float(0.03), Float(0.05), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not frame_began:
+                raise RuntimeError("Render-target pool diagnostic frame begin failed")
+            began = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetBegin",
+                (Integer(renderer_id), Long(reused), Float(0.0), Float(0.0), Float(0.0), Float(0.0)),
+                (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS)))
+            if not began:
+                raise RuntimeError("Reused render target could not be bound: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            ended = bool(self._surface_future(generation, renderer_id, "nativeRenderTargetEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if not ended:
+                raise RuntimeError("Reused render target failed to restore framebuffer")
+            presented = bool(self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            frame_began = False
+            if not presented:
+                raise RuntimeError("Render-target pool frame presentation failed")
+
+            delete(reused)
+
+            # Exercise the shared 128 MiB budget without allocating the rejected 64 MiB target:
+            # 49 MiB active FBO texture + 16 MiB pooled target leaves less than 64 MiB available.
+            budget_texture = create(3584, 3584)
+            budget_pool_target = create(2048, 2048)
+            delete(budget_pool_target)
+            expected_pool_bytes = 16 * 1024 * 1024 + (128 * 96 * 4)
+            expected_active_bytes = 49 * 1024 * 1024
+            budget_stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(budget_texture)), (INT_CLASS, LONG_CLASS)))
+            if ("rt_pool_count=2" not in budget_stats
+                    or "rt_pool_bytes=" + str(expected_pool_bytes) not in budget_stats
+                    or "rt_active_bytes=" + str(expected_active_bytes) not in budget_stats):
+                raise RuntimeError("Shared GPU budget setup/accounting mismatch: " + budget_stats)
+
+            rejected_target = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(4096), Integer(4096)),
+                (INT_CLASS, INT_CLASS, INT_CLASS)))
+            budget_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
+            if rejected_target != 0 or "Session GPU texture budget exceeded" not in budget_error:
+                raise RuntimeError("128 MiB shared GPU budget did not reject a 64 MiB target: handle="
+                                   + str(rejected_target) + "; error=" + budget_error)
+            after_rejection = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(budget_texture)), (INT_CLASS, LONG_CLASS)))
+            if ("rt_pool_count=2" not in after_rejection
+                    or "rt_pool_bytes=" + str(expected_pool_bytes) not in after_rejection
+                    or "rt_active_bytes=" + str(expected_active_bytes) not in after_rejection):
+                raise RuntimeError("Rejected allocation changed shared GPU budget accounting: " + after_rejection)
+            self.log("Успех: общий лимит 128 MiB учитывает активный FBO (49 MiB) и FBO-пул (16 MiB); запрос ещё 64 MiB отклонён до GPU-аллокации, статистика не изменилась.")
+            delete(budget_texture)
+
+            probe = create(112, 48)
+            for width in (64, 72, 80, 88, 96):
+                handle = create(width, 48)
+                delete(handle)
+            stats = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(probe)), (INT_CLASS, LONG_CLASS)))
+            if "rt_pool_count=4" not in stats or "rt_pool_bytes=" not in stats:
+                raise RuntimeError("Render-target pool bound was not enforced: " + stats)
+            delete(probe)
+            self.log("Успех: FBO переиспользуется без повторной GPU-аллокации; пул ограничен 4 буферами / 32 MiB, статистика учитывает активные и кэшированные render targets.")
+            self._status = "Успех: render-target pooling, exact-size reuse and bounded GPU memory cache."
+            self.log(self._status)
+        finally:
+            if frame_began:
+                try:
+                    self._surface_future(generation, renderer_id, "nativeFrameEnd",
+                        (Integer(renderer_id),), (INT_CLASS,))
+                except Exception:
+                    pass
+            for handle in list(handles):
+                try:
+                    self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                        (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
+                except Exception:
+                    pass
 
     def _run_group_mask_blend_test(self, renderer_id, generation):
         self.log("Group composition: render isolated child layers to RGBA8 FBO, apply two masks to the completed group, then blend the masked group as one texture.")
@@ -2328,6 +2443,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: layer blend-mode tests starting.")
                 self._run_blend_mode_test(renderer_id, generation)
+                self._ensure_surface_test_active(generation, renderer_id)
+                self.log("Diagnostic stage: render-target pool and GPU memory tests starting.")
+                self._run_render_target_pool_test(renderer_id, generation)
                 self._ensure_surface_test_active(generation, renderer_id)
                 self.log("Diagnostic stage: nested GPU render-target tests starting.")
                 self._run_gpu_render_target_test(renderer_id, generation)

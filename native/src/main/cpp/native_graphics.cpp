@@ -22,7 +22,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.23.0";
+constexpr char kVersion[] = "0.24.0";
 constexpr char kLogTag[] = "ChatWallNative";
 constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr size_t kMaxSessionTextures = 16;
@@ -48,6 +48,14 @@ struct TextureResource {
     GLint wrapS = GL_CLAMP_TO_EDGE;
     GLint wrapT = GL_CLAMP_TO_EDGE;
     bool isRenderTarget = false;
+};
+
+struct RenderTargetPoolEntry {
+    GLuint textureId = 0;
+    GLuint framebufferId = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint64_t bytes = 0;
 };
 
 struct RenderSession {
@@ -85,6 +93,10 @@ struct RenderSession {
     uint64_t textureBytes = 0;
     std::unordered_map<WlcTextureId, GLuint> renderTargets;
     std::vector<WlcTextureId> renderTargetStack;
+    std::vector<RenderTargetPoolEntry> renderTargetPool;
+    uint64_t renderTargetPoolBytes = 0;
+    uint64_t renderTargetAllocations = 0;
+    uint64_t renderTargetReuses = 0;
 };
 
 std::mutex gSessionsMutex;
@@ -136,6 +148,12 @@ void destroySession(RenderSession* session) {
                 }
                 session->renderTargets.clear();
                 session->renderTargetStack.clear();
+                for (auto& pooled : session->renderTargetPool) {
+                    if (pooled.framebufferId != 0) glDeleteFramebuffers(1, &pooled.framebufferId);
+                    if (pooled.textureId != 0) glDeleteTextures(1, &pooled.textureId);
+                }
+                session->renderTargetPool.clear();
+                session->renderTargetPoolBytes = 0;
                 for (auto& entry : session->textures) {
                     if (entry.second.glId != 0) glDeleteTextures(1, &entry.second.glId);
                 }
@@ -740,42 +758,58 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         setLastError("Session texture limit reached (16)");
         return 0;
     }
-    if (session->textureBytes + bytes > kMaxSessionTextureBytes) {
-        setLastError("Session GPU texture budget exceeded (128 MiB)");
-        return 0;
-    }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) {
         setEglError("eglMakeCurrent during render-target create failed");
         return 0;
     }
-    GLuint textureId = 0, framebufferId = 0;
-    glGenTextures(1, &textureId);
-    if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
-    glBindTexture(GL_TEXTURE_2D, textureId);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width),
-            static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    if (!checkGlError("Render-target texture allocation failed")) {
-        glDeleteTextures(1, &textureId); return 0;
+
+    GLuint textureId = 0;
+    GLuint framebufferId = 0;
+    auto pooled = std::find_if(session->renderTargetPool.begin(), session->renderTargetPool.end(),
+            [width, height](const RenderTargetPoolEntry& entry) {
+                return entry.width == width && entry.height == height;
+            });
+    if (pooled != session->renderTargetPool.end()) {
+        textureId = pooled->textureId;
+        framebufferId = pooled->framebufferId;
+        session->renderTargetPoolBytes -= pooled->bytes;
+        session->renderTargetPool.erase(pooled);
+        ++session->renderTargetReuses;
+    } else {
+        if (session->textureBytes + session->renderTargetPoolBytes + bytes > kMaxSessionTextureBytes) {
+            setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
+            return 0;
+        }
+        glGenTextures(1, &textureId);
+        if (!textureId) { setLastError("glGenTextures failed for render target"); return 0; }
+        glBindTexture(GL_TEXTURE_2D, textureId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, static_cast<GLsizei>(width),
+                static_cast<GLsizei>(height), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (!checkGlError("Render-target texture allocation failed")) {
+            glDeleteTextures(1, &textureId); return 0;
+        }
+        glGenFramebuffers(1, &framebufferId);
+        if (!framebufferId) {
+            glDeleteTextures(1, &textureId);
+            setLastError("glGenFramebuffers failed for render target"); return 0;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, framebufferId);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textureId, 0);
+        const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        if (status != GL_FRAMEBUFFER_COMPLETE || !checkGlError("Render-target framebuffer setup failed")) {
+            glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
+            if (status != GL_FRAMEBUFFER_COMPLETE) setLastError("Render-target framebuffer is incomplete");
+            return 0;
+        }
+        ++session->renderTargetAllocations;
     }
-    glGenFramebuffers(1, &framebufferId);
-    if (!framebufferId) {
-        glDeleteTextures(1, &textureId);
-        setLastError("glGenFramebuffers failed for render target"); return 0;
-    }
-    glBindFramebuffer(GL_FRAMEBUFFER, framebufferId);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textureId, 0);
-    const GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    glBindTexture(GL_TEXTURE_2D, 0);
-    if (status != GL_FRAMEBUFFER_COMPLETE || !checkGlError("Render-target framebuffer setup failed")) {
-        glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
-        if (status != GL_FRAMEBUFFER_COMPLETE) setLastError("Render-target framebuffer is incomplete");
-        return 0;
-    }
+
     const WlcTextureId handle = session->nextTextureId++;
     if (!handle || !session->nextTextureId) {
         glDeleteFramebuffers(1, &framebufferId); glDeleteTextures(1, &textureId);
@@ -942,7 +976,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
     TextureResource& texture = it->second;
     const bool sameStorage = texture.width == width && texture.height == height && texture.format == static_cast<int32_t>(format);
     const uint64_t newTotal = session->textureBytes - texture.bytes + bytes;
-    if (!sameStorage && newTotal > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB)"); return false; }
+    if (!sameStorage && newTotal + session->renderTargetPoolBytes > kMaxSessionTextureBytes) { setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)"); return false; }
     GLenum externalFormat = GL_RGBA;
     GLint internalFormat = GL_RGBA;
     if (format == WLC_PIXEL_FORMAT_RGB8) {
@@ -1429,14 +1463,32 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     if (it == session->textures.end()) { setLastError("Unknown independent texture handle"); return false; }
     if (eglMakeCurrent(session->display, session->surface, session->surface, session->context) != EGL_TRUE) { setEglError("eglMakeCurrent during texture delete failed"); return false; }
     auto framebuffer = session->renderTargets.find(handle);
-    if (framebuffer != session->renderTargets.end()) {
-        glDeleteFramebuffers(1, &framebuffer->second);
+    if (framebuffer != session->renderTargets.end() && it->second.isRenderTarget) {
+        const bool poolHasRoom = session->renderTargetPool.size() < 4
+                && session->renderTargetPoolBytes + it->second.bytes <= 32ULL * 1024ULL * 1024ULL;
+        if (poolHasRoom) {
+            RenderTargetPoolEntry pooled;
+            pooled.textureId = it->second.glId;
+            pooled.framebufferId = framebuffer->second;
+            pooled.width = it->second.width;
+            pooled.height = it->second.height;
+            pooled.bytes = it->second.bytes;
+            try {
+                session->renderTargetPool.push_back(pooled);
+                session->renderTargetPoolBytes += pooled.bytes;
+            } catch (const std::bad_alloc&) {
+                glDeleteFramebuffers(1, &framebuffer->second);
+                if (it->second.glId) glDeleteTextures(1, &it->second.glId);
+            }
+        } else {
+            glDeleteFramebuffers(1, &framebuffer->second);
+            if (it->second.glId) glDeleteTextures(1, &it->second.glId);
+        }
         session->renderTargets.erase(framebuffer);
-    }
-    if (it->second.glId) {
+    } else if (it->second.glId) {
         glDeleteTextures(1, &it->second.glId);
-        if (!checkGlError("Independent texture deletion failed")) return false;
     }
+    if (!checkGlError("Independent texture deletion failed")) return false;
     session->textureBytes -= it->second.bytes;
     session->textures.erase(it);
     gLiveIndependentTextures.fetch_sub(1);
@@ -1748,12 +1800,18 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(JNIEnv* env, jcl
     const char* formatName = texture.format == WLC_PIXEL_FORMAT_RGBA8 ? "RGBA8"
             : texture.format == WLC_PIXEL_FORMAT_RGB8 ? "RGB8"
             : texture.format == WLC_PIXEL_FORMAT_R8 ? "R8" : "RG8";
-    char stats[192];
-    std::snprintf(stats, sizeof(stats), "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu",
+    char stats[320];
+    std::snprintf(stats, sizeof(stats),
+            "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_count=%llu rt_pool_bytes=%llu rt_active_bytes=%llu",
             static_cast<unsigned long long>(handle), texture.width, texture.height, formatName,
             static_cast<unsigned long long>(texture.bytes),
             static_cast<unsigned long long>(texture.allocations),
-            static_cast<unsigned long long>(texture.updates));
+            static_cast<unsigned long long>(texture.updates),
+            static_cast<unsigned long long>(session->renderTargetAllocations),
+            static_cast<unsigned long long>(session->renderTargetReuses),
+            static_cast<unsigned long long>(session->renderTargetPool.size()),
+            static_cast<unsigned long long>(session->renderTargetPoolBytes),
+            static_cast<unsigned long long>(session->textureBytes));
     return env->NewStringUTF(stats);
 }
 extern "C" JNIEXPORT jboolean JNICALL

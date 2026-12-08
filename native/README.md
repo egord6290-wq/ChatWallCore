@@ -164,3 +164,21 @@ The native session can own up to 16 independent texture handles, with a 64 MiB p
 ## Texture lifecycle diagnostics (0.10.0)
 
 The native API exposes a process-wide live independent-texture handle counter. It increments only after successful handle registration, decrements on explicit deletion, and releases the remaining count when an EGL session is destroyed. The diagnostic build verifies the 16-handle session limit, rejection of a 17th handle, stale-handle rejection, safe replacement after deletion, and automatic release of all still-live handles during session teardown. The stress test creates empty texture objects only; it does not allocate large GPU image storage.
+
+
+## Render-target pool and GPU memory accounting (native core 0.24.0)
+
+Deleting a framebuffer-backed render target releases its public texture handle but
+may retain the underlying RGBA8 texture and FBO in a small per-session cache.
+The cache keeps at most four exact-size targets and 32 MiB. A later create with
+matching dimensions reuses both GPU objects without another texture/FBO allocation.
+Other target sizes are allocated normally; excess cache entries are destroyed.
+Cached bytes remain charged against the same 128 MiB per-session GPU budget as
+live independent textures, so pooling cannot bypass memory limits. Session
+teardown deletes both live resources and cached targets. Per-texture diagnostics
+include physical render-target allocation/reuse counters, cache entry count,
+cached bytes and active texture bytes. The plugin regression verifies exact-size
+reuse, framebuffer bind/restore, the four-entry cap and cache accounting. It also
+checks shared-budget rejection with a 49 MiB live FBO texture and 16 MiB pooled target:
+a further 64 MiB render target must be rejected before GPU allocation, without
+changing either active or cached byte accounting.

@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -140,12 +140,12 @@ jobs:
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.16.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.24.0-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.16.0-all-abis
-          path: build/ChatWallNative-0.16.0-all-abis.zip
+          name: ChatWallNative-0.24.0-all-abis
+          path: build/ChatWallNative-0.24.0-all-abis.zip
           if-no-files-found: error
           retention-days: 30
