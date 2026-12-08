@@ -45,6 +45,7 @@ __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
 # Build22: standalone engine consumer with ChatWallCorePlugins wallpaper icon.
+# Icon metadata is resolved by the host plugin catalog from ChatWallCorePlugins/1.
 
 # ======================================================================
 #  Живые обои: константы
