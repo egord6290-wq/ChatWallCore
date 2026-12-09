@@ -1,5 +1,7 @@
 #include "wlc_gles_error_adapter.h"
 
+#include <GLES2/gl2.h>
+
 #include <cassert>
 #include <cstring>
 
