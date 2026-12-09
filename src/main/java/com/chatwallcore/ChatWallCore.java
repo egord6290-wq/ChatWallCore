@@ -173,13 +173,13 @@ public final class ChatWallCore {
     }
 
     /** Pins a chat's current prepared asset while that chat is actively displayed. */
-    public static boolean assetActivate(String chatId, long generation) {
+    public static long assetActivate(String chatId, long generation) {
         return ASSET_CACHE.activate(chatId, generation);
     }
 
-    /** Releases only the matching active assignment generation. */
-    public static boolean assetDeactivate(String chatId, long generation) {
-        return ASSET_CACHE.deactivate(chatId, generation);
+    /** Releases only the exact active display lease. */
+    public static boolean assetDeactivate(String chatId, long generation, long leaseToken) {
+        return ASSET_CACHE.deactivate(chatId, generation, leaseToken);
     }
 
     /** Removes one chat assignment without forcibly evicting shared prepared assets. */
