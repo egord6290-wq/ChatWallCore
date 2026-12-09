@@ -204,14 +204,24 @@ public final class AssetCacheManagerSmoke {
             check(manager.preload("chat-pinned-pressure", "pinned-pressure", pinnedGeneration,
                     AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
                         @Override public Object call() { return new FakeBitmap(700 * 1024); }
-                    }), "pinned-pressure preload rejected");
-            awaitState(manager, "pinned-pressure", 4);
-            String pressureFailure = manager.failure("pinned-pressure");
+                    }), "active-pressure fixture preload rejected");
+            awaitState(manager, "pinned-pressure", 3);
+            check(manager.activate("chat-pinned-pressure", pinnedGeneration),
+                    "active-pressure fixture activation failed");
+            long pinnedPressureGeneration = manager.assign("chat-pinned-pressure-2", "pinned-pressure-2");
+            check(manager.preload("chat-pinned-pressure-2", "pinned-pressure-2", pinnedPressureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "pinned-pressure preload submission rejected");
+            awaitState(manager, "pinned-pressure-2", 4);
+            String pressureFailure = manager.failure("pinned-pressure-2");
             check(pressureFailure != null && pressureFailure.contains(
                     "cpu_budget_blocked_by_active_or_live_entries")
                     && pressureFailure.contains("active_entries=")
                     && pressureFailure.contains("active_bytes="),
-                    "pinned CPU budget diagnostics missing: " + pressureFailure);
+                    "active CPU budget diagnostics missing: " + pressureFailure);
+            check(manager.deactivate("chat-pinned-pressure", pinnedGeneration),
+                    "active-pressure fixture deactivation failed");
 
             check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
                     AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
