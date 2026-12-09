@@ -48,9 +48,15 @@ The native library is split into four layers. The split is intentionally increme
 - The helper requires an already-current GLES context on the render thread. It does not own render-target texture pairs, pooling, nesting, or GPU budget accounting.
 - Blur scratch setup/passes continue to use this low-level utility directly. Render-target lifecycle sequences are orchestrated by the GLES render-target adapter.
 
+### GLES pass-state adapter
+
+- `src/main/cpp/wlc_gles_pass_state_adapter.h/.cpp` centralizes shared render-pass transitions: bind a framebuffer, set its viewport, disable blending, and clear the target; restoration binds the requested framebuffer and viewport with an explicit blend-reset policy.
+- The frame and render-target adapters use the same command sequence while retaining their operation-specific error labels. The adapter emits commands explicitly and deliberately keeps no cached GL state or implicit state-query mechanism, avoiding desynchronization when another GLES path changes the context.
+- It requires an already-current GLES context on the owning render thread. It owns no framebuffer/texture objects, session, render-target stack, surface dimensions, or presentation lifecycle.
+
 ### GLES render-target adapter
 
-- `src/main/cpp/wlc_gles_render_target_adapter.h/.cpp` orchestrates GLES render-target operations: allocate RGBA8 texture storage, create and validate its framebuffer attachment, begin/clear a target, restore a parent or default framebuffer/viewport, and destroy a texture/framebuffer pair.
+- `src/main/cpp/wlc_gles_render_target_adapter.h/.cpp` orchestrates GLES render-target resource operations: allocate RGBA8 texture storage, create and validate its framebuffer attachment, delegate begin/clear and parent/default target restoration to the shared pass-state adapter, and destroy a texture/framebuffer pair.
 - The adapter requires an already-current GLES context on the owning render thread and reports errors through narrow callbacks. It does not own session state, resource handles, the active nesting stack, pool policy, or memory accounting.
 - `ResourceManager` remains the owner of render-target metadata and pool accounting. `native_graphics.cpp` retains API validation, thread/frame checks, handle registration, budget admission, nesting order, and parent lookup.
 - Texture ownership remains single and explicit: active render-target textures are released by the resource-registry teardown path, while the adapter releases both objects when a target is explicitly discarded or a pooled pair is destroyed.
@@ -89,7 +95,7 @@ The native library is split into four layers. The split is intentionally increme
 
 - `src/main/cpp/wlc_gles_frame_adapter.h/.cpp` owns the GLES command sequences for standalone surface clearing, compositor-frame initialization, and frame-presentation state cleanup.
 - Standalone clear preserves stale-driver-error draining and checks viewport, clear-color, and clear commands independently. The adapter stops before EGL/platform buffer swap; the graphics core remains responsible for presenting the cleared surface.
-- Compositor frame begin continues to bind the default framebuffer, set the viewport, disable blending, and clear using the requested color. Frame presentation continues to release transient framebuffer/program/buffer bindings and preserve the existing post-present blend cleanup.
+- Compositor frame begin delegates the default-framebuffer bind, viewport, blend reset, and clear sequence to the shared GLES pass-state adapter. Frame presentation continues to release transient framebuffer/program/buffer bindings and preserve the existing post-present blend cleanup.
 - The adapter requires an already-current GLES context on the owning render thread. Error checking and stale-error draining are supplied through explicit callbacks; it owns no session, render-target stack, EGL/Surface lifecycle, or platform swap.
 - The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and frame-active state transitions. Public C ABI/JNI and diagnostic scenarios remain unchanged.
 

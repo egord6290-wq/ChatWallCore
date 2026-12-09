@@ -1,7 +1,7 @@
 #include "wlc_gles_render_target_adapter.h"
 
 #include "wlc_gles_framebuffer.h"
-#include "wlc_gles_state.h"
+#include "wlc_gles_pass_state_adapter.h"
 #include "wlc_gles_texture.h"
 
 namespace {
@@ -69,20 +69,20 @@ bool wlc_gles_render_target_begin(const WlcGlesRenderTargetContext& context,
         float red, float green, float blue, float alpha) {
     if (!validContext(context)) return false;
     if (framebuffer == 0 || width == 0 || height == 0) return false;
-    wlc_gles_framebuffer_bind(framebuffer);
-    wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_clear_color(red, green, blue, alpha);
-    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
-    return checkError(context, "Render-target begin/clear failed");
+    const WlcGlesPassStateContext stateContext{
+        context.userData, context.setError, context.checkError};
+    return wlc_gles_pass_state_begin_target(stateContext, framebuffer,
+            width, height, red, green, blue, alpha,
+            "Render-target begin/clear failed");
 }
 
 bool wlc_gles_render_target_restore(const WlcGlesRenderTargetContext& context,
         GLuint framebuffer, int32_t width, int32_t height) {
     if (!validContext(context)) return false;
     if (width <= 0 || height <= 0) return false;
-    wlc_gles_framebuffer_bind(framebuffer);
-    wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
-    wlc_gles_disable(GL_BLEND);
-    return checkError(context, "Render-target restore failed");
+    const WlcGlesPassStateContext stateContext{
+        context.userData, context.setError, context.checkError};
+    return wlc_gles_pass_state_restore_target(stateContext, framebuffer,
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height), true,
+            "Render-target restore failed");
 }
