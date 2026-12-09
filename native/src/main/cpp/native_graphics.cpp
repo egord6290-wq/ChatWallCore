@@ -171,7 +171,6 @@ void destroySession(RenderSession* session) {
             session->vertexBuffer = 0;
         }
         for (auto& target : session->resources.renderTargets) {
-            const auto texture = session->resources.textures.find(target.first);
             WlcGlesRenderTargetObjects objects{};
             objects.framebufferId = target.second;
             // Texture objects are released by the following texture-registry loop.
