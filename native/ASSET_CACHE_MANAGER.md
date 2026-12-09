@@ -162,6 +162,20 @@ ChatLiveWallpapers now connects the Engine asset API and uses it for static PNG/
 
 This is CPU preload integration only. It does not introduce GPU texture reuse across EGL sessions or change the native upload/render contract. Device validation must cover opening a chat before preload finishes, multiple chats sharing one source, assignment replacement during decode, cache eviction under pressure, and plugin unload/reload.
 
+### Failure diagnostics hardening
+
+The Engine now retains bounded per-key details for the latest failed preload. The diagnostic record includes:
+
+- Failure category and root exception type/message when the host decoder throws.
+- Null decoder result, Bitmap size-reflection failure, and the attempted `getAllocationByteCount()` / `getByteCount()` methods.
+- Measured Bitmap allocation bytes when available.
+- Current CPU cache bytes and budget, entry count, pinned entry count/bytes, queued jobs, and eviction count.
+- Explicit reasons for queue-capacity rejection, executor rejection, Bitmap larger than the CPU budget, or inability to make room because existing entries are pinned/live.
+
+Failure detail metadata is access-ordered and capped at the same 256-entry bound as transient state metadata. A new retry clears the previous failure record; successful admission and explicit invalidation also clear it. Stale completions do not publish failure details over a newer assignment.
+
+The Engine DEX exposes `assetFailure(cacheKey)`. The production consumer includes the detail and cache-wide stats in its log when a lookup reaches `failed`, and also when preload admission is rejected. Cache policy, fallback decoding, queue limits, and memory budget are unchanged.
+
 ### Current smoke coverage
 
 `AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, non-reused assignment generations, rejection of stale same-key completions after remove/reassign, cache retrieval, and LRU eviction. Priority promotion is implemented; the smoke test does not claim to verify its scheduling order. It does not replace Android device validation or test host URI decoding / GPU upload.
