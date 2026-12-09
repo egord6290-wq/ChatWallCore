@@ -172,6 +172,16 @@ public final class ChatWallCore {
         return ASSET_CACHE.assign(chatId, cacheKey);
     }
 
+    /** Pins a chat's current prepared asset while that chat is actively displayed. */
+    public static long assetActivate(String chatId, long generation) {
+        return ASSET_CACHE.activate(chatId, generation);
+    }
+
+    /** Releases only the exact active display lease. */
+    public static boolean assetDeactivate(String chatId, long generation, long leaseToken) {
+        return ASSET_CACHE.deactivate(chatId, generation, leaseToken);
+    }
+
     /** Removes one chat assignment without forcibly evicting shared prepared assets. */
     public static void assetRemoveAssignment(String chatId) {
         ASSET_CACHE.removeAssignment(chatId);

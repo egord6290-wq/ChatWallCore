@@ -65,8 +65,8 @@ Work is decoded on a bounded worker executor. The render thread must never wait 
 - CPU bitmap memory and GPU texture memory are separate budgets and separate ledgers.
 - CPU cost is measured from the prepared bitmap's actual allocation size (for Android Bitmap, use allocationByteCount where available), not width × height alone.
 - Admission must use overflow-safe arithmetic and reject or defer an entry that cannot fit.
-- Entries currently displayed, actively uploading, or explicitly pinned by a live assignment/request are not eviction candidates.
-- Evict unpinned least-recently-used entries first. Eviction drops only the CPU prepared asset; it does not delete GPU handles belonging to a live session.
+- Entries protected by an active display lease are not eviction candidates. A configured assignment by itself does not pin the CPU bitmap.
+- Evict inactive least-recently-used entries first. Eviction drops only the CPU prepared asset; it does not delete GPU handles belonging to a live session.
 - GPU allocations continue to be admitted and accounted for exclusively by ResourceManager.
 - Initial CPU budget policy should be configurable and derived from Android memory class with a conservative cap; avoid a fixed device-independent assumption until device measurements are available.
 
@@ -77,11 +77,11 @@ Every assignment/preload request carries a monotonically increasing generation.
 - Assignment generations remain monotonic across removal and reassignment; a token is never reused, including when the same chat receives the same cache key again.
 - Replacing or removing a chat assignment detaches that subscriber from the old job. Queued work is removed when no current subscribers remain; an already-running decode may finish but cannot publish.
 - Priority promotion requeues a job only when it was successfully removed from the priority queue. If a worker already dequeued it, the updated priority is observed before the job starts; duplicate execution is avoided.
-- Closing a chat releases its assignment pin; it does not necessarily evict a shared asset still used elsewhere.
+- Closing or switching away from a chat releases its active display lease; assignment metadata may remain without pinning the bitmap.
 - Cancelling a job prevents its result from being published, even if an underlying decode cannot be interrupted immediately.
 - A decode completion is accepted only if its generation and cache key are still current.
 - Session detach invalidates pending uploads for that session and clears session-local GPU mappings.
-- Plugin/engine shutdown stops queue admission, cancels pending work, joins owned workers, releases pins, and clears cache entries safely.
+- Plugin/engine shutdown stops queue admission, cancels pending work, joins owned workers, releases active display leases, and clears cache entries safely.
 
 ## Initial API shape (internal contract; names are provisional)
 
@@ -121,7 +121,7 @@ Do not expose Android Bitmap, URI, Java objects, EGL handles, or GLuint values t
 - Chat assignments remain independent even when their asset entry is shared.
 - Replacing/removing an assignment cannot publish stale decode results.
 - Queue priority promotion does not create duplicate jobs.
-- CPU cache stays within its configured budget and evicts only eligible unpinned LRU entries.
+- CPU cache stays within its configured budget and evicts only eligible inactive LRU entries.
 - All URI resolution and bitmap decoding occur off the render thread.
 - GPU uploads occur only through the existing session API on its owning render executor.
 - EGL detach clears session-local GPU mappings without unnecessarily discarding reusable CPU assets.
@@ -136,7 +136,7 @@ Implemented in `src/main/java/com/chatwallcore/AssetCacheManager.java` and expos
 - Cache keys deduplicate decode jobs across independent chat assignments. A later higher-priority request promotes an unstarted shared job.
 - Assignment generations reject stale results after an assignment is replaced or removed.
 - Prepared object cost is measured through `getAllocationByteCount()`, falling back to `getByteCount()`.
-- CPU cache uses access-order LRU and a configurable 1–512 MiB budget (default 32 MiB). Entries with live chat assignments are pinned against eviction.
+- CPU cache uses access-order LRU and a configurable 1–512 MiB budget (default 32 MiB). Only entries with an active display lease are pinned against eviction; configured but inactive assignments remain LRU candidates.
 - Cache stores prepared CPU objects only. It has no EGL/GLuint ownership and does not upload to GPU.
 - Engine shutdown cancels workers and clears CPU state; a subsequent initialize creates a fresh manager.
 
@@ -169,8 +169,8 @@ The Engine now retains bounded per-key details for the latest failed preload. Th
 - Failure category and root exception type/message when the host decoder throws.
 - Null decoder result, Bitmap size-reflection failure, and the attempted `getAllocationByteCount()` / `getByteCount()` methods.
 - Measured Bitmap allocation bytes when available.
-- Current CPU cache bytes and budget, entry count, pinned entry count/bytes, queued jobs, and eviction count.
-- Explicit reasons for queue-capacity rejection, executor rejection, Bitmap larger than the CPU budget, or inability to make room because existing entries are pinned/live.
+- Current CPU cache bytes and budget, entry count, active entry count/bytes, queued jobs, and eviction count.
+- Explicit reasons for queue-capacity rejection, executor rejection, Bitmap larger than the CPU budget, or inability to make room because active entries are pinned/live.
 
 Failure detail metadata is access-ordered and capped at the same 256-entry bound as transient state metadata. A new retry clears the previous failure record; successful admission and explicit invalidation also clear it. Stale completions do not publish failure details over a newer assignment.
 
@@ -179,3 +179,19 @@ The Engine DEX exposes `assetFailure(cacheKey)`. The production consumer include
 ### Current smoke coverage
 
 `AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, non-reused assignment generations, rejection of stale same-key completions after remove/reassign, cache retrieval, and LRU eviction. Priority promotion is implemented; the smoke test does not claim to verify its scheduling order. It does not replace Android device validation or test host URI decoding / GPU upload.
+
+
+### Active pin semantics — follow-up hardening
+
+Chat assignment and active display lifetime are separate:
+
+- An assignment records which prepared source belongs to a chat; it does not pin the CPU bitmap.
+- assetActivate(chatId, generation) acquires the active display lease for the exact current assignment generation and returns a unique lease token.
+- assetDeactivate(chatId, generation, leaseToken) releases only that exact lease. Re-activating the same chat/assignment creates a new token, so delayed pause/destroy callbacks from an older fragment cannot release the replacement lease.
+- Multiple active chats sharing one cache key keep that shared entry pinned until every matching active lease is released.
+- LRU eviction skips active keys only. Assigned-but-inactive entries remain eligible and can be preloaded again when their chat becomes active.
+- Replacing/removing an assignment automatically clears that chat active lease.
+
+The production consumer acquires a lease when a still-image chat becomes active, releases the previous chat lease when switching, and releases the matching fragment lease on pause/destroy, assignment removal and plugin unload. Each fragment keeps its own lease token so a delayed callback from an older fragment cannot release the current fragment's lease. This bounds pinning to the active chat tracked by the consumer; device validation is still required for host lifecycle transitions.
+
+The runtime smoke test covers assigned-but-inactive eviction, active-key protection, shared-key active reference semantics, stale and duplicate deactivation, assignment replacement, and eviction after the final active lease is released.

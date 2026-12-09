@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -120,7 +120,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.30.0-asset-cache-failure-diagnostics-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.31.0-asset-cache-active-pin-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
@@ -138,7 +138,7 @@ jobs:
             --host-module plugin/native_chat_surface.py \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.29-asset-cache-failure-diagnostics-build34' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.30-asset-cache-active-pin-build35' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
@@ -149,13 +149,13 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.30.0-asset-cache-failure-diagnostics-build1
+          name: ChatWallEngine-0.31.0-asset-cache-active-pin-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.29-asset-cache-failure-diagnostics-build34
+          name: ChatLiveWallpapers-9.9.30-asset-cache-active-pin-build35
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30

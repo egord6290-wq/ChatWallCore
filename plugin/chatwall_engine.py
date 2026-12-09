@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.30.0-asset-cache-failure-diagnostics-build1"
+__version__ = "0.31.0-asset-cache-active-pin-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -215,6 +215,8 @@ class ChatWallEnginePlugin(BasePlugin):
             asset_api = {
                 "assign": core.getDeclaredMethod("assetAssign", String, String),
                 "remove_assignment": core.getDeclaredMethod("assetRemoveAssignment", String),
+                "activate": core.getDeclaredMethod("assetActivate", String, Long.TYPE),
+                "deactivate": core.getDeclaredMethod("assetDeactivate", String, Long.TYPE, Long.TYPE),
                 "preload": core.getDeclaredMethod("assetPreload", String, String, Long.TYPE, Integer.TYPE, callable_class),
                 "get": core.getDeclaredMethod("assetGet", String),
                 "state": core.getDeclaredMethod("assetState", String),

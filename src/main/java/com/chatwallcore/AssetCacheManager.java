@@ -42,10 +42,18 @@ final class AssetCacheManager {
         Assignment(String key, long generation) { this.key = key; this.generation = generation; }
     }
 
+    private static final class ActiveLease {
+        final Assignment assignment;
+        final long token;
+        ActiveLease(Assignment assignment, long token) { this.assignment = assignment; this.token = token; }
+    }
+
     private final Object lock = new Object();
     private final LinkedHashMap<String, Entry> cache = new LinkedHashMap<String, Entry>(16, 0.75f, true);
     private final Map<String, Job> jobs = new HashMap<String, Job>();
     private final Map<String, Assignment> assignments = new HashMap<String, Assignment>();
+    // Only actively displayed chat assets are protected from LRU eviction.
+    private final Map<String, ActiveLease> activeAssignments = new HashMap<String, ActiveLease>();
     // Kept after removal so a chat can never reuse an old in-flight generation.
     private final LinkedHashMap<String, Integer> states =
             new LinkedHashMap<String, Integer>(16, 0.75f, true);
@@ -54,6 +62,7 @@ final class AssetCacheManager {
             new LinkedHashMap<String, String>(16, 0.75f, true);
     // One manager-wide token sequence avoids retaining one generation entry per chat forever.
     private long generationSequence;
+    private long activeLeaseSequence;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
     private long budgetBytes = DEFAULT_BUDGET;
@@ -81,7 +90,7 @@ final class AssetCacheManager {
         long pinnedBytes = 0L;
         int pinnedEntries = 0;
         for (Map.Entry<String, Entry> entry : cache.entrySet()) {
-            if (isAssignedLocked(entry.getKey())) {
+            if (isActiveLocked(entry.getKey())) {
                 pinnedBytes += entry.getValue().bytes;
                 pinnedEntries++;
             }
@@ -92,8 +101,8 @@ final class AssetCacheManager {
                 + " cached_bytes=" + cachedBytes
                 + " budget_bytes=" + budgetBytes
                 + " entries=" + cache.size()
-                + " pinned_entries=" + pinnedEntries
-                + " pinned_bytes=" + pinnedBytes
+                + " active_entries=" + pinnedEntries
+                + " active_bytes=" + pinnedBytes
                 + " queued_jobs=" + jobs.size()
                 + " evictions=" + evictions;
         failureDetails.put(key, detail);
@@ -207,7 +216,7 @@ final class AssetCacheManager {
                     states.remove(key);
                     failureDetails.remove(key);
                 } else {
-                    failLocked(key, "cpu_budget_blocked_by_pinned_or_live_entries", decoded, bytes);
+                    failLocked(key, "cpu_budget_blocked_by_active_or_live_entries", decoded, bytes);
                 }
             }
         }
@@ -263,7 +272,7 @@ final class AssetCacheManager {
         while (cachedBytes > budgetBytes - needed && iterator.hasNext()) {
             Map.Entry<String, Entry> candidate = iterator.next();
             String key = candidate.getKey();
-            if (key.equals(protectedKey) || isAssignedLocked(key)) continue;
+            if (key.equals(protectedKey) || isActiveLocked(key)) continue;
             cachedBytes -= candidate.getValue().bytes;
             iterator.remove();
             states.remove(key);
@@ -272,9 +281,34 @@ final class AssetCacheManager {
         return cachedBytes <= budgetBytes - needed;
     }
 
-    private boolean isAssignedLocked(String key) {
-        for (Assignment assignment : assignments.values()) if (assignment.key.equals(key)) return true;
+    private boolean isActiveLocked(String key) {
+        for (ActiveLease lease : activeAssignments.values()) if (lease.assignment.key.equals(key)) return true;
         return false;
+    }
+
+    /** Pins the current assignment while its chat is actively displayed. */
+    long activate(String chatId, long generation) {
+        if (chatId == null || chatId.length() == 0 || generation <= 0L) return 0L;
+        synchronized (lock) {
+            Assignment assignment = assignments.get(chatId);
+            if (assignment == null || assignment.generation != generation
+                    || activeLeaseSequence == Long.MAX_VALUE) return 0L;
+            long token = ++activeLeaseSequence;
+            activeAssignments.put(chatId, new ActiveLease(assignment, token));
+            cache.get(assignment.key);
+            return token;
+        }
+    }
+
+    /** Releases only the exact active lease; stale fragment callbacks cannot release a replacement lease. */
+    boolean deactivate(String chatId, long generation, long leaseToken) {
+        if (chatId == null || generation <= 0L || leaseToken <= 0L) return false;
+        synchronized (lock) {
+            ActiveLease active = activeAssignments.get(chatId);
+            if (active == null || active.assignment.generation != generation || active.token != leaseToken) return false;
+            activeAssignments.remove(chatId);
+            return true;
+        }
     }
 
     /** Removes a subscriber from its old job and cancels queued work when nobody remains. */
@@ -300,6 +334,7 @@ final class AssetCacheManager {
             if (generationSequence == Long.MAX_VALUE) return 0L;
             long generation = ++generationSequence;
             detachSubscriberLocked(chatId, previous);
+            activeAssignments.remove(chatId);
             assignments.put(chatId, new Assignment(cacheKey, generation));
             return generation;
         }
@@ -309,6 +344,7 @@ final class AssetCacheManager {
         if (chatId == null) return;
         synchronized (lock) {
             Assignment previous = assignments.remove(chatId);
+            activeAssignments.remove(chatId);
             detachSubscriberLocked(chatId, previous);
         }
     }
@@ -407,6 +443,7 @@ final class AssetCacheManager {
             return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
                     + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
                     + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
+                    + " active_chats=" + activeAssignments.size()
                     + " decode_failures=" + failures + " failure_entries=" + failureDetails.size()
                     + " state_entries=" + states.size();
         }
@@ -419,6 +456,7 @@ final class AssetCacheManager {
             workers.shutdownNow();
             jobs.clear();
             assignments.clear();
+            activeAssignments.clear();
             cache.clear();
             states.clear();
             failureDetails.clear();

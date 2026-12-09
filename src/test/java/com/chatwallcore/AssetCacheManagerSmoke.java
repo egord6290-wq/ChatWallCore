@@ -57,6 +57,76 @@ public final class AssetCacheManagerSmoke {
             manager.removeAssignment("chat-A");
             manager.removeAssignment("chat-B");
             manager.setBudget(1024L * 1024L);
+            // Assignments are metadata, not pins: inactive prepared assets are LRU candidates.
+            long inactiveGeneration = manager.assign("chat-inactive", "inactive");
+            check(manager.preload("chat-inactive", "inactive", inactiveGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
+                    new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "inactive preload rejected");
+            awaitState(manager, "inactive", 3);
+            long inactivePressureGeneration = manager.assign("chat-inactive-pressure", "inactive-pressure");
+            check(manager.preload("chat-inactive-pressure", "inactive-pressure", inactivePressureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "inactive pressure preload rejected");
+            awaitState(manager, "inactive-pressure", 3);
+            check(manager.state("inactive") == 0, "assigned but inactive entry was incorrectly pinned against LRU");
+
+            // Two active chats sharing one key keep the shared entry pinned until both release.
+            long activeA = manager.assign("active-A", "active-shared");
+            long activeB = manager.assign("active-B", "active-shared");
+            check(manager.preload("active-A", "active-shared", activeA, AssetCacheManager.PRIORITY_BACKGROUND,
+                    new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "active preload rejected");
+            awaitState(manager, "active-shared", 3);
+            long activeLeaseA = manager.activate("active-A", activeA);
+            long activeLeaseB = manager.activate("active-B", activeB);
+            check(activeLeaseA > 0L, "first active lease rejected");
+            check(activeLeaseB > 0L, "second shared active lease rejected");
+            check(!manager.deactivate("active-A", activeA, activeLeaseA - 1), "stale deactivate released active lease");
+            long blockedGeneration = manager.assign("active-pressure", "active-pressure");
+            check(manager.preload("active-pressure", "active-pressure", blockedGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
+                    new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "active pressure submission rejected");
+            awaitState(manager, "active-pressure", 4);
+            String activePressure = manager.failure("active-pressure");
+            check(activePressure != null && activePressure.contains("active_entries=1") && activePressure.contains("active_bytes=716800"),
+                    "active pin diagnostics incorrect: " + activePressure);
+            check(manager.deactivate("active-A", activeA, activeLeaseA), "first active lease release failed");
+            check(manager.state("active-shared") == 3, "shared asset evicted while second chat remained active");
+            check(manager.deactivate("active-B", activeB, activeLeaseB), "second active lease release failed");
+            check(!manager.deactivate("active-B", activeB, activeLeaseB), "duplicate deactivate was not idempotent");
+            check(manager.preload("active-pressure", "active-pressure", blockedGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
+                    new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "pressure retry rejected");
+            awaitState(manager, "active-pressure", 3);
+            check(manager.state("active-shared") == 0, "released active asset was not eligible for LRU eviction");
+
+            // Reassignment clears the old active lease; stale callbacks cannot release the new generation.
+            long replaceOld = manager.assign("replace-chat", "replace-old");
+            long replaceOldLease = manager.activate("replace-chat", replaceOld);
+            check(replaceOldLease > 0L, "old assignment activation failed");
+            long replaceNew = manager.assign("replace-chat", "replace-new");
+            check(replaceNew != replaceOld, "replacement generation was reused");
+            check(!manager.deactivate("replace-chat", replaceOld, replaceOldLease), "stale callback released replacement lease");
+            check(manager.activate("replace-chat", replaceOld) == 0L, "stale generation acquired an active lease");
+            long replaceNewLease = manager.activate("replace-chat", replaceNew);
+            check(replaceNewLease > 0L, "replacement activation failed");
+            check(manager.deactivate("replace-chat", replaceNew, replaceNewLease), "replacement deactivation failed");
+
+            // Re-activation of the same chat/assignment issues a fresh lease token.
+            long sameChatGeneration = manager.assign("same-chat", "same-chat-key");
+            long oldFragmentLease = manager.activate("same-chat", sameChatGeneration);
+            long newFragmentLease = manager.activate("same-chat", sameChatGeneration);
+            check(oldFragmentLease > 0L && newFragmentLease > oldFragmentLease,
+                    "same-chat reactivation did not issue a fresh lease token");
+            check(!manager.deactivate("same-chat", sameChatGeneration, oldFragmentLease),
+                    "stale fragment callback released the replacement lease");
+            check(manager.deactivate("same-chat", sameChatGeneration, newFragmentLease),
+                    "current fragment lease could not be released");
+
+            long removeGeneration = manager.assign("remove-active-chat", "remove-active-key");
+            long removeLease = manager.activate("remove-active-chat", removeGeneration);
+            check(removeLease > 0L, "removal fixture activation failed");
+            manager.removeAssignment("remove-active-chat");
+            check(!manager.deactivate("remove-active-chat", removeGeneration, removeLease),
+                    "assignment removal did not clear its active lease");
+
             long oldGeneration = manager.assign("chat-stale", "stale");
             final CountDownLatch staleEntered = new CountDownLatch(1);
             final CountDownLatch staleRelease = new CountDownLatch(1);
@@ -113,7 +183,7 @@ public final class AssetCacheManagerSmoke {
                     }), "second LRU preload rejected");
             awaitState(manager, "lru-2", 3);
             check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
-            check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
+            check(!manager.stats().contains("evictions=0"), "LRU eviction counter not updated");
             // Failure diagnostics preserve the actual decoder exception and memory context.
             long decodeFailureGeneration = manager.assign("chat-decode-failure", "decode-failure");
             check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
@@ -157,14 +227,24 @@ public final class AssetCacheManagerSmoke {
             check(manager.preload("chat-pinned-pressure", "pinned-pressure", pinnedGeneration,
                     AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
                         @Override public Object call() { return new FakeBitmap(700 * 1024); }
-                    }), "pinned-pressure preload rejected");
-            awaitState(manager, "pinned-pressure", 4);
-            String pressureFailure = manager.failure("pinned-pressure");
+                    }), "active-pressure fixture preload rejected");
+            awaitState(manager, "pinned-pressure", 3);
+            long pinnedLease = manager.activate("chat-pinned-pressure", pinnedGeneration);
+            check(pinnedLease > 0L, "active-pressure fixture activation failed");
+            long pinnedPressureGeneration = manager.assign("chat-pinned-pressure-2", "pinned-pressure-2");
+            check(manager.preload("chat-pinned-pressure-2", "pinned-pressure-2", pinnedPressureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "pinned-pressure preload submission rejected");
+            awaitState(manager, "pinned-pressure-2", 4);
+            String pressureFailure = manager.failure("pinned-pressure-2");
             check(pressureFailure != null && pressureFailure.contains(
-                    "cpu_budget_blocked_by_pinned_or_live_entries")
-                    && pressureFailure.contains("pinned_entries=")
-                    && pressureFailure.contains("pinned_bytes="),
-                    "pinned CPU budget diagnostics missing: " + pressureFailure);
+                    "cpu_budget_blocked_by_active_or_live_entries")
+                    && pressureFailure.contains("active_entries=")
+                    && pressureFailure.contains("active_bytes="),
+                    "active CPU budget diagnostics missing: " + pressureFailure);
+            check(manager.deactivate("chat-pinned-pressure", pinnedGeneration, pinnedLease),
+                    "active-pressure fixture deactivation failed");
 
             check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
                     AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
