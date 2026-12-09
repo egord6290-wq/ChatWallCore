@@ -155,7 +155,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.30-asset-cache-active-pin-build35
+          name: ChatLiveWallpapers-9.9.31-render-queue-serialization-build36
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
