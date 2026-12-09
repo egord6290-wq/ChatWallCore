@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.28-surface-lifecycle-trace-build33"
+__version__ = "9.9.29-asset-cache-failure-diagnostics-build34"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -1731,11 +1731,33 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 self.log("AssetCache: preload queued chat=%s generation=%d priority=%d key=%s" %
                          (chat_id, generation, int(priority), key))
             else:
-                self.log("AssetCache: preload was not accepted chat=" + chat_id)
+                details = self._asset_failure_detail(key)
+                self.log("AssetCache: preload was not accepted chat=%s failure=%s" %
+                         (chat_id, details or "no failure detail"))
             return accepted
         except Exception as e:
             self.log("AssetCache: preload failed: " + str(e))
             return False
+
+    def _asset_failure_detail(self, key):
+        failure_method = self._asset_api.get("failure")
+        stats_method = self._asset_api.get("stats")
+        String = jclass("java.lang.String")
+        detail = None
+        stats = None
+        try:
+            if failure_method is not None:
+                value = failure_method.invoke(None, String(key))
+                detail = str(value) if value is not None else None
+        except Exception as e:
+            detail = "failure_api_error=" + str(e)
+        try:
+            if stats_method is not None:
+                value = stats_method.invoke(None)
+                stats = str(value) if value is not None else None
+        except Exception as e:
+            stats = "stats_api_error=" + str(e)
+        return (detail or "detail=unavailable") + (" cache={" + stats + "}" if stats else "")
 
     def _asset_get(self, key, timeout_ms=1500):
         get_method = self._asset_api.get("get")
@@ -1761,8 +1783,13 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 polls += 1
                 if last_state in (0, 4):
                     waited = int((time.monotonic() - started) * 1000)
-                    self.log("AssetCache: lookup stopped key=%s wait=%dms polls=%d state=%s(%d)" %
-                             (key, waited, polls, state_names.get(last_state, "unknown"), last_state))
+                    if last_state == 4:
+                        detail = self._asset_failure_detail(key)
+                        self.log("AssetCache: lookup stopped key=%s wait=%dms polls=%d state=failed(4) %s" %
+                                 (key, waited, polls, detail))
+                    else:
+                        self.log("AssetCache: lookup stopped key=%s wait=%dms polls=%d state=%s(%d)" %
+                                 (key, waited, polls, state_names.get(last_state, "unknown"), last_state))
                     return None
             except Exception as e:
                 waited = int((time.monotonic() - started) * 1000)

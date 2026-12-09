@@ -49,6 +49,9 @@ final class AssetCacheManager {
     // Kept after removal so a chat can never reuse an old in-flight generation.
     private final LinkedHashMap<String, Integer> states =
             new LinkedHashMap<String, Integer>(16, 0.75f, true);
+    // Failure details are diagnostic-only and bounded like transient state metadata.
+    private final LinkedHashMap<String, String> failureDetails =
+            new LinkedHashMap<String, String>(16, 0.75f, true);
     // One manager-wide token sequence avoids retaining one generation entry per chat forever.
     private long generationSequence;
     private final AtomicLong sequence = new AtomicLong();
@@ -64,8 +67,58 @@ final class AssetCacheManager {
         Iterator<Map.Entry<String, Integer>> iterator = states.entrySet().iterator();
         while (states.size() > MAX_STATE_ENTRIES && iterator.hasNext()) {
             String candidate = iterator.next().getKey();
-            if (!jobs.containsKey(candidate)) iterator.remove();
+            if (!jobs.containsKey(candidate)) {
+                iterator.remove();
+                failureDetails.remove(candidate);
+            }
         }
+    }
+
+    private void failLocked(String key, String reason, Object bitmap, long bytes) {
+        failures++;
+        putStateLocked(key, STATE_FAILED);
+        String bitmapClass = bitmap == null ? "null" : bitmap.getClass().getName();
+        long pinnedBytes = 0L;
+        int pinnedEntries = 0;
+        for (Map.Entry<String, Entry> entry : cache.entrySet()) {
+            if (isAssignedLocked(entry.getKey())) {
+                pinnedBytes += entry.getValue().bytes;
+                pinnedEntries++;
+            }
+        }
+        String detail = "reason=" + compact(reason, 320)
+                + " bitmap_class=" + compact(bitmapClass, 160)
+                + " bitmap_bytes=" + bytes
+                + " cached_bytes=" + cachedBytes
+                + " budget_bytes=" + budgetBytes
+                + " entries=" + cache.size()
+                + " pinned_entries=" + pinnedEntries
+                + " pinned_bytes=" + pinnedBytes
+                + " queued_jobs=" + jobs.size()
+                + " evictions=" + evictions;
+        failureDetails.put(key, detail);
+        while (failureDetails.size() > MAX_STATE_ENTRIES) {
+            Iterator<Map.Entry<String, String>> iterator = failureDetails.entrySet().iterator();
+            if (!iterator.hasNext()) break;
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private static String compact(String value, int maxLength) {
+        if (value == null) return "unknown";
+        String clean = value.replace((char) 10, ' ').replace((char) 13, ' ').trim();
+        if (clean.length() > maxLength) return clean.substring(0, maxLength);
+        return clean;
+    }
+
+    private static String describeFailure(Throwable failure) {
+        if (failure == null) return "unknown";
+        Throwable root = failure;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String message;
+        try { message = root.getMessage(); } catch (Throwable ignored) { message = null; }
+        return compact(root.getClass().getName() + (message == null ? "" : ":" + message), 320);
     }
 
     private final class Job implements Runnable, Comparable<Job> {
@@ -98,14 +151,40 @@ final class AssetCacheManager {
             long bytes = 0L;
             try {
                 decoded = decoder.call();
-                bytes = bitmapBytes(decoded);
-                if (decoded == null || bytes <= 0L) throw new IllegalStateException("Decoder returned no sized Bitmap");
             } catch (Throwable failure) {
                 synchronized (lock) {
-                    failures++;
-                    if (jobs.get(key) == this) {
+                    if (jobs.get(key) == this && hasCurrentSubscriberLocked(this)) {
                         jobs.remove(key);
-                        putStateLocked(key, STATE_FAILED);
+                        failLocked(key, "decoder_exception=" + describeFailure(failure), null, 0L);
+                    }
+                }
+                return;
+            }
+            if (decoded == null) {
+                synchronized (lock) {
+                    if (jobs.get(key) == this && hasCurrentSubscriberLocked(this)) {
+                        jobs.remove(key);
+                        failLocked(key, "decoder_returned_null", null, 0L);
+                    }
+                }
+                return;
+            }
+            try {
+                bytes = bitmapBytes(decoded);
+            } catch (Throwable failure) {
+                synchronized (lock) {
+                    if (jobs.get(key) == this && hasCurrentSubscriberLocked(this)) {
+                        jobs.remove(key);
+                        failLocked(key, "bitmap_size_error=" + describeFailure(failure), decoded, 0L);
+                    }
+                }
+                return;
+            }
+            if (bytes <= 0L) {
+                synchronized (lock) {
+                    if (jobs.get(key) == this && hasCurrentSubscriberLocked(this)) {
+                        jobs.remove(key);
+                        failLocked(key, "bitmap_invalid_size", decoded, bytes);
                     }
                 }
                 return;
@@ -119,14 +198,16 @@ final class AssetCacheManager {
                     return;
                 }
                 jobs.remove(key);
-                if (bytes <= budgetBytes && makeRoomLocked(bytes, key)) {
+                if (bytes > budgetBytes) {
+                    failLocked(key, "bitmap_exceeds_cpu_budget", decoded, bytes);
+                } else if (makeRoomLocked(bytes, key)) {
                     Entry old = cache.put(key, new Entry(decoded, bytes));
                     if (old != null) cachedBytes -= old.bytes;
                     cachedBytes += bytes;
                     states.remove(key);
+                    failureDetails.remove(key);
                 } else {
-                    putStateLocked(key, STATE_FAILED);
-                    failures++;
+                    failLocked(key, "cpu_budget_blocked_by_pinned_or_live_entries", decoded, bytes);
                 }
             }
         }
@@ -139,16 +220,32 @@ final class AssetCacheManager {
     }
 
     private static long bitmapBytes(Object bitmap) {
-        if (bitmap == null) return 0L;
+        if (bitmap == null) throw new IllegalStateException("bitmap_size_unavailable: decoder returned null");
         String[] methods = new String[] { "getAllocationByteCount", "getByteCount" };
+        StringBuilder attempts = new StringBuilder();
         for (String name : methods) {
             try {
                 Method method = bitmap.getClass().getMethod(name);
                 Object result = method.invoke(bitmap);
-                if (result instanceof Number) return Math.max(0L, ((Number) result).longValue());
-            } catch (Throwable ignored) { }
+                if (!(result instanceof Number)) {
+                    if (attempts.length() > 0) attempts.append(';');
+                    attempts.append(name).append("=non_numeric_result");
+                    continue;
+                }
+                long bytes = ((Number) result).longValue();
+                if (bytes <= 0L) {
+                    if (attempts.length() > 0) attempts.append(';');
+                    attempts.append(name).append("=invalid(").append(bytes).append(')');
+                    continue;
+                }
+                return bytes;
+            } catch (Throwable failure) {
+                if (attempts.length() > 0) attempts.append(';');
+                attempts.append(name).append('=').append(describeFailure(failure));
+            }
         }
-        return 0L;
+        throw new IllegalStateException("bitmap_size_unavailable class=" + bitmap.getClass().getName()
+                + " attempts=" + compact(attempts.toString(), 480));
     }
 
     private boolean hasCurrentSubscriberLocked(Job job) {
@@ -226,7 +323,7 @@ final class AssetCacheManager {
             if (assignment == null || !assignment.key.equals(key)
                     || assignment.generation != generation) return false;
             Entry ready = cache.get(key);
-            if (ready != null) { hits++; states.remove(key); return true; }
+            if (ready != null) { hits++; states.remove(key); failureDetails.remove(key); return true; }
             misses++;
             Job existing = jobs.get(key);
             if (existing != null) {
@@ -240,7 +337,11 @@ final class AssetCacheManager {
                 }
                 return true;
             }
-            if (jobs.size() >= 64) { failures++; putStateLocked(key, STATE_FAILED); return false; }
+            if (jobs.size() >= 64) {
+                failLocked(key, "queue_capacity_exceeded limit=64", null, 0L);
+                return false;
+            }
+            failureDetails.remove(key);
             Job job = new Job(key, priority, decoder);
             job.subscribers.put(chatId, Long.valueOf(generation));
             jobs.put(key, job);
@@ -248,8 +349,7 @@ final class AssetCacheManager {
             try { workers.execute(job); }
             catch (RuntimeException rejected) {
                 jobs.remove(key);
-                putStateLocked(key, STATE_FAILED);
-                failures++;
+                failLocked(key, "executor_rejected=" + describeFailure(rejected), null, 0L);
                 return false;
             }
             return true;
@@ -275,6 +375,13 @@ final class AssetCacheManager {
         }
     }
 
+    String failure(String key) {
+        if (key == null) return null;
+        synchronized (lock) {
+            return failureDetails.get(key);
+        }
+    }
+
     void invalidate(String key) {
         if (key == null) return;
         synchronized (lock) {
@@ -283,6 +390,7 @@ final class AssetCacheManager {
             Job job = jobs.remove(key);
             if (job != null && !job.started) workers.getQueue().remove(job);
             states.remove(key);
+            failureDetails.remove(key);
         }
     }
 
@@ -299,7 +407,8 @@ final class AssetCacheManager {
             return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
                     + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
                     + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
-                    + " decode_failures=" + failures + " state_entries=" + states.size();
+                    + " decode_failures=" + failures + " failure_entries=" + failureDetails.size()
+                    + " state_entries=" + states.size();
         }
     }
 
@@ -312,6 +421,7 @@ final class AssetCacheManager {
             assignments.clear();
             cache.clear();
             states.clear();
+            failureDetails.clear();
             cachedBytes = 0L;
         }
     }
