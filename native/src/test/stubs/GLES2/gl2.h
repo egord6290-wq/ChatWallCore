@@ -10,4 +10,6 @@ typedef int GLsizei;
 typedef float GLfloat;
 
 #define GL_BLEND 0x0BE2
+#define GL_TEXTURE_2D 0x0DE1
+#define GL_UNPACK_ALIGNMENT 0x0CF5
 #define GL_COLOR_BUFFER_BIT 0x00004000
