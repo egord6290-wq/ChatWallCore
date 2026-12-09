@@ -1,0 +1,163 @@
+#include "wlc_gles_texture_pipeline_adapter.h"
+
+#include "wlc_gles_buffer.h"
+#include "wlc_gles_program.h"
+#include "wlc_gles_shader.h"
+#include "wlc_gles_texture.h"
+
+#include <cstdio>
+
+namespace {
+
+void setError(const WlcGlesTexturePipelineContext& context, const char* message) {
+    if (context.setError != nullptr) context.setError(context.userData, message);
+}
+
+void logMessage(const WlcGlesTexturePipelineContext& context, const char* message) {
+    if (context.logMessage != nullptr) context.logMessage(context.userData, message);
+}
+
+bool checkError(const WlcGlesTexturePipelineContext& context, const char* operation) {
+    return context.checkError != nullptr
+            && context.checkError(context.userData, operation);
+}
+
+void destroyObjects(WlcGlesTexturePipeline* pipeline) {
+    if (pipeline == nullptr) return;
+    if (pipeline->defaultTexture != 0) {
+        wlc_gles_texture_delete(pipeline->defaultTexture);
+        pipeline->defaultTexture = 0;
+    }
+    if (pipeline->vertexBuffer != 0) {
+        wlc_gles_buffer_delete(pipeline->vertexBuffer);
+        pipeline->vertexBuffer = 0;
+    }
+    if (pipeline->shaderProgram != 0) {
+        wlc_gles_program_delete(pipeline->shaderProgram);
+        pipeline->shaderProgram = 0;
+    }
+}
+
+}  // namespace
+
+bool wlc_gles_texture_pipeline_ensure(
+        const WlcGlesTexturePipelineContext& context,
+        WlcGlesTexturePipeline* pipeline) {
+    if (pipeline == nullptr || context.setError == nullptr
+            || context.checkError == nullptr) {
+        setError(context, "Invalid GLES texture pipeline context or output");
+        return false;
+    }
+    if (pipeline->shaderProgram != 0 && pipeline->vertexBuffer != 0
+            && pipeline->defaultTexture != 0) {
+        return true;
+    }
+    if (pipeline->shaderProgram != 0 || pipeline->vertexBuffer != 0
+            || pipeline->defaultTexture != 0) {
+        destroyObjects(pipeline);
+        setError(context, "Texture pipeline contained partial resources; reset before retry");
+    }
+
+    static const char* vertexSource =
+        "attribute vec2 aPosition;\n"
+        "attribute vec2 aTexCoord;\n"
+        "varying vec2 vTexCoord;\n"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const char* fragmentSource =
+        "precision mediump float;\n"
+        "varying vec2 vTexCoord;\n"
+        "uniform sampler2D uTexture;\n"
+        "uniform float uAlpha;\n"
+        "uniform vec4 uTint;\n"
+        "uniform sampler2D uMask;\n"
+        "uniform float uMaskEnabled;\n"
+        "uniform float uMaskMode;\n"
+        "uniform sampler2D uMask2;\n"
+        "uniform float uMask2Enabled;\n"
+        "uniform float uMask2Mode;\n"
+        "uniform float uMaskCombine;\n"
+        "uniform float uChannelMode;\n"
+        "uniform float uBlendMode;\n"
+        "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\n"
+        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float m1=1.0; float m2=1.0; if(uMaskEnabled>0.5) m1=sampleMask(texture2D(uMask,vTexCoord),uMaskMode); if(uMask2Enabled>0.5) m2=sampleMask(texture2D(uMask2,vTexCoord),uMask2Mode); float maskValue=m1; if(uMask2Enabled>0.5){ if(uMaskCombine<0.5) maskValue=m1*m2; else if(uMaskCombine<1.5) maskValue=min(m1,m2); else if(uMaskCombine<2.5) maskValue=max(m1,m2); else maskValue=min(1.0,m1+m2); } float outAlpha=color.a*uAlpha*uTint.a*maskValue; vec3 outRgb=color.rgb*uTint.rgb; if(uBlendMode>2.5 && uBlendMode<3.5) outRgb*=outAlpha; else if(uBlendMode>3.5) outRgb*=uAlpha*uTint.a*maskValue; gl_FragColor=vec4(outRgb,outAlpha); }";
+
+    char diagnostic[512] = {};
+    pipeline->shaderProgram = wlc_gles_build_program(
+            vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
+    if (pipeline->shaderProgram == 0) {
+        const char* message = diagnostic[0] == '\0'
+                ? "OpenGL ES program creation failed" : diagnostic;
+        setError(context, message);
+        char log[640] = {};
+        std::snprintf(log, sizeof(log), "Texture pipeline: %s", message);
+        logMessage(context, log);
+        return false;
+    }
+
+    const GLuint program = pipeline->shaderProgram;
+    pipeline->positionAttribute = wlc_gles_program_attribute_location(program, "aPosition");
+    pipeline->texCoordAttribute = wlc_gles_program_attribute_location(program, "aTexCoord");
+    pipeline->samplerUniform = wlc_gles_program_uniform_location(program, "uTexture");
+    pipeline->alphaUniform = wlc_gles_program_uniform_location(program, "uAlpha");
+    pipeline->tintUniform = wlc_gles_program_uniform_location(program, "uTint");
+    pipeline->maskSamplerUniform = wlc_gles_program_uniform_location(program, "uMask");
+    pipeline->mask2SamplerUniform = wlc_gles_program_uniform_location(program, "uMask2");
+    pipeline->mask2EnabledUniform = wlc_gles_program_uniform_location(program, "uMask2Enabled");
+    pipeline->mask2ModeUniform = wlc_gles_program_uniform_location(program, "uMask2Mode");
+    pipeline->maskCombineUniform = wlc_gles_program_uniform_location(program, "uMaskCombine");
+    pipeline->maskEnabledUniform = wlc_gles_program_uniform_location(program, "uMaskEnabled");
+    pipeline->maskModeUniform = wlc_gles_program_uniform_location(program, "uMaskMode");
+    pipeline->channelModeUniform = wlc_gles_program_uniform_location(program, "uChannelMode");
+    pipeline->blendModeUniform = wlc_gles_program_uniform_location(program, "uBlendMode");
+    if (pipeline->positionAttribute < 0 || pipeline->texCoordAttribute < 0
+            || pipeline->samplerUniform < 0 || pipeline->alphaUniform < 0
+            || pipeline->tintUniform < 0 || pipeline->maskSamplerUniform < 0
+            || pipeline->mask2SamplerUniform < 0 || pipeline->mask2EnabledUniform < 0
+            || pipeline->mask2ModeUniform < 0 || pipeline->maskCombineUniform < 0
+            || pipeline->maskEnabledUniform < 0 || pipeline->maskModeUniform < 0
+            || pipeline->channelModeUniform < 0 || pipeline->blendModeUniform < 0) {
+        setError(context, "Required texture shader attributes are unavailable");
+        destroyObjects(pipeline);
+        return false;
+    }
+
+    static const GLfloat vertices[] = {
+        -1.0f, -1.0f, 0.0f, 1.0f,
+         1.0f, -1.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 0.0f
+    };
+    pipeline->vertexBuffer = wlc_gles_buffer_create(
+            GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    pipeline->defaultTexture = wlc_gles_texture_create(
+            GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+    if (pipeline->vertexBuffer == 0 || pipeline->defaultTexture == 0) {
+        setError(context, "Unable to allocate texture pipeline resources");
+        destroyObjects(pipeline);
+        return false;
+    }
+    if (!checkError(context, "Texture pipeline initialization failed")) {
+        destroyObjects(pipeline);
+        return false;
+    }
+    return true;
+}
+
+void wlc_gles_texture_pipeline_destroy(WlcGlesTexturePipeline* pipeline) {
+    if (pipeline == nullptr) return;
+    destroyObjects(pipeline);
+    pipeline->positionAttribute = -1;
+    pipeline->texCoordAttribute = -1;
+    pipeline->samplerUniform = -1;
+    pipeline->alphaUniform = -1;
+    pipeline->tintUniform = -1;
+    pipeline->maskSamplerUniform = -1;
+    pipeline->mask2SamplerUniform = -1;
+    pipeline->mask2EnabledUniform = -1;
+    pipeline->mask2ModeUniform = -1;
+    pipeline->maskCombineUniform = -1;
+    pipeline->maskEnabledUniform = -1;
+    pipeline->maskModeUniform = -1;
+    pipeline->channelModeUniform = -1;
+    pipeline->blendModeUniform = -1;
+}
