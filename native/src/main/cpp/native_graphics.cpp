@@ -1197,10 +1197,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
     wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, it->second.minFilter,
+            it->second.magFilter, it->second.wrapS, it->second.wrapT)) {
+        setLastError("Invalid stored texture sampling descriptor");
+        return false;
+    }
     if (!checkGlError("Independent texture sampling setup failed")) return false;
     return drawTextureOnSession(session, it->second.glId);
 }
@@ -1344,10 +1345,11 @@ static bool drawTextureRegionUvTintMultiMask(
     wlc_gles_program_use(session->shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, it->second.minFilter);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, it->second.magFilter);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, it->second.wrapS);
-    wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, it->second.wrapT);
+    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, it->second.minFilter,
+            it->second.magFilter, it->second.wrapS, it->second.wrapT)) {
+        setLastError("Invalid stored texture sampling descriptor");
+        return false;
+    }
     if (!checkGlError("Compositor texture sampling setup failed")) return false;
     wlc_gles_uniform_1i(session->samplerUniform, 0);
     wlc_gles_uniform_1f(session->alphaUniform, opacity);
@@ -1364,19 +1366,21 @@ static bool drawTextureRegionUvTintMultiMask(
     if (maskHandle != 0) {
         wlc_gles_active_texture(GL_TEXTURE1);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt->second.minFilter);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt->second.magFilter);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt->second.wrapS);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt->second.wrapT);
+        if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt->second.minFilter,
+            maskIt->second.magFilter, maskIt->second.wrapS, maskIt->second.wrapT)) {
+        setLastError("Invalid stored texture sampling descriptor");
+        return false;
+    }
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     if (maskHandle2 != 0) {
         wlc_gles_active_texture(GL_TEXTURE2);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt2->second.glId);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, maskIt2->second.minFilter);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, maskIt2->second.magFilter);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, maskIt2->second.wrapS);
-        wlc_gles_texture_set_parameter(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, maskIt2->second.wrapT);
+        if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt2->second.minFilter,
+            maskIt2->second.magFilter, maskIt2->second.wrapS, maskIt2->second.wrapT)) {
+        setLastError("Invalid stored texture sampling descriptor");
+        return false;
+    }
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     wlc_gles_enable(GL_BLEND);
