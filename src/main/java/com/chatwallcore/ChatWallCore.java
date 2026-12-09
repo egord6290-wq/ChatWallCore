@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.22.0";
+    public static final String VERSION = "0.23.0";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -219,6 +219,16 @@ public final class ChatWallCore {
     /** Applies Android ComponentCallbacks2 memory pressure to inactive CPU assets. */
     public static long assetTrimMemory(int level) {
         return ASSET_CACHE.trimMemory(level);
+    }
+
+    /** Begins gradual CPU cache budget recovery when the host returns to foreground. */
+    public static void assetOnForeground() {
+        ASSET_CACHE.onForeground();
+    }
+
+    /** Pauses cache budget recovery while the host is backgrounded. */
+    public static void assetOnBackground() {
+        ASSET_CACHE.onBackground();
     }
 
     public static String assetCacheStats() {
