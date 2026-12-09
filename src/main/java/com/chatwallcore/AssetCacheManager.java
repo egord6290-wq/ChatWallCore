@@ -209,7 +209,7 @@ final class AssetCacheManager {
                     states.remove(key);
                     failureDetails.remove(key);
                 } else {
-                    failLocked(key, "cpu_budget_blocked_by_pinned_or_live_entries", decoded, bytes);
+                    failLocked(key, "cpu_budget_blocked_by_active_or_live_entries", decoded, bytes);
                 }
             }
         }
