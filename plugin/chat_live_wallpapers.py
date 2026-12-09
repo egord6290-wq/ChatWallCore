@@ -1672,6 +1672,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._asset_api = {}
         self._asset_assignments = {}
         self._asset_active_chat = None
+        self._asset_fragment_leases = {}
 
     def log(self, msg):
         _add_log(msg)
@@ -1682,40 +1683,56 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             raise RuntimeError("Native bridge method unavailable: " + name)
         return method.invoke(None, *args)
 
-    def _asset_deactivate_chat(self, chat_id):
+    def _asset_deactivate_chat(self, chat_id, fragment_key=None):
         chat_id = str(chat_id)
-        if self._asset_active_chat != chat_id:
+        lease = self._asset_fragment_leases.get(fragment_key) if fragment_key else self._asset_active_chat
+        if lease is None or lease[0] != chat_id:
+            if fragment_key:
+                self._asset_fragment_leases.pop(fragment_key, None)
             return False
-        assignment = self._asset_assignments.get(chat_id)
+        _, generation, lease_token, owner_key = lease
         method = self._asset_api.get("deactivate")
         try:
-            if assignment is not None and method is not None:
+            if method is not None:
                 method.invoke(None, jclass("java.lang.String")(chat_id),
-                              jclass("java.lang.Long")(int(assignment[1])))
-            self.log("AssetCache: active pin released chat=" + chat_id)
+                              jclass("java.lang.Long")(int(generation)),
+                              jclass("java.lang.Long")(int(lease_token)))
+            self.log("AssetCache: active pin released chat=%s generation=%d lease=%d" %
+                     (chat_id, int(generation), int(lease_token)))
         except Exception as e:
             self.log("AssetCache: active pin release failed: " + str(e))
-        self._asset_active_chat = None
+        if self._asset_active_chat is not None and self._asset_active_chat[2] == lease_token:
+            self._asset_active_chat = None
+        if owner_key and self._asset_fragment_leases.get(owner_key, (None, None, None))[2] == lease_token:
+            self._asset_fragment_leases.pop(owner_key, None)
+        if fragment_key:
+            self._asset_fragment_leases.pop(fragment_key, None)
         return True
 
-    def _asset_activate_for_chat(self, did):
+    def _asset_activate_for_chat(self, did, fragment_key=None):
         chat_id = str(int(did))
         assignment = self._asset_assignments.get(chat_id)
         method = self._asset_api.get("activate")
         if assignment is None or method is None:
             if self._asset_active_chat:
-                self._asset_deactivate_chat(self._asset_active_chat)
+                self._asset_deactivate_chat(self._asset_active_chat[0])
             return False
-        if self._asset_active_chat and self._asset_active_chat != chat_id:
-            self._asset_deactivate_chat(self._asset_active_chat)
+        if self._asset_active_chat and self._asset_active_chat[0] != chat_id:
+            self._asset_deactivate_chat(self._asset_active_chat[0])
+        if fragment_key is None and self._asset_active_chat and self._asset_active_chat[0] == chat_id:
+            fragment_key = self._asset_active_chat[3]
         try:
-            active = bool(method.invoke(None, jclass("java.lang.String")(chat_id),
-                                        jclass("java.lang.Long")(int(assignment[1]))))
-            if active:
-                self._asset_active_chat = chat_id
-                self.log("AssetCache: active pin acquired chat=%s generation=%d key=%s" %
-                         (chat_id, int(assignment[1]), assignment[0]))
-            return active
+            lease_token = int(method.invoke(None, jclass("java.lang.String")(chat_id),
+                                            jclass("java.lang.Long")(int(assignment[1]))))
+            if lease_token <= 0:
+                return False
+            lease = (chat_id, int(assignment[1]), lease_token, fragment_key)
+            self._asset_active_chat = lease
+            if fragment_key:
+                self._asset_fragment_leases[fragment_key] = lease
+            self.log("AssetCache: active pin acquired chat=%s generation=%d lease=%d key=%s" %
+                     (chat_id, int(assignment[1]), lease_token, assignment[0]))
+            return True
         except Exception as e:
             self.log("AssetCache: active pin acquire failed: " + str(e))
             return False
@@ -1723,6 +1740,9 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _asset_remove_assignment(self, did):
         chat_id = str(int(did))
         self._asset_deactivate_chat(chat_id)
+        for fragment_key, lease in list(self._asset_fragment_leases.items()):
+            if lease[0] == chat_id:
+                self._asset_fragment_leases.pop(fragment_key, None)
         method = self._asset_api.get("remove_assignment")
         if method is None:
             return
@@ -1758,8 +1778,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             if generation <= 0:
                 return False
             self._asset_assignments[chat_id] = (key, generation)
-            if self._asset_active_chat == chat_id:
-                self._asset_activate_for_chat(int(did))
+            if self._asset_active_chat is not None and self._asset_active_chat[0] == chat_id:
+                self._asset_activate_for_chat(int(did), self._asset_active_chat[3])
         preload = self._asset_api.get("preload")
         if preload is None:
             return False
@@ -2099,6 +2119,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 self._asset_remove_assignment(int(chat_id))
             self._asset_assignments.clear()
             self._asset_active_chat = None
+            self._asset_fragment_leases.clear()
             self.frags.clear()
             self.headers.clear()
             self._legacy_blur_ready = False
@@ -2352,7 +2373,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self.log("Native lifecycle: pause fragment=%s hasWall=%s" % (
             _key(param.thisObject), _key(param.thisObject) in self.walls))
         try:
-            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())))
+            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())), _key(param.thisObject))
         except Exception as e:
             self.log("AssetCache: pause lease release failed: " + str(e))
         if self._chat_frag is not None and _key(self._chat_frag) == _key(param.thisObject):
@@ -2367,7 +2388,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         key = _key(param.thisObject)
         self.log("Native lifecycle: destroy fragment=%s hasWall=%s" % (key, key in self.walls))
         try:
-            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())))
+            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())), _key(param.thisObject))
         except Exception as e:
             self.log("AssetCache: destroy lease release failed: " + str(e))
         self.frags.pop(key, None)
@@ -2689,7 +2710,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._connect_chatwall_engine()
         if kind == "still" and self._native_core_ready:
             self._asset_assign_for_chat(did, path, 2)
-            self._asset_activate_for_chat(did)
+            self._asset_activate_for_chat(did, key)
         else:
             self._asset_remove_assignment(did)
             if self._asset_active_chat:
