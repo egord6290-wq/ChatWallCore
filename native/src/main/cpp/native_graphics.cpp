@@ -33,7 +33,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.28.4";
+constexpr char kVersion[] = "0.28.5";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -293,7 +293,6 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         setLastError("Render surface has invalid dimensions");
         return false;
     }
-    wlc_gles_viewport(0, 0, windowWidth, windowHeight);
     const bool sameStorage = session->textureWidth == width
             && session->textureHeight == height;
     if (!wlc_gles_texture_storage_upload(textureStorageContext(session),
@@ -312,7 +311,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 
     if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
             session->texturePipeline, session->texturePipeline.defaultTexture,
-            "Textured quad draw failed")) {
+            windowWidth, windowHeight, "Textured quad draw failed")) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
@@ -326,9 +325,9 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
-    wlc_gles_viewport(0, 0, width, height);
     if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
-            session->texturePipeline, texture, "Independent texture draw failed")) {
+            session->texturePipeline, texture, width, height,
+            "Independent texture draw failed")) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
