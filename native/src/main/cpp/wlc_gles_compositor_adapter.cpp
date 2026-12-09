@@ -5,6 +5,7 @@
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_shader_validation.h"
 
 #include <GLES2/gl2.h>
 
@@ -16,13 +17,31 @@ void WlcGlesCompositorAdapter::setError(const char* message) const {
 }
 
 bool WlcGlesCompositorAdapter::checkError(const char* operation) const {
-    return context_.checkError == nullptr
-            || context_.checkError(context_.userData, operation);
+    return context_.checkError != nullptr
+            && context_.checkError(context_.userData, operation);
 }
 
 bool WlcGlesCompositorAdapter::begin() {
-    if (context_.prepare == nullptr
-            || !context_.prepare(context_.userData, &context_)) return false;
+    if (context_.setError == nullptr || context_.checkError == nullptr
+            || context_.prepare == nullptr
+            || !context_.prepare(context_.userData, &context_)) {
+        return false;
+    }
+    const int32_t locations[] = {
+        context_.positionAttribute, context_.texCoordAttribute,
+        context_.samplerUniform, context_.alphaUniform, context_.tintUniform,
+        context_.maskSamplerUniform, context_.maskEnabledUniform,
+        context_.maskModeUniform, context_.mask2SamplerUniform,
+        context_.mask2EnabledUniform, context_.mask2ModeUniform,
+        context_.maskCombineUniform, context_.channelModeUniform,
+        context_.blendModeUniform
+    };
+    if (context_.shaderProgram == 0 || context_.vertexBuffer == 0
+            || !wlc_gles_shader_locations_valid(
+                    locations, sizeof(locations) / sizeof(locations[0]))) {
+        setError("Compositor pipeline has incomplete shader bindings");
+        return false;
+    }
     wlc_gles_program_use(static_cast<GLuint>(context_.shaderProgram));
     return checkError("Compositor program activation failed");
 }
