@@ -85,6 +85,13 @@ The native library is split into four layers. The split is intentionally increme
 - `native_graphics.cpp` retains session/thread checks, viewport selection, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
 - The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
 
+### GLES frame adapter
+
+- `src/main/cpp/wlc_gles_frame_adapter.h/.cpp` owns the GLES command sequences for standalone clear, compositor-frame initialization, and frame presentation state cleanup.
+- The adapter requires an already-current GLES context on the owning render thread and uses the existing framebuffer, program, buffer, and fixed-function state utilities. Error checking and stale-error draining are supplied through explicit callbacks.
+- The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and frame-active state transitions. The adapter does not own EGL/Surface lifecycle or call the platform swap function.
+- Existing command order, clear behavior, transient binding cleanup, and post-present blend state are preserved.
+
 ### Compositor policy boundary
 
 - `src/main/cpp/wlc_compositor_policy.h/.cpp` resolves the requested blend mode into a backend-neutral policy: shader mode, color/alpha factors, and whether separate alpha factors are required.
