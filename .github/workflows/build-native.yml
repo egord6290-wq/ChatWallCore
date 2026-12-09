@@ -30,6 +30,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Run compositor policy host smoke test
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror \\
+            native/src/main/cpp/wlc_compositor_policy.cpp \\
+            native/src/test/compositor_policy_smoke.cpp \\
+            -o /tmp/wlc_compositor_policy_smoke
+          /tmp/wlc_compositor_policy_smoke
+
       - name: Install Android NDK and CMake
         uses: android-actions/setup-android@v3
         with:
