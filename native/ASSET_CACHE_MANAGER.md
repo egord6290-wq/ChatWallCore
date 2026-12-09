@@ -65,8 +65,8 @@ Work is decoded on a bounded worker executor. The render thread must never wait 
 - CPU bitmap memory and GPU texture memory are separate budgets and separate ledgers.
 - CPU cost is measured from the prepared bitmap's actual allocation size (for Android Bitmap, use allocationByteCount where available), not width × height alone.
 - Admission must use overflow-safe arithmetic and reject or defer an entry that cannot fit.
-- Entries currently displayed, actively uploading, or explicitly pinned by a live assignment/request are not eviction candidates.
-- Evict unpinned least-recently-used entries first. Eviction drops only the CPU prepared asset; it does not delete GPU handles belonging to a live session.
+- Entries protected by an active display lease are not eviction candidates. A configured assignment by itself does not pin the CPU bitmap.
+- Evict inactive least-recently-used entries first. Eviction drops only the CPU prepared asset; it does not delete GPU handles belonging to a live session.
 - GPU allocations continue to be admitted and accounted for exclusively by ResourceManager.
 - Initial CPU budget policy should be configurable and derived from Android memory class with a conservative cap; avoid a fixed device-independent assumption until device measurements are available.
 
@@ -81,7 +81,7 @@ Every assignment/preload request carries a monotonically increasing generation.
 - Cancelling a job prevents its result from being published, even if an underlying decode cannot be interrupted immediately.
 - A decode completion is accepted only if its generation and cache key are still current.
 - Session detach invalidates pending uploads for that session and clears session-local GPU mappings.
-- Plugin/engine shutdown stops queue admission, cancels pending work, joins owned workers, releases pins, and clears cache entries safely.
+- Plugin/engine shutdown stops queue admission, cancels pending work, joins owned workers, releases active display leases, and clears cache entries safely.
 
 ## Initial API shape (internal contract; names are provisional)
 
@@ -121,7 +121,7 @@ Do not expose Android Bitmap, URI, Java objects, EGL handles, or GLuint values t
 - Chat assignments remain independent even when their asset entry is shared.
 - Replacing/removing an assignment cannot publish stale decode results.
 - Queue priority promotion does not create duplicate jobs.
-- CPU cache stays within its configured budget and evicts only eligible unpinned LRU entries.
+- CPU cache stays within its configured budget and evicts only eligible inactive LRU entries.
 - All URI resolution and bitmap decoding occur off the render thread.
 - GPU uploads occur only through the existing session API on its owning render executor.
 - EGL detach clears session-local GPU mappings without unnecessarily discarding reusable CPU assets.
@@ -169,8 +169,8 @@ The Engine now retains bounded per-key details for the latest failed preload. Th
 - Failure category and root exception type/message when the host decoder throws.
 - Null decoder result, Bitmap size-reflection failure, and the attempted `getAllocationByteCount()` / `getByteCount()` methods.
 - Measured Bitmap allocation bytes when available.
-- Current CPU cache bytes and budget, entry count, pinned entry count/bytes, queued jobs, and eviction count.
-- Explicit reasons for queue-capacity rejection, executor rejection, Bitmap larger than the CPU budget, or inability to make room because existing entries are pinned/live.
+- Current CPU cache bytes and budget, entry count, active entry count/bytes, queued jobs, and eviction count.
+- Explicit reasons for queue-capacity rejection, executor rejection, Bitmap larger than the CPU budget, or inability to make room because active entries are pinned/live.
 
 Failure detail metadata is access-ordered and capped at the same 256-entry bound as transient state metadata. A new retry clears the previous failure record; successful admission and explicit invalidation also clear it. Stale completions do not publish failure details over a newer assignment.
 
