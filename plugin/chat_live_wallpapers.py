@@ -2351,6 +2351,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _h_pause(self, param):
         self.log("Native lifecycle: pause fragment=%s hasWall=%s" % (
             _key(param.thisObject), _key(param.thisObject) in self.walls))
+        try:
+            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())))
+        except Exception as e:
+            self.log("AssetCache: pause lease release failed: " + str(e))
         if self._chat_frag is not None and _key(self._chat_frag) == _key(param.thisObject):
             self._glass_release_tracked()
             self._chat_frag = None
@@ -2362,6 +2366,10 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
     def _h_destroy(self, param):
         key = _key(param.thisObject)
         self.log("Native lifecycle: destroy fragment=%s hasWall=%s" % (key, key in self.walls))
+        try:
+            self._asset_deactivate_chat(str(int(param.thisObject.getDialogId())))
+        except Exception as e:
+            self.log("AssetCache: destroy lease release failed: " + str(e))
         self.frags.pop(key, None)
         self.headers.pop(key, None)
         self.root_bg.pop(key, None)
