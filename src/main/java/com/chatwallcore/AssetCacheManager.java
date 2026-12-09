@@ -68,6 +68,8 @@ final class AssetCacheManager {
     private long budgetBytes = DEFAULT_BUDGET;
     private long cachedBytes;
     private long hits, misses, evictions, failures;
+    private long trimEvents, trimmedBytes;
+    private int lastTrimLevel = -1;
 
     /** Keeps transient state metadata bounded while preserving active jobs. */
     private void putStateLocked(String key, int state) {
@@ -266,18 +268,22 @@ final class AssetCacheManager {
         return false;
     }
 
-    private boolean makeRoomLocked(long needed, String protectedKey) {
-        if (needed < 0L || needed > budgetBytes) return false;
+    private void evictToTargetLocked(long targetBytes, String protectedKey) {
         Iterator<Map.Entry<String, Entry>> iterator = cache.entrySet().iterator();
-        while (cachedBytes > budgetBytes - needed && iterator.hasNext()) {
+        while (cachedBytes > targetBytes && iterator.hasNext()) {
             Map.Entry<String, Entry> candidate = iterator.next();
             String key = candidate.getKey();
-            if (key.equals(protectedKey) || isActiveLocked(key)) continue;
+            if ((protectedKey != null && key.equals(protectedKey)) || isActiveLocked(key)) continue;
             cachedBytes -= candidate.getValue().bytes;
             iterator.remove();
             states.remove(key);
             evictions++;
         }
+    }
+
+    private boolean makeRoomLocked(long needed, String protectedKey) {
+        if (needed < 0L || needed > budgetBytes) return false;
+        evictToTargetLocked(budgetBytes - needed, protectedKey);
         return cachedBytes <= budgetBytes - needed;
     }
 
@@ -438,12 +444,46 @@ final class AssetCacheManager {
         }
     }
 
+    /**
+     * Applies Android ComponentCallbacks2 trim levels without importing Android APIs.
+     * 5=RUNNING_MODERATE (keep at most 75% budget), 10=RUNNING_LOW (50%),
+     * 15+=critical/UI-hidden/background (drop all inactive cached assets).
+     * Active chat leases are never evicted by this callback.
+     */
+    long trimMemory(int level) {
+        synchronized (lock) {
+            long targetBytes;
+            if (level >= 15) targetBytes = 0L;
+            else if (level >= 10) targetBytes = budgetBytes / 2L;
+            else if (level >= 5) targetBytes = (budgetBytes * 3L) / 4L;
+            else return 0L;
+            long before = cachedBytes;
+            evictToTargetLocked(targetBytes, null);
+            long freed = before - cachedBytes;
+            trimEvents++;
+            trimmedBytes += freed;
+            lastTrimLevel = level;
+            return freed;
+        }
+    }
+
+    private long activeBytesLocked() {
+        long bytes = 0L;
+        for (Map.Entry<String, Entry> entry : cache.entrySet()) {
+            if (isActiveLocked(entry.getKey())) bytes += entry.getValue().bytes;
+        }
+        return bytes;
+    }
+
     String stats() {
         synchronized (lock) {
             return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
                     + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
                     + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
                     + " active_chats=" + activeAssignments.size()
+                    + " active_bytes=" + activeBytesLocked()
+                    + " trim_events=" + trimEvents + " trimmed_bytes=" + trimmedBytes
+                    + " last_trim_level=" + lastTrimLevel
                     + " decode_failures=" + failures + " failure_entries=" + failureDetails.size()
                     + " state_entries=" + states.size();
         }
