@@ -157,3 +157,12 @@ That extraction must preserve:
 - the existing public C ABI and Android integration.
 
 A renderer-independent or Vulkan backend should only be considered after this GLES boundary is explicit and the existing behavior can be validated against it.
+
+
+## Compositor command executor boundary
+
+- `wlc_compositor_command_executor.h/.cpp` owns the backend-neutral command order for one resolved draw packet: begin, source/mask texture binding, uniform submission, blend application, geometry upload, draw, and finish.
+- The executor validates required texture bindings before starting and invokes backend abort exactly once after any failure once begin succeeds.
+- `WlcCompositorCommandSink` is the backend contract. The current GLES sink in `native_graphics.cpp` maps the ordered operations to the existing GLES utility layer; the executor itself contains no GLES headers, GL enums, or GPU handles.
+- Host runtime smoke coverage verifies full command order, optional masks, missing-resource rejection before backend entry, and failure short-circuit/abort behavior.
+- This is an execution boundary, not a second renderer: resource lookup, GL context/thread ownership, and actual GLES calls remain in the GLES adapter. Future backends can implement the same sink contract without changing packet resolution or command sequencing.
