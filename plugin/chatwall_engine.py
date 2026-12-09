@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.31.0-asset-cache-active-pin-build1"
+__version__ = "0.32.0-asset-cache-64mib-test-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -237,6 +237,12 @@ class ChatWallEnginePlugin(BasePlugin):
                     raise RuntimeError("System.load failed: " + str(native_api["last_error"].invoke(None)))
             version = str(native_api["version"].invoke(None))
             self._native_api = native_api
+            # TEMPORARY DEVICE VALIDATION OVERRIDE: test 64 MiB CPU asset cache.
+            # AssetCacheManager's production default remains 32 MiB.
+            test_budget_bytes = 64 * 1024 * 1024
+            asset_api["set_cpu_budget"].invoke(None, Long(test_budget_bytes))
+            self.log("ASSET_CACHE_TEST: temporary_cpu_budget_bytes=" + str(test_budget_bytes)
+                     + "; " + str(asset_api["stats"].invoke(None)))
             self._asset_api = asset_api
             self._native_core_ready = True
             self._chatwall_core_ready = True
