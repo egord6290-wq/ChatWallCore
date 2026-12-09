@@ -107,7 +107,7 @@ final class AssetCacheManager {
 
     private static String compact(String value, int maxLength) {
         if (value == null) return "unknown";
-        String clean = value.replace('\\n', ' ').replace('\\r', ' ').trim();
+        String clean = value.replace((char) 10, ' ').replace((char) 13, ' ').trim();
         if (clean.length() > maxLength) return clean.substring(0, maxLength);
         return clean;
     }
