@@ -208,7 +208,7 @@ public final class AssetCacheManagerSmoke {
             awaitState(manager, "pinned-pressure", 4);
             String pressureFailure = manager.failure("pinned-pressure");
             check(pressureFailure != null && pressureFailure.contains(
-                    "cpu_budget_blocked_by_pinned_or_live_entries")
+                    "cpu_budget_blocked_by_active_or_live_entries")
                     && pressureFailure.contains("active_entries=")
                     && pressureFailure.contains("active_bytes="),
                     "pinned CPU budget diagnostics missing: " + pressureFailure);
