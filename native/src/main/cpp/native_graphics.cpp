@@ -15,6 +15,7 @@
 #include "wlc_gles_blur_adapter.h"
 #include "wlc_gles_texture_storage_adapter.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_texture_draw_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -35,7 +36,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.28.0";
+constexpr char kVersion[] = "0.28.1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -250,6 +251,18 @@ WlcGlesTexturePipelineContext texturePipelineContext(RenderSession* session) {
             texturePipelineCheckError};
 }
 
+void textureDrawSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool textureDrawCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+WlcGlesTextureDrawContext textureDrawContext(RenderSession* session) {
+    return {session, textureDrawSetError, textureDrawCheckError};
+}
+
 bool ensureTexturePipeline(RenderSession* session) {
     return wlc_gles_texture_pipeline_ensure(
             texturePipelineContext(session), &session->texturePipeline);
@@ -288,31 +301,11 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         ++session->textureAllocations;
     }
 
-    wlc_gles_program_use(session->texturePipeline.shaderProgram);
-    wlc_gles_active_texture(GL_TEXTURE0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texturePipeline.defaultTexture);
-    wlc_gles_uniform_1i(session->texturePipeline.samplerUniform, 0);
-    wlc_gles_uniform_1f(session->texturePipeline.alphaUniform, 1.0f);
-    wlc_gles_uniform_4f(session->texturePipeline.tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.maskEnabledUniform, 0.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.channelModeUniform, 0.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.blendModeUniform, 0.0f);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->texturePipeline.vertexBuffer);
-const WlcGlesVertexAttribute attributes[] = {
-        {static_cast<GLuint>(session->texturePipeline.positionAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->texturePipeline.texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
-    };
-    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
-                              sizeof(attributes) / sizeof(attributes[0]))) {
-        setLastError("Invalid GLES vertex layout");
+    if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
+            session->texturePipeline, session->texturePipeline.defaultTexture,
+            "Textured quad draw failed")) {
         return false;
     }
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_program_use(0);
-    if (!checkGlError("Textured quad draw failed")) return false;
     if (platformSwapBuffers(session) == false) {
         setPlatformError(session, "Platform swap after texture render failed");
         return false;
@@ -325,32 +318,14 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
     wlc_gles_viewport(0, 0, width, height);
-    wlc_gles_program_use(session->texturePipeline.shaderProgram);
-    wlc_gles_active_texture(GL_TEXTURE0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
-    wlc_gles_uniform_1i(session->texturePipeline.samplerUniform, 0);
-    wlc_gles_uniform_1f(session->texturePipeline.alphaUniform, 1.0f);
-    wlc_gles_uniform_4f(session->texturePipeline.tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.maskEnabledUniform, 0.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.channelModeUniform, 0.0f);
-    wlc_gles_uniform_1f(session->texturePipeline.blendModeUniform, 0.0f);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->texturePipeline.vertexBuffer);
-const WlcGlesVertexAttribute attributes[] = {
-        {static_cast<GLuint>(session->texturePipeline.positionAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->texturePipeline.texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
-    };
-    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
-                              sizeof(attributes) / sizeof(attributes[0]))) {
-        setLastError("Invalid GLES vertex layout");
+    if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
+            session->texturePipeline, texture, "Independent texture draw failed")) {
         return false;
     }
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_program_use(0);
-    if (!checkGlError("Independent texture draw failed")) return false;
-    if (platformSwapBuffers(session) == false) { setPlatformError(session, "Platform swap after independent texture draw failed"); return false; }
+    if (platformSwapBuffers(session) == false) {
+        setPlatformError(session, "Platform swap after independent texture draw failed");
+        return false;
+    }
     return true;
 }
 bool validChannel(float value) {

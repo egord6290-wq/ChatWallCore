@@ -78,6 +78,13 @@ The native library is split into four layers. The split is intentionally increme
 - The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
 - This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
 
+### GLES full-screen texture draw adapter
+
+- `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
+- The adapter borrows the session-owned `WlcGlesTexturePipeline` and texture object; it does not allocate or destroy either resource, choose the viewport, upload pixels, or present the EGL surface.
+- `native_graphics.cpp` retains session/thread checks, viewport selection, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
+- The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
+
 ### Compositor policy boundary
 
 - `src/main/cpp/wlc_compositor_policy.h/.cpp` resolves the requested blend mode into a backend-neutral policy: shader mode, color/alpha factors, and whether separate alpha factors are required.
