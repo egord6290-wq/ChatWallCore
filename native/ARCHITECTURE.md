@@ -200,3 +200,12 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - Pixel-format selection, dimensions, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, and performance labels remain in `native_graphics.cpp` / ResourceManager.
 - The adapter does not create or own texture handles, change the public C ABI, or manage render-target/blur scratch textures; those lifecycles remain with their existing owners.
 - The legacy RGBA preview upload and independent RGBA8/RGB8/R8/RG8 texture upload paths share the same storage command boundary. Sampling application for the independent texture draw path uses the same adapter.
+
+
+### GLES textured-quad pipeline adapter
+
+- `wlc_gles_texture_pipeline_adapter.h/.cpp` owns creation and teardown of the session's standard textured-quad shader program, its required attribute/uniform locations, the static quad VBO, and the default texture object.
+- The adapter preserves the existing vertex data/layout, shader sources and mask/channel/blend behavior. It reports shader diagnostics through narrow callbacks and validates the completed pipeline before publishing it as ready.
+- Pipeline object handles and locations are grouped in `WlcGlesTexturePipeline`; the graphics session remains the lifecycle owner and destroys the bundle while its EGL context is current.
+- The graphics core still owns session/thread checks, EGL activation, frame sequencing, resource registries, and draw orchestration. The compositor adapter continues to consume the same program/VBO/uniform identifiers.
+- Partial initialization is cleaned up transactionally. No public C ABI, JNI, Consumer, shader semantics, or rendering backend changes.

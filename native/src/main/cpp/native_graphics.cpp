@@ -1,6 +1,5 @@
 #include "wlc_graphics_internal.h"
 #include "wlc_resource_manager.h"
-#include "wlc_gles_shader.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_framebuffer.h"
 #include "wlc_gles_buffer.h"
@@ -15,6 +14,7 @@
 #include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_blur_adapter.h"
 #include "wlc_gles_texture_storage_adapter.h"
+#include "wlc_gles_texture_pipeline_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.27.0";
+constexpr char kVersion[] = "0.28.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -49,29 +49,13 @@ struct RenderSession {
     WlcGraphicsPlatform platform{};
     bool supportsEs3 = false;
     std::thread::id ownerThread;
-    GLuint texture = 0;
     uint32_t textureWidth = 0;
     uint32_t textureHeight = 0;
     uint64_t textureAllocations = 0;
     uint64_t textureUpdates = 0;
-    GLuint shaderProgram = 0;
-    GLuint vertexBuffer = 0;
+    WlcGlesTexturePipeline texturePipeline;
     WlcGlesBlurState blur;
     uint64_t blurScratchBytes = 0;
-    GLint positionAttribute = -1;
-    GLint texCoordAttribute = -1;
-    GLint samplerUniform = -1;
-    GLint alphaUniform = -1;
-    GLint tintUniform = -1;
-    GLint maskSamplerUniform = -1;
-    GLint mask2SamplerUniform = -1;
-    GLint mask2EnabledUniform = -1;
-    GLint mask2ModeUniform = -1;
-    GLint maskCombineUniform = -1;
-    GLint maskEnabledUniform = -1;
-    GLint maskModeUniform = -1;
-    GLint channelModeUniform = -1;
-    GLint blendModeUniform = -1;
     bool frameActive = false;
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
@@ -157,10 +141,6 @@ void destroySession(RenderSession* session) {
     const uint64_t remainingTextures = static_cast<uint64_t>(session->resources.textures.size());
 
     if (platformMakeCurrent(session)) {
-        if (session->vertexBuffer != 0) {
-            wlc_gles_buffer_delete(session->vertexBuffer);
-            session->vertexBuffer = 0;
-        }
         for (auto& target : session->resources.renderTargets) {
             WlcGlesRenderTargetObjects objects{};
             objects.framebufferId = target.second;
@@ -181,14 +161,7 @@ void destroySession(RenderSession* session) {
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
-        if (session->texture != 0) {
-            wlc_gles_texture_delete(session->texture);
-            session->texture = 0;
-        }
-        if (session->shaderProgram != 0) {
-            wlc_gles_program_delete(session->shaderProgram);
-            session->shaderProgram = 0;
-        }
+        wlc_gles_texture_pipeline_destroy(&session->texturePipeline);
     }
 
     if (session->platform.destroy != nullptr) {
@@ -260,91 +233,26 @@ WlcGlesTextureStorageContext textureStorageContext(RenderSession* session) {
     return {session, textureStorageSetError, textureStorageCheckError};
 }
 
-GLuint buildGlesProgram(const char* vertexSource, const char* fragmentSource,
-                         const char* operation) {
-    char diagnostic[512] = {};
-    const GLuint program = wlc_gles_build_program(
-            vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
-    if (program == 0) {
-        const char* message = diagnostic[0] == '\0'
-                ? "OpenGL ES program creation failed" : diagnostic;
-        setLastError(message);
-        logError("%s: %s", operation == nullptr ? "Shader pipeline" : operation,
-                 message);
-    }
-    return program;
+void texturePipelineSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+void texturePipelineLogMessage(void*, const char* message) {
+    logError("%s", message == nullptr ? "" : message);
+}
+
+bool texturePipelineCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+WlcGlesTexturePipelineContext texturePipelineContext(RenderSession* session) {
+    return {session, texturePipelineSetError, texturePipelineLogMessage,
+            texturePipelineCheckError};
 }
 
 bool ensureTexturePipeline(RenderSession* session) {
-    if (session->shaderProgram != 0 && session->texture != 0
-            && session->vertexBuffer != 0) return true;
-
-    static const char* vertexSource =
-        "attribute vec2 aPosition;\n"
-        "attribute vec2 aTexCoord;\n"
-        "varying vec2 vTexCoord;\n"
-        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
-    static const char* fragmentSource =
-        "precision mediump float;\n"
-        "varying vec2 vTexCoord;\n"
-        "uniform sampler2D uTexture;\n"
-        "uniform float uAlpha;\n"
-        "uniform vec4 uTint;\n"
-        "uniform sampler2D uMask;\n"
-        "uniform float uMaskEnabled;\n"
-        "uniform float uMaskMode;\n"
-        "uniform sampler2D uMask2;\n"
-        "uniform float uMask2Enabled;\n"
-        "uniform float uMask2Mode;\n"
-        "uniform float uMaskCombine;\n"
-        "uniform float uChannelMode;\n"
-        "uniform float uBlendMode;\n"
-        "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\n"
-        "void main(){ vec4 color=texture2D(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float m1=1.0; float m2=1.0; if(uMaskEnabled>0.5) m1=sampleMask(texture2D(uMask,vTexCoord),uMaskMode); if(uMask2Enabled>0.5) m2=sampleMask(texture2D(uMask2,vTexCoord),uMask2Mode); float maskValue=m1; if(uMask2Enabled>0.5){ if(uMaskCombine<0.5) maskValue=m1*m2; else if(uMaskCombine<1.5) maskValue=min(m1,m2); else if(uMaskCombine<2.5) maskValue=max(m1,m2); else maskValue=min(1.0,m1+m2); } float outAlpha=color.a*uAlpha*uTint.a*maskValue; vec3 outRgb=color.rgb*uTint.rgb; if(uBlendMode>2.5 && uBlendMode<3.5) outRgb*=outAlpha; else if(uBlendMode>3.5) outRgb*=uAlpha*uTint.a*maskValue; gl_FragColor=vec4(outRgb,outAlpha); }";
-
-    const GLuint program = buildGlesProgram(
-            vertexSource, fragmentSource, "Texture pipeline");
-    if (program == 0) return false;
-
-    session->shaderProgram = program;
-    session->positionAttribute = wlc_gles_program_attribute_location(program, "aPosition");
-    session->texCoordAttribute = wlc_gles_program_attribute_location(program, "aTexCoord");
-    session->samplerUniform = wlc_gles_program_uniform_location(program, "uTexture");
-    session->alphaUniform = wlc_gles_program_uniform_location(program, "uAlpha");
-    session->tintUniform = wlc_gles_program_uniform_location(program, "uTint");
-    session->maskSamplerUniform = wlc_gles_program_uniform_location(program, "uMask");
-    session->mask2SamplerUniform = wlc_gles_program_uniform_location(program, "uMask2");
-    session->mask2EnabledUniform = wlc_gles_program_uniform_location(program, "uMask2Enabled");
-    session->mask2ModeUniform = wlc_gles_program_uniform_location(program, "uMask2Mode");
-    session->maskCombineUniform = wlc_gles_program_uniform_location(program, "uMaskCombine");
-    session->maskEnabledUniform = wlc_gles_program_uniform_location(program, "uMaskEnabled");
-    session->maskModeUniform = wlc_gles_program_uniform_location(program, "uMaskMode");
-    session->channelModeUniform = wlc_gles_program_uniform_location(program, "uChannelMode");
-    session->blendModeUniform = wlc_gles_program_uniform_location(program, "uBlendMode");
-    if (session->positionAttribute < 0 || session->texCoordAttribute < 0
-            || session->samplerUniform < 0 || session->alphaUniform < 0
-            || session->tintUniform < 0 || session->maskSamplerUniform < 0
-            || session->mask2SamplerUniform < 0 || session->mask2EnabledUniform < 0
-            || session->mask2ModeUniform < 0 || session->maskCombineUniform < 0
-            || session->maskEnabledUniform < 0 || session->maskModeUniform < 0
-            || session->channelModeUniform < 0 || session->blendModeUniform < 0) {
-        setLastError("Required texture shader attributes are unavailable");
-        return false;
-    }
-
-    static const GLfloat vertices[] = {
-        -1.0f, -1.0f, 0.0f, 1.0f,
-         1.0f, -1.0f, 1.0f, 1.0f,
-        -1.0f,  1.0f, 0.0f, 0.0f,
-         1.0f,  1.0f, 1.0f, 0.0f
-    };
-    session->vertexBuffer = wlc_gles_buffer_create(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    session->texture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-    if (session->vertexBuffer == 0 || session->texture == 0) {
-        setLastError("Unable to allocate texture pipeline resources");
-        return false;
-    }
-    return checkGlError("Texture pipeline initialization failed");
+    return wlc_gles_texture_pipeline_ensure(
+            texturePipelineContext(session), &session->texturePipeline);
 }
 
 bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
@@ -367,7 +275,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     const bool sameStorage = session->textureWidth == width
             && session->textureHeight == height;
     if (!wlc_gles_texture_storage_upload(textureStorageContext(session),
-            session->texture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            session->texturePipeline.defaultTexture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
             GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, pixels, sameStorage,
             "RGBA texture update failed", "RGBA texture allocation failed", nullptr)) {
         return false;
@@ -380,21 +288,21 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         ++session->textureAllocations;
     }
 
-    wlc_gles_program_use(session->shaderProgram);
+    wlc_gles_program_use(session->texturePipeline.shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texture);
-    wlc_gles_uniform_1i(session->samplerUniform, 0);
-    wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
-    wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
-    wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
-    wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texturePipeline.defaultTexture);
+    wlc_gles_uniform_1i(session->texturePipeline.samplerUniform, 0);
+    wlc_gles_uniform_1f(session->texturePipeline.alphaUniform, 1.0f);
+    wlc_gles_uniform_4f(session->texturePipeline.tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.maskEnabledUniform, 0.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.channelModeUniform, 0.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.blendModeUniform, 0.0f);
     wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->texturePipeline.vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
-        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+        {static_cast<GLuint>(session->texturePipeline.positionAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+        {static_cast<GLuint>(session->texturePipeline.texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
     };
     if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
@@ -417,21 +325,21 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
     wlc_gles_viewport(0, 0, width, height);
-    wlc_gles_program_use(session->shaderProgram);
+    wlc_gles_program_use(session->texturePipeline.shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
-    wlc_gles_uniform_1i(session->samplerUniform, 0);
-    wlc_gles_uniform_1f(session->alphaUniform, 1.0f);
-    wlc_gles_uniform_4f(session->tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
-    wlc_gles_uniform_1f(session->maskEnabledUniform, 0.0f);
-    wlc_gles_uniform_1f(session->channelModeUniform, 0.0f);
-    wlc_gles_uniform_1f(session->blendModeUniform, 0.0f);
+    wlc_gles_uniform_1i(session->texturePipeline.samplerUniform, 0);
+    wlc_gles_uniform_1f(session->texturePipeline.alphaUniform, 1.0f);
+    wlc_gles_uniform_4f(session->texturePipeline.tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.maskEnabledUniform, 0.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.channelModeUniform, 0.0f);
+    wlc_gles_uniform_1f(session->texturePipeline.blendModeUniform, 0.0f);
     wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->texturePipeline.vertexBuffer);
 const WlcGlesVertexAttribute attributes[] = {
-        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
+        {static_cast<GLuint>(session->texturePipeline.positionAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
+        {static_cast<GLuint>(session->texturePipeline.texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
     };
     if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
@@ -1077,7 +985,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             std::chrono::steady_clock::now() - scratchStart).count();
     WlcGlesBlurTimings blurTimings{};
     if (!wlc_gles_blur_execute(blurContext(session), &session->blur,
-            it->second.glId, session->vertexBuffer, width, height, radius,
+            it->second.glId, session->texturePipeline.vertexBuffer, width, height, radius,
             platformWidth(session), platformHeight(session), &blurTimings)) {
         return false;
     }
@@ -1163,22 +1071,22 @@ bool compositorAdapterPrepare(void* opaque, WlcGlesCompositorContext* context) {
         return false;
     }
     if (!ensureTexturePipeline(session)) return false;
-    context->shaderProgram = session->shaderProgram;
-    context->vertexBuffer = session->vertexBuffer;
-    context->positionAttribute = session->positionAttribute;
-    context->texCoordAttribute = session->texCoordAttribute;
-    context->samplerUniform = session->samplerUniform;
-    context->alphaUniform = session->alphaUniform;
-    context->tintUniform = session->tintUniform;
-    context->maskSamplerUniform = session->maskSamplerUniform;
-    context->maskEnabledUniform = session->maskEnabledUniform;
-    context->maskModeUniform = session->maskModeUniform;
-    context->mask2SamplerUniform = session->mask2SamplerUniform;
-    context->mask2EnabledUniform = session->mask2EnabledUniform;
-    context->mask2ModeUniform = session->mask2ModeUniform;
-    context->maskCombineUniform = session->maskCombineUniform;
-    context->channelModeUniform = session->channelModeUniform;
-    context->blendModeUniform = session->blendModeUniform;
+    context->shaderProgram = session->texturePipeline.shaderProgram;
+    context->vertexBuffer = session->texturePipeline.vertexBuffer;
+    context->positionAttribute = session->texturePipeline.positionAttribute;
+    context->texCoordAttribute = session->texturePipeline.texCoordAttribute;
+    context->samplerUniform = session->texturePipeline.samplerUniform;
+    context->alphaUniform = session->texturePipeline.alphaUniform;
+    context->tintUniform = session->texturePipeline.tintUniform;
+    context->maskSamplerUniform = session->texturePipeline.maskSamplerUniform;
+    context->maskEnabledUniform = session->texturePipeline.maskEnabledUniform;
+    context->maskModeUniform = session->texturePipeline.maskModeUniform;
+    context->mask2SamplerUniform = session->texturePipeline.mask2SamplerUniform;
+    context->mask2EnabledUniform = session->texturePipeline.mask2EnabledUniform;
+    context->mask2ModeUniform = session->texturePipeline.mask2ModeUniform;
+    context->maskCombineUniform = session->texturePipeline.maskCombineUniform;
+    context->channelModeUniform = session->texturePipeline.channelModeUniform;
+    context->blendModeUniform = session->texturePipeline.blendModeUniform;
     return true;
 }
 
