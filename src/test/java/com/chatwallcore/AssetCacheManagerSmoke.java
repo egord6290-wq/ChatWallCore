@@ -114,6 +114,66 @@ public final class AssetCacheManagerSmoke {
             awaitState(manager, "lru-2", 3);
             check(manager.state("lru-1") == 0, "unpinned LRU entry was not evicted");
             check(manager.stats().contains("evictions=2"), "LRU eviction counter not updated");
+            // Failure diagnostics preserve the actual decoder exception and memory context.
+            long decodeFailureGeneration = manager.assign("chat-decode-failure", "decode-failure");
+            check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { throw new IllegalArgumentException("bad-source"); }
+                    }), "decoder-failure preload rejected");
+            awaitState(manager, "decode-failure", 4);
+            String decodeFailure = manager.failure("decode-failure");
+            check(decodeFailure != null && decodeFailure.contains(
+                    "reason=decoder_exception=java.lang.IllegalArgumentException:bad-source"),
+                    "decoder exception details missing: " + decodeFailure);
+            check(decodeFailure.contains("bitmap_bytes=0")
+                    && decodeFailure.contains("cached_bytes=")
+                    && decodeFailure.contains("budget_bytes="),
+                    "decoder failure memory context missing: " + decodeFailure);
+
+            long sizeFailureGeneration = manager.assign("chat-size-failure", "size-failure");
+            check(manager.preload("chat-size-failure", "size-failure", sizeFailureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new Object(); }
+                    }), "bitmap-size-failure preload rejected");
+            awaitState(manager, "size-failure", 4);
+            String sizeFailure = manager.failure("size-failure");
+            check(sizeFailure != null && sizeFailure.contains("bitmap_size_unavailable")
+                    && sizeFailure.contains("class=java.lang.Object"),
+                    "bitmap size reflection failure missing: " + sizeFailure);
+
+            long oversizeGeneration = manager.assign("chat-oversize", "oversize");
+            check(manager.preload("chat-oversize", "oversize", oversizeGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(2 * 1024 * 1024); }
+                    }), "oversize preload rejected");
+            awaitState(manager, "oversize", 4);
+            String oversizeFailure = manager.failure("oversize");
+            check(oversizeFailure != null && oversizeFailure.contains("bitmap_exceeds_cpu_budget")
+                    && oversizeFailure.contains("bitmap_bytes=2097152")
+                    && oversizeFailure.contains("budget_bytes=1048576"),
+                    "oversize budget diagnostics missing: " + oversizeFailure);
+
+            long pinnedGeneration = manager.assign("chat-pinned-pressure", "pinned-pressure");
+            check(manager.preload("chat-pinned-pressure", "pinned-pressure", pinnedGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "pinned-pressure preload rejected");
+            awaitState(manager, "pinned-pressure", 4);
+            String pressureFailure = manager.failure("pinned-pressure");
+            check(pressureFailure != null && pressureFailure.contains(
+                    "cpu_budget_blocked_by_pinned_or_live_entries")
+                    && pressureFailure.contains("pinned_entries=")
+                    && pressureFailure.contains("pinned_bytes="),
+                    "pinned CPU budget diagnostics missing: " + pressureFailure);
+
+            check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(64 * 1024); }
+                    }), "retry after decode failure rejected");
+            awaitState(manager, "decode-failure", 3);
+            check(manager.failure("decode-failure") == null,
+                    "successful retry did not clear previous failure details");
+
             // Repeated short-lived chat IDs and unique source keys must not grow state metadata forever.
             for (int i = 0; i < 400; i++) {
                 final String chat = "metadata-chat-" + i;
@@ -143,7 +203,11 @@ public final class AssetCacheManagerSmoke {
             check(stats.contains("state_entries="), "state metadata count missing from stats");
             String stateCount = stats.substring(stats.indexOf("state_entries=") + 14).trim();
             check(Integer.parseInt(stateCount) <= 256, "state metadata exceeded bound: " + stats);
-            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU, bounded metadata; "
+            check(stats.contains("failure_entries="), "failure detail count missing from stats");
+            String failureCount = stats.substring(stats.indexOf("failure_entries=") + 16,
+                    stats.indexOf(" state_entries=")).trim();
+            check(Integer.parseInt(failureCount) <= 256, "failure details exceeded bound: " + stats);
+            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU, bounded failure diagnostics; "
                     + stats);
         } finally {
             manager.shutdown();
