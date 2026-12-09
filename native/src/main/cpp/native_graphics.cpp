@@ -1,11 +1,8 @@
 #include "wlc_graphics_internal.h"
 #include "wlc_resource_manager.h"
 #include "wlc_gles_texture.h"
-#include "wlc_gles_framebuffer.h"
-#include "wlc_gles_buffer.h"
-#include "wlc_gles_draw.h"
-#include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
+#include "wlc_gles_frame_adapter.h"
 #include "wlc_compositor_policy.h"
 #include "wlc_compositor_geometry.h"
 #include "wlc_compositor_draw_packet.h"
@@ -36,7 +33,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.28.2";
+constexpr char kVersion[] = "0.28.3";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -263,6 +260,23 @@ WlcGlesTextureDrawContext textureDrawContext(RenderSession* session) {
     return {session, textureDrawSetError, textureDrawCheckError};
 }
 
+void frameSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool frameCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+void frameDiscardErrors(void*) {
+    while (glGetError() != GL_NO_ERROR) {
+    }
+}
+
+WlcGlesFrameContext frameContext(RenderSession* session) {
+    return {session, frameSetError, frameCheckError, frameDiscardErrors};
+}
+
 bool ensureTexturePipeline(RenderSession* session) {
     return wlc_gles_texture_pipeline_ensure(
             texturePipelineContext(session), &session->texturePipeline);
@@ -454,15 +468,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    // Discard any stale driver error before validating this frame.
-    while (glGetError() != GL_NO_ERROR) {
+    if (!wlc_gles_frame_clear(frameContext(session), width, height,
+            red, green, blue, alpha)) {
+        return false;
     }
-    wlc_gles_viewport(0, 0, width, height);
-    if (!checkGlError("glViewport failed")) return false;
-    wlc_gles_clear_color(red, green, blue, alpha);
-    if (!checkGlError("glClearColor failed")) return false;
-    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
-    if (!checkGlError("glClear failed")) return false;
 
     if (platformSwapBuffers(session) == false) {
         setPlatformError(session, "Platform swap failed");
@@ -1020,13 +1029,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
         setLastError("Render surface has invalid dimensions");
         return false;
     }
-    wlc_gles_framebuffer_bind(0);
     session->renderTargetStack.clear();
-    wlc_gles_viewport(0, 0, width, height);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_clear_color(red, green, blue, alpha);
-    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
-    if (!checkGlError("Compositor frame begin failed")) return false;
+    if (!wlc_gles_frame_begin(frameContext(session), width, height,
+            red, green, blue, alpha)) {
+        return false;
+    }
     session->frameActive = true;
     return true;
 }
@@ -1365,17 +1372,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_end(WlcSessionId id) {
         setLastError("Cannot present while a render target is still active");
         return false;
     }
-    wlc_gles_framebuffer_bind(0);
-    wlc_gles_program_use(0);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+    wlc_gles_frame_prepare_present();
     const bool swapped = platformSwapBuffers(session);
     session->frameActive = false;
     if (!swapped) {
         setPlatformError(session, "Platform swap after compositor frame failed");
         return false;
     }
-    wlc_gles_disable(GL_BLEND);
+    wlc_gles_frame_finish_present();
     return true;
 }
 
