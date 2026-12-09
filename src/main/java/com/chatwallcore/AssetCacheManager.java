@@ -42,12 +42,18 @@ final class AssetCacheManager {
         Assignment(String key, long generation) { this.key = key; this.generation = generation; }
     }
 
+    private static final class ActiveLease {
+        final Assignment assignment;
+        final long token;
+        ActiveLease(Assignment assignment, long token) { this.assignment = assignment; this.token = token; }
+    }
+
     private final Object lock = new Object();
     private final LinkedHashMap<String, Entry> cache = new LinkedHashMap<String, Entry>(16, 0.75f, true);
     private final Map<String, Job> jobs = new HashMap<String, Job>();
     private final Map<String, Assignment> assignments = new HashMap<String, Assignment>();
     // Only actively displayed chat assets are protected from LRU eviction.
-    private final Map<String, Assignment> activeAssignments = new HashMap<String, Assignment>();
+    private final Map<String, ActiveLease> activeAssignments = new HashMap<String, ActiveLease>();
     // Kept after removal so a chat can never reuse an old in-flight generation.
     private final LinkedHashMap<String, Integer> states =
             new LinkedHashMap<String, Integer>(16, 0.75f, true);
@@ -56,6 +62,7 @@ final class AssetCacheManager {
             new LinkedHashMap<String, String>(16, 0.75f, true);
     // One manager-wide token sequence avoids retaining one generation entry per chat forever.
     private long generationSequence;
+    private long activeLeaseSequence;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
     private long budgetBytes = DEFAULT_BUDGET;
@@ -275,28 +282,30 @@ final class AssetCacheManager {
     }
 
     private boolean isActiveLocked(String key) {
-        for (Assignment assignment : activeAssignments.values()) if (assignment.key.equals(key)) return true;
+        for (ActiveLease lease : activeAssignments.values()) if (lease.assignment.key.equals(key)) return true;
         return false;
     }
 
     /** Pins the current assignment while its chat is actively displayed. */
-    boolean activate(String chatId, long generation) {
-        if (chatId == null || chatId.length() == 0 || generation <= 0L) return false;
+    long activate(String chatId, long generation) {
+        if (chatId == null || chatId.length() == 0 || generation <= 0L) return 0L;
         synchronized (lock) {
             Assignment assignment = assignments.get(chatId);
-            if (assignment == null || assignment.generation != generation) return false;
-            activeAssignments.put(chatId, assignment);
+            if (assignment == null || assignment.generation != generation
+                    || activeLeaseSequence == Long.MAX_VALUE) return 0L;
+            long token = ++activeLeaseSequence;
+            activeAssignments.put(chatId, new ActiveLease(assignment, token));
             cache.get(assignment.key);
-            return true;
+            return token;
         }
     }
 
-    /** Releases only the matching active generation; stale lifecycle callbacks are harmless. */
-    boolean deactivate(String chatId, long generation) {
-        if (chatId == null || generation <= 0L) return false;
+    /** Releases only the exact active lease; stale fragment callbacks cannot release a replacement lease. */
+    boolean deactivate(String chatId, long generation, long leaseToken) {
+        if (chatId == null || generation <= 0L || leaseToken <= 0L) return false;
         synchronized (lock) {
-            Assignment active = activeAssignments.get(chatId);
-            if (active == null || active.generation != generation) return false;
+            ActiveLease active = activeAssignments.get(chatId);
+            if (active == null || active.assignment.generation != generation || active.token != leaseToken) return false;
             activeAssignments.remove(chatId);
             return true;
         }
