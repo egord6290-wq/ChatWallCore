@@ -1,6 +1,6 @@
 # Surface lifecycle trace and preload wait diagnostics
 
-This diagnostic slice adds event-oriented logging to the production native still-image host. It does not change renderer scheduling, Surface ownership, decode policy, cache budgets, or error recovery.
+This diagnostic document covers event-oriented logging and the serialized renderer operation queue in the production native still-image host. Renderer attach, redraw, detach, and destroy operations are ordered on one worker queue; redraw requests cannot run concurrently with teardown or be enqueued after its shutdown sentinel.
 
 ## Surface trace
 
@@ -27,7 +27,7 @@ Important events include:
 
 Detach records include a `reason` such as `texture-destroyed`, `surface-destroyed`, `pause`, `stale-attach`, or `renderer-destroy`.
 
-The trace is emitted on lifecycle transitions and failures, not on every frame. It is intended to correlate a rendering error with the exact host generation, Android Surface objects, and detach reason without changing behavior.
+The trace is emitted on lifecycle transitions and failures, not on every frame. It is intended to correlate a rendering error with the exact host generation, Android Surface objects, and detach reason. Redraws are serialized with lifecycle operations so a queued frame cannot call the native renderer after teardown.
 
 ## Asset preload lookup
 

@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.30-asset-cache-active-pin-build35"
+__version__ = "9.9.31-render-queue-serialization-build36"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 

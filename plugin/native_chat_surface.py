@@ -261,8 +261,11 @@ class _NativeStillWall:
         )
 
     def _enqueue(self, fn, *args):
-        if not self.closed:
-            self._ops.put((fn, args))
+        # Serialize the closed check with detach(): no operation may slip
+        # behind the worker's shutdown sentinel after renderer teardown.
+        with self._lock:
+            if not self.closed:
+                self._ops.put((fn, args))
 
     def _worker_loop(self):
         while True:
@@ -827,7 +830,10 @@ class _NativeStillWall:
             if self.closed or not self.surface_valid or not self.active:
                 return
             generation = self.generation
-        threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
+        # Keep redraws on the same worker as attach/detach/destroy. A
+        # detached render thread could otherwise call frame_end after the
+        # native renderer has already been destroyed.
+        self._enqueue(self._render_worker, generation)
 
     def pause(self):
         self._diag("pause-request")
