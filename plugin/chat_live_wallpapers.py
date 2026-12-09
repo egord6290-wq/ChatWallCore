@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.31-render-queue-serialization-build36"
+__version__ = "9.9.32-compact-share-logs-build37"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -69,7 +69,7 @@ MIME_EXT = {
 _FRAME_CACHE = {}
 _MAX_FRAME_CACHE = 10
 _LOG_BUFFER = []
-_MAX_LOGS = 250
+_MAX_LOGS = 500
 _FIELD_CACHE = {}
 _NO_FIELD = object()
 _JC = {}
@@ -127,6 +127,71 @@ def _add_log(msg):
     if len(_LOG_BUFFER) > _MAX_LOGS:
         del _LOG_BUFFER[:len(_LOG_BUFFER) - _MAX_LOGS]
     print(f"[ChatLiveWallpapers] {line}")
+
+
+def _compact_logs_text(max_chars=14000):
+    """Build a message-sized diagnostic export without high-volume visual spam."""
+    raw = list(_LOG_BUFFER)
+    if not raw:
+        return "Логи пока пусты."
+
+    selected = []
+    skipped_noise = 0
+    glass_once = set()
+    for line in raw:
+        lower = line.lower()
+        if ("glass: draw_diag" in lower or "glass: draw_apply" in lower or
+                "glass: за интервал" in lower or "native chat view tree" in lower):
+            skipped_noise += 1
+            continue
+        if "glass: исходные цвета" in lower:
+            if "glass-colors" in glass_once:
+                skipped_noise += 1
+                continue
+            glass_once.add("glass-colors")
+        if "glass: применено" in lower:
+            if "glass-applied" in glass_once:
+                skipped_noise += 1
+                continue
+            glass_once.add("glass-applied")
+
+        if "native geometry (" in lower and len(line) > 520:
+            line = line[:517] + "..."
+        elif len(line) > 900:
+            line = line[:897] + "..."
+
+        important = any(token in lower for token in (
+            "error", "failed", "exception", "traceback", "crash",
+            "assetcache", "asset_cache_test", "surface[", "native lifecycle",
+            "wallpapersync", "perf:", "chatwallengine", "plugin loaded",
+            "telegram готов", "native anchor", "native geometry",
+            "native image", "native gaussian", "native chat host",
+            "native textureview", "renderer", "preload", "active pin"
+        ))
+        selected.append((line, important))
+
+    important_lines = [line for line, important in selected if important]
+    ordinary_lines = [line for line, important in selected if not important]
+    ordinary_lines = ordinary_lines[-24:]
+    keep = set(important_lines + ordinary_lines)
+    ordered = []
+    seen = set()
+    for line, _ in selected:
+        if line in keep and line not in seen:
+            ordered.append(line)
+            seen.add(line)
+
+    omitted = max(0, len(raw) - len(ordered))
+    header = ("ChatLiveWallpapers compact diagnostics | "
+              "buffer=%d/%d | included=%d | omitted=%d (noise/duplicates/context)\n"
+              % (len(raw), _MAX_LOGS, len(ordered), omitted))
+    while ordered and len(header) + sum(len(x) + 1 for x in ordered) > max_chars:
+        ordered.pop(0)
+        omitted += 1
+        header = ("ChatLiveWallpapers compact diagnostics | "
+                  "buffer=%d/%d | included=%d | omitted=%d (noise/size/context)\n"
+                  % (len(raw), _MAX_LOGS, len(ordered), omitted))
+    return header + "\n".join(ordered)
 
 
 def _get_first_frame(path):
@@ -2999,6 +3064,31 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 self._say("Ошибка копирования логов", error=True)
         run_on_ui_thread(go)
 
+    def copy_compact_logs_to_clipboard(self):
+        def go():
+            try:
+                text = _compact_logs_text()
+                stats_method = self._asset_api.get("stats") if isinstance(self._asset_api, dict) else None
+                if stats_method is not None:
+                    try:
+                        stats = stats_method.invoke(None)
+                        text += "\nAssetCache stats snapshot: " + (str(stats) if stats is not None else "unavailable")
+                    except Exception as stats_error:
+                        text += "\nAssetCache stats snapshot error: " + str(stats_error)
+                text = "Plugin version: " + __version__ + "\n" + text
+                ClipData = jclass("android.content.ClipData")
+                cm = self.ctx.getSystemService("clipboard")
+                if cm is not None:
+                    clip = ClipData.newPlainText("ChatLiveWallpapers Compact Diagnostics", text)
+                    cm.setPrimaryClip(clip)
+                    self._say("Краткие логи скопированы — можно отправлять сообщением")
+                else:
+                    self._say("Буфер обмена недоступен", error=True)
+            except Exception as e:
+                self.log(f"compact log copy error: {e}")
+                self._say("Ошибка копирования кратких логов", error=True)
+        run_on_ui_thread(go)
+
     def show_logs_dialog(self):
         def go():
             try:
@@ -3250,6 +3340,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                  on_click=lambda *a: self.show_logs_dialog()),
             Text(text="Скопировать логи в буфер обмена",
                  on_click=lambda *a: self.copy_logs_to_clipboard()),
+            Text(text="Скопировать краткие логи (для отправки сообщением)",
+                 on_click=lambda *a: self.copy_compact_logs_to_clipboard()),
             Text(text="Очистить логи",
                  on_click=lambda *a: self.clear_logs()),
             Divider(),
