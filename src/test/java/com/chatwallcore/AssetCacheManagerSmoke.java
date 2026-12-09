@@ -101,8 +101,15 @@ public final class AssetCacheManagerSmoke {
             long replaceNew = manager.assign("replace-chat", "replace-new");
             check(replaceNew != replaceOld, "replacement generation was reused");
             check(!manager.deactivate("replace-chat", replaceOld), "stale callback released replacement lease");
+            check(!manager.activate("replace-chat", replaceOld), "stale generation acquired an active lease");
             check(manager.activate("replace-chat", replaceNew), "replacement activation failed");
             check(manager.deactivate("replace-chat", replaceNew), "replacement deactivation failed");
+
+            long removeGeneration = manager.assign("remove-active-chat", "remove-active-key");
+            check(manager.activate("remove-active-chat", removeGeneration), "removal fixture activation failed");
+            manager.removeAssignment("remove-active-chat");
+            check(!manager.deactivate("remove-active-chat", removeGeneration),
+                    "assignment removal did not clear its active lease");
 
             long oldGeneration = manager.assign("chat-stale", "stale");
             final CountDownLatch staleEntered = new CountDownLatch(1);
