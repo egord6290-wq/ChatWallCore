@@ -3068,6 +3068,14 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         def go():
             try:
                 text = _compact_logs_text()
+                stats_method = self._asset_api.get("stats") if isinstance(self._asset_api, dict) else None
+                if stats_method is not None:
+                    try:
+                        stats = stats_method.invoke(None)
+                        text += "\nAssetCache stats snapshot: " + (str(stats) if stats is not None else "unavailable")
+                    except Exception as stats_error:
+                        text += "\nAssetCache stats snapshot error: " + str(stats_error)
+                text = "Plugin version: " + __version__ + "\n" + text
                 ClipData = jclass("android.content.ClipData")
                 cm = self.ctx.getSystemService("clipboard")
                 if cm is not None:
