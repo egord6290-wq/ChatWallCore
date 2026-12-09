@@ -192,6 +192,6 @@ Chat assignment and active display lifetime are separate:
 - LRU eviction skips active keys only. Assigned-but-inactive entries remain eligible and can be preloaded again when their chat becomes active.
 - Replacing/removing an assignment automatically clears that chat active lease.
 
-The production consumer acquires the lease when a still-image chat becomes active, releases the previous chat lease when switching, and releases leases during assignment removal and plugin unload. This bounds pinning to the active chat tracked by the consumer; device validation is still required for host lifecycle transitions.
+The production consumer acquires a lease when a still-image chat becomes active, releases the previous chat lease when switching, and releases the matching fragment lease on pause/destroy, assignment removal and plugin unload. Each fragment keeps its own lease token so a delayed callback from an older fragment cannot release the current fragment's lease. This bounds pinning to the active chat tracked by the consumer; device validation is still required for host lifecycle transitions.
 
 The runtime smoke test covers assigned-but-inactive eviction, active-key protection, shared-key active reference semantics, stale and duplicate deactivation, assignment replacement, and eviction after the final active lease is released.
