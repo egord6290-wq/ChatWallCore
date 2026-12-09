@@ -1,36 +1,154 @@
 #include "wlc_gles_texture_resource_adapter.h"
+
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+
 #include <chrono>
+
 namespace {
-void setError(const WlcGlesTextureResourceContext& c,const char* m){if(c.setError)c.setError(c.userData,m);}
-bool checkError(const WlcGlesTextureResourceContext& c,const char* op){return c.checkError&&c.checkError(c.userData,op);}
-void deleteCreated(GLuint* ids,uint32_t n){for(uint32_t i=0;i<n;++i)if(ids[i]){wlc_gles_texture_delete(ids[i]);ids[i]=0;}}
+
+void setError(const WlcGlesTextureResourceContext& context, const char* message) {
+    if (context.setError != nullptr) {
+        context.setError(context.userData, message);
+    }
 }
-bool wlc_gles_texture_resource_create_batch(const WlcGlesTextureResourceContext& c,uint32_t n,GLuint* out,GLint minF,GLint magF,GLint s,GLint t,const char* op){
- if(!out||!n){setError(c,"GLES texture-resource adapter received an invalid batch");return false;}
- for(uint32_t i=0;i<n;++i)out[i]=0;
- if(!c.setError||!c.checkError){setError(c,"GLES texture-resource adapter has no GL error callback");return false;}
- for(uint32_t i=0;i<n;++i){out[i]=wlc_gles_texture_create(minF,magF,s,t);if(!out[i]){deleteCreated(out,n);setError(c,"glGenTextures failed during independent texture batch create");return false;}}
- if(!checkError(c,op?op:"Independent texture batch initialization failed")){deleteCreated(out,n);return false;}
- return true;
+
+bool checkError(const WlcGlesTextureResourceContext& context, const char* operation) {
+    return context.checkError != nullptr
+            && context.checkError(context.userData, operation);
 }
-void wlc_gles_texture_resource_delete(GLuint id){wlc_gles_texture_delete(id);}
-void wlc_gles_texture_resource_delete_batch(GLuint* ids,uint32_t n){if(ids)deleteCreated(ids,n);}
-bool wlc_gles_texture_resource_upload(const WlcGlesTextureResourceContext& c,GLuint id,GLsizei w,GLsizei h,GLint internal,GLenum external,GLenum type,const void* pixels,bool same,const char* updateError,const char* allocationError,double* ms){
- if(ms)*ms=0.0;
- if(!id||w<=0||h<=0||!pixels){setError(c,"Invalid GLES texture-resource upload arguments");return false;}
- if(!c.checkError){setError(c,"GLES texture-resource adapter has no GL error callback");return false;}
- wlc_gles_texture_bind(GL_TEXTURE_2D,id);wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT,1);
- const auto start=std::chrono::steady_clock::now();
- if(same)wlc_gles_texture_update(0,0,w,h,external,type,pixels);else wlc_gles_texture_allocate(internal,w,h,external,type,pixels);
- if(ms)*ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
- return checkError(c,same?updateError:allocationError);
+
+void deleteCreated(GLuint* textures, uint32_t count) {
+    for (uint32_t i = 0; i < count; ++i) {
+        if (textures[i] != 0) {
+            wlc_gles_texture_delete(textures[i]);
+            textures[i] = 0;
+        }
+    }
 }
-bool wlc_gles_texture_resource_apply_sampling(const WlcGlesTextureResourceContext& c,GLuint id,GLint minF,GLint magF,GLint s,GLint t,const char* invalid,const char* op){
- if(!id){setError(c,invalid);return false;}
- if(!c.checkError){setError(c,"GLES texture-resource adapter has no GL error callback");return false;}
- wlc_gles_texture_bind(GL_TEXTURE_2D,id);
- if(!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D,minF,magF,s,t)){setError(c,invalid);return false;}
- return checkError(c,op);
+
+}  // namespace
+
+bool wlc_gles_texture_resource_create_batch(
+        const WlcGlesTextureResourceContext& context,
+        uint32_t count,
+        GLuint* output,
+        GLint minFilter,
+        GLint magFilter,
+        GLint wrapS,
+        GLint wrapT,
+        const char* errorOperation) {
+    if (output == nullptr || count == 0) {
+        setError(context, "GLES texture-resource adapter received an invalid batch");
+        return false;
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        output[i] = 0;
+    }
+
+    if (context.setError == nullptr || context.checkError == nullptr) {
+        setError(context, "GLES texture-resource adapter has no GL error callback");
+        return false;
+    }
+
+    for (uint32_t i = 0; i < count; ++i) {
+        output[i] = wlc_gles_texture_create(minFilter, magFilter, wrapS, wrapT);
+        if (output[i] == 0) {
+            deleteCreated(output, count);
+            setError(context,
+                    "glGenTextures failed during independent texture batch create");
+            return false;
+        }
+    }
+
+    const char* operation = errorOperation == nullptr
+            ? "Independent texture batch initialization failed"
+            : errorOperation;
+    if (!checkError(context, operation)) {
+        deleteCreated(output, count);
+        return false;
+    }
+    return true;
+}
+
+void wlc_gles_texture_resource_delete(GLuint texture) {
+    wlc_gles_texture_delete(texture);
+}
+
+void wlc_gles_texture_resource_delete_batch(GLuint* textures, uint32_t count) {
+    if (textures != nullptr) {
+        deleteCreated(textures, count);
+    }
+}
+
+bool wlc_gles_texture_resource_upload(
+        const WlcGlesTextureResourceContext& context,
+        GLuint texture,
+        GLsizei width,
+        GLsizei height,
+        GLint internalFormat,
+        GLenum externalFormat,
+        GLenum type,
+        const void* pixels,
+        bool sameStorage,
+        const char* updateError,
+        const char* allocationError,
+        double* uploadMs) {
+    if (uploadMs != nullptr) {
+        *uploadMs = 0.0;
+    }
+    if (texture == 0 || width <= 0 || height <= 0 || pixels == nullptr) {
+        setError(context, "Invalid GLES texture-resource upload arguments");
+        return false;
+    }
+    if (context.checkError == nullptr) {
+        setError(context, "GLES texture-resource adapter has no GL error callback");
+        return false;
+    }
+
+    wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
+    wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
+
+    const auto uploadStart = std::chrono::steady_clock::now();
+    if (sameStorage) {
+        wlc_gles_texture_update(0, 0, width, height,
+                                externalFormat, type, pixels);
+    } else {
+        wlc_gles_texture_allocate(internalFormat, width, height,
+                                  externalFormat, type, pixels);
+    }
+    if (uploadMs != nullptr) {
+        *uploadMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - uploadStart).count();
+    }
+
+    return checkError(context, sameStorage ? updateError : allocationError);
+}
+
+bool wlc_gles_texture_resource_apply_sampling(
+        const WlcGlesTextureResourceContext& context,
+        GLuint texture,
+        GLint minFilter,
+        GLint magFilter,
+        GLint wrapS,
+        GLint wrapT,
+        const char* invalidDescriptorError,
+        const char* glErrorOperation) {
+    if (texture == 0) {
+        setError(context, invalidDescriptorError);
+        return false;
+    }
+    if (context.checkError == nullptr) {
+        setError(context, "GLES texture-resource adapter has no GL error callback");
+        return false;
+    }
+
+    wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
+    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, minFilter, magFilter,
+                                         wrapS, wrapT)) {
+        setError(context, invalidDescriptorError);
+        return false;
+    }
+    return checkError(context, glErrorOperation);
 }

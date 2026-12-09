@@ -11,7 +11,6 @@
 #include "wlc_gles_compositor_adapter.h"
 #include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_blur_adapter.h"
-
 #include "wlc_gles_texture_pipeline_adapter.h"
 #include "wlc_gles_texture_draw_adapter.h"
 #include "wlc_compositor_mask_policy.h"
