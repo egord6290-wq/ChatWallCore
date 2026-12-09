@@ -1,5 +1,8 @@
 #include "wlc_gles_texture_object_adapter.h"
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <string>
 #include <vector>
