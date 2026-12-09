@@ -65,7 +65,13 @@ final class AssetCacheManager {
     private long activeLeaseSequence;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
+    private long maxBudgetBytes = DEFAULT_BUDGET;
     private long budgetBytes = DEFAULT_BUDGET;
+    private boolean foreground;
+    private boolean recoveryActive;
+    private long recoveryStartedNanos;
+    private long recoveryStartBudgetBytes;
+    private static final long RECOVERY_DURATION_NANOS = 45L * 1000L * 1000L * 1000L;
     private long cachedBytes;
     private long hits, misses, evictions, failures;
     private long trimEvents, trimmedBytes;
@@ -102,6 +108,7 @@ final class AssetCacheManager {
                 + " bitmap_bytes=" + bytes
                 + " cached_bytes=" + cachedBytes
                 + " budget_bytes=" + budgetBytes
+                + " max_budget_bytes=" + maxBudgetBytes
                 + " entries=" + cache.size()
                 + " active_entries=" + pinnedEntries
                 + " active_bytes=" + pinnedBytes
@@ -361,6 +368,7 @@ final class AssetCacheManager {
         if (chatId == null || key == null || decoder == null
                 || priority < PRIORITY_BACKGROUND || priority > PRIORITY_IMMEDIATE) return false;
         synchronized (lock) {
+            updateRecoveryLocked(System.nanoTime());
             Assignment assignment = assignments.get(chatId);
             if (assignment == null || !assignment.key.equals(key)
                     || assignment.generation != generation) return false;
@@ -401,6 +409,7 @@ final class AssetCacheManager {
     Object get(String key) {
         if (key == null) return null;
         synchronized (lock) {
+            updateRecoveryLocked(System.nanoTime());
             Entry entry = cache.get(key);
             if (entry == null) return null;
             hits++;
@@ -439,26 +448,86 @@ final class AssetCacheManager {
     void setBudget(long bytes) {
         if (bytes < 1024L * 1024L || bytes > 512L * 1024L * 1024L) return;
         synchronized (lock) {
-            budgetBytes = bytes;
-            makeRoomLocked(0L, null);
+            maxBudgetBytes = bytes;
+            if (trimEvents == 0L && !recoveryActive) budgetBytes = bytes;
+            else if (budgetBytes > bytes) budgetBytes = bytes;
+            evictToTargetLocked(budgetBytes, null);
+        }
+    }
+
+    /** Called on the transition from no resumed Activities to the first resumed Activity. */
+    void onForeground() {
+        onForegroundAt(System.nanoTime());
+    }
+
+    // Package-private clock-injected entry points keep the recovery ramp deterministic in smoke tests.
+    void onForegroundAt(long nowNanos) {
+        synchronized (lock) {
+            if (foreground) return;
+            foreground = true;
+            if (budgetBytes >= maxBudgetBytes) {
+                budgetBytes = maxBudgetBytes;
+                recoveryActive = false;
+                return;
+            }
+            // Restore a useful working floor immediately (one typical large wallpaper),
+            // then ramp the remaining headroom over time instead of jumping to full capacity.
+            long floor = maxBudgetBytes / 2L;
+            budgetBytes = Math.min(maxBudgetBytes, Math.max(budgetBytes, floor));
+            recoveryStartBudgetBytes = budgetBytes;
+            recoveryStartedNanos = nowNanos;
+            recoveryActive = budgetBytes < maxBudgetBytes;
+        }
+    }
+
+    /** Stops recovery while the host application has no resumed Activity. */
+    void onBackground() {
+        synchronized (lock) {
+            foreground = false;
+            recoveryActive = false;
+        }
+    }
+
+    private void updateRecoveryLocked(long nowNanos) {
+        if (!foreground || !recoveryActive) return;
+        long elapsed = nowNanos - recoveryStartedNanos;
+        if (elapsed <= 0L) return;
+        if (elapsed >= RECOVERY_DURATION_NANOS) {
+            budgetBytes = maxBudgetBytes;
+            recoveryActive = false;
+            return;
+        }
+        long progressPermille = Math.min(1000L, (elapsed * 1000L) / RECOVERY_DURATION_NANOS);
+        long span = maxBudgetBytes - recoveryStartBudgetBytes;
+        long restored = recoveryStartBudgetBytes + (span * progressPermille) / 1000L;
+        if (restored > budgetBytes) budgetBytes = Math.min(maxBudgetBytes, restored);
+    }
+
+    // Deterministic clock hook used only by the dependency-free Java smoke test.
+    void updateRecoveryAt(long nowNanos) {
+        synchronized (lock) {
+            updateRecoveryLocked(nowNanos);
         }
     }
 
     /**
      * Applies Android ComponentCallbacks2 trim levels without importing Android APIs.
-     * 5=RUNNING_MODERATE (keep at most 75% budget), 10=RUNNING_LOW (50%),
+     * 5=RUNNING_MODERATE (keep at most 75% max budget), 10=RUNNING_LOW (50%),
      * 15+=critical/UI-hidden/background (drop all inactive cached assets).
      * Active chat leases are never evicted by this callback.
      */
     long trimMemory(int level) {
         synchronized (lock) {
+            if (level < 5) return 0L;
             long targetBytes;
             if (level >= 15) targetBytes = 0L;
-            else if (level >= 10) targetBytes = budgetBytes / 2L;
-            else if (level >= 5) targetBytes = (budgetBytes * 3L) / 4L;
-            else return 0L;
+            else if (level >= 10) targetBytes = maxBudgetBytes / 2L;
+            else targetBytes = (maxBudgetBytes * 3L) / 4L;
+            // Weaker later callbacks must not undo an earlier, stronger trim.
+            budgetBytes = Math.min(budgetBytes, targetBytes);
+            recoveryActive = false;
             long before = cachedBytes;
-            evictToTargetLocked(targetBytes, null);
+            evictToTargetLocked(budgetBytes, null);
             long freed = before - cachedBytes;
             trimEvents++;
             trimmedBytes += freed;
@@ -477,8 +546,18 @@ final class AssetCacheManager {
 
     String stats() {
         synchronized (lock) {
+            updateRecoveryLocked(System.nanoTime());
+            long recoveryProgressPermille = 0L;
+            if (recoveryActive && maxBudgetBytes > recoveryStartBudgetBytes) {
+                long elapsed = System.nanoTime() - recoveryStartedNanos;
+                if (elapsed > 0L) recoveryProgressPermille = Math.min(1000L,
+                        (elapsed * 1000L) / RECOVERY_DURATION_NANOS);
+            }
             return "entries=" + cache.size() + " cpu_bytes=" + cachedBytes
-                    + " budget_bytes=" + budgetBytes + " queued=" + jobs.size()
+                    + " budget_bytes=" + budgetBytes + " max_budget_bytes=" + maxBudgetBytes
+                    + " foreground=" + foreground + " recovery_active=" + recoveryActive
+                    + " recovery_progress_permille=" + recoveryProgressPermille
+                    + " queued=" + jobs.size()
                     + " hits=" + hits + " misses=" + misses + " evictions=" + evictions
                     + " active_chats=" + activeAssignments.size()
                     + " active_bytes=" + activeBytesLocked()
@@ -501,6 +580,8 @@ final class AssetCacheManager {
             states.clear();
             failureDetails.clear();
             cachedBytes = 0L;
+            foreground = false;
+            recoveryActive = false;
         }
     }
 }
