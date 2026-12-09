@@ -2,6 +2,9 @@
 
 #include <GLES2/gl2.h>
 
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
 #include <cassert>
 #include <cstring>
 
