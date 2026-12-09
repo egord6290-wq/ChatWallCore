@@ -120,7 +120,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.35.2-gles-render-target-adapter-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.35.2-gles-render-target-adapter-build2' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
@@ -151,7 +151,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.35.2-gles-render-target-adapter-build1
+          name: ChatWallEngine-0.35.2-gles-render-target-adapter-build2
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
