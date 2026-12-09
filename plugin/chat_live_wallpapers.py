@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.29-asset-cache-failure-diagnostics-build34"
+__version__ = "9.9.30-asset-cache-active-pin-build35"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -1671,6 +1671,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         self._native_api = {}
         self._asset_api = {}
         self._asset_assignments = {}
+        self._asset_active_chat = None
 
     def log(self, msg):
         _add_log(msg)
@@ -1681,8 +1682,47 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             raise RuntimeError("Native bridge method unavailable: " + name)
         return method.invoke(None, *args)
 
+    def _asset_deactivate_chat(self, chat_id):
+        chat_id = str(chat_id)
+        if self._asset_active_chat != chat_id:
+            return False
+        assignment = self._asset_assignments.get(chat_id)
+        method = self._asset_api.get("deactivate")
+        try:
+            if assignment is not None and method is not None:
+                method.invoke(None, jclass("java.lang.String")(chat_id),
+                              jclass("java.lang.Long")(int(assignment[1])))
+            self.log("AssetCache: active pin released chat=" + chat_id)
+        except Exception as e:
+            self.log("AssetCache: active pin release failed: " + str(e))
+        self._asset_active_chat = None
+        return True
+
+    def _asset_activate_for_chat(self, did):
+        chat_id = str(int(did))
+        assignment = self._asset_assignments.get(chat_id)
+        method = self._asset_api.get("activate")
+        if assignment is None or method is None:
+            if self._asset_active_chat:
+                self._asset_deactivate_chat(self._asset_active_chat)
+            return False
+        if self._asset_active_chat and self._asset_active_chat != chat_id:
+            self._asset_deactivate_chat(self._asset_active_chat)
+        try:
+            active = bool(method.invoke(None, jclass("java.lang.String")(chat_id),
+                                        jclass("java.lang.Long")(int(assignment[1]))))
+            if active:
+                self._asset_active_chat = chat_id
+                self.log("AssetCache: active pin acquired chat=%s generation=%d key=%s" %
+                         (chat_id, int(assignment[1]), assignment[0]))
+            return active
+        except Exception as e:
+            self.log("AssetCache: active pin acquire failed: " + str(e))
+            return False
+
     def _asset_remove_assignment(self, did):
         chat_id = str(int(did))
+        self._asset_deactivate_chat(chat_id)
         method = self._asset_api.get("remove_assignment")
         if method is None:
             return
@@ -1718,6 +1758,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             if generation <= 0:
                 return False
             self._asset_assignments[chat_id] = (key, generation)
+            if self._asset_active_chat == chat_id:
+                self._asset_activate_for_chat(int(did))
         preload = self._asset_api.get("preload")
         if preload is None:
             return False
@@ -2056,6 +2098,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             for chat_id in list(self._asset_assignments):
                 self._asset_remove_assignment(int(chat_id))
             self._asset_assignments.clear()
+            self._asset_active_chat = None
             self.frags.clear()
             self.headers.clear()
             self._legacy_blur_ready = False
@@ -2638,8 +2681,11 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._connect_chatwall_engine()
         if kind == "still" and self._native_core_ready:
             self._asset_assign_for_chat(did, path, 2)
+            self._asset_activate_for_chat(did)
         else:
             self._asset_remove_assignment(did)
+            if self._asset_active_chat:
+                self._asset_deactivate_chat(self._asset_active_chat)
         blur_enabled = bool(kind == "still" and self._blur_enabled())
         blur_signature = (blur_enabled, self._blur_radius_px() if blur_enabled else 0)
         sig = (path, blur_signature)
