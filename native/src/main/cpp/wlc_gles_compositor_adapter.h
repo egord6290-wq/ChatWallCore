@@ -6,8 +6,7 @@
 
 struct WlcGlesCompositorContext {
     void* userData = nullptr;
-    bool (*makeCurrent)(void*) = nullptr;
-    bool (*ensurePipeline)(void*) = nullptr;
+    bool (*prepare)(void*, WlcGlesCompositorContext*) = nullptr;
     void (*setError)(void*, const char*) = nullptr;
     bool (*checkError)(void*, const char*) = nullptr;
     uint32_t shaderProgram = 0;

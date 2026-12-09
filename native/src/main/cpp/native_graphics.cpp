@@ -1259,17 +1259,31 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
             rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
-bool compositorAdapterMakeCurrent(void* opaque) {
+bool compositorAdapterPrepare(void* opaque, WlcGlesCompositorContext* context) {
     auto* session = static_cast<RenderSession*>(opaque);
+    if (session == nullptr || context == nullptr) return false;
     if (!platformMakeCurrent(session)) {
         setPlatformError(session, "Platform make-current during compositor layer draw failed");
         return false;
     }
+    if (!ensureTexturePipeline(session)) return false;
+    context->shaderProgram = session->shaderProgram;
+    context->vertexBuffer = session->vertexBuffer;
+    context->positionAttribute = session->positionAttribute;
+    context->texCoordAttribute = session->texCoordAttribute;
+    context->samplerUniform = session->samplerUniform;
+    context->alphaUniform = session->alphaUniform;
+    context->tintUniform = session->tintUniform;
+    context->maskSamplerUniform = session->maskSamplerUniform;
+    context->maskEnabledUniform = session->maskEnabledUniform;
+    context->maskModeUniform = session->maskModeUniform;
+    context->mask2SamplerUniform = session->mask2SamplerUniform;
+    context->mask2EnabledUniform = session->mask2EnabledUniform;
+    context->mask2ModeUniform = session->mask2ModeUniform;
+    context->maskCombineUniform = session->maskCombineUniform;
+    context->channelModeUniform = session->channelModeUniform;
+    context->blendModeUniform = session->blendModeUniform;
     return true;
-}
-
-bool compositorAdapterEnsurePipeline(void* opaque) {
-    return ensureTexturePipeline(static_cast<RenderSession*>(opaque));
 }
 
 void compositorAdapterSetError(void*, const char* message) {
@@ -1369,26 +1383,9 @@ static bool drawTextureRegionUvTintMultiMask(
 
     WlcGlesCompositorContext glesContext{};
     glesContext.userData = session;
-    glesContext.makeCurrent = compositorAdapterMakeCurrent;
-    glesContext.ensurePipeline = compositorAdapterEnsurePipeline;
+    glesContext.prepare = compositorAdapterPrepare;
     glesContext.setError = compositorAdapterSetError;
     glesContext.checkError = compositorAdapterCheckError;
-    glesContext.shaderProgram = session->shaderProgram;
-    glesContext.vertexBuffer = session->vertexBuffer;
-    glesContext.positionAttribute = session->positionAttribute;
-    glesContext.texCoordAttribute = session->texCoordAttribute;
-    glesContext.samplerUniform = session->samplerUniform;
-    glesContext.alphaUniform = session->alphaUniform;
-    glesContext.tintUniform = session->tintUniform;
-    glesContext.maskSamplerUniform = session->maskSamplerUniform;
-    glesContext.maskEnabledUniform = session->maskEnabledUniform;
-    glesContext.maskModeUniform = session->maskModeUniform;
-    glesContext.mask2SamplerUniform = session->mask2SamplerUniform;
-    glesContext.mask2EnabledUniform = session->mask2EnabledUniform;
-    glesContext.mask2ModeUniform = session->mask2ModeUniform;
-    glesContext.maskCombineUniform = session->maskCombineUniform;
-    glesContext.channelModeUniform = session->channelModeUniform;
-    glesContext.blendModeUniform = session->blendModeUniform;
 
     WlcCompositorDrawResources resources{};
     resources.source = {it->second.glId, static_cast<int32_t>(it->second.minFilter),

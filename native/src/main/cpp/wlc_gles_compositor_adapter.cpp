@@ -21,10 +21,8 @@ bool WlcGlesCompositorAdapter::checkError(const char* operation) const {
 }
 
 bool WlcGlesCompositorAdapter::begin() {
-    if (context_.makeCurrent == nullptr
-            || !context_.makeCurrent(context_.userData)) return false;
-    if (context_.ensurePipeline == nullptr
-            || !context_.ensurePipeline(context_.userData)) return false;
+    if (context_.prepare == nullptr
+            || !context_.prepare(context_.userData, &context_)) return false;
     wlc_gles_program_use(static_cast<GLuint>(context_.shaderProgram));
     return checkError("Compositor program activation failed");
 }
