@@ -109,6 +109,17 @@ public final class AssetCacheManagerSmoke {
             check(replaceNewLease > 0L, "replacement activation failed");
             check(manager.deactivate("replace-chat", replaceNew, replaceNewLease), "replacement deactivation failed");
 
+            // Re-activation of the same chat/assignment issues a fresh lease token.
+            long sameChatGeneration = manager.assign("same-chat", "same-chat-key");
+            long oldFragmentLease = manager.activate("same-chat", sameChatGeneration);
+            long newFragmentLease = manager.activate("same-chat", sameChatGeneration);
+            check(oldFragmentLease > 0L && newFragmentLease > oldFragmentLease,
+                    "same-chat reactivation did not issue a fresh lease token");
+            check(!manager.deactivate("same-chat", sameChatGeneration, oldFragmentLease),
+                    "stale fragment callback released the replacement lease");
+            check(manager.deactivate("same-chat", sameChatGeneration, newFragmentLease),
+                    "current fragment lease could not be released");
+
             long removeGeneration = manager.assign("remove-active-chat", "remove-active-key");
             long removeLease = manager.activate("remove-active-chat", removeGeneration);
             check(removeLease > 0L, "removal fixture activation failed");
