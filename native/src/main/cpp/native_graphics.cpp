@@ -8,6 +8,8 @@
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
 #include "wlc_compositor_policy.h"
+#include "wlc_compositor_geometry.h"
+#include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
 
@@ -1319,6 +1321,19 @@ static bool drawTextureRegionUvTintMultiMask(
             return false;
         }
     }
+    WlcCompositorMaskInput maskInput{};
+    maskInput.firstEnabled = maskHandle != 0;
+    maskInput.secondEnabled = maskHandle2 != 0;
+    maskInput.firstMode = maskMode;
+    maskInput.secondMode = maskMode2;
+    maskInput.combineMode = combineMode;
+    maskInput.channelMode = channelMode;
+    WlcCompositorMaskPolicy maskPolicy{};
+    if (!wlc_compositor_build_mask_policy(maskInput, &maskPolicy)) {
+        setLastError("Unable to resolve compositor mask policy");
+        return false;
+    }
+
     // Composition policy is backend-neutral; this function only translates
     // the selected factors into GLES state commands.
     WlcCompositorBlendPolicy blendPolicy{};
@@ -1333,31 +1348,23 @@ static bool drawTextureRegionUvTintMultiMask(
     }
     if (!ensureTexturePipeline(session)) return false;
 
-    const float left = -1.0f + 2.0f * x;
-    const float right = -1.0f + 2.0f * (x + width);
-    const float top = 1.0f - 2.0f * y;
-    const float bottom = 1.0f - 2.0f * (y + height);
-    const float centerX = left + (right - left) * pivotX;
-    const float centerY = top + (bottom - top) * pivotY;
-    const float cosine = std::cos(rotationRadians);
-    const float sine = std::sin(rotationRadians);
-    const float corners[8] = {
-        left, bottom, right, bottom, left, top, right, top
-    };
-    const float uv[8] = {
-        u0, it->second.isRenderTarget ? v0 : v1,
-        u1, it->second.isRenderTarget ? v0 : v1,
-        u0, it->second.isRenderTarget ? v1 : v0,
-        u1, it->second.isRenderTarget ? v1 : v0
-    };
+    WlcCompositorGeometryInput geometryInput{};
+    geometryInput.x = x;
+    geometryInput.y = y;
+    geometryInput.width = width;
+    geometryInput.height = height;
+    geometryInput.rotationRadians = rotationRadians;
+    geometryInput.pivotX = pivotX;
+    geometryInput.pivotY = pivotY;
+    geometryInput.u0 = u0;
+    geometryInput.v0 = v0;
+    geometryInput.u1 = u1;
+    geometryInput.v1 = v1;
+    geometryInput.flipV = it->second.isRenderTarget;
     GLfloat vertices[16];
-    for (int i = 0; i < 4; ++i) {
-        const float dx = corners[i * 2] - centerX;
-        const float dy = corners[i * 2 + 1] - centerY;
-        vertices[i * 4] = centerX + dx * cosine - dy * sine;
-        vertices[i * 4 + 1] = centerY + dx * sine + dy * cosine;
-        vertices[i * 4 + 2] = uv[i * 2];
-        vertices[i * 4 + 3] = uv[i * 2 + 1];
+    if (!wlc_compositor_build_geometry(geometryInput, vertices)) {
+        setLastError("Unable to resolve compositor geometry");
+        return false;
     }
 
     wlc_gles_program_use(session->shaderProgram);
@@ -1373,13 +1380,13 @@ static bool drawTextureRegionUvTintMultiMask(
     wlc_gles_uniform_1f(session->alphaUniform, opacity);
     wlc_gles_uniform_4f(session->tintUniform, red, green, blue, tintAlpha);
     wlc_gles_uniform_1i(session->maskSamplerUniform, 1);
-    wlc_gles_uniform_1f(session->maskEnabledUniform, maskHandle == 0 ? 0.0f : 1.0f);
-    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(maskMode));
+    wlc_gles_uniform_1f(session->maskEnabledUniform, maskPolicy.firstEnabled ? 1.0f : 0.0f);
+    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(maskPolicy.firstMode));
     wlc_gles_uniform_1i(session->mask2SamplerUniform, 2);
-    wlc_gles_uniform_1f(session->mask2EnabledUniform, maskHandle2 == 0 ? 0.0f : 1.0f);
-    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(maskMode2));
-    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(combineMode));
-    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(channelMode));
+    wlc_gles_uniform_1f(session->mask2EnabledUniform, maskPolicy.secondEnabled ? 1.0f : 0.0f);
+    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(maskPolicy.secondMode));
+    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(maskPolicy.combineMode));
+    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(maskPolicy.channelMode));
     wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(blendPolicy.shaderMode));
     if (maskHandle != 0) {
         wlc_gles_active_texture(GL_TEXTURE1);

@@ -15,6 +15,8 @@ add_library(
     src/main/cpp/wlc_gles_program.cpp
     src/main/cpp/wlc_gles_state.cpp
     src/main/cpp/wlc_compositor_policy.cpp
+    src/main/cpp/wlc_compositor_geometry.cpp
+    src/main/cpp/wlc_compositor_mask_policy.cpp
     src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
@@ -62,6 +64,11 @@ add_library(wlc_compositor_policy_smoke OBJECT
     src/test/compositor_policy_smoke.cpp
     src/main/cpp/wlc_compositor_policy.cpp
 )
+add_executable(wlc_compositor_geometry_mask_smoke
+    src/test/compositor_geometry_mask_smoke.cpp
+    src/main/cpp/wlc_compositor_geometry.cpp
+    src/main/cpp/wlc_compositor_mask_policy.cpp
+)
 add_library(wlc_android_api_header_smoke OBJECT
     src/test/android_api_header_smoke.c
 )
@@ -77,7 +84,10 @@ endforeach()
 
 target_include_directories(wlc_resource_manager_smoke PRIVATE include src/main/cpp)
 target_include_directories(wlc_compositor_policy_smoke PRIVATE src/main/cpp)
+target_include_directories(wlc_compositor_geometry_mask_smoke PRIVATE src/main/cpp)
 target_compile_features(wlc_resource_manager_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_compositor_policy_smoke PRIVATE cxx_std_17)
+target_compile_features(wlc_compositor_geometry_mask_smoke PRIVATE cxx_std_17)
 target_compile_options(wlc_resource_manager_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_compositor_policy_smoke PRIVATE -Wall -Wextra -Werror)
+target_compile_options(wlc_compositor_geometry_mask_smoke PRIVATE -Wall -Wextra -Werror)

@@ -130,9 +130,16 @@ A full on-device EGL regression sequence was completed against ChatWallEngine GL
 
 This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI builds all Android ABIs. The ResourceManager smoke target remains compile-only; the compositor blend-policy matrix is additionally compiled and executed as a host runtime smoke test.
 
+## Compositor geometry and mask policy boundary
+
+- `wlc_compositor_geometry.h/.cpp` computes normalized layer bounds, pivot-relative rotation, and atlas UV orientation into an interleaved clip-space vertex array. It has no GLES dependency.
+- `wlc_compositor_mask_policy.h/.cpp` validates and resolves mask enablement, both channel interpretations, combine mode, and texture channel mode into a shader-facing policy. It has no GLES dependency.
+- `native_graphics.cpp` now builds these policies and submits their results to existing uniforms/buffers. Texture lookup, render-thread ownership, and GPU command ordering remain in the graphics core.
+- `compositor_geometry_mask_smoke` exercises normalized geometry, pivot/rotation, render-target UV flip, invalid bounds, mask mode combinations, and invalid mask configurations as a host runtime test.
+
 ## Next separation step
 
-The texture sampling command boundary is now centralized and validates the full descriptor before applying it. The blend-policy boundary is now extracted; the next boundary is isolating compositor geometry and mask-combination decisions from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The texture sampling command boundary is now centralized and validates the full descriptor before applying it. Blend, geometry, and mask-composition policies are now extracted from GLES command emission; the next boundary is a declarative compositor draw packet that groups these policy results before backend execution. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
