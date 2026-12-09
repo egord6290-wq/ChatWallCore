@@ -165,7 +165,7 @@ class _NativeTextureCb(dynamic_proxy(_TextureListenerIface)):
 
     def onSurfaceTextureDestroyed(self, surface_texture):
         try:
-            self.wall.on_texture_destroyed()
+            self.wall.on_texture_destroyed(surface_texture)
         except Exception as e:
             self.wall.log("native TextureView destroyed: " + str(e))
         return False
@@ -190,7 +190,7 @@ class _NativeLayoutCb(dynamic_proxy(_NativeLayoutIface)):
 class _NativeStillWall:
     """Static PNG/JPEG wallpaper rendered by ChatWallCore GLES through TextureView."""
     # build12: TextureView is sized and positioned from Telegram backgroundView.
-    def __init__(self, sig, path, dim, logger, plugin, matte=0):
+    def __init__(self, sig, path, dim, logger, plugin, matte=0, owner_id=None):
         self.sig, self.path = sig, path
         self.dim, self.matte = int(dim), int(matte)
         self.log, self.plugin = logger, plugin
@@ -210,6 +210,8 @@ class _NativeStillWall:
         self.wallpaper_texture = self.overlay_texture = 0
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self._diag_seq = 0
+        self.owner_id = int(owner_id) if owner_id is not None else -1
         self._perf_first_frame_logged = False
         self._perf_attach_at = None
         self._perf_decode_ms = -1
@@ -225,6 +227,39 @@ class _NativeStillWall:
         self._worker = threading.Thread(target=self._worker_loop, daemon=True)
         self._worker.start()
 
+    def _diag_token(self, value):
+        if value is None:
+            return "none"
+        try:
+            return str(int(jclass("java.lang.System").identityHashCode(value)))
+        except Exception:
+            return str(id(value))
+
+    def _diag(self, event, **fields):
+        # Event-only trace: no per-frame/per-poll logging and no lifecycle mutation.
+        self._diag_seq += 1
+        with self._lock:
+            generation = self.generation
+            active, closed, valid = self.active, self.closed, self.surface_valid
+            surface = self.surface
+            texture = self.surface_texture
+            attached_surface = self._attached_surface
+        try:
+            queued = self._ops.qsize()
+        except Exception:
+            queued = -1
+        extras = " ".join("%s=%r" % (key, fields[key]) for key in sorted(fields))
+        self.log(
+            "SURFACE[%04d] event=%s chat=%d renderer=%d generation=%d "
+            "active=%d closed=%d valid=%d attached=%d surface=%s "
+            "attached_surface=%s texture=%s queued=%d thread=%s%s" %
+            (self._diag_seq, event, self.owner_id, self.renderer_id, generation,
+             int(bool(active)), int(bool(closed)), int(bool(valid)), int(bool(self._attached)),
+             self._diag_token(surface), self._diag_token(attached_surface),
+             self._diag_token(texture), queued, threading.current_thread().name,
+             (" " + extras) if extras else "")
+        )
+
     def _enqueue(self, fn, *args):
         if not self.closed:
             self._ops.put((fn, args))
@@ -238,6 +273,7 @@ class _NativeStillWall:
             try:
                 fn(*args)
             except Exception as e:
+                self._diag("worker-operation-error", operation=getattr(fn, "__name__", str(fn)), error=str(e))
                 self.log("Native host worker error: " + str(e))
 
     def _invoke(self, name, *args):
@@ -291,6 +327,8 @@ class _NativeStillWall:
         self._hierarchy_logged = False
         self.log("Native chat host: TextureView inserted; anchor=%s" %
                  ("backgroundView" if self.anchor is not None else "parent fallback"))
+        self._diag("host-attached", child_index=index, child_count=count,
+                   anchor=("backgroundView" if self.anchor is not None else "fallback"))
         self._log_geometry("insert")
         self.fit()
 
@@ -399,10 +437,14 @@ class _NativeStillWall:
 
     def on_texture_available(self, surface_texture, width, height):
         self.surface_texture = surface_texture
+        self._diag("texture-available", width=width, height=height,
+                   texture=self._diag_token(surface_texture))
         self._create_surface_wrapper(surface_texture, width, height)
 
     def on_texture_size_changed(self, surface_texture, width, height):
         self.surface_texture = surface_texture
+        self._diag("texture-size-changed", width=width, height=height,
+                   texture=self._diag_token(surface_texture))
         self._log_geometry("textureSizeChanged %dx%d" % (width, height))
         try:
             surface_texture.setDefaultBufferSize(max(1, width), max(1, height))
@@ -420,19 +462,24 @@ class _NativeStillWall:
             surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
             surface = Surface(surface_texture)
             self.log("Native TextureView Surface wrapper created: %dx%d" % (width, height))
+            self._diag("surface-wrapper-created", width=width, height=height,
+                       wrapper=self._diag_token(surface), texture=self._diag_token(surface_texture))
             self.on_surface_created(surface)
         except Exception as e:
+            self._diag("surface-wrapper-create-error", width=width, height=height, error=str(e))
             self.log("Native TextureView Surface creation failed: " + str(e))
 
-    def on_texture_destroyed(self):
+    def on_texture_destroyed(self, surface_texture=None):
+        self._diag("texture-destroy-callback", texture=self._diag_token(surface_texture))
         with self._lock:
             if self.closed:
                 return
             self.surface_valid = False
-            self._surface_texture_to_release = self.surface_texture
+            self._surface_texture_to_release = surface_texture if surface_texture is not None else self.surface_texture
             self.surface_texture = None
             self.generation += 1
-        self._enqueue(self._detach_surface_worker)
+        self._diag("texture-invalidated")
+        self._enqueue(self._detach_surface_worker, "texture-destroyed")
 
     def _log_geometry(self, reason):
         """Capture the full Android view-coordinate chain; diagnostics only."""
@@ -570,6 +617,10 @@ class _NativeStillWall:
         self._perf_decode_ms = int((time.monotonic() - decode_started) * 1000)
         self._perf_bitmap_cache = ("engine-hit" if engine_cache_hit else
                                    ("local-hit" if local_cache_hit else "miss"))
+        self._diag("bitmap-ready", cache=self._perf_bitmap_cache,
+                   elapsed_ms=self._perf_decode_ms,
+                   width=int(bitmap.getWidth()), height=int(bitmap.getHeight()),
+                   expected_generation=generation)
         if generation != self.generation or self.closed:
             return False
         Integer = jclass("java.lang.Integer")
@@ -653,6 +704,8 @@ class _NativeStillWall:
             if not presented:
                 raise RuntimeError("Native frame present failed: " + str(self._invoke("last_error")))
             self.log("Native chat wallpaper frame presented: COVER + GPU dim/matte overlays")
+            self._diag("frame-presented", expected_generation=generation,
+                       first_frame=(not self._perf_first_frame_logged))
             if not self._perf_first_frame_logged:
                 self._perf_first_frame_logged = True
                 since_attach = -1 if self._perf_attach_at is None else int((time.monotonic() - self._perf_attach_at) * 1000)
@@ -672,6 +725,8 @@ class _NativeStillWall:
             self._render_lock.release()
 
     def _attach_worker(self, surface, generation):
+        self._diag("attach-start", expected_generation=generation,
+                   requested_surface=self._diag_token(surface))
         try:
             result = self._future("attach_surface", jclass("java.lang.Integer")(self.renderer_id), surface)
             if int(result or 0) <= 0:
@@ -679,14 +734,18 @@ class _NativeStillWall:
             self._attached = True
             self._attached_surface = surface
             self._perf_attach_at = time.monotonic()
+            self._diag("attach-complete", session=int(result),
+                       attached_surface=self._diag_token(surface))
             if generation != self.generation or self.closed or not self.active:
-                self._detach_surface_worker()
+                self._detach_surface_worker("stale-attach")
                 return
             self._render(generation)
         except Exception as e:
+            self._diag("attach-or-first-render-error", expected_generation=generation, error=str(e))
             self.log("Native chat renderer error: " + str(e))
 
     def on_surface_created(self, surface):
+        self._diag("surface-created-callback", wrapper=self._diag_token(surface))
         with self._lock:
             if self.closed:
                 try:
@@ -697,6 +756,8 @@ class _NativeStillWall:
             self.surface, self.surface_valid = surface, True
             self.generation += 1
             generation = self.generation
+        self._diag("surface-created-accepted", expected_generation=generation,
+                   wrapper=self._diag_token(surface))
         self._enqueue(self._attach_worker, surface, generation)
 
     def on_surface_changed(self, width, height):
@@ -711,21 +772,27 @@ class _NativeStillWall:
         try:
             self._render(generation)
         except Exception as e:
+            self._diag("render-error", expected_generation=generation, error=str(e))
             self.log("Native redraw error: " + str(e))
 
     def on_surface_destroyed(self):
+        self._diag("surface-destroyed-callback")
         with self._lock:
             if self.closed:
                 return
             self.surface_valid = False
             self.generation += 1
-        self._enqueue(self._detach_surface_worker)
+        self._diag("surface-invalidated")
+        self._enqueue(self._detach_surface_worker, "surface-destroyed")
 
-    def _detach_surface_worker(self):
+    def _detach_surface_worker(self, reason="unspecified"):
+        self._diag("detach-begin", reason=reason)
         if self._attached:
             try:
                 self._future("detach_surface", jclass("java.lang.Integer")(self.renderer_id))
+                self._diag("native-detach-complete", reason=reason)
             except Exception as e:
+                self._diag("native-detach-error", reason=reason, error=str(e))
                 self.log("Native surface detach: " + str(e))
             self._attached = False
         self.wallpaper_texture = self.overlay_texture = 0
@@ -745,6 +812,7 @@ class _NativeStillWall:
                 self.log("Native TextureView SurfaceTexture released")
             except Exception as e:
                 self.log("Native TextureView SurfaceTexture release: " + str(e))
+        self._diag("detach-complete", reason=reason)
 
     def update_dim(self, dim):
         self.dim = int(dim)
@@ -762,14 +830,17 @@ class _NativeStillWall:
         threading.Thread(target=self._render_worker, args=(generation,), daemon=True).start()
 
     def pause(self):
+        self._diag("pause-request")
         self.active = False
         with self._lock:
             self.surface_valid = False
             self.generation += 1
-        self._enqueue(self._detach_surface_worker)
+        self._diag("pause-invalidated")
+        self._enqueue(self._detach_surface_worker, "pause")
 
     def resume(self):
         self.active = True
+        self._diag("resume-request")
         try:
             if self.view is not None and bool(self.view.isAvailable()):
                 surface_texture = self.view.getSurfaceTexture()
@@ -780,6 +851,7 @@ class _NativeStillWall:
             self.log("Native resume: " + str(e))
 
     def detach(self):
+        self._diag("host-detach-request")
         with self._lock:
             if self.closed:
                 return
@@ -794,11 +866,13 @@ class _NativeStillWall:
                 self.anchor.removeOnLayoutChangeListener(self.layout_callback)
         except Exception:
             pass
+        self._diag("host-detach-queued")
         self._ops.put((self._destroy_renderer_worker, ()))
         self._ops.put(None)
 
     def _destroy_renderer_worker(self):
-        self._detach_surface_worker()
+        self._diag("renderer-destroy-begin")
+        self._detach_surface_worker("renderer-destroy")
         texture, self._surface_texture_to_release = self._surface_texture_to_release, None
         if texture is None:
             texture = self.surface_texture
