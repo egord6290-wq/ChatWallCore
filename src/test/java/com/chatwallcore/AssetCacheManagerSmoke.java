@@ -77,6 +77,28 @@ public final class AssetCacheManagerSmoke {
                     "RUNNING_LOW did not evict inactive entries to the 50% target");
             manager.removeAssignment("trim-probe");
 
+            // Foreground recovery starts at a useful floor, then restores the full budget over 45s.
+            manager.onBackground();
+            long recoveryStart = 1_000_000_000L;
+            manager.onForegroundAt(recoveryStart);
+            check(manager.currentBudgetForTest() == 512L * 1024L,
+                    "foreground recovery did not start at the 50% working floor");
+            check(manager.recoveryActiveForTest(), "foreground recovery did not become active");
+            manager.updateRecoveryAt(recoveryStart + 22_500_000_000L);
+            check(manager.currentBudgetForTest() == 768L * 1024L,
+                    "foreground recovery did not advance linearly to 75% at 22.5s");
+            manager.onBackground();
+            manager.updateRecoveryAt(recoveryStart + 45_000_000_000L);
+            check(manager.currentBudgetForTest() == 768L * 1024L
+                    && !manager.recoveryActiveForTest(),
+                    "background transition did not pause recovery");
+            manager.onForegroundAt(recoveryStart + 60_000_000_000L);
+            manager.updateRecoveryAt(recoveryStart + 105_000_000_000L);
+            check(manager.currentBudgetForTest() == 1024L * 1024L
+                    && !manager.recoveryActiveForTest(),
+                    "foreground recovery did not restore the configured maximum");
+            manager.onBackground();
+
             // Assignments are metadata, not pins: inactive prepared assets are LRU candidates.
             long inactiveGeneration = manager.assign("chat-inactive", "inactive");
             check(manager.preload("chat-inactive", "inactive", inactiveGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
@@ -115,6 +137,16 @@ public final class AssetCacheManagerSmoke {
                     "severe trim evicted an actively leased shared asset");
             check(manager.stats().contains("active_bytes=716800"),
                     "active byte accounting missing after trim: " + manager.stats());
+            // A severe trim is followed by a foreground recovery before normal cache admission resumes.
+            manager.onBackground();
+            long severeRecoveryStart = 200_000_000_000L;
+            manager.onForegroundAt(severeRecoveryStart);
+            check(manager.currentBudgetForTest() == 512L * 1024L,
+                    "severe-trim recovery did not restore the working floor");
+            manager.updateRecoveryAt(severeRecoveryStart + 45_000_000_000L);
+            check(manager.currentBudgetForTest() == 1024L * 1024L,
+                    "severe-trim recovery did not restore the full budget");
+            manager.onBackground();
             manager.removeAssignment("trim-inactive");
             check(!manager.deactivate("active-A", activeA, activeLeaseA - 1), "stale deactivate released active lease");
             long blockedGeneration = manager.assign("active-pressure", "active-pressure");
@@ -318,6 +350,9 @@ public final class AssetCacheManagerSmoke {
             String stats = manager.stats();
             check(stats.contains("trim_events=") && stats.contains("trimmed_bytes=")
                     && stats.contains("last_trim_level="), "memory trim diagnostics missing");
+            check(stats.contains("max_budget_bytes=") && stats.contains("recovery_active=")
+                    && stats.contains("recovery_progress_permille="),
+                    "adaptive recovery diagnostics missing");
             check(stats.contains("active_bytes="), "active byte diagnostics missing");
             check(stats.contains("state_entries="), "state metadata count missing from stats");
             String stateCount = stats.substring(stats.indexOf("state_entries=") + 14).trim();
@@ -326,7 +361,7 @@ public final class AssetCacheManagerSmoke {
             String failureCount = stats.substring(stats.indexOf("failure_entries=") + 16,
                     stats.indexOf(" state_entries=")).trim();
             check(Integer.parseInt(failureCount) <= 256, "failure details exceeded bound: " + stats);
-            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU, bounded failure diagnostics; "
+            System.out.println("AssetCacheManager smoke passed: dedupe, non-reused generations, stale-result rejection, LRU, bounded failure diagnostics, adaptive foreground recovery; "
                     + stats);
         } finally {
             manager.shutdown();
