@@ -1367,20 +1367,22 @@ static bool drawTextureRegionUvTintMultiMask(
         wlc_gles_active_texture(GL_TEXTURE1);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
         if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt->second.minFilter,
-            maskIt->second.magFilter, maskIt->second.wrapS, maskIt->second.wrapT)) {
-        setLastError("Invalid stored texture sampling descriptor");
-        return false;
-    }
+                maskIt->second.magFilter, maskIt->second.wrapS, maskIt->second.wrapT)) {
+            wlc_gles_active_texture(GL_TEXTURE0);
+            setLastError("Invalid stored texture sampling descriptor");
+            return false;
+        }
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     if (maskHandle2 != 0) {
         wlc_gles_active_texture(GL_TEXTURE2);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt2->second.glId);
         if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt2->second.minFilter,
-            maskIt2->second.magFilter, maskIt2->second.wrapS, maskIt2->second.wrapT)) {
-        setLastError("Invalid stored texture sampling descriptor");
-        return false;
-    }
+                maskIt2->second.magFilter, maskIt2->second.wrapS, maskIt2->second.wrapT)) {
+            wlc_gles_active_texture(GL_TEXTURE0);
+            setLastError("Invalid stored texture sampling descriptor");
+            return false;
+        }
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     wlc_gles_enable(GL_BLEND);
