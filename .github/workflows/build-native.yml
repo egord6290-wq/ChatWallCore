@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling, engine/compositor-geometry-mask-policy-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -30,10 +30,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Run compositor policy host smoke test
+      - name: Run compositor policy host smoke tests
         run: |
+          set -euo pipefail
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/test/compositor_policy_smoke.cpp -o /tmp/wlc_compositor_policy_smoke
           /tmp/wlc_compositor_policy_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/test/compositor_geometry_mask_smoke.cpp -o /tmp/wlc_compositor_geometry_mask_smoke
+          /tmp/wlc_compositor_geometry_mask_smoke
 
       - name: Install Android NDK and CMake
         uses: android-actions/setup-android@v3
