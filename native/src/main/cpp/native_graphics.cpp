@@ -7,6 +7,7 @@
 #include "wlc_gles_draw.h"
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
+#include "wlc_compositor_policy.h"
 
 #include <GLES2/gl2.h>
 
@@ -86,6 +87,19 @@ std::atomic<uint64_t> gLiveIndependentTextures{0};
 std::mutex gErrorMutex;
 std::string gLastError;
 std::atomic<WlcGraphicsLogCallback> gLogCallback{nullptr};
+
+
+GLenum toGlesBlendFactor(WlcCompositorBlendFactor factor) {
+    switch (factor) {
+        case WlcCompositorBlendFactor::Zero: return GL_ZERO;
+        case WlcCompositorBlendFactor::One: return GL_ONE;
+        case WlcCompositorBlendFactor::SourceAlpha: return GL_SRC_ALPHA;
+        case WlcCompositorBlendFactor::OneMinusSourceAlpha: return GL_ONE_MINUS_SRC_ALPHA;
+        case WlcCompositorBlendFactor::DestinationColor: return GL_DST_COLOR;
+        case WlcCompositorBlendFactor::OneMinusSourceColor: return GL_ONE_MINUS_SRC_COLOR;
+    }
+    return GL_ONE;
+}
 
 void setLastError(const char* message) {
     std::lock_guard<std::mutex> lock(gErrorMutex);
@@ -1305,10 +1319,14 @@ static bool drawTextureRegionUvTintMultiMask(
             return false;
         }
     }
-    // Render-target textures contain premultiplied RGBA. Keep the requested
-    // blend operation, but select its premultiplied shader/blend-factor variant.
-    // 4..7 map to premultiplied Normal/Additive/Multiply/Screen respectively.
-    const int effectiveBlendMode = it->second.isRenderTarget ? blendMode + 4 : blendMode;
+    // Composition policy is backend-neutral; this function only translates
+    // the selected factors into GLES state commands.
+    WlcCompositorBlendPolicy blendPolicy{};
+    if (!wlc_compositor_build_blend_policy(blendMode, it->second.isRenderTarget,
+            !session->renderTargetStack.empty(), &blendPolicy)) {
+        setLastError("Unable to resolve compositor blend policy");
+        return false;
+    }
     if (platformMakeCurrent(session) == false) {
         setPlatformError(session, "Platform make-current during compositor layer draw failed");
         return false;
@@ -1362,7 +1380,7 @@ static bool drawTextureRegionUvTintMultiMask(
     wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(maskMode2));
     wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(combineMode));
     wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(channelMode));
-    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(effectiveBlendMode));
+    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(blendPolicy.shaderMode));
     if (maskHandle != 0) {
         wlc_gles_active_texture(GL_TEXTURE1);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
@@ -1386,30 +1404,14 @@ static bool drawTextureRegionUvTintMultiMask(
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     wlc_gles_enable(GL_BLEND);
-    if (effectiveBlendMode == 4) {
-        // Premultiplied Normal.
-        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    } else if (effectiveBlendMode == 5) {
-        // Premultiplied Additive.
-        glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ONE, GL_ONE);
-    } else if (effectiveBlendMode == 6) {
-        // Premultiplied Multiply.
-        glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    } else if (effectiveBlendMode == 7) {
-        // Premultiplied Screen.
-        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    } else if (blendMode == 0) {
-        if (!session->renderTargetStack.empty()) {
-            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-        } else {
-            wlc_gles_blend_func(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        }
-    } else if (blendMode == 1) {
-        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE);
-    } else if (blendMode == 2) {
-        glBlendFuncSeparate(GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    const GLenum sourceColor = toGlesBlendFactor(blendPolicy.sourceColor);
+    const GLenum destinationColor = toGlesBlendFactor(blendPolicy.destinationColor);
+    if (blendPolicy.separateAlpha) {
+        wlc_gles_blend_func_separate(sourceColor, destinationColor,
+                toGlesBlendFactor(blendPolicy.sourceAlpha),
+                toGlesBlendFactor(blendPolicy.destinationAlpha));
     } else {
-        glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_COLOR, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        wlc_gles_blend_func(sourceColor, destinationColor);
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
     wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
