@@ -153,7 +153,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.35.6-gles-texture-draw-adapter-build1
+          name: ChatWallEngine-0.35.7-gles-failure-hardening-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
