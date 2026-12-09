@@ -129,8 +129,10 @@ bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
     wlc_gles_framebuffer_bind(framebuffer);
     wlc_gles_framebuffer_attach_texture(texture);
 
-    if (wlc_gles_framebuffer_status() != GL_FRAMEBUFFER_COMPLETE
-            || !checkError(context, "Gaussian blur scratch allocation failed")) {
+    const GLenum framebufferStatus = wlc_gles_framebuffer_status();
+    const bool allocationSucceeded = checkError(
+            context, "Gaussian blur scratch allocation failed");
+    if (framebufferStatus != GL_FRAMEBUFFER_COMPLETE || !allocationSucceeded) {
         wlc_gles_framebuffer_delete(framebuffer);
         wlc_gles_texture_delete(texture);
         wlc_gles_framebuffer_bind(0);
