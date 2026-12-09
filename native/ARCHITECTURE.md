@@ -55,6 +55,16 @@ The native library is split into four layers. The split is intentionally increme
 - `ResourceManager` remains the owner of render-target metadata and pool accounting. `native_graphics.cpp` retains API validation, thread/frame checks, handle registration, budget admission, nesting order, and parent lookup.
 - Texture ownership remains single and explicit: active render-target textures are released by the resource-registry teardown path, while the adapter releases both objects when a target is explicitly discarded or a pooled pair is destroyed.
 
+
+### GLES Gaussian blur adapter
+
+- `src/main/cpp/wlc_gles_blur_adapter.h/.cpp` owns the GLES implementation of the existing separable Gaussian blur: scratch RGBA8 texture/FBO creation and destruction, lazy shader program creation, cached locations, Gaussian weight generation, horizontal/vertical 13-tap passes, and default-target/viewport cleanup.
+- The adapter requires an already-current GLES context on the owning render thread. It uses the existing GLES texture, framebuffer, shader, program, buffer, draw, and state utilities; it does not create a second low-level resource API.
+- `RenderSession` owns the per-session blur state. The graphics core retains public API validation, session/thread/frame checks, context activation, the 64 MiB per-scratch limit, shared 128 MiB session budget admission/accounting, texture update statistics, and performance logging.
+- Existing behavior is preserved: RGBA8 independent textures only, radius 1–24, a separable 13-tap Gaussian kernel, two iterations for radii above 8, premultiplied-alpha sampling, and reusable dimension-matched scratch storage.
+- The adapter does not change the public C API/JNI contract or the consumer plugin.
+
+
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
@@ -151,19 +161,17 @@ This device run validates the ResourceManager integration and the exercised GLES
 - Failed packet construction leaves the caller's output unchanged.
 - `compositor_draw_packet_smoke` validates combined geometry/mask/blend/tint state, premultiplied shader mode selection, second-mask-only compatibility, and rejection of invalid input.
 
-## Next separation step
+## Renderer backend boundary remains deferred
 
-The texture sampling command boundary is centralized; blend, geometry, and mask policies are backend-neutral; and each layer now resolves into one declarative draw packet. The next boundary can be a backend execution interface that consumes packets while retaining GLES as the only implementation until a second backend is justified. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The compositor now has a backend-neutral draw packet and command executor, with a concrete GLES adapter. Resource metadata and GPU budget accounting are separated into the ResourceManager, while GLES resource destruction remains explicit and render-thread-bound in the concrete adapters.
 
-That extraction must preserve:
+Keep GLES as the only rendering backend until a second backend is justified. Do not introduce a renderer-independent or Vulkan abstraction merely to generalize the current implementation. Any future backend boundary must preserve:
 
-- GLES 3.0 with GLES 2.0 fallback;
-- existing texture formats, sampling, masks, blending, and atlas behavior;
+- GLES 3.0 with GLES 2.0 fallback for the current backend;
+- existing texture formats, sampling, masks, blending, atlas, blur, and render-target behavior;
 - render-target pooling and the shared GPU memory budget;
 - render-thread affinity and deterministic resource destruction;
 - the existing public C ABI and Android integration.
-
-A renderer-independent or Vulkan backend should only be considered after this GLES boundary is explicit and the existing behavior can be validated against it.
 
 
 ## Compositor command executor boundary
