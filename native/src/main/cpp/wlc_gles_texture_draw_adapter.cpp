@@ -27,7 +27,13 @@ bool wlc_gles_texture_draw_fullscreen(
         const WlcGlesTextureDrawContext& context,
         const WlcGlesTexturePipeline& pipeline,
         GLuint texture,
+        int32_t viewportWidth,
+        int32_t viewportHeight,
         const char* drawError) {
+    if (viewportWidth <= 0 || viewportHeight <= 0) {
+        setError(context, "Invalid GLES full-screen texture draw viewport");
+        return false;
+    }
     if (texture == 0 || pipeline.shaderProgram == 0 || pipeline.vertexBuffer == 0
             || pipeline.positionAttribute < 0 || pipeline.texCoordAttribute < 0) {
         setError(context, "Invalid GLES full-screen texture draw resources");
@@ -38,6 +44,7 @@ bool wlc_gles_texture_draw_fullscreen(
         return false;
     }
 
+    wlc_gles_viewport(0, 0, viewportWidth, viewportHeight);
     wlc_gles_program_use(pipeline.shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);

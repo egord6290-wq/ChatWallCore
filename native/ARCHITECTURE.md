@@ -80,9 +80,9 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES full-screen texture draw adapter
 
-- `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
-- The adapter borrows the session-owned `WlcGlesTexturePipeline` and texture object; it does not allocate or destroy either resource, choose the viewport, upload pixels, or present the EGL surface.
-- `native_graphics.cpp` retains session/thread checks, viewport selection, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
+- `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: viewport setup, standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
+- The adapter borrows the session-owned `WlcGlesTexturePipeline` and texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface. Viewport dimensions are resolved by the core and passed explicitly.
+- `native_graphics.cpp` retains session/thread checks, surface-dimension lookup, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
 - The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
 
 ### GLES frame adapter
