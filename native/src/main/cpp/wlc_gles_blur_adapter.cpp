@@ -7,6 +7,7 @@
 #include "wlc_gles_shader.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_shader_validation.h"
 
 #include <algorithm>
 #include <chrono>
@@ -105,7 +106,8 @@ void wlc_gles_blur_scratch_destroy(WlcGlesBlurState* state) {
 bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
                                  WlcGlesBlurState* state,
                                  uint32_t width, uint32_t height) {
-    if (state == nullptr || width == 0 || height == 0
+    if (context.setError == nullptr || context.checkError == nullptr
+            || state == nullptr || width == 0 || height == 0
             || state->texture != 0 || state->framebuffer != 0) {
         setError(context, "Invalid Gaussian blur scratch target state");
         return false;
@@ -172,7 +174,8 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
                            int32_t radius,
                            int32_t viewportWidth, int32_t viewportHeight,
                            WlcGlesBlurTimings* timings) {
-    if (state == nullptr || state->texture == 0 || state->framebuffer == 0
+    if (context.setError == nullptr || context.checkError == nullptr
+            || state == nullptr || state->texture == 0 || state->framebuffer == 0
             || state->width != width || state->height != height
             || sourceTexture == 0 || vertexBuffer == 0
             || width == 0 || height == 0 || radius < 1 || radius > 24) {
@@ -202,6 +205,26 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
                 state->program, "uRadius");
         state->weightsUniform = wlc_gles_program_uniform_location(
                 state->program, "uWeights");
+    }
+    const int32_t locations[] = {
+        state->positionAttribute, state->texCoordAttribute,
+        state->samplerUniform, state->texelSizeUniform,
+        state->directionUniform, state->radiusUniform, state->weightsUniform
+    };
+    if (!wlc_gles_shader_locations_valid(
+            locations, sizeof(locations) / sizeof(locations[0]))) {
+        wlc_gles_program_delete(state->program);
+        state->program = 0;
+        state->positionAttribute = -1;
+        state->texCoordAttribute = -1;
+        state->samplerUniform = -1;
+        state->texelSizeUniform = -1;
+        state->directionUniform = -1;
+        state->radiusUniform = -1;
+        state->weightsUniform = -1;
+        setError(context, "Gaussian blur shader is missing required attributes or uniforms");
+        restoreDefaultTarget(viewportWidth, viewportHeight);
+        return false;
     }
     const double programMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - programStart).count();
