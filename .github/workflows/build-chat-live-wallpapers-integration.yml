@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -138,7 +138,7 @@ jobs:
             --host-module plugin/native_chat_surface.py \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.31-render-queue-serialization-build36' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.32-compact-share-logs-build37' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
@@ -155,7 +155,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.31-render-queue-serialization-build36
+          name: ChatLiveWallpapers-9.9.32-compact-share-logs-build37
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
