@@ -13,6 +13,7 @@
 #include "wlc_compositor_command_executor.h"
 #include "wlc_gles_compositor_adapter.h"
 #include "wlc_gles_render_target_adapter.h"
+#include "wlc_gles_blur_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -33,7 +34,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.26.8";
+constexpr char kVersion[] = "0.26.9";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -54,18 +55,7 @@ struct RenderSession {
     uint64_t textureUpdates = 0;
     GLuint shaderProgram = 0;
     GLuint vertexBuffer = 0;
-    GLuint blurProgram = 0;
-    GLuint blurFramebuffer = 0;
-    GLuint blurTexture = 0;
-    GLint blurPositionAttribute = -1;
-    GLint blurTexCoordAttribute = -1;
-    GLint blurSamplerUniform = -1;
-    GLint blurTexelSizeUniform = -1;
-    GLint blurDirectionUniform = -1;
-    GLint blurRadiusUniform = -1;
-    GLint blurWeightsUniform = -1;
-    uint32_t blurWidth = 0;
-    uint32_t blurHeight = 0;
+    WlcGlesBlurState blur;
     uint64_t blurScratchBytes = 0;
     GLint positionAttribute = -1;
     GLint texCoordAttribute = -1;
@@ -183,10 +173,7 @@ void destroySession(RenderSession* session) {
         }
         session->resources.renderTargetPool.clear();
         session->resources.renderTargetPoolBytes = 0;
-        if (session->blurFramebuffer != 0) wlc_gles_framebuffer_delete(session->blurFramebuffer);
-        if (session->blurTexture != 0) wlc_gles_texture_delete(session->blurTexture);
-        if (session->blurProgram != 0) wlc_gles_program_delete(session->blurProgram);
-        session->blurFramebuffer = session->blurTexture = session->blurProgram = 0;
+        wlc_gles_blur_destroy(&session->blur);
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
             if (entry.second.glId != 0) wlc_gles_texture_delete(entry.second.glId);
@@ -242,6 +229,22 @@ bool renderTargetCheckError(void*, const char* operation) {
 
 WlcGlesRenderTargetContext renderTargetContext(RenderSession* session) {
     return {session, renderTargetSetError, renderTargetCheckError};
+}
+
+void blurSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool blurCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+void blurLogMessage(void*, const char* message) {
+    logError("%s", message == nullptr ? "" : message);
+}
+
+WlcGlesBlurContext blurContext(RenderSession* session) {
+    return {session, blurSetError, blurCheckError, blurLogMessage};
 }
 
 GLuint buildGlesProgram(const char* vertexSource, const char* fragmentSource,
@@ -1044,179 +1047,37 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur scratch target exceeds the 64 MiB limit");
         return false;
     }
-    if (session->blurWidth != width || session->blurHeight != height) {
-        if (session->blurTexture != 0) wlc_gles_texture_delete(session->blurTexture);
-        if (session->blurFramebuffer != 0) wlc_gles_framebuffer_delete(session->blurFramebuffer);
+    if (session->blur.width != width || session->blur.height != height) {
+        wlc_gles_blur_scratch_destroy(&session->blur);
         session->resources.release_active_bytes(session->blurScratchBytes);
-        session->blurTexture = session->blurFramebuffer = 0;
         session->blurScratchBytes = 0;
-        session->blurWidth = session->blurHeight = 0;
         if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
             setLastError("Session GPU texture budget exceeded by Gaussian blur scratch target");
             return false;
         }
-        session->blurTexture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-        wlc_gles_texture_allocate(GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        session->blurFramebuffer = wlc_gles_framebuffer_create();
-        wlc_gles_framebuffer_bind(session->blurFramebuffer);
-        wlc_gles_framebuffer_attach_texture(session->blurTexture);
-        if (!session->blurTexture || !session->blurFramebuffer
-                || wlc_gles_framebuffer_status() != GL_FRAMEBUFFER_COMPLETE
-                || !checkGlError("Gaussian blur scratch allocation failed")) {
-            if (session->blurTexture) wlc_gles_texture_delete(session->blurTexture);
-            if (session->blurFramebuffer) wlc_gles_framebuffer_delete(session->blurFramebuffer);
-            session->blurTexture = session->blurFramebuffer = 0;
-            wlc_gles_framebuffer_bind(0);
-            setLastError("Unable to allocate Gaussian blur scratch framebuffer");
+        if (!wlc_gles_blur_scratch_create(blurContext(session), &session->blur,
+                width, height)) {
             return false;
         }
-        session->blurWidth = width;
-        session->blurHeight = height;
         session->blurScratchBytes = bytes;
         session->resources.add_active_bytes(bytes);
     }
 
     const double scratchMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - scratchStart).count();
-    const auto programStart = std::chrono::steady_clock::now();
-    if (session->blurProgram == 0) {
-        static const char* vertexSource =
-            "attribute vec2 aPosition;\n"
-            "attribute vec2 aTexCoord;\n"
-            "varying vec2 vTexCoord;\n"
-            "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
-        static const char* fragmentSource =
-            "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-            "precision highp float;\n"
-            "#else\n"
-            "precision mediump float;\n"
-            "#endif\n"
-            "varying vec2 vTexCoord;\n"
-            "uniform sampler2D uTexture;\n"
-            "uniform vec2 uTexelSize;\n"
-            "uniform vec2 uDirection;\n"
-            "uniform float uRadius;\n"
-            "uniform float uWeights[7];\n"
-            "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }\n"
-            "void main(){\n"
-            " vec2 d=uTexelSize*uDirection*uRadius;\n"
-            " vec4 c=pm(vTexCoord)*uWeights[0];\n"
-            " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];\n"
-            " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];\n"
-            " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];\n"
-            " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];\n"
-            " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];\n"
-            " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];\n"
-            " if(c.a>0.0001) c.rgb/=c.a;\n"
-            " gl_FragColor=c;\n"
-            "}\n";
-        session->blurProgram = buildGlesProgram(
-                vertexSource, fragmentSource, "Gaussian blur pipeline");
-        if (session->blurProgram == 0) {
-            wlc_gles_framebuffer_bind(0);
-            return false;
-        }
-        session->blurPositionAttribute = wlc_gles_program_attribute_location(session->blurProgram, "aPosition");
-        session->blurTexCoordAttribute = wlc_gles_program_attribute_location(session->blurProgram, "aTexCoord");
-        session->blurSamplerUniform = wlc_gles_program_uniform_location(session->blurProgram, "uTexture");
-        session->blurTexelSizeUniform = wlc_gles_program_uniform_location(session->blurProgram, "uTexelSize");
-        session->blurDirectionUniform = wlc_gles_program_uniform_location(session->blurProgram, "uDirection");
-        session->blurRadiusUniform = wlc_gles_program_uniform_location(session->blurProgram, "uRadius");
-        session->blurWeightsUniform = wlc_gles_program_uniform_location(session->blurProgram, "uWeights");
+    WlcGlesBlurTimings blurTimings{};
+    if (!wlc_gles_blur_execute(blurContext(session), &session->blur,
+            it->second.glId, session->vertexBuffer, width, height, radius,
+            platformWidth(session), platformHeight(session), &blurTimings)) {
+        return false;
     }
-    const double programMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - programStart).count();
-
-    static const GLfloat vertices[] = {
-        -1.0f, -1.0f, 0.0f, 1.0f,
-         1.0f, -1.0f, 1.0f, 1.0f,
-        -1.0f,  1.0f, 0.0f, 0.0f,
-         1.0f,  1.0f, 1.0f, 0.0f
-    };
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_program_use(session->blurProgram);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
-    const WlcGlesVertexAttribute blurAttributes[] = {
-        {static_cast<GLuint>(session->blurPositionAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->blurTexCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
-    };
-    wlc_gles_uniform_1i(session->blurSamplerUniform, 0);
-    wlc_gles_uniform_2f(session->blurTexelSizeUniform, 1.0f / static_cast<float>(width),
-                1.0f / static_cast<float>(height));
-    const int32_t iterations = radius > 8 ? 2 : 1;
-    const float sigma = std::max(0.65f, static_cast<float>(radius) /
-            (3.0f * std::sqrt(static_cast<float>(iterations))));
-    const float sampleStep = std::max(0.75f, static_cast<float>(radius) /
-            (6.0f * std::sqrt(static_cast<float>(iterations))));
-    GLfloat weights[7];
-    float weightSum = 0.0f;
-    for (int i = 0; i <= 6; ++i) {
-        const float distance = static_cast<float>(i) * sampleStep;
-        weights[i] = std::exp(-(distance * distance) / (2.0f * sigma * sigma));
-        weightSum += (i == 0 ? 1.0f : 2.0f) * weights[i];
-    }
-    for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
-    wlc_gles_uniform_1f(session->blurRadiusUniform, sampleStep);
-    wlc_gles_uniform_1fv(session->blurWeightsUniform, 7, weights);
-    wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
-
-    // Each iteration is a separable 13-tap Gaussian pass. Wide radii use
-    // two smaller convolutions to reduce visible sampling bands.
-    const auto passesStart = std::chrono::steady_clock::now();
-    for (int32_t pass = 0; pass < iterations; ++pass) {
-        wlc_gles_framebuffer_bind(session->blurFramebuffer);
-        wlc_gles_framebuffer_attach_texture(session->blurTexture);
-        wlc_gles_active_texture(GL_TEXTURE0);
-        wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
-        wlc_gles_uniform_2f(session->blurDirectionUniform, 1.0f, 0.0f);
-        if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
-                                  sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
-            setLastError("Gaussian blur horizontal draw layout is invalid");
-            wlc_gles_framebuffer_bind(0);
-            return false;
-        }
-        if (!checkGlError("Gaussian blur horizontal pass failed")) {
-            wlc_gles_framebuffer_bind(0);
-            return false;
-        }
-        wlc_gles_framebuffer_attach_texture(it->second.glId);
-        if (wlc_gles_framebuffer_status() != GL_FRAMEBUFFER_COMPLETE) {
-            wlc_gles_framebuffer_bind(0);
-            setLastError("Gaussian blur destination framebuffer is incomplete");
-            return false;
-        }
-        wlc_gles_texture_bind(GL_TEXTURE_2D, session->blurTexture);
-        wlc_gles_uniform_2f(session->blurDirectionUniform, 0.0f, 1.0f);
-        if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, blurAttributes,
-                                  sizeof(blurAttributes) / sizeof(blurAttributes[0]))) {
-            setLastError("Gaussian blur vertical draw layout is invalid");
-            wlc_gles_framebuffer_bind(0);
-            return false;
-        }
-        if (!checkGlError("Gaussian blur vertical pass failed")) {
-            wlc_gles_framebuffer_bind(0);
-            return false;
-        }
-    }
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    wlc_gles_program_use(0);
-    wlc_gles_framebuffer_bind(0);
-    wlc_gles_viewport(0, 0, platformWidth(session),
-               platformHeight(session));
-    if (!checkGlError("Gaussian blur vertical pass failed")) return false;
     ++it->second.updates;
-    const double passesMs = std::chrono::duration<double, std::milli>(
-            std::chrono::steady_clock::now() - passesStart).count();
     const double totalMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - blurTotalStart).count();
     logError("PERF: native_blur total=%.3fms make_current=%.3fms pipeline=%.3fms "
             "scratch=%.3fms program=%.3fms passes=%.3fms size=%ux%u radius=%d iterations=%d",
-            totalMs, makeCurrentMs, pipelineMs, scratchMs, programMs, passesMs,
-            width, height, radius, iterations);
+            totalMs, makeCurrentMs, pipelineMs, scratchMs, blurTimings.programMs,
+            blurTimings.passesMs, width, height, radius, blurTimings.iterations);
     return true;
 }
 
