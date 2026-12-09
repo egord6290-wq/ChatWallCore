@@ -11,6 +11,7 @@
 #include "wlc_compositor_geometry.h"
 #include "wlc_compositor_draw_packet.h"
 #include "wlc_compositor_command_executor.h"
+#include "wlc_gles_compositor_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -93,17 +94,6 @@ std::string gLastError;
 std::atomic<WlcGraphicsLogCallback> gLogCallback{nullptr};
 
 
-GLenum toGlesBlendFactor(WlcCompositorBlendFactor factor) {
-    switch (factor) {
-        case WlcCompositorBlendFactor::Zero: return GL_ZERO;
-        case WlcCompositorBlendFactor::One: return GL_ONE;
-        case WlcCompositorBlendFactor::SourceAlpha: return GL_SRC_ALPHA;
-        case WlcCompositorBlendFactor::OneMinusSourceAlpha: return GL_ONE_MINUS_SRC_ALPHA;
-        case WlcCompositorBlendFactor::DestinationColor: return GL_DST_COLOR;
-        case WlcCompositorBlendFactor::OneMinusSourceColor: return GL_ONE_MINUS_SRC_COLOR;
-    }
-    return GL_ONE;
-}
 
 void setLastError(const char* message) {
     std::lock_guard<std::mutex> lock(gErrorMutex);
@@ -1269,6 +1259,41 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region(
             rotationRadians, opacity, 0.0f, 0.0f, 1.0f, 1.0f);
 }
 
+bool compositorAdapterPrepare(void* opaque, WlcGlesCompositorContext* context) {
+    auto* session = static_cast<RenderSession*>(opaque);
+    if (session == nullptr || context == nullptr) return false;
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during compositor layer draw failed");
+        return false;
+    }
+    if (!ensureTexturePipeline(session)) return false;
+    context->shaderProgram = session->shaderProgram;
+    context->vertexBuffer = session->vertexBuffer;
+    context->positionAttribute = session->positionAttribute;
+    context->texCoordAttribute = session->texCoordAttribute;
+    context->samplerUniform = session->samplerUniform;
+    context->alphaUniform = session->alphaUniform;
+    context->tintUniform = session->tintUniform;
+    context->maskSamplerUniform = session->maskSamplerUniform;
+    context->maskEnabledUniform = session->maskEnabledUniform;
+    context->maskModeUniform = session->maskModeUniform;
+    context->mask2SamplerUniform = session->mask2SamplerUniform;
+    context->mask2EnabledUniform = session->mask2EnabledUniform;
+    context->mask2ModeUniform = session->mask2ModeUniform;
+    context->maskCombineUniform = session->maskCombineUniform;
+    context->channelModeUniform = session->channelModeUniform;
+    context->blendModeUniform = session->blendModeUniform;
+    return true;
+}
+
+void compositorAdapterSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool compositorAdapterCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
 static bool drawTextureRegionUvTintMultiMask(
         WlcSessionId id, WlcTextureId handle, WlcTextureId maskHandle, WlcTextureId maskHandle2,
         int maskMode, int maskMode2, int combineMode, int channelMode, int blendMode,
@@ -1356,97 +1381,29 @@ static bool drawTextureRegionUvTintMultiMask(
         return false;
     }
 
-    if (platformMakeCurrent(session) == false) {
-        setPlatformError(session, "Platform make-current during compositor layer draw failed");
-        return false;
-    }
-    if (!ensureTexturePipeline(session)) return false;
+    WlcGlesCompositorContext glesContext{};
+    glesContext.userData = session;
+    glesContext.prepare = compositorAdapterPrepare;
+    glesContext.setError = compositorAdapterSetError;
+    glesContext.checkError = compositorAdapterCheckError;
 
-    wlc_gles_program_use(session->shaderProgram);
-    wlc_gles_active_texture(GL_TEXTURE0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
-    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, it->second.minFilter,
-            it->second.magFilter, it->second.wrapS, it->second.wrapT)) {
-        setLastError("Invalid stored texture sampling descriptor");
-        return false;
-    }
-    if (!checkGlError("Compositor texture sampling setup failed")) return false;
-    wlc_gles_uniform_1i(session->samplerUniform, 0);
-    wlc_gles_uniform_1f(session->alphaUniform, drawPacket.opacity);
-    wlc_gles_uniform_4f(session->tintUniform, drawPacket.tintRed, drawPacket.tintGreen, drawPacket.tintBlue, drawPacket.tintAlpha);
-    wlc_gles_uniform_1i(session->maskSamplerUniform, 1);
-    wlc_gles_uniform_1f(session->maskEnabledUniform, drawPacket.mask.firstEnabled ? 1.0f : 0.0f);
-    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(drawPacket.mask.firstMode));
-    wlc_gles_uniform_1i(session->mask2SamplerUniform, 2);
-    wlc_gles_uniform_1f(session->mask2EnabledUniform, drawPacket.mask.secondEnabled ? 1.0f : 0.0f);
-    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(drawPacket.mask.secondMode));
-    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(drawPacket.mask.combineMode));
-    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(drawPacket.mask.channelMode));
-    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(drawPacket.blend.shaderMode));
+    WlcCompositorDrawResources resources{};
+    resources.source = {it->second.glId, static_cast<int32_t>(it->second.minFilter),
+            static_cast<int32_t>(it->second.magFilter), static_cast<int32_t>(it->second.wrapS),
+            static_cast<int32_t>(it->second.wrapT)};
     if (maskHandle != 0) {
-        wlc_gles_active_texture(GL_TEXTURE1);
-        wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
-        if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt->second.minFilter,
-                maskIt->second.magFilter, maskIt->second.wrapS, maskIt->second.wrapT)) {
-            wlc_gles_active_texture(GL_TEXTURE0);
-            setLastError("Invalid stored texture sampling descriptor");
-            return false;
-        }
-        wlc_gles_active_texture(GL_TEXTURE0);
+        resources.firstMask = {maskIt->second.glId, static_cast<int32_t>(maskIt->second.minFilter),
+                static_cast<int32_t>(maskIt->second.magFilter), static_cast<int32_t>(maskIt->second.wrapS),
+                static_cast<int32_t>(maskIt->second.wrapT)};
     }
     if (maskHandle2 != 0) {
-        wlc_gles_active_texture(GL_TEXTURE2);
-        wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt2->second.glId);
-        if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, maskIt2->second.minFilter,
-                maskIt2->second.magFilter, maskIt2->second.wrapS, maskIt2->second.wrapT)) {
-            wlc_gles_active_texture(GL_TEXTURE0);
-            setLastError("Invalid stored texture sampling descriptor");
-            return false;
-        }
-        wlc_gles_active_texture(GL_TEXTURE0);
+        resources.secondMask = {maskIt2->second.glId, static_cast<int32_t>(maskIt2->second.minFilter),
+                static_cast<int32_t>(maskIt2->second.magFilter), static_cast<int32_t>(maskIt2->second.wrapS),
+                static_cast<int32_t>(maskIt2->second.wrapT)};
     }
-    wlc_gles_enable(GL_BLEND);
-    const GLenum sourceColor = toGlesBlendFactor(drawPacket.blend.sourceColor);
-    const GLenum destinationColor = toGlesBlendFactor(drawPacket.blend.destinationColor);
-    if (drawPacket.blend.separateAlpha) {
-        wlc_gles_blend_func_separate(sourceColor, destinationColor,
-                toGlesBlendFactor(drawPacket.blend.sourceAlpha),
-                toGlesBlendFactor(drawPacket.blend.destinationAlpha));
-    } else {
-        wlc_gles_blend_func(sourceColor, destinationColor);
-    }
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(drawPacket.vertices), drawPacket.vertices);
-    if (!checkGlError("Compositor vertex upload failed")) {
-        wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-        return false;
-    }
-const WlcGlesVertexAttribute attributes[] = {
-        {static_cast<GLuint>(session->positionAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 0},
-        {static_cast<GLuint>(session->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
-         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
-    };
-    if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
-                              sizeof(attributes) / sizeof(attributes[0]))) {
-        setLastError("Invalid GLES vertex layout");
-        return false;
-    }
-    static const GLfloat fullScreenVertices[] = {
-        -1.0f, -1.0f, 0.0f, 1.0f,
-         1.0f, -1.0f, 1.0f, 1.0f,
-        -1.0f,  1.0f, 0.0f, 0.0f,
-         1.0f,  1.0f, 1.0f, 0.0f
-    };
-    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(fullScreenVertices), fullScreenVertices);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_program_use(0);
-    wlc_gles_active_texture(GL_TEXTURE1);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    wlc_gles_active_texture(GL_TEXTURE2);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    wlc_gles_active_texture(GL_TEXTURE0);
-    return checkGlError("Compositor layer draw failed");
+
+    WlcGlesCompositorAdapter glesAdapter(glesContext);
+    return wlc_compositor_execute_draw_packet(drawPacket, resources, glesAdapter);
 }
 
 static bool drawTextureRegionUvTintMaskPivot(

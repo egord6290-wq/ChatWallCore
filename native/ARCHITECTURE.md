@@ -166,3 +166,13 @@ A renderer-independent or Vulkan backend should only be considered after this GL
 - `WlcCompositorCommandSink` is the backend contract. The current GLES sink in `native_graphics.cpp` maps the ordered operations to the existing GLES utility layer; the executor itself contains no GLES headers, GL enums, or GPU handles.
 - Host runtime smoke coverage verifies full command order, optional masks, missing-resource rejection before backend entry, and failure short-circuit/abort behavior.
 - This is an execution boundary, not a second renderer: resource lookup, GL context/thread ownership, and actual GLES calls remain in the GLES adapter. Future backends can implement the same sink contract without changing packet resolution or command sequencing.
+
+
+### GLES compositor adapter module
+
+- `src/main/cpp/wlc_gles_compositor_adapter.h/.cpp` is the concrete GLES implementation of `WlcCompositorCommandSink`.
+- It owns GLES command translation for compositor packet execution: texture-unit binding and sampling, uniform submission, blend-state application, vertex upload, triangle-strip draw, and cleanup.
+- The adapter header is GLES-free. It receives session-owned GL object/uniform identifiers and narrow callbacks for context activation, pipeline readiness, and diagnostics; it does not own the session, program, buffer, textures, or EGL context.
+- `native_graphics.cpp` now performs scene/resource lookup and packet construction, creates the adapter context from the current session, and invokes `wlc_compositor_execute_draw_packet`. The compositor entry point no longer submits GLES commands directly.
+- The adapter requires the session's owning render thread and current context. It preserves the existing source/mask texture units, sampling descriptors, blend factors, shader uniforms, vertex layout, and cleanup state.
+- The backend-neutral executor remains independently host-tested. Android NDK builds compile the GLES adapter for each supported ABI.

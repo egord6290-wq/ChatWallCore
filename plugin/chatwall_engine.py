@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.35.0-compositor-draw-packet-build1"
+__version__ = "0.35.1-gles-compositor-adapter-build3"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -624,6 +624,7 @@ class ChatWallEngineDiagnostics(object):
         self._image_picker_hooked = False
         self._selected_image_uri = None
         self._diagnostic_running = False
+        self._extended_diagnostics = False
         self._close_listener = None
         self._dismiss_listener = None
         self._layout_report_listener = None
@@ -785,8 +786,15 @@ class ChatWallEngineDiagnostics(object):
             self._status = "ChatWallEngine API недоступен — нативное ядро не загружено."
             return False
         try:
-            version = str(self._call("nativeGraphicsVersion"))
-            self._status = "ChatWallEngine GLES " + version + " подключён. Можно запускать EGL-диагностику."
+            engine_version = str(__version__)
+            native_version = str(self._call("nativeGraphicsVersion"))
+            self._status = (
+                "ChatWallEngine " + engine_version
+                + " подключён; ChatWallCore GLES " + native_version
+                + ". Можно запускать EGL-диагностику."
+            )
+            self.log("Diagnostics engine plugin version: ChatWallEngine " + engine_version)
+            self.log("Diagnostics native runtime version: ChatWallCore GLES " + native_version)
             self.log("Diagnostics bound to existing ChatWallEngine DEX/native runtime; no payload reload.")
             self.log(self._status)
             return True
@@ -810,9 +818,14 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_image_picker(),
             ),
             Text(
-                text="Запустить EGL Surface test",
+                text="Быстрая проверка EGL (автозакрытие)",
                 icon="msg_settings",
-                on_click=lambda _: self._open_surface_test(),
+                on_click=lambda _: self._open_surface_test(False),
+            ),
+            Text(
+                text="Расширенная GPU-регрессия (долгая)",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test(True),
             ),
             Text(
                 text="Просмотр диагностических логов",
@@ -846,7 +859,8 @@ class ChatWallEngineDiagnostics(object):
         except Exception:
             pass
 
-    def _open_surface_test(self):
+    def _open_surface_test(self, extended=False):
+        self._extended_diagnostics = bool(extended)
         with self._lock:
             current_dialog = self._dialog
         if current_dialog is not None:
@@ -856,7 +870,7 @@ class ChatWallEngineDiagnostics(object):
                     return
             except Exception:
                 pass
-        self.log("UI: нажата кнопка запуска EGL Surface test.")
+        self.log("UI: запуск " + ("расширенной GPU-регрессии." if self._extended_diagnostics else "быстрой EGL-проверки с автозакрытием."))
         if not self._core_loaded or self._core_class is None:
             self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
             self._refresh_status()
@@ -2898,40 +2912,44 @@ class ChatWallEngineDiagnostics(object):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: explicit pixel format tests starting.")
-                self._run_pixel_format_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: R/RG channel semantics and mask-channel tests starting.")
-                self._run_channel_semantics_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: multi-mask composition tests starting.")
-                self._run_multi_mask_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: layer blend-mode tests starting.")
-                self._run_blend_mode_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: render-target pool and GPU memory tests starting.")
-                self._run_render_target_pool_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: nested GPU render-target tests starting.")
-                self._run_gpu_render_target_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: group mask and group blend tests starting.")
-                self._run_group_mask_blend_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: independent texture tests starting.")
-                self._run_independent_texture_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: compositor regression starting.")
-                self._run_compositor_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: real-image import/upload/render starting.")
-                self._run_real_image_test(renderer_id, generation)
-                self._ensure_surface_test_active(generation, renderer_id)
-                self.log("Diagnostic stage: texture lifecycle stress starting.")
-                self._run_texture_lifecycle_stress_test(renderer_id, generation)
-                self.log("Diagnostic worker: all stages completed.")
+                if self._extended_diagnostics:
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: explicit pixel format tests starting.")
+                    self._run_pixel_format_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: R/RG channel semantics and mask-channel tests starting.")
+                    self._run_channel_semantics_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: multi-mask composition tests starting.")
+                    self._run_multi_mask_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: layer blend-mode tests starting.")
+                    self._run_blend_mode_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: render-target pool and GPU memory tests starting.")
+                    self._run_render_target_pool_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: nested GPU render-target tests starting.")
+                    self._run_gpu_render_target_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: group mask and group blend tests starting.")
+                    self._run_group_mask_blend_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: independent texture tests starting.")
+                    self._run_independent_texture_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: compositor regression starting.")
+                    self._run_compositor_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: real-image import/upload/render starting.")
+                    self._run_real_image_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: texture lifecycle stress starting.")
+                    self._run_texture_lifecycle_stress_test(renderer_id, generation)
+                    self.log("Diagnostic worker: all extended stages completed.")
+                else:
+                    self._status = "Успех: быстрая EGL-проверка; JNI upload, Bitmap upload/update и compositor path подтверждены."
+                    self.log(self._status)
             except _SurfaceTestCancelled as cancellation:
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
@@ -2954,12 +2972,41 @@ class ChatWallEngineDiagnostics(object):
                 else:
                     self._status = "EGL test failed: " + str(exception)
                     self.log_exception("Surface attach/render failed", exception)
-                self._destroy_renderer_async(renderer_id)
             finally:
                 with self._lock:
-                    if self._surface_generation == generation:
+                    still_current = self._surface_generation == generation
+                    if still_current:
                         self._diagnostic_running = False
+                    should_auto_close = still_current and not self._unloading and self._dialog is not None
                 self.log("Diagnostic worker: finished for generation " + str(generation) + ".")
+                if should_auto_close:
+                    self._destroy_renderer_async(renderer_id)
+                    cleanup = self._cleanup_thread
+
+                    def close_after_cleanup():
+                        if cleanup is not None and cleanup is not threading.current_thread():
+                            cleanup.join()
+                        def dismiss_on_ui():
+                            with self._lock:
+                                if self._surface_generation != generation:
+                                    return
+                                dialog_to_close = self._dialog
+                            if dialog_to_close is not None:
+                                try:
+                                    self.log("UI: auto-closing completed diagnostic window.")
+                                    dialog_to_close.dismiss()
+                                except Exception as close_error:
+                                    self.log("UI: automatic diagnostic close failed: " + str(close_error))
+                        try:
+                            run_on_ui_thread(dismiss_on_ui)
+                        except Exception as dispatch_error:
+                            self.log("UI: could not dispatch automatic close: " + str(dispatch_error))
+
+                    threading.Thread(
+                        target=close_after_cleanup,
+                        name="chatwall-diagnostic-auto-close",
+                        daemon=True,
+                    ).start()
 
         threading.Thread(
             target=attach_and_render,
