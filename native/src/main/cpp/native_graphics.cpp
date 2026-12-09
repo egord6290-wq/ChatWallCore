@@ -1,6 +1,7 @@
 #include "wlc_graphics_internal.h"
 #include "wlc_resource_manager.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_texture_object_adapter.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_frame_adapter.h"
 #include "wlc_compositor_policy.h"
@@ -155,7 +156,9 @@ void destroySession(RenderSession* session) {
         wlc_gles_blur_destroy(&session->blur);
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
-            if (entry.second.glId != 0) wlc_gles_texture_delete(entry.second.glId);
+            if (entry.second.glId != 0) {
+                wlc_gles_texture_object_delete(entry.second.glId);
+            }
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
@@ -229,6 +232,18 @@ bool textureStorageCheckError(void*, const char* operation) {
 
 WlcGlesTextureStorageContext textureStorageContext(RenderSession* session) {
     return {session, textureStorageSetError, textureStorageCheckError};
+}
+
+void textureObjectSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool textureObjectCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+WlcGlesTextureObjectContext textureObjectContext(RenderSession* session) {
+    return {session, textureObjectSetError, textureObjectCheckError};
 }
 
 void texturePipelineSetError(void*, const char* message) {
@@ -563,21 +578,9 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
 
     const auto batchStart = std::chrono::steady_clock::now();
     GLuint glIds[kMaxSessionTextures] = {};
-    for (uint32_t i = 0; i < count; ++i) {
-        glIds[i] = wlc_gles_texture_create(
-                GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
-        if (glIds[i] == 0) {
-            for (uint32_t j = 0; j < count; ++j) {
-                if (glIds[j] != 0) wlc_gles_texture_delete(glIds[j]);
-            }
-            setLastError("glGenTextures failed during independent texture batch create");
-            return false;
-        }
-    }
-    if (!checkGlError("Independent texture batch initialization failed")) {
-        for (uint32_t i = 0; i < count; ++i) {
-            if (glIds[i] != 0) wlc_gles_texture_delete(glIds[i]);
-        }
+    if (!wlc_gles_texture_object_create_batch(textureObjectContext(session),
+            count, glIds, GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE,
+            "Independent texture batch initialization failed")) {
         return false;
     }
 
@@ -600,9 +603,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
     }
     if (inserted != count) {
         for (uint32_t i = 0; i < inserted; ++i) session->resources.textures.erase(textureIds[i]);
-        for (uint32_t i = 0; i < count; ++i) {
-            if (glIds[i] != 0) wlc_gles_texture_delete(glIds[i]);
-        }
+        wlc_gles_texture_object_delete_batch(glIds, count);
         std::fill(textureIds, textureIds + count, 0);
         return false;
     }
@@ -1404,7 +1405,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
         }
         session->resources.renderTargets.erase(framebuffer);
     } else if (it->second.glId) {
-        wlc_gles_texture_delete(it->second.glId);
+        wlc_gles_texture_object_delete(it->second.glId);
     }
     if (!checkGlError("Independent texture deletion failed")) return false;
     session->resources.release_active_bytes(it->second.bytes);
