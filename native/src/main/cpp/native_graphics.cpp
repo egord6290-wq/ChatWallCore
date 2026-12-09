@@ -174,7 +174,7 @@ void destroySession(RenderSession* session) {
             const auto texture = session->resources.textures.find(target.first);
             WlcGlesRenderTargetObjects objects{};
             objects.framebufferId = target.second;
-            if (texture != session->resources.textures.end()) objects.textureId = texture->second.glId;
+            // Texture objects are released by the following texture-registry loop.
             wlc_gles_render_target_destroy(objects);
         }
         session->resources.renderTargets.clear();
