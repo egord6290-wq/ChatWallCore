@@ -1,0 +1,55 @@
+#pragma once
+
+#include <GLES2/gl2.h>
+
+#include <cstdint>
+
+// Per-session GLES resources for the separable Gaussian blur pipeline.
+// GPU object ownership stays with the graphics session; this adapter owns
+// only the GLES commands and cached program locations.
+struct WlcGlesBlurState {
+    GLuint program = 0;
+    GLuint framebuffer = 0;
+    GLuint texture = 0;
+    GLint positionAttribute = -1;
+    GLint texCoordAttribute = -1;
+    GLint samplerUniform = -1;
+    GLint texelSizeUniform = -1;
+    GLint directionUniform = -1;
+    GLint radiusUniform = -1;
+    GLint weightsUniform = -1;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
+struct WlcGlesBlurContext {
+    void* userData = nullptr;
+    void (*setError)(void* userData, const char* message) = nullptr;
+    bool (*checkError)(void* userData, const char* operation) = nullptr;
+    void (*logMessage)(void* userData, const char* message) = nullptr;
+};
+
+struct WlcGlesBlurTimings {
+    double programMs = 0.0;
+    double passesMs = 0.0;
+    int32_t iterations = 0;
+};
+
+// Scratch storage can be resized independently from the cached shader program.
+void wlc_gles_blur_scratch_destroy(WlcGlesBlurState* state);
+bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
+                                 WlcGlesBlurState* state,
+                                 uint32_t width, uint32_t height);
+void wlc_gles_blur_destroy(WlcGlesBlurState* state);
+
+// Runs the existing separable 13-tap Gaussian pipeline against an independent
+// RGBA8 texture. The caller owns validation, memory admission, context/thread
+// activation, and the destination texture's update accounting.
+bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
+                           WlcGlesBlurState* state,
+                           GLuint sourceTexture,
+                           GLuint vertexBuffer,
+                           uint32_t width, uint32_t height,
+                           int32_t radius,
+                           int32_t viewportWidth, int32_t viewportHeight,
+                           WlcGlesBlurTimings* timings);
