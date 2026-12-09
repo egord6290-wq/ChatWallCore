@@ -149,7 +149,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.32.0-asset-cache-64mib-test-build1
+          name: ChatWallEngine-0.33.0-memory-pressure-trim-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
