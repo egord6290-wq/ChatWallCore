@@ -120,7 +120,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.35.0-compositor-draw-packet-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.35.1-diagnostics-autoclose-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
