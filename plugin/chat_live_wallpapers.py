@@ -2714,7 +2714,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         else:
             self._asset_remove_assignment(did)
             if self._asset_active_chat:
-                self._asset_deactivate_chat(self._asset_active_chat)
+                self._asset_deactivate_chat(self._asset_active_chat[0])
         blur_enabled = bool(kind == "still" and self._blur_enabled())
         blur_signature = (blur_enabled, self._blur_radius_px() if blur_enabled else 0)
         sig = (path, blur_signature)
