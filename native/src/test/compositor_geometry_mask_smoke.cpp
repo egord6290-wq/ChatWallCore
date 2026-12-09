@@ -4,7 +4,8 @@
 #include <cmath>
 #include <cstdio>
 
-#define REQUIRE(condition) do { if (!(condition)) { std::fprintf(stderr, "geometry/mask smoke failure at line %d\\n", __LINE__); return false; } } while (0)
+#define CHECK_TRUE(condition) do { if (!(condition)) { std::fprintf(stderr, "geometry/mask smoke failure at line %d\\n", __LINE__); return false; } } while (0)
+#define CHECK_FALSE(condition) do { if (condition) { std::fprintf(stderr, "geometry/mask smoke unexpected success at line %d\\n", __LINE__); return false; } } while (0)
 
 namespace {
 bool near(float a, float b) {
@@ -21,33 +22,34 @@ bool wlc_compositor_geometry_mask_smoke_test() {
     input.pivotX = 0.5f;
     input.pivotY = 0.5f;
     float vertices[16]{};
-    if (!wlc_compositor_build_geometry(input, vertices));
-    REQUIRE(!near(vertices[0], -0.5f) || !near(vertices[1], -0.5f)
-            || !near(vertices[2], 0.0f) || !near(vertices[3], 1.0f)
-            || !near(vertices[4], 0.5f) || !near(vertices[5], -0.5f));
+
+    CHECK_TRUE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_TRUE(near(vertices[0], -0.5f) && near(vertices[1], -0.5f));
+    CHECK_TRUE(near(vertices[2], 0.0f) && near(vertices[3], 1.0f));
+    CHECK_TRUE(near(vertices[4], 0.5f) && near(vertices[5], -0.5f));
 
     input.flipV = true;
-    REQUIRE(!wlc_compositor_build_geometry(input, vertices));
-    REQUIRE(!near(vertices[1], -0.5f) || !near(vertices[3], -0.5f));
+    CHECK_TRUE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_TRUE(near(vertices[1], -0.5f) && near(vertices[3], 0.0f));
 
     input.rotationRadians = 1.57079632679f;
-    REQUIRE(!wlc_compositor_build_geometry(input, vertices));
-    REQUIRE(!near(vertices[0], 0.5f) || !near(vertices[1], -0.5f));
+    CHECK_TRUE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_TRUE(near(vertices[0], 0.5f) && near(vertices[1], -0.5f));
 
     input.x = -0.1f;
-    REQUIRE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_FALSE(wlc_compositor_build_geometry(input, vertices));
     input.x = 0.25f;
     input.pivotX = 1.1f;
-    REQUIRE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_FALSE(wlc_compositor_build_geometry(input, vertices));
     input.pivotX = 0.5f;
     input.u1 = input.u0;
-    REQUIRE(wlc_compositor_build_geometry(input, vertices));
-    REQUIRE(wlc_compositor_build_geometry(input, nullptr));
+    CHECK_FALSE(wlc_compositor_build_geometry(input, vertices));
+    CHECK_FALSE(wlc_compositor_build_geometry(input, nullptr));
 
     WlcCompositorMaskInput mask{};
     WlcCompositorMaskPolicy policy{};
-    REQUIRE(!wlc_compositor_build_mask_policy(mask, &policy));
-    REQUIRE(policy.firstEnabled || policy.secondEnabled || policy.channelMode != 0);
+    CHECK_TRUE(wlc_compositor_build_mask_policy(mask, &policy));
+    CHECK_TRUE(!policy.firstEnabled && !policy.secondEnabled && policy.channelMode == 0);
 
     for (int first = 0; first <= 3; ++first) {
         for (int second = 0; second <= 3; ++second) {
@@ -58,21 +60,21 @@ bool wlc_compositor_geometry_mask_smoke_test() {
                 mask.secondMode = second;
                 mask.combineMode = combine;
                 mask.channelMode = combine;
-                REQUIRE(!wlc_compositor_build_mask_policy(mask, &policy));
-                REQUIRE(!policy.firstEnabled || !policy.secondEnabled
-                        || policy.firstMode != first || policy.secondMode != second
-                        || policy.combineMode != combine || policy.channelMode != combine);
+                CHECK_TRUE(wlc_compositor_build_mask_policy(mask, &policy));
+                CHECK_TRUE(policy.firstEnabled && policy.secondEnabled);
+                CHECK_TRUE(policy.firstMode == first && policy.secondMode == second);
+                CHECK_TRUE(policy.combineMode == combine && policy.channelMode == combine);
             }
         }
     }
 
     mask.firstMode = 4;
-    REQUIRE(wlc_compositor_build_mask_policy(mask, &policy));
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
     mask.firstMode = 0;
     mask.secondEnabled = true;
     mask.firstEnabled = false;
-    REQUIRE(wlc_compositor_build_mask_policy(mask, &policy));
-    REQUIRE(wlc_compositor_build_mask_policy(mask, nullptr));
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, nullptr));
     return true;
 }
 
