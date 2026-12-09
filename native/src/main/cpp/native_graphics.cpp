@@ -2,6 +2,7 @@
 #include "wlc_resource_manager.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_texture_resource_adapter.h"
+#include "wlc_gles_error_adapter.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_frame_adapter.h"
 #include "wlc_compositor_policy.h"
@@ -33,7 +34,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.28.9";
+constexpr char kVersion[] = "0.29.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -177,20 +178,20 @@ RenderSession* findSessionLocked(WlcSessionId id) {
     return it == gSessions.end() ? nullptr : it->second;
 }
 
-bool checkGlError(const char* operation) {
-    const GLenum error = glGetError();
-    if (error == GL_NO_ERROR) return true;
-    char message[192];
-    std::snprintf(message, sizeof(message), "%s (OpenGL ES error 0x%04x)",
-                  operation == nullptr ? "OpenGL ES operation failed" : operation,
-                  static_cast<unsigned int>(error));
+void glesErrorSetError(void*, const char* message) {
     setLastError(message);
-    logError("%s", message);
-    while (glGetError() != GL_NO_ERROR) {
-        // Drain the remaining GL error flags so they do not contaminate
-        // the next frame's diagnostics.
-    }
-    return false;
+}
+
+void glesErrorLogMessage(void*, const char* message) {
+    logError("%s", message == nullptr ? "" : message);
+}
+
+WlcGlesErrorContext glesErrorContext() {
+    return {nullptr, glesErrorSetError, glesErrorLogMessage};
+}
+
+bool checkGlError(const char* operation) {
+    return wlc_gles_error_check(glesErrorContext(), operation);
 }
 
 void renderTargetSetError(void*, const char* message) {
@@ -271,8 +272,7 @@ bool frameCheckError(void*, const char* operation) {
 }
 
 void frameClearErrors(void*) {
-    while (glGetError() != GL_NO_ERROR) {
-    }
+    wlc_gles_error_clear();
 }
 
 WlcGlesFrameContext frameContext(RenderSession* session) {
