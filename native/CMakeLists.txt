@@ -20,6 +20,7 @@ add_library(
     src/main/cpp/wlc_compositor_draw_packet.cpp
     src/main/cpp/wlc_compositor_command_executor.cpp
     src/main/cpp/wlc_gles_compositor_adapter.cpp
+    src/main/cpp/wlc_gles_render_target_adapter.cpp
     src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
