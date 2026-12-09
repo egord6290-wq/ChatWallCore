@@ -1,0 +1,59 @@
+#include "wlc_gles_frame_adapter.h"
+
+#include "wlc_gles_buffer.h"
+#include "wlc_gles_framebuffer.h"
+#include "wlc_gles_program.h"
+#include "wlc_gles_state.h"
+
+#include <GLES2/gl2.h>
+
+namespace {
+
+bool hasErrorContract(const WlcGlesFrameContext& context) {
+    return context.setError != nullptr && context.checkError != nullptr;
+}
+
+void setError(const WlcGlesFrameContext& context, const char* message) {
+    if (context.setError != nullptr) {
+        context.setError(context.userData, message);
+    }
+}
+
+bool checkError(const WlcGlesFrameContext& context, const char* operation) {
+    return context.checkError != nullptr
+            && context.checkError(context.userData, operation);
+}
+
+}  // namespace
+
+bool wlc_gles_frame_begin(
+        const WlcGlesFrameContext& context,
+        int32_t width, int32_t height,
+        float red, float green, float blue, float alpha) {
+    if (!hasErrorContract(context)) {
+        setError(context, "GLES frame adapter has no GL error callback");
+        return false;
+    }
+    if (width <= 0 || height <= 0) {
+        setError(context, "GLES frame adapter received invalid frame dimensions");
+        return false;
+    }
+
+    wlc_gles_framebuffer_bind(0);
+    wlc_gles_viewport(0, 0, width, height);
+    wlc_gles_disable(GL_BLEND);
+    wlc_gles_clear_color(red, green, blue, alpha);
+    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
+    return checkError(context, "Compositor frame begin failed");
+}
+
+void wlc_gles_frame_prepare_present() {
+    wlc_gles_framebuffer_bind(0);
+    wlc_gles_program_use(0);
+    wlc_gles_disable(GL_BLEND);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+}
+
+void wlc_gles_frame_finish_present() {
+    wlc_gles_disable(GL_BLEND);
+}
