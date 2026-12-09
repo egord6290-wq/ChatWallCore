@@ -33,6 +33,10 @@ bool wlc_gles_texture_storage_upload(
         setError(context, "Invalid GLES texture storage upload arguments");
         return false;
     }
+    if (context.checkError == nullptr) {
+        setError(context, "GLES texture storage adapter has no GL error callback");
+        return false;
+    }
 
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
     wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
@@ -60,6 +64,10 @@ bool wlc_gles_texture_storage_apply_sampling(
         const char* invalidDescriptorError, const char* glErrorOperation) {
     if (texture == 0) {
         setError(context, invalidDescriptorError);
+        return false;
+    }
+    if (context.checkError == nullptr) {
+        setError(context, "GLES texture storage adapter has no GL error callback");
         return false;
     }
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
