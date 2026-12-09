@@ -9,6 +9,7 @@
 #include "wlc_gles_state.h"
 #include "wlc_compositor_policy.h"
 #include "wlc_compositor_geometry.h"
+#include "wlc_compositor_draw_packet.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -29,7 +30,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.26.5";
+constexpr char kVersion[] = "0.26.6";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -1321,51 +1322,44 @@ static bool drawTextureRegionUvTintMultiMask(
             return false;
         }
     }
-    WlcCompositorMaskInput maskInput{};
-    maskInput.firstEnabled = maskHandle != 0;
-    maskInput.secondEnabled = maskHandle2 != 0;
-    maskInput.firstMode = maskMode;
-    maskInput.secondMode = maskMode2;
-    maskInput.combineMode = combineMode;
-    maskInput.channelMode = channelMode;
-    WlcCompositorMaskPolicy maskPolicy{};
-    if (!wlc_compositor_build_mask_policy(maskInput, &maskPolicy)) {
-        setLastError("Unable to resolve compositor mask policy");
+    WlcCompositorDrawPacketInput packetInput{};
+    packetInput.geometry.x = x;
+    packetInput.geometry.y = y;
+    packetInput.geometry.width = width;
+    packetInput.geometry.height = height;
+    packetInput.geometry.rotationRadians = rotationRadians;
+    packetInput.geometry.pivotX = pivotX;
+    packetInput.geometry.pivotY = pivotY;
+    packetInput.geometry.u0 = u0;
+    packetInput.geometry.v0 = v0;
+    packetInput.geometry.u1 = u1;
+    packetInput.geometry.v1 = v1;
+    packetInput.geometry.flipV = it->second.isRenderTarget;
+    packetInput.mask.firstEnabled = maskHandle != 0;
+    packetInput.mask.secondEnabled = maskHandle2 != 0;
+    packetInput.mask.firstMode = maskMode;
+    packetInput.mask.secondMode = maskMode2;
+    packetInput.mask.combineMode = combineMode;
+    packetInput.mask.channelMode = channelMode;
+    packetInput.blendMode = blendMode;
+    packetInput.sourcePremultiplied = it->second.isRenderTarget;
+    packetInput.destinationIsRenderTarget = !session->renderTargetStack.empty();
+    packetInput.opacity = opacity;
+    packetInput.tintRed = red;
+    packetInput.tintGreen = green;
+    packetInput.tintBlue = blue;
+    packetInput.tintAlpha = tintAlpha;
+    WlcCompositorDrawPacket drawPacket{};
+    if (!wlc_compositor_build_draw_packet(packetInput, &drawPacket)) {
+        setLastError("Unable to resolve compositor draw packet");
         return false;
     }
 
-    // Composition policy is backend-neutral; this function only translates
-    // the selected factors into GLES state commands.
-    WlcCompositorBlendPolicy blendPolicy{};
-    if (!wlc_compositor_build_blend_policy(blendMode, it->second.isRenderTarget,
-            !session->renderTargetStack.empty(), &blendPolicy)) {
-        setLastError("Unable to resolve compositor blend policy");
-        return false;
-    }
     if (platformMakeCurrent(session) == false) {
         setPlatformError(session, "Platform make-current during compositor layer draw failed");
         return false;
     }
     if (!ensureTexturePipeline(session)) return false;
-
-    WlcCompositorGeometryInput geometryInput{};
-    geometryInput.x = x;
-    geometryInput.y = y;
-    geometryInput.width = width;
-    geometryInput.height = height;
-    geometryInput.rotationRadians = rotationRadians;
-    geometryInput.pivotX = pivotX;
-    geometryInput.pivotY = pivotY;
-    geometryInput.u0 = u0;
-    geometryInput.v0 = v0;
-    geometryInput.u1 = u1;
-    geometryInput.v1 = v1;
-    geometryInput.flipV = it->second.isRenderTarget;
-    GLfloat vertices[16];
-    if (!wlc_compositor_build_geometry(geometryInput, vertices)) {
-        setLastError("Unable to resolve compositor geometry");
-        return false;
-    }
 
     wlc_gles_program_use(session->shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
@@ -1377,17 +1371,17 @@ static bool drawTextureRegionUvTintMultiMask(
     }
     if (!checkGlError("Compositor texture sampling setup failed")) return false;
     wlc_gles_uniform_1i(session->samplerUniform, 0);
-    wlc_gles_uniform_1f(session->alphaUniform, opacity);
-    wlc_gles_uniform_4f(session->tintUniform, red, green, blue, tintAlpha);
+    wlc_gles_uniform_1f(session->alphaUniform, drawPacket.opacity);
+    wlc_gles_uniform_4f(session->tintUniform, drawPacket.tintRed, drawPacket.tintGreen, drawPacket.tintBlue, drawPacket.tintAlpha);
     wlc_gles_uniform_1i(session->maskSamplerUniform, 1);
-    wlc_gles_uniform_1f(session->maskEnabledUniform, maskPolicy.firstEnabled ? 1.0f : 0.0f);
-    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(maskPolicy.firstMode));
+    wlc_gles_uniform_1f(session->maskEnabledUniform, drawPacket.mask.firstEnabled ? 1.0f : 0.0f);
+    wlc_gles_uniform_1f(session->maskModeUniform, static_cast<float>(drawPacket.mask.firstMode));
     wlc_gles_uniform_1i(session->mask2SamplerUniform, 2);
-    wlc_gles_uniform_1f(session->mask2EnabledUniform, maskPolicy.secondEnabled ? 1.0f : 0.0f);
-    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(maskPolicy.secondMode));
-    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(maskPolicy.combineMode));
-    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(maskPolicy.channelMode));
-    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(blendPolicy.shaderMode));
+    wlc_gles_uniform_1f(session->mask2EnabledUniform, drawPacket.mask.secondEnabled ? 1.0f : 0.0f);
+    wlc_gles_uniform_1f(session->mask2ModeUniform, static_cast<float>(drawPacket.mask.secondMode));
+    wlc_gles_uniform_1f(session->maskCombineUniform, static_cast<float>(drawPacket.mask.combineMode));
+    wlc_gles_uniform_1f(session->channelModeUniform, static_cast<float>(drawPacket.mask.channelMode));
+    wlc_gles_uniform_1f(session->blendModeUniform, static_cast<float>(drawPacket.blend.shaderMode));
     if (maskHandle != 0) {
         wlc_gles_active_texture(GL_TEXTURE1);
         wlc_gles_texture_bind(GL_TEXTURE_2D, maskIt->second.glId);
@@ -1411,17 +1405,17 @@ static bool drawTextureRegionUvTintMultiMask(
         wlc_gles_active_texture(GL_TEXTURE0);
     }
     wlc_gles_enable(GL_BLEND);
-    const GLenum sourceColor = toGlesBlendFactor(blendPolicy.sourceColor);
-    const GLenum destinationColor = toGlesBlendFactor(blendPolicy.destinationColor);
-    if (blendPolicy.separateAlpha) {
+    const GLenum sourceColor = toGlesBlendFactor(drawPacket.blend.sourceColor);
+    const GLenum destinationColor = toGlesBlendFactor(drawPacket.blend.destinationColor);
+    if (drawPacket.blend.separateAlpha) {
         wlc_gles_blend_func_separate(sourceColor, destinationColor,
-                toGlesBlendFactor(blendPolicy.sourceAlpha),
-                toGlesBlendFactor(blendPolicy.destinationAlpha));
+                toGlesBlendFactor(drawPacket.blend.sourceAlpha),
+                toGlesBlendFactor(drawPacket.blend.destinationAlpha));
     } else {
         wlc_gles_blend_func(sourceColor, destinationColor);
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(drawPacket.vertices), drawPacket.vertices);
     if (!checkGlError("Compositor vertex upload failed")) {
         wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
         return false;

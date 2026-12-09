@@ -137,9 +137,16 @@ This device run validates the ResourceManager integration and the exercised GLES
 - `native_graphics.cpp` now builds these policies and submits their results to existing uniforms/buffers. Texture lookup, render-thread ownership, and GPU command ordering remain in the graphics core.
 - `compositor_geometry_mask_smoke` exercises normalized geometry, pivot/rotation, render-target UV flip, invalid bounds, mask mode combinations, and invalid mask configurations as a host runtime test.
 
+## Compositor draw packet boundary
+
+- `wlc_compositor_draw_packet.h/.cpp` atomically resolves geometry vertices, mask policy, blend policy, opacity, and tint into one backend-neutral layer packet.
+- The packet intentionally contains no GLES enums, GL object names, EGL state, session pointers, or texture handles. The graphics backend still resolves resource handles, enforces render-thread ownership, binds textures, translates blend factors, uploads vertices/uniforms, and issues the draw.
+- Failed packet construction leaves the caller's output unchanged.
+- `compositor_draw_packet_smoke` validates combined geometry/mask/blend/tint state, premultiplied shader mode selection, second-mask-only compatibility, and rejection of invalid input.
+
 ## Next separation step
 
-The texture sampling command boundary is now centralized and validates the full descriptor before applying it. Blend, geometry, and mask-composition policies are now extracted from GLES command emission; the next boundary is a declarative compositor draw packet that groups these policy results before backend execution. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The texture sampling command boundary is centralized; blend, geometry, and mask policies are backend-neutral; and each layer now resolves into one declarative draw packet. The next boundary can be a backend execution interface that consumes packets while retaining GLES as the only implementation until a second backend is justified. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
