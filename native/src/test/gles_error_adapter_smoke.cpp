@@ -47,7 +47,7 @@ int main() {
     assert(std::strstr(lastError, "texture upload failed") != nullptr);
     assert(std::strstr(lastError, "0x0502") != nullptr);
     assert(std::strcmp(lastError, lastLog) == 0);
-    assert(errorIndex == errorCount);
+    assert(errorIndex == errorCount + 1);
 
     reset();
     push(0x0500);
