@@ -98,6 +98,14 @@ The native library is split into four layers. The split is intentionally increme
 - The graphics core retains responsibility for choosing state values and command order. Texture binding and sampling parameters remain in the texture utility/core boundary.
 - The core no longer invokes these fixed-function state APIs directly.
 
+### GLES failure contracts and shader-interface validation
+
+- `wlc_gles_shader_validation.h` provides a small GLES-independent check for signed shader attribute/uniform locations. A location of `-1` means the requested symbol is unavailable and must never be converted to an unsigned vertex-attribute index.
+- The standard texture pipeline, compositor adapter, and Gaussian blur adapter validate every required shader location before issuing draw or uniform commands. A failed blur interface deletes the unusable program and resets its cached locations while retaining independently owned scratch storage for normal session teardown.
+- Render-target and compositor adapters require explicit error-check callbacks. Missing callbacks are a failed adapter contract, never an implicit successful GL check. Gaussian blur already follows this strict rule; scratch creation and execution now also require both error and diagnostic callbacks.
+- `gles_shader_validation_smoke` exercises valid location zero, multiple valid locations, missing locations at each position, null input, and empty input as a host runtime test. Native CI runs it independently of Android/GPU availability.
+- These checks do not change resource ownership, GLES command ordering, public C ABI/JNI, shader semantics, diagnostics, or Consumer behavior.
+
 ### Android/EGL adapter
 
 - `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
