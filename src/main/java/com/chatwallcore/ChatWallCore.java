@@ -193,6 +193,11 @@ public final class ChatWallCore {
         return ASSET_CACHE.state(cacheKey);
     }
 
+    /** Returns bounded diagnostic details for the most recent failed preload, or null. */
+    public static String assetFailure(String cacheKey) {
+        return ASSET_CACHE.failure(cacheKey);
+    }
+
     public static void assetInvalidate(String cacheKey) {
         ASSET_CACHE.invalidate(cacheKey);
     }
