@@ -33,7 +33,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.28.3";
+constexpr char kVersion[] = "0.28.4";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -268,13 +268,8 @@ bool frameCheckError(void*, const char* operation) {
     return checkGlError(operation);
 }
 
-void frameDiscardErrors(void*) {
-    while (glGetError() != GL_NO_ERROR) {
-    }
-}
-
 WlcGlesFrameContext frameContext(RenderSession* session) {
-    return {session, frameSetError, frameCheckError, frameDiscardErrors};
+    return {session, frameSetError, frameCheckError};
 }
 
 bool ensureTexturePipeline(RenderSession* session) {
@@ -468,10 +463,15 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    if (!wlc_gles_frame_clear(frameContext(session), width, height,
-            red, green, blue, alpha)) {
-        return false;
+    // Discard any stale driver error before validating this frame.
+    while (glGetError() != GL_NO_ERROR) {
     }
+    wlc_gles_viewport(0, 0, width, height);
+    if (!checkGlError("glViewport failed")) return false;
+    wlc_gles_clear_color(red, green, blue, alpha);
+    if (!checkGlError("glClearColor failed")) return false;
+    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
+    if (!checkGlError("glClear failed")) return false;
 
     if (platformSwapBuffers(session) == false) {
         setPlatformError(session, "Platform swap failed");
