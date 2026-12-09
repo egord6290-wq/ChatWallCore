@@ -68,6 +68,16 @@ bool wlc_compositor_geometry_mask_smoke_test() {
         }
     }
 
+    mask.firstEnabled = false;
+    mask.secondEnabled = true;
+    mask.firstMode = 0;
+    mask.secondMode = 2;
+    mask.combineMode = 0;
+    mask.channelMode = 0;
+    CHECK_TRUE(wlc_compositor_build_mask_policy(mask, &policy));
+    CHECK_TRUE(!policy.firstEnabled && policy.secondEnabled && policy.secondMode == 2);
+    mask.firstEnabled = true;
+    mask.secondEnabled = true;
     mask.firstMode = 4;
     CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
     mask.firstMode = 0;
