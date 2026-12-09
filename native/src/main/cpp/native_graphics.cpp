@@ -14,6 +14,7 @@
 #include "wlc_gles_compositor_adapter.h"
 #include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_blur_adapter.h"
+#include "wlc_gles_texture_storage_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>
@@ -34,7 +35,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.26.9";
+constexpr char kVersion[] = "0.27.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -247,6 +248,18 @@ WlcGlesBlurContext blurContext(RenderSession* session) {
     return {session, blurSetError, blurCheckError, blurLogMessage};
 }
 
+void textureStorageSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+bool textureStorageCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+WlcGlesTextureStorageContext textureStorageContext(RenderSession* session) {
+    return {session, textureStorageSetError, textureStorageCheckError};
+}
+
 GLuint buildGlesProgram(const char* vertexSource, const char* fragmentSource,
                          const char* operation) {
     char diagnostic[512] = {};
@@ -351,17 +364,17 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         return false;
     }
     wlc_gles_viewport(0, 0, windowWidth, windowHeight);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texture);
-    wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
-    if (session->textureWidth == width && session->textureHeight == height) {
-        // Keep the existing GPU allocation and replace only its pixel contents.
-        wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        if (!checkGlError("RGBA texture update failed")) return false;
+    const bool sameStorage = session->textureWidth == width
+            && session->textureHeight == height;
+    if (!wlc_gles_texture_storage_upload(textureStorageContext(session),
+            session->texture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, pixels, sameStorage,
+            "RGBA texture update failed", "RGBA texture allocation failed", nullptr)) {
+        return false;
+    }
+    if (sameStorage) {
         ++session->textureUpdates;
     } else {
-        // Allocate/reallocate only when the incoming image dimensions change.
-        wlc_gles_texture_allocate(GL_RGBA, static_cast<GLsizei>(width), static_cast<GLsizei>(height), GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-        if (!checkGlError("RGBA texture allocation failed")) return false;
         session->textureWidth = width;
         session->textureHeight = height;
         ++session->textureAllocations;
@@ -971,24 +984,21 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         externalFormat = kGlRg;
         internalFormat = kGlRg8;
     }
-    wlc_gles_texture_bind(GL_TEXTURE_2D, texture.glId);
-    wlc_gles_pixel_store(GL_UNPACK_ALIGNMENT, 1);
-    const auto gpuUploadStart = std::chrono::steady_clock::now();
+    double gpuUploadMs = 0.0;
+    if (!wlc_gles_texture_storage_upload(textureStorageContext(session),
+            texture.glId, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            internalFormat, externalFormat, GL_UNSIGNED_BYTE, pixels, sameStorage,
+            "Independent texture update failed", "Independent texture allocation failed",
+            &gpuUploadMs)) {
+        return false;
+    }
     if (sameStorage) {
-        wlc_gles_texture_update(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
-        const double gpuUploadMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - gpuUploadStart).count();
         logError("PERF: native_texture_subimage=%.3fms size=%ux%u format=%d",
                 gpuUploadMs, width, height, static_cast<int>(format));
-        if (!checkGlError("Independent texture update failed")) return false;
         ++texture.updates;
     } else {
-        wlc_gles_texture_allocate(internalFormat, static_cast<GLsizei>(width), static_cast<GLsizei>(height), externalFormat, GL_UNSIGNED_BYTE, pixels);
-        const double gpuStorageUploadMs = std::chrono::duration<double, std::milli>(
-                std::chrono::steady_clock::now() - gpuUploadStart).count();
         logError("PERF: native_texture_storage_and_upload=%.3fms size=%ux%u format=%d",
-                gpuStorageUploadMs, width, height, static_cast<int>(format));
-        if (!checkGlError("Independent texture allocation failed")) return false;
+                gpuUploadMs, width, height, static_cast<int>(format));
         session->resources.replace_storage(texture.bytes, bytes);
         texture.bytes = bytes;
         texture.width = width;
@@ -1090,13 +1100,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (it == session->resources.textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
-    wlc_gles_texture_bind(GL_TEXTURE_2D, it->second.glId);
-    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, it->second.minFilter,
-            it->second.magFilter, it->second.wrapS, it->second.wrapT)) {
-        setLastError("Invalid stored texture sampling descriptor");
+    if (!wlc_gles_texture_storage_apply_sampling(textureStorageContext(session),
+            it->second.glId, it->second.minFilter, it->second.magFilter,
+            it->second.wrapS, it->second.wrapT,
+            "Invalid stored texture sampling descriptor",
+            "Independent texture sampling setup failed")) {
         return false;
     }
-    if (!checkGlError("Independent texture sampling setup failed")) return false;
     return drawTextureOnSession(session, it->second.glId);
 }
 

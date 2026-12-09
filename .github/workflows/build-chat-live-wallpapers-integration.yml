@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -120,7 +120,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.35.3-gles-blur-adapter-build2' build/plugin/ChatWallEngine.plugin
+          grep -q '0.35.4-gles-texture-storage-adapter-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
@@ -153,7 +153,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.35.3-gles-blur-adapter-build2
+          name: ChatWallEngine-0.35.4-gles-texture-storage-adapter-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
