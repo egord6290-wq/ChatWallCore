@@ -1692,15 +1692,22 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             return False
         _, generation, lease_token, owner_key = lease
         method = self._asset_api.get("deactivate")
+        if method is None:
+            self.log("AssetCache: deactivate API unavailable; lease retained for retry")
+            return False
         try:
-            if method is not None:
-                method.invoke(None, jclass("java.lang.String")(chat_id),
-                              jclass("java.lang.Long")(int(generation)),
-                              jclass("java.lang.Long")(int(lease_token)))
-            self.log("AssetCache: active pin released chat=%s generation=%d lease=%d" %
-                     (chat_id, int(generation), int(lease_token)))
+            released = bool(method.invoke(None, jclass("java.lang.String")(chat_id),
+                                          jclass("java.lang.Long")(int(generation)),
+                                          jclass("java.lang.Long")(int(lease_token))))
+            if released:
+                self.log("AssetCache: active pin released chat=%s generation=%d lease=%d" %
+                         (chat_id, int(generation), int(lease_token)))
+            else:
+                self.log("AssetCache: stale active lease ignored chat=%s generation=%d lease=%d" %
+                         (chat_id, int(generation), int(lease_token)))
         except Exception as e:
             self.log("AssetCache: active pin release failed: " + str(e))
+            return False
         if self._asset_active_chat is not None and self._asset_active_chat[2] == lease_token:
             self._asset_active_chat = None
         if owner_key and self._asset_fragment_leases.get(owner_key, (None, None, None))[2] == lease_token:
