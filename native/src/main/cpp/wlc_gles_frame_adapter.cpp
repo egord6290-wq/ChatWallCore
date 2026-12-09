@@ -2,6 +2,7 @@
 
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_framebuffer.h"
+#include "wlc_gles_pass_state_adapter.h"
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
 
@@ -63,12 +64,11 @@ bool wlc_gles_frame_begin(
         return false;
     }
 
-    wlc_gles_framebuffer_bind(0);
-    wlc_gles_viewport(0, 0, width, height);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_clear_color(red, green, blue, alpha);
-    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
-    return checkError(context, "Compositor frame begin failed");
+    const WlcGlesPassStateContext stateContext{
+        context.userData, context.setError, context.checkError};
+    return wlc_gles_pass_state_begin_target(stateContext, 0,
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+            red, green, blue, alpha, "Compositor frame begin failed");
 }
 
 void wlc_gles_frame_prepare_present() {

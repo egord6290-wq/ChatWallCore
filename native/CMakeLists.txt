@@ -14,6 +14,7 @@ add_library(
     src/main/cpp/wlc_gles_draw.cpp
     src/main/cpp/wlc_gles_program.cpp
     src/main/cpp/wlc_gles_state.cpp
+    src/main/cpp/wlc_gles_pass_state_adapter.cpp
     src/main/cpp/wlc_compositor_policy.cpp
     src/main/cpp/wlc_compositor_geometry.cpp
     src/main/cpp/wlc_compositor_mask_policy.cpp

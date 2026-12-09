@@ -2,7 +2,7 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1 ]
+    branches: [ main, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
@@ -43,6 +43,8 @@ jobs:
           /tmp/wlc_compositor_command_executor_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_shader_validation_smoke.cpp -o /tmp/wlc_gles_shader_validation_smoke
           /tmp/wlc_gles_shader_validation_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_pass_state_smoke.cpp -o /tmp/wlc_gles_pass_state_smoke
+          /tmp/wlc_gles_pass_state_smoke
 
       - name: Install Android NDK and CMake
         uses: android-actions/setup-android@v3
