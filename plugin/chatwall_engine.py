@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.33.0-memory-pressure-trim-build1"
+__version__ = "0.34.0-adaptive-cache-recovery-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -107,6 +107,9 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_api = {}
         self._asset_api = {}
         self._memory_callbacks = None
+        self._activity_callbacks = None
+        self._application = None
+        self._resumed_activity_ids = set()
         self._diagnostics = ChatWallEngineDiagnostics(self)
 
     def log(self, message):
@@ -225,6 +228,8 @@ class ChatWallEnginePlugin(BasePlugin):
                 "invalidate": core.getDeclaredMethod("assetInvalidate", String),
                 "set_cpu_budget": core.getDeclaredMethod("assetSetCpuBudget", Long.TYPE),
                 "trim_memory": core.getDeclaredMethod("assetTrimMemory", Integer.TYPE),
+                "on_foreground": core.getDeclaredMethod("assetOnForeground"),
+                "on_background": core.getDeclaredMethod("assetOnBackground"),
                 "stats": core.getDeclaredMethod("assetCacheStats"),
             }
             for method in asset_api.values():
@@ -282,6 +287,7 @@ class ChatWallEnginePlugin(BasePlugin):
             module._ACTIVE_INSTANCE = self
         self._chatwall_core_load()
         self._register_memory_callbacks()
+        self._register_activity_callbacks()
         try:
             self._diagnostics._bind_engine()
         except Exception as exception:
@@ -327,6 +333,87 @@ class ChatWallEnginePlugin(BasePlugin):
         except Exception as exception:
             self.log("ASSET_CACHE_MEMORY: unregister warning: " + str(exception))
 
+    def _register_activity_callbacks(self):
+        if self._activity_callbacks is not None:
+            return
+        try:
+            plugin = self
+            application = self.ctx.getApplicationContext()
+            callbacks_interface = _J("android.app.Application$ActivityLifecycleCallbacks")
+
+            class EngineActivityCallbacks(dynamic_proxy(callbacks_interface)):
+                def onActivityCreated(self, activity, state):
+                    pass
+
+                def onActivityStarted(self, activity):
+                    pass
+
+                def onActivityResumed(self, activity):
+                    plugin._handle_activity_resumed(activity)
+
+                def onActivityPaused(self, activity):
+                    plugin._handle_activity_paused(activity)
+
+                def onActivityStopped(self, activity):
+                    pass
+
+                def onActivitySaveInstanceState(self, activity, state):
+                    pass
+
+                def onActivityDestroyed(self, activity):
+                    plugin._handle_activity_paused(activity)
+
+            callbacks = EngineActivityCallbacks()
+            application.registerActivityLifecycleCallbacks(callbacks)
+            self._application = application
+            self._activity_callbacks = callbacks
+            self.log("ASSET_CACHE_RECOVERY: ActivityLifecycleCallbacks registered")
+        except Exception as exception:
+            self.log("ASSET_CACHE_RECOVERY: lifecycle registration failed: " + str(exception))
+
+    def _unregister_activity_callbacks(self):
+        callbacks = self._activity_callbacks
+        application = self._application
+        self._activity_callbacks = None
+        self._application = None
+        self._resumed_activity_ids.clear()
+        if callbacks is None or application is None:
+            return
+        try:
+            application.unregisterActivityLifecycleCallbacks(callbacks)
+            self.log("ASSET_CACHE_RECOVERY: ActivityLifecycleCallbacks unregistered")
+        except Exception as exception:
+            self.log("ASSET_CACHE_RECOVERY: lifecycle unregister warning: " + str(exception))
+
+    def _handle_activity_resumed(self, activity):
+        try:
+            activity_id = int(activity.hashCode())
+            was_backgrounded = not self._resumed_activity_ids
+            self._resumed_activity_ids.add(activity_id)
+            if not was_backgrounded:
+                return
+            api = self._asset_api
+            if self._native_core_ready and "on_foreground" in api:
+                api["on_foreground"].invoke(None)
+                self.log("ASSET_CACHE_RECOVERY: foreground; " + str(api["stats"].invoke(None)))
+        except Exception as exception:
+            self.log("ASSET_CACHE_RECOVERY: foreground callback failed: " + str(exception))
+
+    def _handle_activity_paused(self, activity):
+        try:
+            activity_id = int(activity.hashCode())
+            if activity_id not in self._resumed_activity_ids:
+                return
+            self._resumed_activity_ids.discard(activity_id)
+            if self._resumed_activity_ids:
+                return
+            api = self._asset_api
+            if self._native_core_ready and "on_background" in api:
+                api["on_background"].invoke(None)
+                self.log("ASSET_CACHE_RECOVERY: background; " + str(api["stats"].invoke(None)))
+        except Exception as exception:
+            self.log("ASSET_CACHE_RECOVERY: background callback failed: " + str(exception))
+
     def _handle_trim_memory(self, level):
         try:
             api = self._asset_api
@@ -342,6 +429,13 @@ class ChatWallEnginePlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._unregister_memory_callbacks()
+        self._unregister_activity_callbacks()
+        api = self._asset_api
+        if self._native_core_ready and "on_background" in api:
+            try:
+                api["on_background"].invoke(None)
+            except Exception:
+                pass
         global _ACTIVE_INSTANCE
         if _ACTIVE_INSTANCE is self:
             _ACTIVE_INSTANCE = None
