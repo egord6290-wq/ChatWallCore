@@ -55,6 +55,16 @@ The native library is split into four layers. The split is intentionally increme
 - `ResourceManager` remains the owner of render-target metadata and pool accounting. `native_graphics.cpp` retains API validation, thread/frame checks, handle registration, budget admission, nesting order, and parent lookup.
 - Texture ownership remains single and explicit: active render-target textures are released by the resource-registry teardown path, while the adapter releases both objects when a target is explicitly discarded or a pooled pair is destroyed.
 
+
+### GLES Gaussian blur adapter
+
+- `src/main/cpp/wlc_gles_blur_adapter.h/.cpp` owns the GLES implementation of the existing separable Gaussian blur: scratch RGBA8 texture/FBO creation and destruction, lazy shader program creation, cached locations, Gaussian weight generation, horizontal/vertical 13-tap passes, and default-target/viewport cleanup.
+- The adapter requires an already-current GLES context on the owning render thread. It uses the existing GLES texture, framebuffer, shader, program, buffer, draw, and state utilities; it does not create a second low-level resource API.
+- `RenderSession` owns the per-session blur state. The graphics core retains public API validation, session/thread/frame checks, context activation, the 64 MiB per-scratch limit, shared 128 MiB session budget admission/accounting, texture update statistics, and performance logging.
+- Existing behavior is preserved: RGBA8 independent textures only, radius 1–24, a separable 13-tap Gaussian kernel, two iterations for radii above 8, premultiplied-alpha sampling, and reusable dimension-matched scratch storage.
+- The adapter does not change the public C API/JNI contract or the consumer plugin.
+
+
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
