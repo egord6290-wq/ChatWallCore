@@ -4,6 +4,7 @@
 #include "wlc_gles_program.h"
 #include "wlc_gles_shader.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_shader_validation.h"
 
 #include <cstdio>
 
@@ -110,13 +111,17 @@ bool wlc_gles_texture_pipeline_ensure(
     pipeline->maskModeUniform = wlc_gles_program_uniform_location(program, "uMaskMode");
     pipeline->channelModeUniform = wlc_gles_program_uniform_location(program, "uChannelMode");
     pipeline->blendModeUniform = wlc_gles_program_uniform_location(program, "uBlendMode");
-    if (pipeline->positionAttribute < 0 || pipeline->texCoordAttribute < 0
-            || pipeline->samplerUniform < 0 || pipeline->alphaUniform < 0
-            || pipeline->tintUniform < 0 || pipeline->maskSamplerUniform < 0
-            || pipeline->mask2SamplerUniform < 0 || pipeline->mask2EnabledUniform < 0
-            || pipeline->mask2ModeUniform < 0 || pipeline->maskCombineUniform < 0
-            || pipeline->maskEnabledUniform < 0 || pipeline->maskModeUniform < 0
-            || pipeline->channelModeUniform < 0 || pipeline->blendModeUniform < 0) {
+    const int32_t locations[] = {
+        pipeline->positionAttribute, pipeline->texCoordAttribute,
+        pipeline->samplerUniform, pipeline->alphaUniform, pipeline->tintUniform,
+        pipeline->maskSamplerUniform, pipeline->mask2SamplerUniform,
+        pipeline->mask2EnabledUniform, pipeline->mask2ModeUniform,
+        pipeline->maskCombineUniform, pipeline->maskEnabledUniform,
+        pipeline->maskModeUniform, pipeline->channelModeUniform,
+        pipeline->blendModeUniform
+    };
+    if (!wlc_gles_shader_locations_valid(
+            locations, sizeof(locations) / sizeof(locations[0]))) {
         setError(context, "Required texture shader attributes are unavailable");
         destroyObjects(pipeline);
         return false;
