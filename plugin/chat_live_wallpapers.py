@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.27-asset-cache-preload-build32"
+__version__ = "9.9.28-surface-lifecycle-trace-build33"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -1728,8 +1728,8 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 jclass("java.lang.Long")(generation), jclass("java.lang.Integer")(int(priority)),
                 decoder))
             if accepted:
-                self.log("AssetCache: preload queued chat=%s priority=%d key=%s" %
-                         (chat_id, int(priority), key))
+                self.log("AssetCache: preload queued chat=%s generation=%d priority=%d key=%s" %
+                         (chat_id, generation, int(priority), key))
             else:
                 self.log("AssetCache: preload was not accepted chat=" + chat_id)
             return accepted
@@ -1741,21 +1741,38 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         get_method = self._asset_api.get("get")
         state_method = self._asset_api.get("state")
         if get_method is None or state_method is None:
+            self.log("AssetCache: lookup unavailable; get/state API missing")
             return None
-        deadline = time.monotonic() + max(0, int(timeout_ms)) / 1000.0
+        started = time.monotonic()
+        deadline = started + max(0, int(timeout_ms)) / 1000.0
         String = jclass("java.lang.String")
+        polls = 0
+        last_state = -1
+        state_names = {0: "missing", 1: "queued", 2: "decoding", 3: "prepared", 4: "failed"}
         while True:
             try:
                 value = get_method.invoke(None, String(key))
                 if value is not None:
+                    waited = int((time.monotonic() - started) * 1000)
+                    self.log("AssetCache: lookup hit key=%s wait=%dms polls=%d state=prepared" %
+                             (key, waited, polls))
                     return value
-                state = int(state_method.invoke(None, String(key)))
-                if state in (0, 4):
+                last_state = int(state_method.invoke(None, String(key)))
+                polls += 1
+                if last_state in (0, 4):
+                    waited = int((time.monotonic() - started) * 1000)
+                    self.log("AssetCache: lookup stopped key=%s wait=%dms polls=%d state=%s(%d)" %
+                             (key, waited, polls, state_names.get(last_state, "unknown"), last_state))
                     return None
             except Exception as e:
-                self.log("AssetCache: lookup failed: " + str(e))
+                waited = int((time.monotonic() - started) * 1000)
+                self.log("AssetCache: lookup failed key=%s wait=%dms polls=%d error=%s" %
+                         (key, waited, polls, str(e)))
                 return None
             if time.monotonic() >= deadline:
+                waited = int((time.monotonic() - started) * 1000)
+                self.log("AssetCache: lookup timeout key=%s wait=%dms polls=%d state=%s(%d)" %
+                         (key, waited, polls, state_names.get(last_state, "unknown"), last_state))
                 return None
             time.sleep(0.01)
 
@@ -2606,8 +2623,15 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             self._hide_standard_background(frag)
             return old
         if old is not None:
+            old_path = os.path.basename(str(old.sig[0])) if getattr(old, "sig", None) else "unknown"
+            new_path = os.path.basename(str(path)) if path else "none"
+            self.log("WallpaperSync: replace dialog=%s old=%s new=%s kind=%s" %
+                     (did, old_path, new_path, kind or "none"))
             old.detach()
             self.walls.pop(key, None)
+        elif path:
+            self.log("WallpaperSync: create dialog=%s image=%s kind=%s" %
+                     (did, os.path.basename(str(path)), kind or "none"))
         if not path:
             if old is not None:
                 self._show_standard_background(frag)
@@ -2623,7 +2647,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
         target_parent, insert_idx, anchor_view = self._find_chat_bg_container(root, frag)
         self._hide_standard_background(frag)
         if kind == "still" and self._native_core_ready:
-            wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct())
+            wall = _NativeStillWall(sig, path, dim, self.log, self, matte=self._matte_pct(), owner_id=did)
         else:
             wall = _Wall(sig, path, kind, dim, self.log, matte=self._matte_pct(),
                          core_video_class=self._chatwall_video_class)
@@ -2633,6 +2657,7 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
                 wall.attach(target_parent, insert_idx, anchor_view)
             else:
                 wall.attach(target_parent, insert_idx)
+            self.log(f"WallpaperSync: host attached dialog={did} kind={kind}")
             self.log(f"PERF: wallpaper attach {int((time.monotonic() - _attach_started) * 1000)} ms")
         except Exception as e:
             self.log(f"attach failed: {e}")
