@@ -43,6 +43,8 @@ jobs:
           /tmp/wlc_compositor_command_executor_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_shader_validation_smoke.cpp -o /tmp/wlc_gles_shader_validation_smoke
           /tmp/wlc_gles_shader_validation_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_pass_state_smoke.cpp -o /tmp/wlc_gles_pass_state_smoke
+          /tmp/wlc_gles_pass_state_smoke
 
       - name: Install Android NDK and CMake
         uses: android-actions/setup-android@v3
