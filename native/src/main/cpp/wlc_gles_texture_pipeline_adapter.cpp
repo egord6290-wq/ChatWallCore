@@ -56,6 +56,7 @@ bool wlc_gles_texture_pipeline_ensure(
             || pipeline->defaultTexture != 0) {
         destroyObjects(pipeline);
         setError(context, "Texture pipeline contained partial resources; reset before retry");
+        return false;
     }
 
     static const char* vertexSource =
