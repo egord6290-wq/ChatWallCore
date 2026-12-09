@@ -763,7 +763,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
 
     const WlcTextureId handle = session->resources.nextTextureId++;
     if (!handle || !session->resources.nextTextureId) {
-        wlc_gles_framebuffer_delete(framebufferId); wlc_gles_texture_delete(textureId);
+        wlc_gles_render_target_destroy({textureId, framebufferId});
         setLastError("Texture handle space exhausted"); return 0;
     }
     TextureResource resource;
@@ -775,7 +775,7 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         session->resources.renderTargets.emplace(handle, framebufferId);
     } catch (const std::bad_alloc&) {
         session->resources.textures.erase(handle); session->resources.renderTargets.erase(handle);
-        wlc_gles_framebuffer_delete(framebufferId); wlc_gles_texture_delete(textureId);
+        wlc_gles_render_target_destroy({textureId, framebufferId});
         setLastError("Unable to register render target"); return 0;
     }
     session->resources.add_active_bytes(bytes);
