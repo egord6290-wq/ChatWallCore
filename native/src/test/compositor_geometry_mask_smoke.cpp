@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cstdio>
 
-#define REQUIRE(condition) do { REQUIRE(!(condition)) { std::fprintf(stderr, "geometry/mask smoke failure at line %d\\n", __LINE__); return false; } } while (0)
+#define REQUIRE(condition) do { if (!(condition)) { std::fprintf(stderr, "geometry/mask smoke failure at line %d\\n", __LINE__); return false; } } while (0)
 
 namespace {
 bool near(float a, float b) {
