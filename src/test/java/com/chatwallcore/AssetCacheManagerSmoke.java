@@ -57,6 +57,26 @@ public final class AssetCacheManagerSmoke {
             manager.removeAssignment("chat-A");
             manager.removeAssignment("chat-B");
             manager.setBudget(1024L * 1024L);
+            // Android RUNNING_MODERATE keeps a 75% budget target; RUNNING_LOW halves it.
+            long trimProbeGeneration = manager.assign("trim-probe", "trim-probe");
+            check(manager.preload("trim-probe", "trim-probe", trimProbeGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(700 * 1024); }
+                    }), "trim probe preload rejected");
+            awaitState(manager, "trim-probe", 3);
+            long moderateFreed = manager.trimMemory(5);
+            String moderateStats = manager.stats();
+            long moderateBytes = Long.parseLong(moderateStats.substring(
+                    moderateStats.indexOf("cpu_bytes=") + 10,
+                    moderateStats.indexOf(" budget_bytes=")));
+            check(moderateFreed >= 0L && manager.state("trim-probe") == 3
+                    && moderateBytes <= 768L * 1024L,
+                    "RUNNING_MODERATE did not retain cache within its 75% target: " + moderateStats);
+            long lowFreed = manager.trimMemory(10);
+            check(lowFreed == 700L * 1024L && manager.state("trim-probe") == 0,
+                    "RUNNING_LOW did not evict inactive entries to the 50% target");
+            manager.removeAssignment("trim-probe");
+
             // Assignments are metadata, not pins: inactive prepared assets are LRU candidates.
             long inactiveGeneration = manager.assign("chat-inactive", "inactive");
             check(manager.preload("chat-inactive", "inactive", inactiveGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
@@ -80,6 +100,22 @@ public final class AssetCacheManagerSmoke {
             long activeLeaseB = manager.activate("active-B", activeB);
             check(activeLeaseA > 0L, "first active lease rejected");
             check(activeLeaseB > 0L, "second shared active lease rejected");
+            long inactiveTrimGeneration = manager.assign("trim-inactive", "trim-inactive");
+            check(manager.preload("trim-inactive", "trim-inactive", inactiveTrimGeneration,
+                    AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
+                        @Override public Object call() { return new FakeBitmap(128 * 1024); }
+                    }), "inactive trim fixture rejected");
+            awaitState(manager, "trim-inactive", 3);
+            long severeFreed = manager.trimMemory(80);
+            check(severeFreed >= 128L * 1024L,
+                    "TRIM_MEMORY_COMPLETE did not free inactive assets");
+            check(manager.state("trim-inactive") == 0,
+                    "severe trim retained an inactive entry");
+            check(manager.state("active-shared") == 3,
+                    "severe trim evicted an actively leased shared asset");
+            check(manager.stats().contains("active_bytes=716800"),
+                    "active byte accounting missing after trim: " + manager.stats());
+            manager.removeAssignment("trim-inactive");
             check(!manager.deactivate("active-A", activeA, activeLeaseA - 1), "stale deactivate released active lease");
             long blockedGeneration = manager.assign("active-pressure", "active-pressure");
             check(manager.preload("active-pressure", "active-pressure", blockedGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
@@ -280,6 +316,9 @@ public final class AssetCacheManagerSmoke {
                 manager.removeAssignment(chat);
             }
             String stats = manager.stats();
+            check(stats.contains("trim_events=") && stats.contains("trimmed_bytes=")
+                    && stats.contains("last_trim_level="), "memory trim diagnostics missing");
+            check(stats.contains("active_bytes="), "active byte diagnostics missing");
             check(stats.contains("state_entries="), "state metadata count missing from stats");
             String stateCount = stats.substring(stats.indexOf("state_entries=") + 14).trim();
             check(Integer.parseInt(stateCount) <= 256, "state metadata exceeded bound: " + stats);

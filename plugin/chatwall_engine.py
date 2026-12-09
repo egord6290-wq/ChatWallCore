@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.32.0-asset-cache-64mib-test-build1"
+__version__ = "0.33.0-memory-pressure-trim-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -106,6 +106,7 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_status = "Нативное ядро не загружено"
         self._native_api = {}
         self._asset_api = {}
+        self._memory_callbacks = None
         self._diagnostics = ChatWallEngineDiagnostics(self)
 
     def log(self, message):
@@ -223,6 +224,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "failure": core.getDeclaredMethod("assetFailure", String),
                 "invalidate": core.getDeclaredMethod("assetInvalidate", String),
                 "set_cpu_budget": core.getDeclaredMethod("assetSetCpuBudget", Long.TYPE),
+                "trim_memory": core.getDeclaredMethod("assetTrimMemory", Integer.TYPE),
                 "stats": core.getDeclaredMethod("assetCacheStats"),
             }
             for method in asset_api.values():
@@ -279,6 +281,7 @@ class ChatWallEnginePlugin(BasePlugin):
         if module is not None:
             module._ACTIVE_INSTANCE = self
         self._chatwall_core_load()
+        self._register_memory_callbacks()
         try:
             self._diagnostics._bind_engine()
         except Exception as exception:
@@ -289,7 +292,56 @@ class ChatWallEnginePlugin(BasePlugin):
             except Exception:
                 pass
 
+    def _register_memory_callbacks(self):
+        if self._memory_callbacks is not None:
+            return
+        try:
+            plugin = self
+            callbacks_interface = _J("android.content.ComponentCallbacks2")
+
+            class EngineMemoryCallbacks(dynamic_proxy(callbacks_interface)):
+                def onTrimMemory(self, level):
+                    plugin._handle_trim_memory(int(level))
+
+                def onLowMemory(self):
+                    plugin._handle_trim_memory(80)
+
+                def onConfigurationChanged(self, configuration):
+                    pass
+
+            callbacks = EngineMemoryCallbacks()
+            self.ctx.registerComponentCallbacks(callbacks)
+            self._memory_callbacks = callbacks
+            self.log("ASSET_CACHE_MEMORY: ComponentCallbacks2 registered")
+        except Exception as exception:
+            self.log("ASSET_CACHE_MEMORY: registration failed: " + str(exception))
+
+    def _unregister_memory_callbacks(self):
+        callbacks = self._memory_callbacks
+        self._memory_callbacks = None
+        if callbacks is None:
+            return
+        try:
+            self.ctx.unregisterComponentCallbacks(callbacks)
+            self.log("ASSET_CACHE_MEMORY: ComponentCallbacks2 unregistered")
+        except Exception as exception:
+            self.log("ASSET_CACHE_MEMORY: unregister warning: " + str(exception))
+
+    def _handle_trim_memory(self, level):
+        try:
+            api = self._asset_api
+            if not self._native_core_ready or "trim_memory" not in api:
+                return
+            freed = int(api["trim_memory"].invoke(None, Integer(level)))
+            stats = str(api["stats"].invoke(None))
+            self.log("ASSET_CACHE_TRIM: level=" + str(level)
+                     + " freed_bytes=" + str(freed) + "; " + stats)
+        except Exception as exception:
+            self.log("ASSET_CACHE_TRIM: callback failed level=" + str(level)
+                     + " error=" + str(exception))
+
     def on_plugin_unload(self):
+        self._unregister_memory_callbacks()
         global _ACTIVE_INSTANCE
         if _ACTIVE_INSTANCE is self:
             _ACTIVE_INSTANCE = None

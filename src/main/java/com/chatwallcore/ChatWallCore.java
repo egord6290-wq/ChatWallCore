@@ -216,6 +216,11 @@ public final class ChatWallCore {
         ASSET_CACHE.setBudget(bytes);
     }
 
+    /** Applies Android ComponentCallbacks2 memory pressure to inactive CPU assets. */
+    public static long assetTrimMemory(int level) {
+        return ASSET_CACHE.trimMemory(level);
+    }
+
     public static String assetCacheStats() {
         return ASSET_CACHE.stats();
     }
