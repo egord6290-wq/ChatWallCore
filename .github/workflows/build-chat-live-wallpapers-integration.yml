@@ -120,10 +120,12 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.35.3-gles-blur-adapter-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.35.3-gles-blur-adapter-build2' build/plugin/ChatWallEngine.plugin
           grep -q 'Нативное ядро загружено' build/plugin/ChatWallEngine.plugin
           grep -q 'самостоятельный графический движок' build/plugin/ChatWallEngine.plugin
           grep -q 'class ChatWallEngineDiagnostics' build/plugin/ChatWallEngine.plugin
+          grep -q 'Diagnostic stage: Gaussian blur adapter tests starting.' build/plugin/ChatWallEngine.plugin
+          grep -q '_run_gaussian_blur_test' build/plugin/ChatWallEngine.plugin
           grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine.plugin
           grep -q 'ChatWallCorePlugins/0' build/plugin/ChatWallEngine.plugin
@@ -151,7 +153,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.35.3-gles-blur-adapter-build1
+          name: ChatWallEngine-0.35.3-gles-blur-adapter-build2
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
