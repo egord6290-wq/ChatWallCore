@@ -10,6 +10,7 @@
 #include "wlc_compositor_policy.h"
 #include "wlc_compositor_geometry.h"
 #include "wlc_compositor_draw_packet.h"
+#include "wlc_compositor_command_executor.h"
 #include "wlc_compositor_mask_policy.h"
 
 #include <GLES2/gl2.h>

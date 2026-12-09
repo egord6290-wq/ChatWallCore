@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -11,7 +11,7 @@ on:
       - '.github/workflows/build-chat-live-wallpapers-integration.yml'
       - 'build.gradle'
   pull_request:
-    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/texture-sampling-boundary-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2 ]
+    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/texture-sampling-boundary-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
