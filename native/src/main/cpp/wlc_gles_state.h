@@ -11,3 +11,5 @@ void wlc_gles_disable(GLenum capability);
 void wlc_gles_clear_color(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
 void wlc_gles_clear(GLbitfield mask);
 void wlc_gles_blend_func(GLenum source_factor, GLenum destination_factor);
+void wlc_gles_blend_func_separate(GLenum source_color_factor, GLenum destination_color_factor,
+                                  GLenum source_alpha_factor, GLenum destination_alpha_factor);

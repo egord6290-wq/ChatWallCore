@@ -24,3 +24,9 @@ void wlc_gles_clear(GLbitfield mask) {
 void wlc_gles_blend_func(GLenum source_factor, GLenum destination_factor) {
     glBlendFunc(source_factor, destination_factor);
 }
+
+void wlc_gles_blend_func_separate(GLenum source_color_factor, GLenum destination_color_factor,
+                                  GLenum source_alpha_factor, GLenum destination_alpha_factor) {
+    glBlendFuncSeparate(source_color_factor, destination_color_factor,
+                        source_alpha_factor, destination_alpha_factor);
+}
