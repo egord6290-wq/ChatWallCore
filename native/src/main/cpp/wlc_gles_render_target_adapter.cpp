@@ -9,14 +9,19 @@ void setError(const WlcGlesRenderTargetContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
 }
 
+bool validContext(const WlcGlesRenderTargetContext& context) {
+    return context.setError != nullptr && context.checkError != nullptr;
+}
+
 bool checkError(const WlcGlesRenderTargetContext& context, const char* operation) {
-    return context.checkError == nullptr
-            || context.checkError(context.userData, operation);
+    return context.checkError != nullptr
+            && context.checkError(context.userData, operation);
 }
 }
 
 bool wlc_gles_render_target_create(const WlcGlesRenderTargetContext& context,
         uint32_t width, uint32_t height, WlcGlesRenderTargetObjects* output) {
+    if (!validContext(context)) return false;
     if (output == nullptr || width == 0 || height == 0) return false;
     WlcGlesRenderTargetObjects objects{};
     objects.textureId = wlc_gles_texture_create(
@@ -62,6 +67,7 @@ void wlc_gles_render_target_destroy(const WlcGlesRenderTargetObjects& objects) {
 bool wlc_gles_render_target_begin(const WlcGlesRenderTargetContext& context,
         GLuint framebuffer, uint32_t width, uint32_t height,
         float red, float green, float blue, float alpha) {
+    if (!validContext(context)) return false;
     if (framebuffer == 0 || width == 0 || height == 0) return false;
     wlc_gles_framebuffer_bind(framebuffer);
     wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
@@ -73,6 +79,7 @@ bool wlc_gles_render_target_begin(const WlcGlesRenderTargetContext& context,
 
 bool wlc_gles_render_target_restore(const WlcGlesRenderTargetContext& context,
         GLuint framebuffer, int32_t width, int32_t height) {
+    if (!validContext(context)) return false;
     if (width <= 0 || height <= 0) return false;
     wlc_gles_framebuffer_bind(framebuffer);
     wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
