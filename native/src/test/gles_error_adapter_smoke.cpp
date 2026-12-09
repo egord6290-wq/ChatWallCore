@@ -37,7 +37,7 @@ int main() {
 
     reset();
     assert(wlc_gles_error_check(context, "clean check"));
-    assert(errorIndex == 1);
+    assert(errorIndex == 0);
     assert(lastError[0] == '\0');
 
     reset();
@@ -47,7 +47,7 @@ int main() {
     assert(std::strstr(lastError, "texture upload failed") != nullptr);
     assert(std::strstr(lastError, "0x0502") != nullptr);
     assert(std::strcmp(lastError, lastLog) == 0);
-    assert(errorIndex == errorCount + 1);
+    assert(errorIndex == errorCount);
 
     reset();
     push(0x0500);
