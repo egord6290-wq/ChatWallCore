@@ -43,3 +43,7 @@ bool wlc_compositor_policy_smoke_test() {
     if (wlc_compositor_build_blend_policy(0, false, false, nullptr)) return false;
     return true;
 }
+
+int main() {
+    return wlc_compositor_policy_smoke_test() ? 0 : 1;
+}
