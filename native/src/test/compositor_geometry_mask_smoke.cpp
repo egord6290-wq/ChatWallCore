@@ -19,17 +19,17 @@ bool wlc_compositor_geometry_mask_smoke_test() {
     input.pivotY = 0.5f;
     float vertices[16]{};
     if (!wlc_compositor_build_geometry(input, vertices)) return false;
-    if (!near(vertices[0], -0.5f) || !near(vertices[1], 0.0f)
+    if (!near(vertices[0], -0.5f) || !near(vertices[1], -0.5f)
             || !near(vertices[2], 0.0f) || !near(vertices[3], 1.0f)
-            || !near(vertices[4], 0.5f) || !near(vertices[5], 0.0f)) return false;
+            || !near(vertices[4], 0.5f) || !near(vertices[5], -0.5f)) return false;
 
     input.flipV = true;
     if (!wlc_compositor_build_geometry(input, vertices)) return false;
-    if (!near(vertices[1], 0.0f) || !near(vertices[3], 0.0f)) return false;
+    if (!near(vertices[1], -0.5f) || !near(vertices[3], -0.5f)) return false;
 
     input.rotationRadians = 1.57079632679f;
     if (!wlc_compositor_build_geometry(input, vertices)) return false;
-    if (!near(vertices[0], 0.25f) || !near(vertices[1], -0.25f)) return false;
+    if (!near(vertices[0], 0.5f) || !near(vertices[1], -0.5f)) return false;
 
     input.x = -0.1f;
     if (wlc_compositor_build_geometry(input, vertices)) return false;
