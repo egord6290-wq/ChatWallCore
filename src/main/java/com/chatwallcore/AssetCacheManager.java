@@ -510,6 +510,14 @@ final class AssetCacheManager {
         }
     }
 
+    long currentBudgetForTest() {
+        synchronized (lock) { return budgetBytes; }
+    }
+
+    boolean recoveryActiveForTest() {
+        synchronized (lock) { return recoveryActive; }
+    }
+
     /**
      * Applies Android ComponentCallbacks2 trim levels without importing Android APIs.
      * 5=RUNNING_MODERATE (keep at most 75% max budget), 10=RUNNING_LOW (50%),
