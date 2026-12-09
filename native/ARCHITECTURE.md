@@ -30,6 +30,8 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES texture utility boundary
 
+- Texture sampling application is centralized in `wlc_gles_texture_apply_sampling`. It validates the complete min/mag filter and S/T wrap descriptor before issuing GLES parameter calls. Accepted values remain NEAREST/LINEAR and CLAMP_TO_EDGE/REPEAT/MIRRORED_REPEAT; public API enum mapping and stored per-texture policy remain in the core. Independent texture and compositor mask draw paths share this validation boundary.
+
 - `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, binding, sampler parameter initialization/updates, storage allocation, and sub-image updates.
 - The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; the utility performs only explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
@@ -124,7 +126,7 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 ## Next separation step
 
-The next boundary is texture sampling policy and state validation, followed by isolating compositor policy from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The texture sampling command boundary is now centralized and validates the full descriptor before applying it. The next boundary is isolating compositor policy from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
