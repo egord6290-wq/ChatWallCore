@@ -77,7 +77,7 @@ Every assignment/preload request carries a monotonically increasing generation.
 - Assignment generations remain monotonic across removal and reassignment; a token is never reused, including when the same chat receives the same cache key again.
 - Replacing or removing a chat assignment detaches that subscriber from the old job. Queued work is removed when no current subscribers remain; an already-running decode may finish but cannot publish.
 - Priority promotion requeues a job only when it was successfully removed from the priority queue. If a worker already dequeued it, the updated priority is observed before the job starts; duplicate execution is avoided.
-- Closing a chat releases its assignment pin; it does not necessarily evict a shared asset still used elsewhere.
+- Closing or switching away from a chat releases its active display lease; assignment metadata may remain without pinning the bitmap.
 - Cancelling a job prevents its result from being published, even if an underlying decode cannot be interrupted immediately.
 - A decode completion is accepted only if its generation and cache key are still current.
 - Session detach invalidates pending uploads for that session and clears session-local GPU mappings.
@@ -136,7 +136,7 @@ Implemented in `src/main/java/com/chatwallcore/AssetCacheManager.java` and expos
 - Cache keys deduplicate decode jobs across independent chat assignments. A later higher-priority request promotes an unstarted shared job.
 - Assignment generations reject stale results after an assignment is replaced or removed.
 - Prepared object cost is measured through `getAllocationByteCount()`, falling back to `getByteCount()`.
-- CPU cache uses access-order LRU and a configurable 1–512 MiB budget (default 32 MiB). Entries with live chat assignments are pinned against eviction.
+- CPU cache uses access-order LRU and a configurable 1–512 MiB budget (default 32 MiB). Only entries with an active display lease are pinned against eviction; configured but inactive assignments remain LRU candidates.
 - Cache stores prepared CPU objects only. It has no EGL/GLuint ownership and does not upload to GPU.
 - Engine shutdown cancels workers and clears CPU state; a subsequent initialize creates a fresh manager.
 
@@ -179,3 +179,19 @@ The Engine DEX exposes `assetFailure(cacheKey)`. The production consumer include
 ### Current smoke coverage
 
 `AssetCacheManagerSmoke` is a dependency-free runtime Java smoke test invoked by the Gradle `assetCacheSmoke` task. It exercises shared-key decode deduplication, non-reused assignment generations, rejection of stale same-key completions after remove/reassign, cache retrieval, and LRU eviction. Priority promotion is implemented; the smoke test does not claim to verify its scheduling order. It does not replace Android device validation or test host URI decoding / GPU upload.
+
+
+### Active pin semantics — follow-up hardening
+
+Chat assignment and active display lifetime are separate:
+
+- An assignment records which prepared source belongs to a chat; it does not pin the CPU bitmap.
+- assetActivate(chatId, generation) acquires the active display lease for the exact current assignment generation.
+- assetDeactivate(chatId, generation) releases only the matching active lease. Delayed callbacks from an older generation cannot release a newer lease.
+- Multiple active chats sharing one cache key keep that shared entry pinned until every matching active lease is released.
+- LRU eviction skips active keys only. Assigned-but-inactive entries remain eligible and can be preloaded again when their chat becomes active.
+- Replacing/removing an assignment automatically clears that chat active lease.
+
+The production consumer acquires the lease when a still-image chat becomes active, releases the previous chat lease when switching, and releases leases during assignment removal and plugin unload. This bounds pinning to the active chat tracked by the consumer; device validation is still required for host lifecycle transitions.
+
+The runtime smoke test covers assigned-but-inactive eviction, active-key protection, shared-key active reference semantics, stale and duplicate deactivation, assignment replacement, and eviction after the final active lease is released.
