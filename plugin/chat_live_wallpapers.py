@@ -40,7 +40,7 @@ __id__ = "chat_live_wallpapers"
 __name__ = "ChatLiveWallpapers"
 __description__ = "Живые видео/GIF/WebP и аппаратные PNG/JPEG-обои с GPU-эффектами"
 __author__ = "ChatLiveWallpapers"
-__version__ = "9.9.32-compact-share-logs-build37"
+__version__ = "9.9.33-asset-lease-idempotency-build38"
 __min_version__ = "13.2.2"
 __icon__ = "ChatWallCorePlugins/1"
 
@@ -1789,10 +1789,30 @@ class ChatLiveWallpapersPlugin(GlassMixin, BasePlugin):
             if self._asset_active_chat:
                 self._asset_deactivate_chat(self._asset_active_chat[0])
             return False
-        if self._asset_active_chat and self._asset_active_chat[0] != chat_id:
-            self._asset_deactivate_chat(self._asset_active_chat[0])
         if fragment_key is None and self._asset_active_chat and self._asset_active_chat[0] == chat_id:
             fragment_key = self._asset_active_chat[3]
+
+        # Reuse the current lease when create/resume reaches _sync for the
+        # same chat assignment and fragment. This avoids replacing a valid
+        # Engine lease with a redundant token.
+        active = self._asset_active_chat
+        if (active is not None and active[0] == chat_id
+                and active[1] == int(assignment[1])
+                and active[3] == fragment_key):
+            return True
+
+        # The Engine keeps one active lease per chat. Release the previous
+        # owner before switching chats, generations, or fragment instances.
+        if active is not None:
+            self._asset_deactivate_chat(active[0], active[3])
+
+        # A fragment-local entry can outlive the global active pointer after
+        # lifecycle transitions. Retire it before acquiring a replacement.
+        if fragment_key:
+            previous = self._asset_fragment_leases.get(fragment_key)
+            if previous is not None:
+                self._asset_deactivate_chat(previous[0], fragment_key)
+
         try:
             lease_token = int(method.invoke(None, jclass("java.lang.String")(chat_id),
                                             jclass("java.lang.Long")(int(assignment[1]))))
