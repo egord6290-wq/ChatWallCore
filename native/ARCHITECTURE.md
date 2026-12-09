@@ -161,19 +161,17 @@ This device run validates the ResourceManager integration and the exercised GLES
 - Failed packet construction leaves the caller's output unchanged.
 - `compositor_draw_packet_smoke` validates combined geometry/mask/blend/tint state, premultiplied shader mode selection, second-mask-only compatibility, and rejection of invalid input.
 
-## Next separation step
+## Renderer backend boundary remains deferred
 
-The texture sampling command boundary is centralized; blend, geometry, and mask policies are backend-neutral; and each layer now resolves into one declarative draw packet. The next boundary can be a backend execution interface that consumes packets while retaining GLES as the only implementation until a second backend is justified. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The compositor now has a backend-neutral draw packet and command executor, with a concrete GLES adapter. Resource metadata and GPU budget accounting are separated into the ResourceManager, while GLES resource destruction remains explicit and render-thread-bound in the concrete adapters.
 
-That extraction must preserve:
+Keep GLES as the only rendering backend until a second backend is justified. Do not introduce a renderer-independent or Vulkan abstraction merely to generalize the current implementation. Any future backend boundary must preserve:
 
-- GLES 3.0 with GLES 2.0 fallback;
-- existing texture formats, sampling, masks, blending, and atlas behavior;
+- GLES 3.0 with GLES 2.0 fallback for the current backend;
+- existing texture formats, sampling, masks, blending, atlas, blur, and render-target behavior;
 - render-target pooling and the shared GPU memory budget;
 - render-thread affinity and deterministic resource destruction;
 - the existing public C ABI and Android integration.
-
-A renderer-independent or Vulkan backend should only be considered after this GLES boundary is explicit and the existing behavior can be validated against it.
 
 
 ## Compositor command executor boundary
