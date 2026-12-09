@@ -191,3 +191,12 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - `native_graphics.cpp` now performs scene/resource lookup and packet construction, creates the adapter context from the current session, and invokes `wlc_compositor_execute_draw_packet`. The compositor entry point no longer submits GLES commands directly.
 - The adapter requires the session's owning render thread and current context. It preserves the existing source/mask texture units, sampling descriptors, blend factors, shader uniforms, vertex layout, and cleanup state.
 - The backend-neutral executor remains independently host-tested. Android NDK builds compile the GLES adapter for each supported ABI.
+
+
+### GLES texture storage adapter
+
+- `wlc_gles_texture_storage_adapter.h/.cpp` owns the GLES command sequence for uploading pixels into an existing texture object: texture binding, unpack alignment, storage allocation versus same-storage subimage update, and validated sampling application.
+- The adapter reports GL failures through narrow callbacks and returns the measured storage/upload command duration before error inspection.
+- Pixel-format selection, dimensions, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, and performance labels remain in `native_graphics.cpp` / ResourceManager.
+- The adapter does not create or own texture handles, change the public C ABI, or manage render-target/blur scratch textures; those lifecycles remain with their existing owners.
+- The legacy RGBA preview upload and independent RGBA8/RGB8/R8/RG8 texture upload paths share the same storage command boundary. Sampling application for the independent texture draw path uses the same adapter.
