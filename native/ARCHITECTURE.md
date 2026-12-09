@@ -253,3 +253,12 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - Frame stale-error cleanup and adapter error checks share this implementation, preserving the existing check-and-drain behavior and error message format.
 - Host smoke coverage verifies clean queues, first-error reporting, draining of subsequent errors, explicit queue clearing, and incomplete callback rejection.
 - `native_graphics.cpp` delegates GLES error inspection and clearing; it no longer calls `glGetError` directly.
+
+
+### GLES texture pixel-format resolution adapter
+
+- `wlc_gles_texture_format_adapter.h/.cpp` owns the GLES-specific mapping from the stable public pixel-format identifiers to sized internal format, external format, upload type, and bytes per pixel.
+- The graphics core retains public enum validation, dimensions/size limits, GLES-version capability policy (R8/RG8 require ES3), session budget admission, and texture allocation/update accounting.
+- The adapter does not perform GL calls, allocate resources, or own session state; it only resolves the backend format descriptor. Unsupported identifiers leave the caller's output unchanged.
+- Host smoke coverage verifies RGBA8/RGB8/R8/RG8 mappings, byte sizes, upload type, null output, and invalid identifiers.
+- Public C ABI/JNI, pixel layout semantics, upload ordering, and Consumer behavior remain unchanged.
