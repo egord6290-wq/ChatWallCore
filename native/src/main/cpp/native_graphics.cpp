@@ -813,19 +813,34 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
     catch (const std::bad_alloc&) { setLastError("Unable to grow render-target nesting stack"); return false; }
     if (!wlc_gles_render_target_begin(renderTargetContext(session), target->second,
             texture->second.width, texture->second.height, red, green, blue, alpha)) {
-        session->renderTargetStack.pop_back();
-        if (session->renderTargetStack.empty()) {
-            wlc_gles_render_target_restore(renderTargetContext(session), 0,
-                    platformWidth(session), platformHeight(session));
-        } else {
-            const WlcTextureId parent = session->renderTargetStack.back();
+        // Keep the failed target on the stack unless the previous framebuffer is
+        // confirmed restored. This prevents subsequent draws from silently
+        // targeting the wrong FBO when rollback itself encounters a GL error.
+        GLuint restoreFramebuffer = 0;
+        int32_t restoreWidth = platformWidth(session);
+        int32_t restoreHeight = platformHeight(session);
+        if (session->renderTargetStack.size() > 1) {
+            const WlcTextureId parent = session->renderTargetStack[
+                    session->renderTargetStack.size() - 2];
             const auto parentFbo = session->resources.renderTargets.find(parent);
             const auto parentTexture = session->resources.textures.find(parent);
-            if (parentFbo != session->resources.renderTargets.end()
-                    && parentTexture != session->resources.textures.end()) {
-                wlc_gles_render_target_restore(renderTargetContext(session), parentFbo->second,
-                        parentTexture->second.width, parentTexture->second.height);
+            if (parentFbo == session->resources.renderTargets.end()
+                    || parentTexture == session->resources.textures.end()) {
+                setLastError("Parent render target disappeared while rolling back failed begin");
+                return false;
             }
+            restoreFramebuffer = parentFbo->second;
+            restoreWidth = static_cast<int32_t>(parentTexture->second.width);
+            restoreHeight = static_cast<int32_t>(parentTexture->second.height);
+        }
+        if (wlc_gles_render_target_restore(renderTargetContext(session), restoreFramebuffer,
+                restoreWidth, restoreHeight)) {
+            session->renderTargetStack.pop_back();
+        } else {
+            const std::string restoreError = getLastError();
+            const std::string message = "Render-target begin failed and previous framebuffer "
+                    "restoration also failed: " + restoreError;
+            setLastError(message.c_str());
         }
         return false;
     }
@@ -845,12 +860,14 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
     if (platformMakeCurrent(session) == false) {
         setPlatformError(session, "Platform make-current during render-target end failed"); return false;
     }
-    session->renderTargetStack.pop_back();
+    // Resolve the destination before changing the logical nesting stack.
+    // Commit the pop only after GLES confirms the framebuffer/viewport restore.
     GLuint restoreFramebuffer = 0;
     int32_t restoreWidth = platformWidth(session);
     int32_t restoreHeight = platformHeight(session);
-    if (!session->renderTargetStack.empty()) {
-        const WlcTextureId parentId = session->renderTargetStack.back();
+    if (session->renderTargetStack.size() > 1) {
+        const WlcTextureId parentId = session->renderTargetStack[
+                session->renderTargetStack.size() - 2];
         const auto parentFbo = session->resources.renderTargets.find(parentId);
         const auto parentTexture = session->resources.textures.find(parentId);
         if (parentFbo == session->resources.renderTargets.end()
@@ -861,8 +878,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
         restoreWidth = static_cast<int32_t>(parentTexture->second.width);
         restoreHeight = static_cast<int32_t>(parentTexture->second.height);
     }
-    return wlc_gles_render_target_restore(renderTargetContext(session),
-            restoreFramebuffer, restoreWidth, restoreHeight);
+    if (!wlc_gles_render_target_restore(renderTargetContext(session),
+            restoreFramebuffer, restoreWidth, restoreHeight)) {
+        return false;
+    }
+    session->renderTargetStack.pop_back();
+    return true;
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(
