@@ -186,8 +186,8 @@ The Engine DEX exposes `assetFailure(cacheKey)`. The production consumer include
 Chat assignment and active display lifetime are separate:
 
 - An assignment records which prepared source belongs to a chat; it does not pin the CPU bitmap.
-- assetActivate(chatId, generation) acquires the active display lease for the exact current assignment generation.
-- assetDeactivate(chatId, generation) releases only the matching active lease. Delayed callbacks from an older generation cannot release a newer lease.
+- assetActivate(chatId, generation) acquires the active display lease for the exact current assignment generation and returns a unique lease token.
+- assetDeactivate(chatId, generation, leaseToken) releases only that exact lease. Re-activating the same chat/assignment creates a new token, so delayed pause/destroy callbacks from an older fragment cannot release the replacement lease.
 - Multiple active chats sharing one cache key keep that shared entry pinned until every matching active lease is released.
 - LRU eviction skips active keys only. Assigned-but-inactive entries remain eligible and can be preloaded again when their chat becomes active.
 - Replacing/removing an assignment automatically clears that chat active lease.
