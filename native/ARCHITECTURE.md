@@ -48,6 +48,12 @@ The native library is split into four layers. The split is intentionally increme
 - The helper requires an already-current GLES context on the render thread. It does not own render-target texture pairs, pooling, nesting, or GPU budget accounting.
 - Blur scratch setup/passes continue to use this low-level utility directly. Render-target lifecycle sequences are orchestrated by the GLES render-target adapter.
 
+### GLES texture-object adapter
+
+- `src/main/cpp/wlc_gles_texture_object_adapter.h/.cpp` orchestrates independent GLES texture-object creation and rollback for a batch. It uses the existing low-level texture utility and checks the batch initialization error contract once after creation.
+- Partial allocation failure deletes every object already created and zeroes the output handles. Batch deletion and single-object deletion are ownership-neutral wrappers; the adapter never registers public handles, changes resource accounting, or owns texture metadata.
+- The graphics core retains the 16-handle admission limit, handle allocation, registry transactions, GPU budget, upload/storage policy, and render-target ownership.
+
 ### GLES pass-state adapter
 
 - `src/main/cpp/wlc_gles_pass_state_adapter.h/.cpp` centralizes shared render-pass transitions: bind a framebuffer, set its viewport, disable blending, and clear the target; restoration binds the requested framebuffer and viewport with an explicit blend-reset policy.
