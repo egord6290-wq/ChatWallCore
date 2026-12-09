@@ -5,8 +5,8 @@
 #include <cstdint>
 
 // Per-session GLES resources for the separable Gaussian blur pipeline.
-// GPU object ownership stays with the graphics session; this adapter owns
-// only the GLES commands and cached program locations.
+// The graphics session owns this state and its lifetime; the adapter performs
+// the GLES commands and stores the per-session shader locations.
 struct WlcGlesBlurState {
     GLuint program = 0;
     GLuint framebuffer = 0;
