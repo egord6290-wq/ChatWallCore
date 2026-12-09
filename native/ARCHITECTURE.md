@@ -244,3 +244,12 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - Pipeline object handles and locations are grouped in `WlcGlesTexturePipeline`; the graphics session remains the lifecycle owner and destroys the bundle while its EGL context is current.
 - The graphics core still owns session/thread checks, EGL activation, frame sequencing, resource registries, and draw orchestration. The compositor adapter continues to consume the same program/VBO/uniform identifiers.
 - Partial initialization is cleaned up transactionally. No public C ABI, JNI, Consumer, shader semantics, or rendering backend changes.
+
+
+### GLES error adapter
+
+- `wlc_gles_error_adapter.h/.cpp` owns the concrete GLES error-queue polling and draining operations used by native adapters.
+- It reports formatted GL failures through narrow error/log callbacks; application error storage and logging remain owned by the graphics core.
+- Frame stale-error cleanup and adapter error checks share this implementation, preserving the existing check-and-drain behavior and error message format.
+- Host smoke coverage verifies clean queues, first-error reporting, draining of subsequent errors, explicit queue clearing, and incomplete callback rejection.
+- `native_graphics.cpp` delegates GLES error inspection and clearing; it no longer calls `glGetError` directly.
