@@ -10,6 +10,7 @@ add_library(
     src/main/cpp/wlc_gles_shader.cpp
     src/main/cpp/wlc_gles_texture.cpp
     src/main/cpp/wlc_gles_texture_resource_adapter.cpp
+    src/main/cpp/wlc_gles_texture_format_adapter.cpp
     src/main/cpp/wlc_gles_error_adapter.cpp
     src/main/cpp/wlc_gles_framebuffer.cpp
     src/main/cpp/wlc_gles_buffer.cpp
@@ -98,6 +99,10 @@ add_executable(wlc_gles_texture_resource_smoke
     src/test/gles_texture_resource_smoke.cpp
     src/main/cpp/wlc_gles_texture_resource_adapter.cpp
 )
+add_executable(wlc_gles_texture_format_smoke
+    src/test/gles_texture_format_smoke.cpp
+    src/main/cpp/wlc_gles_texture_format_adapter.cpp
+)
 add_executable(wlc_gles_error_adapter_smoke
     src/test/gles_error_adapter_smoke.cpp
     src/main/cpp/wlc_gles_error_adapter.cpp
@@ -122,6 +127,7 @@ target_include_directories(wlc_compositor_draw_packet_smoke PRIVATE src/main/cpp
 target_include_directories(wlc_compositor_command_executor_smoke PRIVATE src/main/cpp)
 target_include_directories(wlc_gles_shader_validation_smoke PRIVATE src/main/cpp)
 target_include_directories(wlc_gles_texture_resource_smoke PRIVATE src/main/cpp src/test/stubs)
+target_include_directories(wlc_gles_texture_format_smoke PRIVATE src/main/cpp src/test/stubs)
 target_include_directories(wlc_gles_error_adapter_smoke PRIVATE src/main/cpp src/test/gles_error_stubs)
 target_compile_features(wlc_resource_manager_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_compositor_policy_smoke PRIVATE cxx_std_17)
@@ -130,6 +136,7 @@ target_compile_features(wlc_compositor_draw_packet_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_compositor_command_executor_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_shader_validation_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_texture_resource_smoke PRIVATE cxx_std_17)
+target_compile_features(wlc_gles_texture_format_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_error_adapter_smoke PRIVATE cxx_std_17)
 target_compile_options(wlc_resource_manager_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_compositor_policy_smoke PRIVATE -Wall -Wextra -Werror)
@@ -138,4 +145,5 @@ target_compile_options(wlc_compositor_draw_packet_smoke PRIVATE -Wall -Wextra -W
 target_compile_options(wlc_compositor_command_executor_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_shader_validation_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_texture_resource_smoke PRIVATE -Wall -Wextra -Werror)
+target_compile_options(wlc_gles_texture_format_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_error_adapter_smoke PRIVATE -Wall -Wextra -Werror)

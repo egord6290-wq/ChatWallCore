@@ -2,6 +2,7 @@
 #include "wlc_resource_manager.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_texture_resource_adapter.h"
+#include "wlc_gles_texture_format_adapter.h"
 #include "wlc_gles_error_adapter.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_frame_adapter.h"
@@ -34,14 +35,10 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.29.0";
+constexpr char kVersion[] = "0.30.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
-constexpr GLenum kGlRed = 0x1903;
-constexpr GLenum kGlRg = 0x8227;
-constexpr GLint kGlR8 = 0x8229;
-constexpr GLint kGlRg8 = 0x822B;
 
 
 struct RenderSession {
@@ -821,10 +818,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("Unsupported texture pixel format; expected RGBA8(0), RGB8(1), R8(2) or RG8(3)");
         return false;
     }
-    const uint64_t bpp = format == WLC_PIXEL_FORMAT_RGBA8 ? 4ULL
-            : format == WLC_PIXEL_FORMAT_RGB8 ? 3ULL
-            : format == WLC_PIXEL_FORMAT_RG8 ? 2ULL : 1ULL;
-    const uint64_t bytes = static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * bpp;
+    WlcGlesTextureFormat resolvedFormat{};
+    if (!wlc_gles_texture_format_resolve(static_cast<int32_t>(format), &resolvedFormat)) {
+        setLastError("Unsupported texture pixel format; expected RGBA8(0), RGB8(1), R8(2) or RG8(3)");
+        return false;
+    }
+    const uint64_t bytes = static_cast<uint64_t>(width)
+            * static_cast<uint64_t>(height) * resolvedFormat.bytesPerPixel;
     if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) {
         setLastError("Invalid independent texture dimensions or pixel-format byte size");
         return false;
@@ -851,22 +851,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
         return false;
     }
-    GLenum externalFormat = GL_RGBA;
-    GLint internalFormat = GL_RGBA;
-    if (format == WLC_PIXEL_FORMAT_RGB8) {
-        externalFormat = GL_RGB;
-        internalFormat = GL_RGB;
-    } else if (format == WLC_PIXEL_FORMAT_R8) {
-        externalFormat = kGlRed;
-        internalFormat = kGlR8;
-    } else if (format == WLC_PIXEL_FORMAT_RG8) {
-        externalFormat = kGlRg;
-        internalFormat = kGlRg8;
-    }
     double gpuUploadMs = 0.0;
     if (!wlc_gles_texture_resource_upload(textureResourceContext(session),
             texture.glId, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
-            internalFormat, externalFormat, GL_UNSIGNED_BYTE, pixels, sameStorage,
+            resolvedFormat.internalFormat, resolvedFormat.externalFormat,
+            resolvedFormat.type, pixels, sameStorage,
             "Independent texture update failed", "Independent texture allocation failed",
             &gpuUploadMs)) {
         return false;
