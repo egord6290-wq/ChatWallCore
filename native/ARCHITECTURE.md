@@ -87,7 +87,7 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES frame adapter
 
-- `src/main/cpp/wlc_gles_frame_adapter.h/.cpp` owns the GLES command sequences for standalone clear, compositor-frame initialization, and frame presentation state cleanup.
+- `src/main/cpp/wlc_gles_frame_adapter.h/.cpp` owns the GLES command sequences for compositor-frame initialization and frame presentation state cleanup.
 - The adapter requires an already-current GLES context on the owning render thread and uses the existing framebuffer, program, buffer, and fixed-function state utilities. Error checking and stale-error draining are supplied through explicit callbacks.
 - The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and frame-active state transitions. The adapter does not own EGL/Surface lifecycle or call the platform swap function.
 - Existing command order, clear behavior, transient binding cleanup, and post-present blend state are preserved.
