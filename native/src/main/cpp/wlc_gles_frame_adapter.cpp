@@ -26,6 +26,30 @@ bool checkError(const WlcGlesFrameContext& context, const char* operation) {
 
 }  // namespace
 
+bool wlc_gles_frame_clear_surface(
+        const WlcGlesFrameContext& context,
+        int32_t width, int32_t height,
+        float red, float green, float blue, float alpha) {
+    if (!hasErrorContract(context) || context.clearErrors == nullptr) {
+        setError(context, "GLES frame adapter has no complete clear error contract");
+        return false;
+    }
+    if (width <= 0 || height <= 0) {
+        setError(context, "GLES frame adapter received invalid clear dimensions");
+        return false;
+    }
+
+    // Preserve the standalone clear path's stale-error isolation and check
+    // each state/clear command independently before the platform swap.
+    context.clearErrors(context.userData);
+    wlc_gles_viewport(0, 0, width, height);
+    if (!checkError(context, "glViewport failed")) return false;
+    wlc_gles_clear_color(red, green, blue, alpha);
+    if (!checkError(context, "glClearColor failed")) return false;
+    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
+    return checkError(context, "glClear failed");
+}
+
 bool wlc_gles_frame_begin(
         const WlcGlesFrameContext& context,
         int32_t width, int32_t height,
