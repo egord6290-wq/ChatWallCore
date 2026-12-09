@@ -49,7 +49,6 @@ struct RenderSession {
     WlcGraphicsPlatform platform{};
     bool supportsEs3 = false;
     std::thread::id ownerThread;
-    GLuint texture = 0;
     uint32_t textureWidth = 0;
     uint32_t textureHeight = 0;
     uint64_t textureAllocations = 0;
@@ -162,10 +161,6 @@ void destroySession(RenderSession* session) {
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
-        if (session->texture != 0) {
-            wlc_gles_texture_delete(session->texture);
-            session->texture = 0;
-        }
         wlc_gles_texture_pipeline_destroy(&session->texturePipeline);
     }
 
@@ -280,7 +275,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     const bool sameStorage = session->textureWidth == width
             && session->textureHeight == height;
     if (!wlc_gles_texture_storage_upload(textureStorageContext(session),
-            session->texture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            session->texturePipeline.defaultTexture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
             GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, pixels, sameStorage,
             "RGBA texture update failed", "RGBA texture allocation failed", nullptr)) {
         return false;
@@ -295,7 +290,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 
     wlc_gles_program_use(session->texturePipeline.shaderProgram);
     wlc_gles_active_texture(GL_TEXTURE0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texture);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, session->texturePipeline.defaultTexture);
     wlc_gles_uniform_1i(session->texturePipeline.samplerUniform, 0);
     wlc_gles_uniform_1f(session->texturePipeline.alphaUniform, 1.0f);
     wlc_gles_uniform_4f(session->texturePipeline.tintUniform, 1.0f, 1.0f, 1.0f, 1.0f);
