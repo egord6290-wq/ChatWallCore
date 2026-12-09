@@ -61,6 +61,12 @@ The native library is split into four layers. The split is intentionally increme
 - The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
 - This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
 
+### Compositor policy boundary
+
+- `src/main/cpp/wlc_compositor_policy.h/.cpp` resolves the requested blend mode into a backend-neutral policy: shader mode, color/alpha factors, and whether separate alpha factors are required.
+- It handles Normal/Additive/Multiply/Screen, premultiplied render-target sources, and the existing destination-render-target Normal alpha behavior. It has no GLES dependency and is covered by a compile-time smoke target.
+- `native_graphics.cpp` translates the policy factors to GLES enums and submits them through `wlc_gles_state`; it no longer decides blend factors inline or calls `glBlendFuncSeparate` directly.
+
 ### GLES fixed-function state utility
 
 - `src/main/cpp/wlc_gles_state.h/.cpp` owns the core's viewport, pixel-store, active texture-unit, capability enable/disable, clear-color/clear, and blend-function commands.
