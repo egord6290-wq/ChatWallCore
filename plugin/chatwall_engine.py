@@ -785,8 +785,15 @@ class ChatWallEngineDiagnostics(object):
             self._status = "ChatWallEngine API недоступен — нативное ядро не загружено."
             return False
         try:
-            version = str(self._call("nativeGraphicsVersion"))
-            self._status = "ChatWallEngine GLES " + version + " подключён. Можно запускать EGL-диагностику."
+            engine_version = str(__version__)
+            native_version = str(self._call("nativeGraphicsVersion"))
+            self._status = (
+                "ChatWallEngine " + engine_version
+                + " подключён; ChatWallCore GLES " + native_version
+                + ". Можно запускать EGL-диагностику."
+            )
+            self.log("Diagnostics engine plugin version: ChatWallEngine " + engine_version)
+            self.log("Diagnostics native runtime version: ChatWallCore GLES " + native_version)
             self.log("Diagnostics bound to existing ChatWallEngine DEX/native runtime; no payload reload.")
             self.log(self._status)
             return True
