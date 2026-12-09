@@ -25,6 +25,7 @@ add_library(
     src/main/cpp/wlc_gles_texture_storage_adapter.cpp
     src/main/cpp/wlc_gles_texture_pipeline_adapter.cpp
     src/main/cpp/wlc_gles_texture_draw_adapter.cpp
+    src/main/cpp/wlc_gles_frame_adapter.cpp
     src/main/cpp/native_graphics_android.cpp
     src/main/cpp/native_graphics_jni.cpp
     src/main/cpp/wlc_egl_backend.cpp
