@@ -76,9 +76,11 @@ public final class AssetCacheManagerSmoke {
             check(manager.preload("active-A", "active-shared", activeA, AssetCacheManager.PRIORITY_BACKGROUND,
                     new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "active preload rejected");
             awaitState(manager, "active-shared", 3);
-            check(manager.activate("active-A", activeA), "first active lease rejected");
-            check(manager.activate("active-B", activeB), "second shared active lease rejected");
-            check(!manager.deactivate("active-A", activeA - 1), "stale deactivate released active lease");
+            long activeLeaseA = manager.activate("active-A", activeA);
+            long activeLeaseB = manager.activate("active-B", activeB);
+            check(activeLeaseA > 0L, "first active lease rejected");
+            check(activeLeaseB > 0L, "second shared active lease rejected");
+            check(!manager.deactivate("active-A", activeA, activeLeaseA - 1), "stale deactivate released active lease");
             long blockedGeneration = manager.assign("active-pressure", "active-pressure");
             check(manager.preload("active-pressure", "active-pressure", blockedGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
                     new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "active pressure submission rejected");
@@ -86,10 +88,10 @@ public final class AssetCacheManagerSmoke {
             String activePressure = manager.failure("active-pressure");
             check(activePressure != null && activePressure.contains("active_entries=1") && activePressure.contains("active_bytes=716800"),
                     "active pin diagnostics incorrect: " + activePressure);
-            check(manager.deactivate("active-A", activeA), "first active lease release failed");
+            check(manager.deactivate("active-A", activeA, activeLeaseA), "first active lease release failed");
             check(manager.state("active-shared") == 3, "shared asset evicted while second chat remained active");
-            check(manager.deactivate("active-B", activeB), "second active lease release failed");
-            check(!manager.deactivate("active-B", activeB), "duplicate deactivate was not idempotent");
+            check(manager.deactivate("active-B", activeB, activeLeaseB), "second active lease release failed");
+            check(!manager.deactivate("active-B", activeB, activeLeaseB), "duplicate deactivate was not idempotent");
             check(manager.preload("active-pressure", "active-pressure", blockedGeneration, AssetCacheManager.PRIORITY_BACKGROUND,
                     new Callable<Object>() { @Override public Object call() { return new FakeBitmap(700 * 1024); } }), "pressure retry rejected");
             awaitState(manager, "active-pressure", 3);
@@ -97,18 +99,21 @@ public final class AssetCacheManagerSmoke {
 
             // Reassignment clears the old active lease; stale callbacks cannot release the new generation.
             long replaceOld = manager.assign("replace-chat", "replace-old");
-            check(manager.activate("replace-chat", replaceOld), "old assignment activation failed");
+            long replaceOldLease = manager.activate("replace-chat", replaceOld);
+            check(replaceOldLease > 0L, "old assignment activation failed");
             long replaceNew = manager.assign("replace-chat", "replace-new");
             check(replaceNew != replaceOld, "replacement generation was reused");
-            check(!manager.deactivate("replace-chat", replaceOld), "stale callback released replacement lease");
-            check(!manager.activate("replace-chat", replaceOld), "stale generation acquired an active lease");
-            check(manager.activate("replace-chat", replaceNew), "replacement activation failed");
-            check(manager.deactivate("replace-chat", replaceNew), "replacement deactivation failed");
+            check(!manager.deactivate("replace-chat", replaceOld, replaceOldLease), "stale callback released replacement lease");
+            check(manager.activate("replace-chat", replaceOld) == 0L, "stale generation acquired an active lease");
+            long replaceNewLease = manager.activate("replace-chat", replaceNew);
+            check(replaceNewLease > 0L, "replacement activation failed");
+            check(manager.deactivate("replace-chat", replaceNew, replaceNewLease), "replacement deactivation failed");
 
             long removeGeneration = manager.assign("remove-active-chat", "remove-active-key");
-            check(manager.activate("remove-active-chat", removeGeneration), "removal fixture activation failed");
+            long removeLease = manager.activate("remove-active-chat", removeGeneration);
+            check(removeLease > 0L, "removal fixture activation failed");
             manager.removeAssignment("remove-active-chat");
-            check(!manager.deactivate("remove-active-chat", removeGeneration),
+            check(!manager.deactivate("remove-active-chat", removeGeneration, removeLease),
                     "assignment removal did not clear its active lease");
 
             long oldGeneration = manager.assign("chat-stale", "stale");
@@ -213,8 +218,8 @@ public final class AssetCacheManagerSmoke {
                         @Override public Object call() { return new FakeBitmap(700 * 1024); }
                     }), "active-pressure fixture preload rejected");
             awaitState(manager, "pinned-pressure", 3);
-            check(manager.activate("chat-pinned-pressure", pinnedGeneration),
-                    "active-pressure fixture activation failed");
+            long pinnedLease = manager.activate("chat-pinned-pressure", pinnedGeneration);
+            check(pinnedLease > 0L, "active-pressure fixture activation failed");
             long pinnedPressureGeneration = manager.assign("chat-pinned-pressure-2", "pinned-pressure-2");
             check(manager.preload("chat-pinned-pressure-2", "pinned-pressure-2", pinnedPressureGeneration,
                     AssetCacheManager.PRIORITY_BACKGROUND, new Callable<Object>() {
@@ -227,7 +232,7 @@ public final class AssetCacheManagerSmoke {
                     && pressureFailure.contains("active_entries=")
                     && pressureFailure.contains("active_bytes="),
                     "active CPU budget diagnostics missing: " + pressureFailure);
-            check(manager.deactivate("chat-pinned-pressure", pinnedGeneration),
+            check(manager.deactivate("chat-pinned-pressure", pinnedGeneration, pinnedLease),
                     "active-pressure fixture deactivation failed");
 
             check(manager.preload("chat-decode-failure", "decode-failure", decodeFailureGeneration,
