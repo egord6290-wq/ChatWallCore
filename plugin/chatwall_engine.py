@@ -215,6 +215,8 @@ class ChatWallEnginePlugin(BasePlugin):
             asset_api = {
                 "assign": core.getDeclaredMethod("assetAssign", String, String),
                 "remove_assignment": core.getDeclaredMethod("assetRemoveAssignment", String),
+                "activate": core.getDeclaredMethod("assetActivate", String, Long.TYPE),
+                "deactivate": core.getDeclaredMethod("assetDeactivate", String, Long.TYPE),
                 "preload": core.getDeclaredMethod("assetPreload", String, String, Long.TYPE, Integer.TYPE, callable_class),
                 "get": core.getDeclaredMethod("assetGet", String),
                 "state": core.getDeclaredMethod("assetState", String),
