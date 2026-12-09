@@ -44,9 +44,16 @@ The native library is split into four layers. The split is intentionally increme
 
 ### GLES framebuffer utility
 
-- `src/main/cpp/wlc_gles_framebuffer.h/.cpp` owns framebuffer object creation/deletion, binding, color-texture attachment, and completeness queries.
-- The helper requires an already-current GLES context on the render thread. Framebuffer handles, render-target pooling, nesting, and GPU budget accounting remain owned by the graphics core.
-- Render-target allocation, nested target switching, blur scratch setup/passes, and teardown use this utility; the core no longer calls the GLES framebuffer object API directly.
+- `src/main/cpp/wlc_gles_framebuffer.h/.cpp` owns the low-level framebuffer object commands: creation/deletion, binding, color-texture attachment, and completeness queries.
+- The helper requires an already-current GLES context on the render thread. It does not own render-target texture pairs, pooling, nesting, or GPU budget accounting.
+- Blur scratch setup/passes continue to use this low-level utility directly. Render-target lifecycle sequences are orchestrated by the GLES render-target adapter.
+
+### GLES render-target adapter
+
+- `src/main/cpp/wlc_gles_render_target_adapter.h/.cpp` orchestrates GLES render-target operations: allocate RGBA8 texture storage, create and validate its framebuffer attachment, begin/clear a target, restore a parent or default framebuffer/viewport, and destroy a texture/framebuffer pair.
+- The adapter requires an already-current GLES context on the owning render thread and reports errors through narrow callbacks. It does not own session state, resource handles, the active nesting stack, pool policy, or memory accounting.
+- `ResourceManager` remains the owner of render-target metadata and pool accounting. `native_graphics.cpp` retains API validation, thread/frame checks, handle registration, budget admission, nesting order, and parent lookup.
+- Texture ownership remains single and explicit: active render-target textures are released by the resource-registry teardown path, while the adapter releases both objects when a target is explicitly discarded or a pooled pair is destroyed.
 
 ### GLES draw utility
 
