@@ -32,7 +32,7 @@ The native library is split into four layers. The split is intentionally increme
 
 - Texture sampling application is centralized in `wlc_gles_texture_apply_sampling`. It validates the complete min/mag filter and S/T wrap descriptor before issuing GLES parameter calls. Accepted values remain NEAREST/LINEAR and CLAMP_TO_EDGE/REPEAT/MIRRORED_REPEAT; public API enum mapping and stored per-texture policy remain in the core. Independent texture and compositor mask draw paths share this validation boundary.
 
-- `src/main/cpp/wlc_gles_texture.h/.cpp` owns texture object creation/deletion, binding, sampler parameter initialization/updates, storage allocation, and sub-image updates.
+- `src/main/cpp/wlc_gles_texture.h/.cpp` provides low-level GLES texture commands. The unified `wlc_gles_texture_resource_adapter.h/.cpp` coordinates object creation/deletion, storage allocation/update, upload binding/pixel-store state, and sampler application as one private resource boundary.
 - The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; the utility performs only explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
@@ -228,13 +228,13 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - The backend-neutral executor remains independently host-tested. Android NDK builds compile the GLES adapter for each supported ABI.
 
 
-### GLES texture storage adapter
+### Unified GLES texture resource adapter
 
-- `wlc_gles_texture_storage_adapter.h/.cpp` owns the GLES command sequence for uploading pixels into an existing texture object: texture binding, unpack alignment, storage allocation versus same-storage subimage update, and validated sampling application.
-- The adapter reports GL failures through narrow callbacks and returns the measured storage/upload command duration before error inspection.
-- Pixel-format selection, dimensions, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, and performance labels remain in `native_graphics.cpp` / ResourceManager.
-- The adapter does not create or own texture handles, change the public C ABI, or manage render-target/blur scratch textures; those lifecycles remain with their existing owners.
-- The legacy RGBA preview upload and independent RGBA8/RGB8/R8/RG8 texture upload paths share the same storage command boundary. Sampling application for the independent texture draw path uses the same adapter.
+- `wlc_gles_texture_resource_adapter.h/.cpp` is the single private GLES boundary for independently managed texture objects and their storage: transactional batch creation/rollback, single/batch deletion, storage allocation versus same-size subimage update, upload binding and unpack alignment, and validated sampling application.
+- Object and storage operations share one narrow error context and one render-thread/current-context contract. The adapter reports GL failures through callbacks and returns measured upload-command duration before error inspection.
+- The graphics core retains public handles, registry transactions, format and dimension validation, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, performance labels, and session lifetime.
+- The adapter does not own the session or ResourceManager and does not absorb render-target or Gaussian-blur scratch texture lifecycles. Those remain with their existing owners.
+- Host runtime smoke coverage exercises batch success and rollback, object deletion, allocation/update selection, upload command ordering, sampling success/failure, and missing error callbacks. Android NDK CI compiles the module for all supported ABIs.
 
 
 ### GLES textured-quad pipeline adapter
