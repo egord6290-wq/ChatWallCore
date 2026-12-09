@@ -316,7 +316,7 @@ bool ensureTexturePipeline(RenderSession* session) {
         -1.0f,  1.0f, 0.0f, 0.0f,
          1.0f,  1.0f, 1.0f, 0.0f
     };
-    session->vertexBuffer = wlc_gles_buffer_create(GL_ARRAY_BUFFER, sizeof(drawPacket.vertices), drawPacket.vertices, GL_STATIC_DRAW);
+    session->vertexBuffer = wlc_gles_buffer_create(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
     session->texture = wlc_gles_texture_create(GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
     if (session->vertexBuffer == 0 || session->texture == 0) {
         setLastError("Unable to allocate texture pipeline resources");
@@ -1415,7 +1415,7 @@ static bool drawTextureRegionUvTintMultiMask(
         wlc_gles_blend_func(sourceColor, destinationColor);
     }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, session->vertexBuffer);
-    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(vertices), vertices);
+    wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(drawPacket.vertices), drawPacket.vertices);
     if (!checkGlError("Compositor vertex upload failed")) {
         wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
         return false;
