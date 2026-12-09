@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.35.3-gles-blur-adapter-build1"
+__version__ = "0.35.3-gles-blur-adapter-build2"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1969,6 +1969,135 @@ class ChatWallEngineDiagnostics(object):
                     except Exception:
                         pass
 
+    def _run_gaussian_blur_test(self, renderer_id, generation):
+        self.log("Gaussian blur adapter: testing one-pass, two-pass, scratch reuse and resize.")
+        handle = 0
+        try:
+            handle = int(self._surface_future(
+                generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)
+            ))
+            if handle <= 0:
+                raise RuntimeError("Gaussian blur texture handle creation failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+
+            pixels = self._surface_future(
+                generation, renderer_id, "nativeCreateTestRgbaBuffer",
+                (Integer(128), Integer(96), Integer(1)),
+                (INT_CLASS, INT_CLASS, INT_CLASS)
+            )
+            uploaded = self._surface_future(
+                generation, renderer_id, "nativeUploadTexture",
+                (Integer(renderer_id), Long(handle), pixels, Integer(128), Integer(96)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
+            )
+            if not bool(uploaded):
+                raise RuntimeError("Gaussian blur source upload failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+
+            active_bytes_by_pass = []
+            for radius, expected_updates in ((6, 1), (16, 2)):
+                self._ensure_surface_test_active(generation, renderer_id)
+                blurred = self._surface_future(
+                    generation, renderer_id, "nativeBlurTexture",
+                    (Integer(renderer_id), Long(handle), Integer(radius)),
+                    (INT_CLASS, LONG_CLASS, INT_CLASS)
+                )
+                if not bool(blurred):
+                    raise RuntimeError("Gaussian blur radius " + str(radius) + " failed: " + str(
+                        self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                    ))
+                stats = str(self._surface_future(
+                    generation, renderer_id, "nativeTextureResourceStats",
+                    (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                ))
+                self.log("Gaussian blur radius=" + str(radius) + ": " + stats)
+                if "allocations=1" not in stats or ("updates=" + str(expected_updates)) not in stats:
+                    raise RuntimeError("Gaussian blur texture update counters mismatch: " + stats)
+                marker = "rt_active_bytes="
+                if marker not in stats:
+                    raise RuntimeError("Gaussian blur memory accounting is unavailable: " + stats)
+                active_bytes_by_pass.append(int(stats.split(marker, 1)[1].split()[0]))
+
+            if active_bytes_by_pass[0] != active_bytes_by_pass[1]:
+                raise RuntimeError("Same-size Gaussian blur did not reuse scratch storage: "
+                                   + str(active_bytes_by_pass))
+            drawn = self._surface_future(
+                generation, renderer_id, "nativeDrawTexture",
+                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+            )
+            if not bool(drawn):
+                raise RuntimeError("Gaussian blur visual draw failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+            self.log("Gaussian blur visual frame presented: radius=16, two separable iterations.")
+            Thread.sleep(1200)
+
+            self._ensure_surface_test_active(generation, renderer_id)
+            pixels = self._surface_future(
+                generation, renderer_id, "nativeCreateTestRgbaBuffer",
+                (Integer(160), Integer(96), Integer(2)),
+                (INT_CLASS, INT_CLASS, INT_CLASS)
+            )
+            resized = self._surface_future(
+                generation, renderer_id, "nativeUploadTexture",
+                (Integer(renderer_id), Long(handle), pixels, Integer(160), Integer(96)),
+                (INT_CLASS, LONG_CLASS, BYTEBUFFER_CLASS, INT_CLASS, INT_CLASS)
+            )
+            if not bool(resized):
+                raise RuntimeError("Gaussian blur source resize failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+            blurred = self._surface_future(
+                generation, renderer_id, "nativeBlurTexture",
+                (Integer(renderer_id), Long(handle), Integer(16)),
+                (INT_CLASS, LONG_CLASS, INT_CLASS)
+            )
+            if not bool(blurred):
+                raise RuntimeError("Gaussian blur scratch resize failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+            stats = str(self._surface_future(
+                generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+            ))
+            self.log("Gaussian blur scratch resize: " + stats)
+            if "allocations=2" not in stats or "updates=3" not in stats or "size=160x96" not in stats:
+                raise RuntimeError("Gaussian blur resize/update counters mismatch: " + stats)
+            marker = "rt_active_bytes="
+            if marker not in stats or int(stats.split(marker, 1)[1].split()[0]) == active_bytes_by_pass[1]:
+                raise RuntimeError("Gaussian blur scratch budget did not reflect the resized target: " + stats)
+
+            drawn = self._surface_future(
+                generation, renderer_id, "nativeDrawTexture",
+                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+            )
+            if not bool(drawn):
+                raise RuntimeError("Resized Gaussian blur visual draw failed: " + str(
+                    self._surface_future(generation, renderer_id, "nativeGraphicsLastError")
+                ))
+            self.log("Gaussian blur resized visual frame presented: 160x96, radius=16.")
+            Thread.sleep(1200)
+            self._status = "Успех: Gaussian blur 1/2-pass, scratch reuse/resize, memory accounting and visual output."
+            self.log(self._status)
+        finally:
+            with self._lock:
+                renderer_still_owned = (
+                    not self._unloading
+                    and self._renderer_id == renderer_id
+                    and self._surface_generation == generation
+                )
+            if renderer_still_owned and handle > 0:
+                try:
+                    self._surface_future(
+                        generation, renderer_id, "nativeDeleteTexture",
+                        (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)
+                    )
+                except Exception:
+                    pass
+
     def _run_compositor_test(self, renderer_id, generation):
         self._ensure_surface_test_active(generation, renderer_id)
         self.log("Frame compositor: composing three overlapping GPU texture layers in one presented frame.")
@@ -2937,6 +3066,9 @@ class ChatWallEngineDiagnostics(object):
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: independent texture tests starting.")
                     self._run_independent_texture_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: Gaussian blur adapter tests starting.")
+                    self._run_gaussian_blur_test(renderer_id, generation)
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: compositor regression starting.")
                     self._run_compositor_test(renderer_id, generation)
