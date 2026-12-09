@@ -42,12 +42,13 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.36.4-gles-error-adapter-build1"
+__version__ = "0.36.5-diagnostic-visual-hold-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
 
 LOG_TAG = __id__
+DIAGNOSTIC_VISUAL_HOLD_MS = 500
 IMAGE_PICKER_REQUEST = 62019
 
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
@@ -2460,8 +2461,8 @@ class ChatWallEngineDiagnostics(object):
             scene_render_initial = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render_initial is None or not bool(scene_render_initial):
                 raise RuntimeError("Initial persistent scene render failed")
-            self.log("Scene visual stage 1/3: three original layers — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 1/3: three original layers — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
 
             update_signature = (INT_CLASS, INT_CLASS, DOUBLE_CLASS, DOUBLE_CLASS, DOUBLE_CLASS,
@@ -2493,8 +2494,8 @@ class ChatWallEngineDiagnostics(object):
             scene_render = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render is None or not bool(scene_render):
                 raise RuntimeError("Updated persistent scene render failed")
-            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 2/3: middle layer moved/resized, opacity and fit changed; top layer reordered — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
 
             removed = bool(self._surface_future(generation, renderer_id, 
@@ -2507,8 +2508,8 @@ class ChatWallEngineDiagnostics(object):
             scene_render_after_remove = self._surface_future(generation, renderer_id, "nativeSceneRender", scene_background, render_signature)
             if scene_render_after_remove is None or not bool(scene_render_after_remove):
                 raise RuntimeError("Scene render after removing one layer failed")
-            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene visual stage 3/3: middle layer removed; two layers remain — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
             count_before_clear = int(self._surface_future(generation, renderer_id, "nativeSceneLayerCount", (Integer(renderer_id),), (INT_CLASS,)))
             self.log("Scene clear diagnostic: entries before clear=" + str(count_before_clear))
@@ -2573,8 +2574,8 @@ class ChatWallEngineDiagnostics(object):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Initial hierarchical scene group render failed")
-            self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 1/3: root + nested groups, inherited opacity and sibling order — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
 
             group_update_sig = (INT_CLASS, INT_CLASS, INT_CLASS, DOUBLE_CLASS, INT_CLASS)
@@ -2585,8 +2586,8 @@ class ChatWallEngineDiagnostics(object):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group opacity render failed")
-            self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 2/3: parent opacity changed; nested child receives multiplied inherited opacity — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
@@ -2596,8 +2597,8 @@ class ChatWallEngineDiagnostics(object):
                 scene_background, render_signature)
             if group_render is None or not bool(group_render):
                 raise RuntimeError("Scene group visibility render failed")
-            self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 2 seconds.")
-            Thread.sleep(2000)
+            self.log("Scene groups visual stage 3/3: parent hidden; its nested descendants are omitted while the sibling group remains — hold 0.5 seconds.")
+            Thread.sleep(DIAGNOSTIC_VISUAL_HOLD_MS)
             self._ensure_surface_test_active(generation, renderer_id)
 
             if not bool(self._surface_future(generation, renderer_id, "nativeSceneGroupUpdate",
