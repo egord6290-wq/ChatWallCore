@@ -95,6 +95,7 @@ add_executable(wlc_gles_shader_validation_smoke
 )
 add_executable(wlc_gles_texture_resource_smoke
     src/test/gles_texture_resource_smoke.cpp
+    src/main/cpp/wlc_gles_texture_resource_adapter.cpp
 )
 add_library(wlc_android_api_header_smoke OBJECT
     src/test/android_api_header_smoke.c
