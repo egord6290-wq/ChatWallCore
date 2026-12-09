@@ -64,7 +64,7 @@ The native library is split into four layers. The split is intentionally increme
 ### Compositor policy boundary
 
 - `src/main/cpp/wlc_compositor_policy.h/.cpp` resolves the requested blend mode into a backend-neutral policy: shader mode, color/alpha factors, and whether separate alpha factors are required.
-- It handles Normal/Additive/Multiply/Screen, premultiplied render-target sources, and the existing destination-render-target Normal alpha behavior. It has no GLES dependency and is covered by a compile-time smoke target.
+- It handles Normal/Additive/Multiply/Screen, premultiplied render-target sources, and the existing destination-render-target Normal alpha behavior. It has no GLES dependency and is covered by a host-compiled runtime smoke test in native CI plus a CMake compile target.
 - `native_graphics.cpp` translates the policy factors to GLES enums and submits them through `wlc_gles_state`; it no longer decides blend factors inline or calls `glBlendFuncSeparate` directly.
 
 ### GLES fixed-function state utility
@@ -128,11 +128,11 @@ A full on-device EGL regression sequence was completed against ChatWallEngine GL
 
 ### Validation scope
 
-This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI and the compile-time resource-manager smoke target remain separate build-time checks; the smoke target is not a runtime test.
+This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI builds all Android ABIs. The ResourceManager smoke target remains compile-only; the compositor blend-policy matrix is additionally compiled and executed as a host runtime smoke test.
 
 ## Next separation step
 
-The texture sampling command boundary is now centralized and validates the full descriptor before applying it. The next boundary is isolating compositor policy from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
+The texture sampling command boundary is now centralized and validates the full descriptor before applying it. The blend-policy boundary is now extracted; the next boundary is isolating compositor geometry and mask-combination decisions from GLES command emission. The resource manager is the first extraction of per-session resource ownership; GL destruction remains explicit in the core until a backend-neutral destruction contract is justified. Keep session ownership and composition decisions in the core until a backend-neutral command boundary is justified.
 
 That extraction must preserve:
 
