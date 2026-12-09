@@ -268,8 +268,13 @@ bool frameCheckError(void*, const char* operation) {
     return checkGlError(operation);
 }
 
+void frameClearErrors(void*) {
+    while (glGetError() != GL_NO_ERROR) {
+    }
+}
+
 WlcGlesFrameContext frameContext(RenderSession* session) {
-    return {session, frameSetError, frameCheckError};
+    return {session, frameSetError, frameCheckError, frameClearErrors};
 }
 
 bool ensureTexturePipeline(RenderSession* session) {
@@ -462,15 +467,10 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_clear(
         return false;
     }
 
-    // Discard any stale driver error before validating this frame.
-    while (glGetError() != GL_NO_ERROR) {
+    if (!wlc_gles_frame_clear_surface(frameContext(session), width, height,
+            red, green, blue, alpha)) {
+        return false;
     }
-    wlc_gles_viewport(0, 0, width, height);
-    if (!checkGlError("glViewport failed")) return false;
-    wlc_gles_clear_color(red, green, blue, alpha);
-    if (!checkGlError("glClearColor failed")) return false;
-    wlc_gles_clear(GL_COLOR_BUFFER_BIT);
-    if (!checkGlError("glClear failed")) return false;
 
     if (platformSwapBuffers(session) == false) {
         setPlatformError(session, "Platform swap failed");
