@@ -1,6 +1,6 @@
 # Built-in Effects Pack v1 — Color Adjustment
 
-Status: design proposal for the first additional GLES built-in effect. This document does not change runtime behavior or public API.
+Status: implemented and device-validated v1. The design below is the normative contract for the built-in `color_adjust` pass. Runtime API exposure and the isolated Shader Lab consumer are tracked in the dependent PRs.
 
 ## Scope
 
@@ -47,7 +47,7 @@ The effect changes RGB only and preserves sampled alpha exactly. It must not pre
 6. Failure behavior: invalid parameters rejected before drawing; draw failure publishes no output and restores parent state.
 7. GLES profile parity: descriptor supplies both GLES2 and GLES3 sources and required uniforms are validated.
 
-Host tests can validate descriptor/parameter contracts and pass ordering. Pixel-level output, shader compilation on actual GLES implementations, and visual correctness still require Shader Lab device validation.
+Host tests validate the Color Adjust descriptor contract, including exact parameter count, finite values, inclusive bounds, neutral values, and invalid values. The dedicated contract smoke is registered with CTest and executed in Native CI. These host checks do not replace device-side shader execution and visual validation.
 
 ## Shader Lab validation
 
@@ -57,6 +57,55 @@ Add an isolated Shader Lab control for `Color Adjust` with a known calibration t
 - brightness reduction/increase.
 
 Keep existing Shader Lab controls and the current Effects chain unchanged. Shader Lab remains a separate consumer of ChatWallEngine; it must not embed Engine DEX or native libraries.
+
+## Implementation and validation record
+
+### Implemented contract
+
+- GLES Effects adapter owns the dedicated Color Adjust shader descriptor and executes it through the session Shader Manager.
+- Both GLES 2.0 and GLES 3.0 shader profiles are supplied.
+- The executor-provided output Render Target is used; the input texture remains separate.
+- Runtime API exposes the stable built-in pass ID `color_adjust` (type 3) and validates all three finite parameters at the Java and native boundaries.
+- Parameter order remains brightness, contrast, saturation. The shader applies saturation, contrast around 0.5, then brightness; RGB is clamped and sampled alpha is preserved.
+- Shader Lab is a separate consumer. It contains no Engine DEX or native graphics payload.
+
+### Automated validation
+
+- Color Adjust contract smoke is built and registered as a host CTest.
+- Native host smoke/CTest and Android builds passed for arm64-v8a, armeabi-v7a, and x86_64.
+- Effects Runtime API smoke passed, including neutral values, inclusive parameter bounds, out-of-range values, NaN/Infinity, and unsupported pass IDs.
+- Engine + ChatLiveWallpapers packaging CI passed; the package check confirmed both required production diagnostics remain present.
+- Shader Lab package CI passed and retained all pre-existing modes.
+
+### Device validation
+
+Device: Redmi Note 14 4G, Android 16  
+Shader Lab: `0.2.1-color-adjust-build1`  
+Native/Engine GLES runtime marker reported by the plugin: `0.36.3-color-adjust-build1`
+
+The user ran the isolated Shader Lab on the device using the `calibration-8x8-v2` texture.
+
+| Scenario | Device result |
+|---|---|
+| Initial Normal frame | Presented |
+| Color Adjust — neutral (0, 1, 1) | Completed and presented |
+| Color Adjust — brightness (+0.18, 1, 1) | Completed and presented |
+| Color Adjust — contrast (0, 1.55, 1) | Completed and presented |
+| Color Adjust — saturation (0, 1, 1.65) | Completed and presented |
+| Repeated neutral preset after non-neutral presets | Completed and presented |
+| Effects chain: Normal → Tint → Gaussian Blur | Completed and presented |
+| Standalone Gaussian Blur | Completed and presented |
+| Alpha Preview, Red-to-Alpha, Normal, Tint, Grayscale | All presented after Color Adjust |
+| Output texture reuse | Color Adjust reused output texture ID 2; source texture ID 1 remained separate |
+| Surface teardown | Surface destroyed callback and session close request observed |
+
+The user visually confirmed that the four Color Adjust presets matched their intended appearance. This is a successful device validation of the implemented preset paths and their integration with the existing Shader Lab modes.
+
+### Validation limits
+
+- The device run exercised the four published presets, not every possible float value in the supported ranges.
+- The log confirms frame presentation; pixel-by-pixel numerical comparison and a full parameter sweep were not performed.
+- The log ends with Surface destroyed and session close requested. It is not treated as an independent proof of a forced EGL context-loss recovery scenario.
 
 ## Non-goals
 
