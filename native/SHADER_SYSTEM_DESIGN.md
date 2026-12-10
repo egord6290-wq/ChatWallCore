@@ -180,3 +180,12 @@ Device acceptance remains separate from host packaging: verify Engine discovery,
 - Fix dynamic-proxy listener constructors by invoking the generated Java proxy superclass initializer before storing Python callback/session state. This applies to TextureView, click, and dialog-dismiss listeners.
 - Add an isolated 500-entry Shader Lab log buffer with timestamps, traceback capture, a selectable in-plugin log viewer, and clipboard export. Logs cover plugin/session startup, UI effect clicks, Surface lifecycle, renderer/texture setup, frame submission, worker failures, and teardown.
 - Logging remains local to Shader Lab and does not change ChatWallEngine diagnostics or ChatLiveWallpapers.
+
+
+## Shader Lab build 0.1.2 — Activity-owned windows
+
+- Resolve the current ExteraGram Activity from `get_last_fragment().getParentActivity()`, with `LaunchActivity.instance` as a fallback.
+- Reject missing, finishing, or destroyed Activities before constructing any window.
+- Construct the Shader Lab Dialog and all child views with the live Activity context, never `ApplicationLoader.applicationContext`.
+- Use the same Activity resolver for the in-plugin diagnostic log viewer. Keep application context only for non-window services such as clipboard access.
+- This fixes the `WindowManager.BadTokenException: token null` observed when showing the Shader Lab dialog.

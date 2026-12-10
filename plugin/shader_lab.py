@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.1-shader-lab-build2"
+__version__ = "0.1.2-shader-lab-build3"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -482,13 +482,31 @@ class ChatWallShaderLabPlugin(BasePlugin):
         except Exception as error:
             self.log_exception("Не удалось скопировать логи", error)
 
+    def _activity(self):
+        """Return a live Activity; applicationContext cannot own Dialog windows."""
+        from client_utils import get_last_fragment
+        fragment = get_last_fragment()
+        activity = fragment.getParentActivity() if fragment is not None else None
+        source = "active fragment"
+        if activity is None:
+            activity = _J("org.telegram.ui.LaunchActivity").instance
+            source = "LaunchActivity.instance"
+        if activity is None:
+            raise RuntimeError("Нет активной Activity ExteraGram для показа окна")
+        if activity.isFinishing():
+            raise RuntimeError("Activity ExteraGram уже завершает работу")
+        try:
+            if activity.isDestroyed():
+                raise RuntimeError("Activity ExteraGram уже уничтожена")
+        except AttributeError:
+            pass
+        self.log("Resolved UI Activity from " + source)
+        return activity
+
     def _open_logs_from_settings(self):
         try:
-            from client_utils import get_last_fragment
-            fragment = get_last_fragment()
-            if fragment is None:
-                raise RuntimeError("Нет активного окна для просмотра логов")
-            self._show_logs_dialog(fragment.getContext())
+            activity = self._activity()
+            self._show_logs_dialog(activity)
         except Exception as error:
             self.log_exception("Не удалось открыть просмотр логов", error)
 
@@ -538,7 +556,9 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 pass
             self.session.close()
             self.session = None
+        activity = None
         try:
+            activity = self._activity()
             runtime = self._runtime_api()
             self.log("Engine runtime API connected; version=" + str(runtime.get("version", "unknown")))
             Dialog = _J("android.app.Dialog")
@@ -548,21 +568,21 @@ class ChatWallShaderLabPlugin(BasePlugin):
             TextureView = _J("android.view.TextureView")
             LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
 
-            dialog = Dialog(self.ctx)
+            dialog = Dialog(activity)
             dialog.setTitle(String("ChatWall Shader Lab"))
-            root = LinearLayout(self.ctx)
+            root = LinearLayout(activity)
             root.setOrientation(LinearLayout.VERTICAL)
             root.setPadding(16, 12, 16, 12)
 
-            controls = LinearLayout(self.ctx)
+            controls = LinearLayout(activity)
             controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
-            session.status_view = TextView(self.ctx)
+            session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
             session.status_view.setText(String("Ожидание GLES Surface…"))
 
             def add_effect_button(label, effect):
-                button = Button(self.ctx)
+                button = Button(activity)
                 button.setText(String(label))
                 button.setAllCaps(False)
                 def on_effect_click(selected=effect):
@@ -578,7 +598,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button("Ч/Б", "grayscale")
             add_effect_button("R → Alpha", "red_alpha")
 
-            texture_view = TextureView(self.ctx)
+            texture_view = TextureView(activity)
             texture_view.setOpaque(True)
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
             session.texture_view = texture_view
@@ -598,7 +618,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             self.log_exception("Shader Lab open failed", error)
             try:
                 from android.widget import Toast
-                Toast.makeText(self.ctx, String(str(error)), Toast.LENGTH_LONG).show()
+                Toast.makeText(activity if activity is not None else self.ctx, String(str(error)), Toast.LENGTH_LONG).show()
             except Exception:
                 pass
 
