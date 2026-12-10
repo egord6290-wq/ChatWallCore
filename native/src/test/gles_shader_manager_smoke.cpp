@@ -238,6 +238,47 @@ int main() {
     mismatchedUniform.clear();
     mismatchedType = 0;
 
+    // Strict custom interfaces reject any linked active uniform not declared by the descriptor.
+    static const char* extraUniformFragment =
+            "precision mediump float; uniform float uAmount; uniform sampler2D uExtra;"
+            "void main(){gl_FragColor=vec4(uAmount)+texture2D(uExtra,vec2(0.0));}";
+    const WlcGlesShaderUniformDesc strictDeclared[] = {
+        {"uAmount", WlcGlesUniformType::Float, true}
+    };
+    const WlcGlesShaderDesc strictExtraDesc{
+        "strict-extra-uniform", 1, vertex, extraUniformFragment, nullptr, nullptr,
+        attributes, 1, strictDeclared, 1, true
+    };
+    WlcGlesShaderHandle strictExtra = 99;
+    const size_t beforeStrictExtra = manager.size();
+    const unsigned int deletesBeforeStrictExtra = deleteProgramCalls;
+    assert(!manager.resolve(strictExtraDesc, &strictExtra));
+    assert(strictExtra == 0 && manager.size() == beforeStrictExtra);
+    assert(deleteProgramCalls == deletesBeforeStrictExtra + 1);
+    assert(std::strstr(lastError, "undeclared active uniform") != nullptr);
+
+    // Custom Engine texture binding is reflected as sampler2D, not generic int.
+    static const char* customFragment =
+            "precision mediump float; uniform sampler2D uTexture;"
+            "uniform float uParam_brightness;"
+            "void main(){gl_FragColor=texture2D(uTexture,vec2(uParam_brightness));}";
+    const WlcGlesShaderUniformDesc customUniforms[] = {
+        {"uTexture", WlcGlesUniformType::Sampler2D, true},
+        {"uParam_brightness", WlcGlesUniformType::Float, true}
+    };
+    const WlcGlesShaderDesc customDesc{
+        "strict-custom-valid", 1, vertex, customFragment, nullptr, nullptr,
+        attributes, 1, customUniforms, 2, true
+    };
+    WlcGlesShaderHandle customHandle = 0;
+    assert(manager.resolve(customDesc, &customHandle) && customHandle != 0);
+    assert(manager.bind(customHandle));
+    assert(manager.setInt(customHandle, "uTexture", 0));
+    assert(manager.setFloat(customHandle, "uParam_brightness", 0.25f));
+    manager.unbind();
+    assert(manager.release(customHandle));
+    uniformCalls = 0;
+
     assert(manager.bind(first));
     GLuint resolvedProgram = 0;
     GLint resolvedAttribute = -1;

@@ -102,19 +102,23 @@ The first internal custom-shader foundation is deliberately CPU-only:
 - Registration validates the `custom.<namespace>.<name>` ID, positive revision, per-profile and combined UTF-8 source limits, parameter count/name uniqueness, supported parameter types, finite defaults, and inclusive bounds.
 - Identical ID/revision/content registration is idempotent. The same ID/revision with different content is rejected; a new revision may coexist without replacing the old descriptor.
 - Registry IDs are monotonically allocated and are not reused after unregister. The registry remains intact when the EGL context is lost and is cleared only when the renderer session is shut down.
+- Both source variants are token-checked at registration: exactly one Engine-owned `uniform sampler2D uTexture` and one correctly typed `uParam_<name>` per parameter are required.
+- Arrays, uniform blocks, comma declarations, unknown/reserved uniform names, duplicate declarations, missing parameters, extra samplers, and mismatched parameter types are rejected.
+- The CPU binding builder maps the Engine sampler and each `uParam_<name>` to a typed binding with its stable parameter index.
 - The registry does not compile or execute source and is not exposed through JNI or the public Runtime API yet.
 
 ### Linked uniform reflection
 
 After a program links, the GLES Shader Manager enumerates active uniforms with `glGetActiveUniform` and validates each declared uniform against the driver's linked interface before publishing a cache record:
 
-- `Int` accepts GL integer and 2D sampler uniforms; `Float`, `Vec2`, and `Vec4` require their exact GLES types.
+- `Int` accepts only GL integer uniforms; `Sampler2D` is a distinct Engine-owned binding and accepts only GL sampler2D. `Float`, `Vec2`, and `Vec4` require their exact GLES types.
 - Float-array declarations carry an expected element count; the linked array length must match exactly, and updates cannot exceed that length.
 - The driver-reported `name[0]` form for arrays is normalized to the descriptor's base name.
 - Missing required uniforms, type mismatches, and array-size mismatches delete the partial program while the context is healthy and never enter the cache.
+- Strict custom-interface mode rejects every linked active uniform that is not explicitly declared in the Shader Manager descriptor; duplicate reflected names are rejected as malformed reflection.
 - Reflection failures are checked through the renderer's existing context/error callback before further GL work.
 
-This foundation hardens all current Shader Manager clients, including the textured-quad and Gaussian Blur programs. It does not yet expose arbitrary GLSL or a custom Effects pass.
+This foundation hardens all current Shader Manager clients, including the textured-quad and Gaussian Blur programs. The strict mode and typed binding map are ready for the next custom-pass integration stage; arbitrary GLSL is not yet compiled or executed.
 
 ## Shader profiles and compatibility
 
@@ -348,3 +352,18 @@ The bounded built-in chain is now reachable from the standalone ChatWallEngine r
 - The private JNI bridge is additive. The public Graphics Core C ABI remains unchanged, and the Consumer plugin does not acquire a graphics dependency.
 
 No arbitrary GLSL source or custom program injection is part of this API. Additional built-ins and higher-level presets remain separate, versioned additions.
+
+
+## Internal custom GLSL Effects pass execution
+
+The next Shader System stage connects the session-owned custom descriptor registry, strict GLES Shader Manager interface validation, and the existing linear Effects executor. This remains an internal native renderer capability; no public Runtime API, JNI, C ABI, Consumer Plugin, or Shader Lab changes are included.
+
+- `WlcEffectsPass` carries a session-scoped opaque custom descriptor ID and a const typed parameter snapshot. Existing built-in pass fields and their meanings remain unchanged.
+- `WlcGlesRendererSession` injects its own CPU-only registry into the GLES Effects adapter. The adapter rejects stale IDs, ID/revision mismatches, built-in/custom payload mixing, and auxiliary-target requests for custom shaders.
+- The GLES adapter constructs a temporary Shader Manager descriptor from the registry-owned source variants and typed uniform binding metadata. It always supplies the Engine-owned full-screen vertex shader and fixed `aPosition` / `aTexCoord` bindings, enables strict active-uniform reflection, and resolves through the existing per-session LRU cache.
+- Each pass binds only the Engine source sampler and declared `uParam_*` values. Float, Int, Vec2, and Vec4 use their matching Shader Manager setters. An omitted snapshot selects descriptor defaults; a supplied snapshot must be complete, correctly typed, finite, and within inclusive bounds.
+- All custom passes are preflighted before Effects scratch-target acquisition or the first draw. Source/output texture aliasing is rejected. Each pass writes to the executor-selected output Render Target and the executor restores the parent framebuffer/viewport and releases scratch targets through its existing lifecycle.
+- The custom path uses the same Bitmap-versus-Render-Target UV selection as built-in Effects passes. It does not create, retain, or expose GLES objects outside the renderer session.
+- A dedicated GLES host integration smoke covers GLES3 and GLES2 source selection, reflected sampler and all typed uniforms, program cache reuse across repeated passes, distinct per-pass snapshots, default values, two-pass ping-pong, target release/restoration, and invalid-range rejection before GPU work.
+
+Host stubs prove command sequencing and contract enforcement, not driver compilation or rendered pixel correctness. The next stages are additive Runtime API snapshot copying and isolated Shader Lab device validation on GLES3 and GLES2-capable contexts.

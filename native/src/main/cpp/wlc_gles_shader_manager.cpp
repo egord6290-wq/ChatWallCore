@@ -58,7 +58,10 @@ bool readActiveUniforms(GLuint program,
             record.name = normalizedUniformName(name.data());
             record.type = type;
             record.arraySize = arraySize;
-            if (record.name.empty()) return false;
+            if (record.name.empty() || type == 0) return false;
+            for (const ActiveUniformRecord& previous : *output) {
+                if (previous.name == record.name) return false;
+            }
             output->push_back(std::move(record));
         }
     } catch (...) {
@@ -70,7 +73,9 @@ bool readActiveUniforms(GLuint program,
 bool reflectedTypeMatches(WlcGlesUniformType expected, GLenum actual) noexcept {
     switch (expected) {
         case WlcGlesUniformType::Int:
-            return actual == GL_INT || actual == GL_SAMPLER_2D;
+            return actual == GL_INT;
+        case WlcGlesUniformType::Sampler2D:
+            return actual == GL_SAMPLER_2D;
         case WlcGlesUniformType::Float:
         case WlcGlesUniformType::FloatArray:
             return actual == GL_FLOAT;
@@ -157,6 +162,7 @@ std::string WlcGlesShaderManager::makeKey(const WlcGlesShaderDesc& desc) const {
     }
     key += std::to_string(desc.uniformCount);
     key += '|';
+    key += desc.strictUniformInterface ? "strict|" : "permissive|";
     for (uint32_t i = 0; i < desc.uniformCount; ++i) {
         append(desc.uniforms[i].name);
         key += std::to_string(static_cast<unsigned int>(desc.uniforms[i].type));
@@ -269,6 +275,23 @@ bool WlcGlesShaderManager::resolve(
         setError("Unable to reflect linked shader uniforms");
         wlc_gles_program_delete(bindingsProgram);
         return false;
+    }
+    if (desc.strictUniformInterface) {
+        for (const ActiveUniformRecord& active : activeUniforms) {
+            bool declared = false;
+            for (uint32_t i = 0; i < desc.uniformCount; ++i) {
+                if (desc.uniforms[i].name != nullptr
+                        && active.name == desc.uniforms[i].name) {
+                    declared = true;
+                    break;
+                }
+            }
+            if (!declared) {
+                setError("Linked shader contains an undeclared active uniform");
+                wlc_gles_program_delete(bindingsProgram);
+                return false;
+            }
+        }
     }
 
     ProgramRecord record;
@@ -437,7 +460,9 @@ bool WlcGlesShaderManager::setInt(
     ProgramRecord* record = find(handle);
     if (!validateHandle(record) || boundHandle_ != handle) return false;
     const UniformRecord* uniform = findUniform(*record, name);
-    if (uniform == nullptr || uniform->type != WlcGlesUniformType::Int
+    if (uniform == nullptr
+            || (uniform->type != WlcGlesUniformType::Int
+                && uniform->type != WlcGlesUniformType::Sampler2D)
             || uniform->location < 0) {
         setError("Shader integer uniform is missing or has a type mismatch");
         return false;

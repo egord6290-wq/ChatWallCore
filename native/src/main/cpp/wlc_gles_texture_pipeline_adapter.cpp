@@ -129,13 +129,13 @@ bool wlc_gles_texture_pipeline_ensure(
             {"aTexCoord", 1, true}
         };
         static const WlcGlesShaderUniformDesc uniforms[] = {
-            {"uTexture", WlcGlesUniformType::Int, true},
+            {"uTexture", WlcGlesUniformType::Sampler2D, true},
             {"uAlpha", WlcGlesUniformType::Float, true},
             {"uTint", WlcGlesUniformType::Vec4, true},
-            {"uMask", WlcGlesUniformType::Int, true},
+            {"uMask", WlcGlesUniformType::Sampler2D, true},
             {"uMaskEnabled", WlcGlesUniformType::Float, true},
             {"uMaskMode", WlcGlesUniformType::Float, true},
-            {"uMask2", WlcGlesUniformType::Int, true},
+            {"uMask2", WlcGlesUniformType::Sampler2D, true},
             {"uMask2Enabled", WlcGlesUniformType::Float, true},
             {"uMask2Mode", WlcGlesUniformType::Float, true},
             {"uMaskCombine", WlcGlesUniformType::Float, true},

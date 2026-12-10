@@ -15,6 +15,7 @@
 #include "wlc_gles_shader_manager.h"
 
 #include <cmath>
+#include <vector>
 
 namespace {
 
@@ -47,7 +48,7 @@ const WlcGlesShaderDesc& colorAdjustShaderDescriptor() {
         {"aPosition", 0, true}, {"aTexCoord", 1, true}
     };
     static const WlcGlesShaderUniformDesc uniforms[] = {
-        {"uTexture", WlcGlesUniformType::Int, true},
+        {"uTexture", WlcGlesUniformType::Sampler2D, true},
         {"uBrightness", WlcGlesUniformType::Float, true},
         {"uContrast", WlcGlesUniformType::Float, true},
         {"uSaturation", WlcGlesUniformType::Float, true}
@@ -62,6 +63,161 @@ const WlcGlesShaderDesc& colorAdjustShaderDescriptor() {
 
 void setError(const WlcGlesEffectsContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
+}
+
+bool executeCustomShaderPass(const WlcGlesEffectsContext& context,
+        const WlcCustomShaderDescriptor& descriptor,
+        const std::vector<WlcCustomShaderUniformBinding>& bindings,
+        const WlcEffectsPass& pass, uint64_t inputTexture,
+        bool inputIsRenderTarget, const WlcEffectsTarget& output) {
+    if (context.shaderManager == nullptr || context.texturePipeline == nullptr
+            || context.shaderManager->contextIsLost()
+            || inputTexture == 0 || output.texture == 0 || output.framebuffer == 0
+            || inputTexture == output.texture
+            || inputTexture > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
+            || output.texture > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
+            || output.framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
+            || pass.parameters != nullptr || pass.parameterCount != 0
+            || pass.auxiliaryTargetCount != 0) {
+        setError(context, "Invalid custom shader pass payload or Render Target");
+        return false;
+    }
+
+    static const char* vertexEs2 =
+        "attribute vec2 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const char* vertexEs3 =
+        "#version 300 es\\nin vec2 aPosition; in vec2 aTexCoord; out vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const WlcGlesShaderAttributeDesc attributes[] = {
+        {"aPosition", 0, true}, {"aTexCoord", 1, true}
+    };
+
+    WlcGlesShaderUniformDesc uniforms[WlcCustomShaderRegistry::kMaxParameterCount + 1]{};
+    uint32_t uniformCount = 0;
+    for (const WlcCustomShaderUniformBinding& binding : bindings) {
+        if (uniformCount >= WlcCustomShaderRegistry::kMaxParameterCount + 1) {
+            setError(context, "Custom shader uniform binding count exceeds the v1 limit");
+            return false;
+        }
+        WlcGlesUniformType type = WlcGlesUniformType::Float;
+        switch (binding.kind) {
+            case WlcCustomShaderUniformKind::TextureSampler2D:
+                type = WlcGlesUniformType::Sampler2D;
+                break;
+            case WlcCustomShaderUniformKind::ParameterFloat:
+                type = WlcGlesUniformType::Float;
+                break;
+            case WlcCustomShaderUniformKind::ParameterInt:
+                type = WlcGlesUniformType::Int;
+                break;
+            case WlcCustomShaderUniformKind::ParameterVec2:
+                type = WlcGlesUniformType::Vec2;
+                break;
+            case WlcCustomShaderUniformKind::ParameterVec4:
+                type = WlcGlesUniformType::Vec4;
+                break;
+        }
+        uniforms[uniformCount++] = {binding.uniformName.c_str(), type, true, 1};
+    }
+
+    const WlcGlesShaderDesc shaderDesc{
+        descriptor.id.c_str(), descriptor.revision,
+        vertexEs2, descriptor.gles2FragmentSource.c_str(),
+        vertexEs3, descriptor.gles3FragmentSource.c_str(),
+        attributes, static_cast<uint32_t>(sizeof(attributes) / sizeof(attributes[0])),
+        uniforms, uniformCount, true
+    };
+    WlcGlesShaderHandle handle = 0;
+    if (!context.shaderManager->resolve(shaderDesc, &handle)) return false;
+
+    GLint position = -1;
+    GLint texCoord = -1;
+    if (!context.shaderManager->getAttributeLocation(handle, "aPosition", &position)
+            || !context.shaderManager->getAttributeLocation(handle, "aTexCoord", &texCoord)
+            || position < 0 || texCoord < 0) {
+        setError(context, "Custom shader Engine vertex interface is unavailable");
+        return false;
+    }
+
+    const WlcGlesRenderTargetContext targetContext{
+        context.userData, context.setError, context.checkError};
+    if (!wlc_gles_render_target_begin(targetContext,
+            static_cast<GLuint>(output.framebuffer), output.width, output.height,
+            0.0f, 0.0f, 0.0f, 0.0f)
+            || !context.shaderManager->bind(handle)) return false;
+
+    wlc_gles_viewport(0, 0, static_cast<GLsizei>(output.width),
+                      static_cast<GLsizei>(output.height));
+    wlc_gles_disable(GL_BLEND);
+    wlc_gles_active_texture(GL_TEXTURE0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(inputTexture));
+    const WlcGlesTexturePipeline& pipeline = *context.texturePipeline;
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, inputIsRenderTarget
+            ? pipeline.renderTargetVertexBuffer : pipeline.vertexBuffer);
+
+    bool uniformsSet = context.shaderManager->setInt(handle, "uTexture", 0);
+    for (const WlcCustomShaderUniformBinding& binding : bindings) {
+        if (!uniformsSet || binding.kind == WlcCustomShaderUniformKind::TextureSampler2D) {
+            continue;
+        }
+        WlcCustomShaderParameterValue defaultValue{};
+        const WlcCustomShaderParameterValue* selectedValue = nullptr;
+        if (pass.customParameterCount == 0) {
+            const WlcCustomShaderParameter& parameter =
+                    descriptor.parameters[binding.parameterIndex];
+            defaultValue.type = parameter.type;
+            defaultValue.intValue = parameter.intDefault;
+            for (uint32_t component = 0; component < 4; ++component) {
+                defaultValue.values[component] = parameter.defaultValues[component];
+            }
+            selectedValue = &defaultValue;
+        } else {
+            selectedValue = &pass.customParameterValues[binding.parameterIndex];
+        }
+        const WlcCustomShaderParameterValue& value = *selectedValue;
+        switch (binding.kind) {
+            case WlcCustomShaderUniformKind::TextureSampler2D:
+                break;
+            case WlcCustomShaderUniformKind::ParameterFloat:
+                uniformsSet = context.shaderManager->setFloat(
+                        handle, binding.uniformName.c_str(), value.values[0]);
+                break;
+            case WlcCustomShaderUniformKind::ParameterInt:
+                uniformsSet = context.shaderManager->setInt(
+                        handle, binding.uniformName.c_str(), value.intValue);
+                break;
+            case WlcCustomShaderUniformKind::ParameterVec2:
+                uniformsSet = context.shaderManager->setVec2(
+                        handle, binding.uniformName.c_str(),
+                        value.values[0], value.values[1]);
+                break;
+            case WlcCustomShaderUniformKind::ParameterVec4:
+                uniformsSet = context.shaderManager->setVec4(
+                        handle, binding.uniformName.c_str(),
+                        value.values[0], value.values[1],
+                        value.values[2], value.values[3]);
+                break;
+        }
+    }
+
+    const WlcGlesVertexAttribute vertexAttributes[] = {
+        {static_cast<GLuint>(position), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 0},
+        {static_cast<GLuint>(texCoord), 2, GL_FLOAT, GL_FALSE,
+         4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+    };
+    const bool drawn = uniformsSet && wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4,
+            vertexAttributes, sizeof(vertexAttributes) / sizeof(vertexAttributes[0]));
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
+    context.shaderManager->unbind();
+    if (!drawn) {
+        setError(context, "GLES custom shader pass draw failed");
+        return false;
+    }
+    return context.checkError != nullptr
+            && context.checkError(context.userData, "GLES custom shader pass failed");
 }
 
 bool acquireIntermediate(void* userData, uint32_t width, uint32_t height,
@@ -100,6 +256,28 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
             || pipeline.texCoordAttribute < 0) {
         setError(*context, "Effects pass requires the initialized session texture pipeline");
         return false;
+    }
+
+    if (pass.customShaderId != 0) {
+        if (context->customShaderRegistry == nullptr) {
+            setError(*context, "Custom shader registry is unavailable for this renderer session");
+            return false;
+        }
+        const WlcCustomShaderDescriptor* descriptor =
+                context->customShaderRegistry->find(pass.customShaderId);
+        if (descriptor == nullptr || pass.id == nullptr
+                || descriptor->id != pass.id || descriptor->revision != pass.revision) {
+            setError(*context, "Custom shader pass references an unknown descriptor revision");
+            return false;
+        }
+        const auto* bindings =
+                context->customShaderRegistry->findUniformBindings(pass.customShaderId);
+        if (bindings == nullptr) {
+            setError(*context, "Custom shader descriptor has no validated uniform bindings");
+            return false;
+        }
+        return executeCustomShaderPass(*context, *descriptor, *bindings, pass,
+                inputTexture, inputIsRenderTarget, output);
     }
 
     const bool isNormal = pass.id != nullptr && std::strcmp(pass.id, "normal") == 0;
@@ -277,8 +455,39 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
         setError(context, "Invalid or lost GLES Effects execution context");
         return invalid;
     }
+    if (execution.passes == nullptr || execution.passCount == 0
+            || execution.passCount > WLC_EFFECTS_MAX_PASSES) {
+        setError(context, "Invalid Effects pass list before GLES preflight");
+        invalid.status = WlcEffectsResult::InvalidArguments;
+        return invalid;
+    }
     for (uint32_t i = 0; i < execution.passCount; ++i) {
         const WlcEffectsPass& pass = execution.passes[i];
+        if (pass.customShaderId != 0) {
+            const WlcCustomShaderDescriptor* descriptor =
+                    context.customShaderRegistry == nullptr ? nullptr
+                    : context.customShaderRegistry->find(pass.customShaderId);
+            const auto* bindings = context.customShaderRegistry == nullptr ? nullptr
+                    : context.customShaderRegistry->findUniformBindings(pass.customShaderId);
+            if (descriptor == nullptr || bindings == nullptr
+                    || bindings->size() != descriptor->parameters.size() + 1
+                    || pass.id == nullptr
+                    || descriptor->id != pass.id || descriptor->revision != pass.revision
+                    || pass.parameters != nullptr || pass.parameterCount != 0
+                    || pass.auxiliaryTargetCount != 0
+                    || !WlcCustomShaderRegistry::validateParameterValues(
+                            *descriptor, pass.customParameterValues,
+                            pass.customParameterCount)) {
+                setError(context, "Custom shader pass failed descriptor or parameter preflight");
+                invalid.status = WlcEffectsResult::InvalidPass;
+                return invalid;
+            }
+        } else if (pass.customParameterValues != nullptr || pass.customParameterCount != 0
+                || (pass.id != nullptr && std::strncmp(pass.id, "custom.", 7) == 0)) {
+            setError(context, "Custom shader pass is missing its session descriptor handle");
+            invalid.status = WlcEffectsResult::InvalidPass;
+            return invalid;
+        }
         if (pass.id != nullptr && std::strcmp(pass.id, "color_adjust") == 0
                 && !wlc_color_adjust_pass_valid(pass)) {
             setError(context, "Color Adjust pass parameters are outside the validated contract");

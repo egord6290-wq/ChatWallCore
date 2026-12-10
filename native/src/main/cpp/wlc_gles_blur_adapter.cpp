@@ -84,7 +84,7 @@ const WlcGlesShaderDesc& blurShaderDescriptor() {
         {"aPosition", 0, true}, {"aTexCoord", 1, true}
     };
     static const WlcGlesShaderUniformDesc uniforms[] = {
-        {"uTexture", WlcGlesUniformType::Int, true},
+        {"uTexture", WlcGlesUniformType::Sampler2D, true},
         {"uTexelSize", WlcGlesUniformType::Vec2, true},
         {"uDirection", WlcGlesUniformType::Vec2, true},
         {"uRadius", WlcGlesUniformType::Float, true},
