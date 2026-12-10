@@ -181,5 +181,90 @@ int main() {
     assert(!wlc_gles_texture_resource_apply_sampling(
             incomplete, 7, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(state.error == "GLES texture-resource adapter has no GL error callback");
+
+    // Invalid batch arguments are rejected without issuing GL commands.
+    gl.calls.clear();
+    state.error.clear();
+    GLuint invalidBatch[2] = {77, 88};
+    assert(!wlc_gles_texture_resource_create_batch(
+            context, 0, invalidBatch, WlcTextureSampling{}, "invalid batch"));
+    assert(invalidBatch[0] == 77 && invalidBatch[1] == 88);
+    assert(!wlc_gles_texture_resource_create_batch(
+            context, 2, nullptr, WlcTextureSampling{}, "invalid batch"));
+    assert(gl.calls.empty());
+    assert(gl.createCount == 0);
+
+    // Incomplete callback contracts zero output handles and fail before object creation.
+    const WlcGlesTextureResourceContext noCheck{&state, setError, nullptr};
+    GLuint unavailable[2] = {91, 92};
+    assert(!wlc_gles_texture_resource_create_batch(
+            noCheck, 2, unavailable, WlcTextureSampling{}, "unreachable"));
+    assert(unavailable[0] == 0 && unavailable[1] == 0);
+    assert(state.error == "GLES texture-resource adapter has no GL error callback");
+    assert(gl.createCount == 0);
+
+    // Batch deletion is idempotent for cleared handles and accepts a null array.
+    gl.calls.clear();
+    wlc_gles_texture_resource_delete_batch(textures, 3);
+    wlc_gles_texture_resource_delete_batch(nullptr, 3);
+    assert(gl.calls.empty());
+
+    // Upload GL errors are propagated for both storage allocation and same-storage updates.
+    state.checkResult = false;
+    state.error.clear();
+    gl.calls.clear();
+    uploadMs = -1.0;
+    assert(!wlc_gles_texture_resource_upload(context, 7, 2, 2, 4, 5, 6,
+            pixels, false, "allocation GL error", "allocation GL error", &uploadMs));
+    assert(uploadMs >= 0.0);
+    assert(state.checks.back() == "allocation GL error");
+    assert(state.error == "simulated GL error");
+
+    state.error.clear();
+    gl.calls.clear();
+    assert(!wlc_gles_texture_resource_upload(context, 7, 2, 2, 4, 5, 6,
+            pixels, true, "update GL error", "allocation GL error", nullptr));
+    assert(state.checks.back() == "update GL error");
+    assert(state.error == "simulated GL error");
+    state.checkResult = true;
+
+    // Invalid upload dimensions/pixels reset timing and issue no GL commands.
+    gl.calls.clear();
+    uploadMs = 123.0;
+    assert(!wlc_gles_texture_resource_upload(context, 7, 0, 2, 4, 5, 6,
+            pixels, false, "update failed", "allocation failed", &uploadMs));
+    assert(uploadMs == 0.0 && gl.calls.empty());
+    uploadMs = 123.0;
+    assert(!wlc_gles_texture_resource_upload(context, 7, 2, -1, 4, 5, 6,
+            pixels, false, "update failed", "allocation failed", &uploadMs));
+    assert(uploadMs == 0.0 && gl.calls.empty());
+    uploadMs = 123.0;
+    assert(!wlc_gles_texture_resource_upload(context, 7, 2, 2, 4, 5, 6,
+            nullptr, false, "update failed", "allocation failed", &uploadMs));
+    assert(uploadMs == 0.0 && gl.calls.empty());
+
+    // Upload also rejects a missing GL error callback before binding or modifying storage.
+    uploadMs = 123.0;
+    state.error.clear();
+    assert(!wlc_gles_texture_resource_upload(noCheck, 7, 2, 2, 4, 5, 6,
+            pixels, false, "update failed", "allocation failed", &uploadMs));
+    assert(uploadMs == 0.0 && gl.calls.empty());
+    assert(state.error == "GLES texture-resource adapter has no GL error callback");
+
+    // Sampling rejects a zero handle without touching GL and propagates GL errors.
+    gl.calls.clear();
+    state.error.clear();
+    assert(!wlc_gles_texture_resource_apply_sampling(
+            context, 0, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
+    assert(state.error == "invalid sampling" && gl.calls.empty());
+
+    state.checkResult = false;
+    state.error.clear();
+    assert(!wlc_gles_texture_resource_apply_sampling(
+            context, 7, WlcTextureSampling{}, "invalid sampling", "sampling GL error"));
+    assert(state.checks.back() == "sampling GL error");
+    assert(state.error == "simulated GL error");
+    state.checkResult = true;
+
     return 0;
 }
