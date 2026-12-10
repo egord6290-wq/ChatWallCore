@@ -13,6 +13,7 @@ on:
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
+      - 'native/SHADER_SYSTEM_DESIGN.md'
       - '.github/workflows/build-shader-lab.yml'
   workflow_dispatch:
 
