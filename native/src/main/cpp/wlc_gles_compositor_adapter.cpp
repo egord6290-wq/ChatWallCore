@@ -51,9 +51,7 @@ bool WlcGlesCompositorAdapter::bindTexture(
     if (unit > 2 || texture.object == 0) return false;
     wlc_gles_active_texture(static_cast<GLenum>(GL_TEXTURE0 + unit));
     wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(texture.object));
-    const bool sampled = wlc_gles_texture_apply_sampling(GL_TEXTURE_2D,
-            static_cast<GLenum>(texture.minFilter), static_cast<GLenum>(texture.magFilter),
-            static_cast<GLenum>(texture.wrapS), static_cast<GLenum>(texture.wrapT));
+    const bool sampled = wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, texture.sampling);
     wlc_gles_active_texture(GL_TEXTURE0);
     if (!sampled) {
         setError("Invalid stored compositor texture sampling descriptor");
