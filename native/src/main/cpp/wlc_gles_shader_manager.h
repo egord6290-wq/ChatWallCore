@@ -68,6 +68,11 @@ public:
     bool initialize(WlcGlesShaderProfile profile, uint64_t contextGeneration) noexcept;
     bool resolve(const WlcGlesShaderDesc& desc, WlcGlesShaderHandle* output) noexcept;
     bool bind(WlcGlesShaderHandle handle) noexcept;
+    bool getProgramObject(WlcGlesShaderHandle handle, GLuint* output) noexcept;
+    bool getAttributeLocation(WlcGlesShaderHandle handle, const char* name,
+                              GLint* output) noexcept;
+    bool getUniformLocation(WlcGlesShaderHandle handle, const char* name,
+                            GLint* output) noexcept;
     bool setInt(WlcGlesShaderHandle handle, const char* name, GLint value) noexcept;
     bool setFloat(WlcGlesShaderHandle handle, const char* name, GLfloat value) noexcept;
     bool setVec2(WlcGlesShaderHandle handle, const char* name,
