@@ -58,6 +58,7 @@ void WlcGlesRendererSession::shutdown() noexcept {
         shaderManager_.shutdown(true);
         releaseBlurResources();
         wlc_gles_texture_pipeline_destroy(&texturePipeline_);
+        shaderManager_.shutdown(true);
     }
     context_ = {};
     supportsEs3_ = false;
@@ -133,7 +134,7 @@ WlcGlesTextureResourceContext WlcGlesRendererSession::textureResourceContext() n
 }
 
 WlcGlesTexturePipelineContext WlcGlesRendererSession::texturePipelineContext() noexcept {
-    return {this, setErrorCallback, logMessageCallback, checkErrorCallback};
+    return {this, setErrorCallback, logMessageCallback, checkErrorCallback, &shaderManager_};
 }
 
 WlcGlesTextureDrawContext WlcGlesRendererSession::textureDrawContext() noexcept {
