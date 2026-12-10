@@ -785,7 +785,7 @@ class ChatWallStressTestPlugin(BasePlugin):
         with self._log_lock:
             self._last_report = report
             self._last_run_id = session.run_id
-        self.log_event(session.run_id, "REPORT", "Smoke report finalized.")
+        self.log_event(session.run_id, "REPORT", "Run report finalized.")
         self._refresh_log_view()
 
     def _refresh_log_view(self):
