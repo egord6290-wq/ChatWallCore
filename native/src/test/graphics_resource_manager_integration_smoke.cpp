@@ -229,6 +229,14 @@ int main() {
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, budgetTextures[2]));
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, batch[1]));
 
+    // The per-session registry accepts exactly 16 live handles.
+    WlcTextureId maxHandles[16] = {};
+    WLC_CHECK(wlc_graphics_texture_create_batch(textureSession, 16, maxHandles));
+    WLC_CHECK(wlc_graphics_texture_count(textureSession) == 16);
+    WLC_CHECK(wlc_graphics_texture_create(textureSession) == 0);
+    for (WlcTextureId id : maxHandles) WLC_CHECK(wlc_graphics_texture_delete(textureSession, id));
+    WLC_CHECK(wlc_graphics_texture_count(textureSession) == 0);
+
     // Exact-size render-target pool reuse must not allocate a second backend target.
     WlcTextureId target = wlc_graphics_render_target_create(textureSession, 64, 64);
     WLC_CHECK(target != 0);
@@ -264,23 +272,51 @@ int main() {
     WLC_CHECK(textureTrace.renderTargetCreateCalls == createsBeforePoolMiss + 1);
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, poolMiss));
 
-    WLC_CHECK(wlc_graphics_texture_count(textureSession) == 0);
-    WLC_CHECK(wlc_graphics_live_texture_count() == initialLiveTextures);
+    // Leave one ordinary texture and one active render target for session teardown.
+    const WlcTextureId activeTexture = wlc_graphics_texture_create(textureSession);
+    WLC_CHECK(activeTexture != 0 && uploadRgba(textureSession, activeTexture, 4, 4));
+    const WlcTextureId activeTarget =
+            wlc_graphics_render_target_create(textureSession, 32, 32);
+    WLC_CHECK(activeTarget != 0);
+    WLC_CHECK(wlc_graphics_texture_count(textureSession) == 2);
+    const uint32_t destroysBeforeDetach = textureTrace.destroyTextureCalls;
+    WLC_CHECK(wlc_graphics_live_texture_count() == initialLiveTextures + 2);
     WLC_CHECK(wlc_graphics_internal_detach_platform(textureSession));
+    WLC_CHECK(textureTrace.destroyTextureCalls == destroysBeforeDetach + 2);
     WLC_CHECK(textureTrace.shutdownCalls == 1);
     WLC_CHECK(textureTrace.platformDestroyCalls == 1);
+    WLC_CHECK(wlc_graphics_live_texture_count() == initialLiveTextures);
     WLC_CHECK(wlc_graphics_active_session_count() == 0);
 
     // Pooled render-target bytes participate in the same 128 MiB session budget.
     Trace budgetTrace;
     const WlcSessionId budgetSession = attach(&budgetTrace);
     WLC_CHECK(budgetSession != 0);
+    budgetTrace.failCreateRenderTarget = true;
+    WLC_CHECK(wlc_graphics_render_target_create(budgetSession, 64, 64) == 0);
+    WLC_CHECK(wlc_graphics_texture_count(budgetSession) == 0);
+    budgetTrace.failCreateRenderTarget = false;
+
     WlcTextureId pooledA = wlc_graphics_render_target_create(budgetSession, 2048, 2048);
     WlcTextureId pooledB = wlc_graphics_render_target_create(budgetSession, 2048, 2048);
     WLC_CHECK(pooledA != 0 && pooledB != 0);
     WLC_CHECK(wlc_graphics_texture_delete(budgetSession, pooledA));
     WLC_CHECK(wlc_graphics_texture_delete(budgetSession, pooledB));
     WLC_CHECK(budgetTrace.renderTargetDestroyCalls == 0);
+
+    // The pool byte cap is 32 MiB even when the four-entry cap is not reached.
+    WlcTextureId overPoolBudget = wlc_graphics_render_target_create(
+            budgetSession, 2048, 2048);
+    WLC_CHECK(overPoolBudget != 0);
+    const uint32_t createsBeforePoolByteCap = budgetTrace.renderTargetCreateCalls;
+    WLC_CHECK(wlc_graphics_texture_delete(budgetSession, overPoolBudget));
+    WLC_CHECK(budgetTrace.renderTargetDestroyCalls == 1);
+    WlcTextureId sameSizeAfterPoolByteCap = wlc_graphics_render_target_create(
+            budgetSession, 2048, 2048);
+    WLC_CHECK(sameSizeAfterPoolByteCap != 0);
+    WLC_CHECK(budgetTrace.renderTargetCreateCalls == createsBeforePoolByteCap + 1);
+    WLC_CHECK(wlc_graphics_texture_delete(budgetSession, sameSizeAfterPoolByteCap));
+    WLC_CHECK(budgetTrace.renderTargetDestroyCalls == 2);
 
     WlcTextureId active64 = wlc_graphics_render_target_create(budgetSession, 4096, 4096);
     WLC_CHECK(active64 != 0);
