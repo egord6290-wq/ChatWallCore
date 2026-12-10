@@ -1,0 +1,129 @@
+#include "wlc_gles_shader_manager.h"
+
+#include <GLES2/gl2.h>
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <cstring>
+
+namespace {
+GLuint nextObject = 1;
+GLuint currentProgram = 0;
+unsigned int createCalls = 0;
+unsigned int deleteProgramCalls = 0;
+unsigned int bindAttributeCalls = 0;
+unsigned int uniformCalls = 0;
+bool compileFails = false;
+bool linkFails = false;
+bool missingUniform = false;
+bool contextLost = false;
+char lastError[256] = {};
+
+void setError(void*, const char* message) {
+    std::strncpy(lastError, message == nullptr ? "" : message, sizeof(lastError) - 1);
+}
+bool checkError(void*, const char*) { return !contextLost; }
+bool isContextLost(void*) { return contextLost; }
+}
+
+extern "C" {
+GLuint glCreateShader(GLenum) { ++createCalls; return nextObject++; }
+void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+void glCompileShader(GLuint) {}
+void glGetShaderiv(GLuint, GLenum pname, GLint* value) {
+    *value = pname == GL_COMPILE_STATUS && !compileFails ? GL_TRUE : GL_FALSE;
+}
+void glGetShaderInfoLog(GLuint, GLsizei, GLsizei*, GLchar* log) {
+    std::strcpy(log, "compile failed");
+}
+void glDeleteShader(GLuint) {}
+GLuint glCreateProgram(void) { ++createCalls; return nextObject++; }
+void glAttachShader(GLuint, GLuint) {}
+void glBindAttribLocation(GLuint, GLuint, const GLchar*) { ++bindAttributeCalls; }
+void glLinkProgram(GLuint) {}
+void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
+    *value = pname == GL_LINK_STATUS && !linkFails ? GL_TRUE : GL_FALSE;
+}
+void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* log) {
+    std::strcpy(log, "link failed");
+}
+void glDeleteProgram(GLuint) { ++deleteProgramCalls; }
+GLint glGetAttribLocation(GLuint, const GLchar* name) {
+    return std::strcmp(name, "aPosition") == 0 ? 0 : 1;
+}
+GLint glGetUniformLocation(GLuint, const GLchar* name) {
+    if (missingUniform && std::strcmp(name, "uAmount") == 0) return -1;
+    return 7;
+}
+void glUseProgram(GLuint program) { currentProgram = program; }
+void glUniform1i(GLint, GLint) { ++uniformCalls; }
+void glUniform1f(GLint, GLfloat) { ++uniformCalls; }
+void glUniform2f(GLint, GLfloat, GLfloat) { ++uniformCalls; }
+void glUniform4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) { ++uniformCalls; }
+void glUniform1fv(GLint, GLsizei, const GLfloat*) { ++uniformCalls; }
+}
+
+int main() {
+    const WlcGlesShaderManagerContext context{nullptr, setError, checkError, isContextLost};
+    WlcGlesShaderManager manager(context, 2);
+    assert(manager.initialize(WlcGlesShaderProfile::GLES2, 1));
+
+    static const char* vertex = "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}";
+    static const char* fragment = "precision mediump float; uniform float uAmount; void main(){gl_FragColor=vec4(uAmount);}";
+    const WlcGlesShaderAttributeDesc attributes[] = {{"aPosition", 0, true}};
+    const WlcGlesShaderUniformDesc uniforms[] = {{"uAmount", WlcGlesUniformType::Float, true}};
+    const WlcGlesShaderDesc desc{"solid", 1, vertex, fragment, nullptr, nullptr,
+                                  attributes, 1, uniforms, 1};
+
+    WlcGlesShaderHandle first = 0;
+    assert(manager.resolve(desc, &first));
+    assert(first != 0 && manager.size() == 1);
+    const unsigned int built = createCalls;
+    WlcGlesShaderHandle cached = 0;
+    assert(manager.resolve(desc, &cached));
+    assert(cached == first && createCalls == built);
+    assert(manager.bind(first));
+    assert(manager.setFloat(first, "uAmount", 0.5f));
+    assert(uniformCalls == 1);
+    assert(!manager.setInt(first, "uAmount", 1));
+
+    WlcGlesShaderDesc secondDesc = desc;
+    secondDesc.id = "second";
+    WlcGlesShaderHandle second = 0;
+    assert(manager.resolve(secondDesc, &second));
+    assert(manager.size() == 2);
+    WlcGlesShaderDesc thirdDesc = desc;
+    thirdDesc.id = "third";
+    WlcGlesShaderHandle third = 0;
+    assert(manager.resolve(thirdDesc, &third));
+    assert(manager.size() == 2);
+    assert(!manager.bind(first)); // The least-recently-used entry was evicted.
+
+    assert(manager.release(third));
+    assert(manager.size() == 1);
+
+    missingUniform = true;
+    WlcGlesShaderDesc badDesc = desc;
+    badDesc.id = "missing";
+    WlcGlesShaderHandle bad = 0;
+    const unsigned int deletedBefore = deleteProgramCalls;
+    assert(!manager.resolve(badDesc, &bad));
+    assert(bad == 0 && deleteProgramCalls == deletedBefore + 1);
+    missingUniform = false;
+
+    const unsigned int deletesBeforeLoss = deleteProgramCalls;
+    manager.invalidateContext(2);
+    assert(manager.size() == 0);
+    assert(deleteProgramCalls == deletesBeforeLoss);
+    assert(!manager.bind(second));
+    assert(manager.initialize(WlcGlesShaderProfile::GLES2, 2));
+    WlcGlesShaderHandle rebuilt = 0;
+    assert(manager.resolve(desc, &rebuilt));
+    assert(rebuilt != first);
+
+    manager.shutdown(false);
+    assert(manager.size() == 0);
+    return 0;
+}
