@@ -63,8 +63,7 @@ The current native_graphics_android.cpp queries GL_VERSION only to determine ES3
 
 The following concrete GLES ownership is still present in native_graphics.cpp and must move behind the renderer interface:
 
-- WlcGlesTexturePipeline in RenderSession, including shader program, vertex buffer, default texture, and shader locations.
-- WlcGlesBlurState and its cached shader/scratch objects.
+- `WlcGlesRendererSession` owns `WlcGlesTexturePipeline` (shader program, vertex buffer, default texture, and shader locations) and `WlcGlesBlurState` (cached shader/scratch objects). `RenderSession` no longer stores either concrete structure directly.
 - GLES error queue clearing and error-context callbacks.
 - Texture batch creation/deletion, format resolution, upload, and sampling application.
 - Full-screen textured-quad drawing and texture-pipeline initialization/destruction.
@@ -109,7 +108,7 @@ The following responsibilities intentionally stay in the core:
 ## Migration sequence
 
 1. Freeze this interface and add host tests for neutral data, failure atomicity, and lifecycle ordering.
-2. Move renderer-owned pipeline/blur state out of RenderSession; introduce a GLES backend implementation that owns those objects.
+2. [In progress] Move renderer-owned pipeline/blur state out of RenderSession and establish a GLES session owner. Next, implement the complete GLES backend behind `WlcRendererBackend` and migrate the remaining operations.
 3. Route texture resource creation, upload, sampling, and full-screen draw through the interface.
 4. Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the interface.
 5. Remove GLES headers, types, constants, and direct GLES adapter calls from the graphics core. Keep GLES implementation files in a distinct backend target/module.
