@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wlc_renderer_backend.h"
+#include "wlc_effects_executor.h"
 #include "wlc_gles_blur_adapter.h"
 #include "wlc_gles_compositor_adapter.h"
 #include "wlc_gles_frame_adapter.h"
@@ -62,6 +63,16 @@ public:
                      WlcRendererBlurTimings* timings) override;
     bool drawCompositorPacket(const WlcCompositorDrawPacket& packet,
                               const WlcCompositorDrawResources& resources) override;
+
+    WlcEffectsExecutionResult executeEffects(
+            uint64_t sourceTexture, uint32_t width, uint32_t height,
+            const WlcEffectsPass* passes, uint32_t passCount,
+            void* targetUserData,
+            bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
+            void (*releaseTarget)(void*, const WlcEffectsTarget&),
+            const WlcRendererTarget& output,
+            WlcBackendFramebufferHandle parentFramebuffer,
+            int32_t parentViewportWidth, int32_t parentViewportHeight);
 
     bool ensureTexturePipeline(const WlcGlesTexturePipelineContext& context);
     bool drawFullscreen(const WlcGlesTextureDrawContext& context,

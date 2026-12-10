@@ -280,4 +280,18 @@ The first implementation stage adds an internal bounded linear executor without 
 - The executor is renderer-operation agnostic: callbacks perform target acquisition/release, pass execution, and parent restoration. It does not import GLES or enter renderer-neutral Graphics Core.
 - Host smoke covers one- and three-pass execution, ping-pong order, transactional acquisition failure, pass failure cleanup, restoration failure, and invalid parameter rejection.
 
-This foundation does not yet execute actual shaders. The next stage binds the callbacks to the GLES renderer session, Shader Manager, and existing Render Target adapter, with GLES-stub coverage before Shader Lab device validation.
+This foundation does not yet execute actual shaders. The GLES adapter now binds executor callbacks to the renderer session's Shader Manager and standard textured-quad pipeline. Intermediate target acquire/release are injected by the Graphics Core/Resource Manager caller; target begin/restore use the existing Render Target adapter. The first GLES built-ins are `normal` and `tint`; Gaussian Blur is deliberately not yet accepted as a chain pass because the existing legacy blur adapter does not expose a caller-owned destination target. Its current two-pass implementation is not yet a safe composable pass contract. GLES-stub coverage and a destination-preserving blur pass are required before enabling the full Normal → Tint → Blur chain.
+
+
+## GLES Effects pass integration
+
+The first GLES integration stage adds a renderer-session-only execution path. It reuses the session-owned Shader Manager and standard textured-quad pipeline, and delegates intermediate target allocation, binding, and restoration to the existing GLES Render Target adapter.
+
+- The initial supported built-ins are `normal` (zero parameters) and `tint` (four finite RGBA multipliers).
+- Every pass explicitly binds its output framebuffer/viewport, shader, input texture, sampler, neutral mask/channel/blend state, tint, and vertex buffer.
+- Intermediate target acquisition/release is injected by the caller through Resource Manager callbacks. The GLES adapter does not allocate or own scratch targets and cannot bypass the shared 128 MiB session budget or target pool.
+- Context-loss checks prevent parent restoration or target deletion from issuing GLES commands after the session is lost.
+- The final output target and source texture remain caller-owned.
+- This is an internal renderer-session method only. No public C ABI, JNI, Engine runtime API, Shader Lab UI, or Consumer behavior changes in this stage.
+
+Gaussian Blur is intentionally not accepted as an Effects pass yet. The current legacy blur adapter owns one scratch target and its vertical pass writes back into the source texture. That behavior is not a valid immutable-source/destination-target contract for a multi-pass chain. A separate destination-preserving blur entry point and GLES-stub coverage must land before the full Normal → Tint → Gaussian Blur → Output chain is enabled. The existing legacy blur path remains unchanged.
