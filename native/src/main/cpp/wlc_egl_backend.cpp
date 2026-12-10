@@ -1,4 +1,5 @@
 #include "wlc_egl_backend.h"
+#include "wlc_graphics_internal.h"
 
 #include <cstdio>
 #include <cstring>

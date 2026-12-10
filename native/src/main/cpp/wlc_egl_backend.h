@@ -12,6 +12,8 @@ struct WlcEglBackend {
     EGLContext context = EGL_NO_CONTEXT;
     EGLSurface surface = EGL_NO_SURFACE;
     bool initialized = false;
+    uint32_t last_error = 0;
+    uint32_t failure_kind = 0;
 };
 
 bool wlc_egl_backend_initialize(WlcEglBackend* backend,
@@ -23,6 +25,7 @@ bool wlc_egl_backend_make_current(WlcEglBackend* backend);
 bool wlc_egl_backend_swap_buffers(WlcEglBackend* backend);
 int32_t wlc_egl_backend_width(const WlcEglBackend* backend);
 int32_t wlc_egl_backend_height(const WlcEglBackend* backend);
-EGLint wlc_egl_backend_last_error();
+EGLint wlc_egl_backend_take_error(WlcEglBackend* backend,
+                                  uint32_t* failure_kind);
 
 #endif  // CHATWALL_WLC_EGL_BACKEND_H
