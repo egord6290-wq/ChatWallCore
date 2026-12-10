@@ -7,6 +7,7 @@
 #include "wlc_gles_shader.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_shader_manager.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -67,6 +68,7 @@ void setError(void* userData, const char* message) {
     auto* trace = static_cast<Trace*>(userData);
     if (trace) trace->lastError = message ? message : "";
 }
+bool isContextLost(void*) { return false; }
 bool checkError(void* userData, const char*) {
     auto* trace = static_cast<Trace*>(userData);
     if (!trace) return false;
@@ -199,7 +201,9 @@ bool wlc_gles_draw_arrays(GLenum, GLint, GLsizei,
 int main() {
     Trace trace;
     gTrace = &trace;
-    const WlcGlesBlurContext context{&trace, setError, checkError, logMessage};
+    WlcGlesShaderManager manager({&trace, setError, checkError, isContextLost});
+    CHECK(manager.initialize(WlcGlesShaderProfile::GLES2, 1));
+    const WlcGlesBlurContext context{&trace, setError, checkError, &manager, logMessage};
 
     // Scratch target creation validates completeness and rolls back partial resources.
     WlcGlesBlurState scratch{};
@@ -278,14 +282,15 @@ int main() {
 
     // Program and scratch resources are released exactly once.
     const int32_t programDeletesBeforeDestroy = trace.programDeletes;
-    wlc_gles_blur_destroy(&scratch);
+    wlc_gles_blur_destroy(context, &scratch);
     CHECK(scratch.program == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
-    wlc_gles_blur_destroy(&scratch);
+    wlc_gles_blur_destroy(context, &scratch);
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
 
+    manager.shutdown(true);
     gTrace = nullptr;
     return 0;
 }
