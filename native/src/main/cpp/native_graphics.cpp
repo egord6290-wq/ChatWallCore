@@ -297,6 +297,13 @@ bool acquireEffectsTarget(void* userData, uint32_t width, uint32_t height,
     if (session->resources.take_pooled_render_target(width, height, &pooled)) {
         texture = pooled.textureHandle;
         framebuffer = pooled.framebufferHandle;
+        if (texture == 0 || framebuffer == 0) {
+            if (texture != 0 || framebuffer != 0) {
+                session->renderer->destroyRenderTarget({texture, framebuffer});
+            }
+            setLastError("Resource Manager returned an invalid pooled Effects target");
+            return false;
+        }
     } else {
         if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
             setLastError("Effects chain exceeds the 128 MiB session GPU budget");
@@ -977,6 +984,7 @@ extern "C" bool wlc_graphics_internal_execute_effects(
             || outputFramebuffer == session->resources.renderTargets.end()
             || !output->second.isRenderTarget
             || source->second.width == 0 || source->second.height == 0
+            || source->second.width > 4096 || source->second.height > 4096
             || source->second.format != WLC_PIXEL_FORMAT_RGBA8
             || output->second.format != WLC_PIXEL_FORMAT_RGBA8
             || source->second.width != output->second.width
