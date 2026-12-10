@@ -6,6 +6,7 @@
 #include "wlc_compositor_draw_packet.h"
 #include "wlc_compositor_command_executor.h"
 #include "wlc_compositor_mask_policy.h"
+#include "wlc_effects_executor.h"
 
 
 #include <atomic>
@@ -277,6 +278,79 @@ uint32_t pixelFormatBytesPerPixel(WlcPixelFormat format) {
 
 bool validChannel(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
+}
+
+bool acquireEffectsTarget(void* userData, uint32_t width, uint32_t height,
+                          WlcEffectsTarget* output) {
+    auto* session = static_cast<RenderSession*>(userData);
+    if (session == nullptr || session->renderer == nullptr || output == nullptr
+            || width == 0 || height == 0 || width > 4096 || height > 4096) {
+        return false;
+    }
+    *output = {};
+    const uint64_t bytes = static_cast<uint64_t>(width) * height * 4ULL;
+    if (bytes == 0 || bytes > kMaxTextureBytes) return false;
+
+    WlcBackendTextureHandle texture = 0;
+    WlcBackendFramebufferHandle framebuffer = 0;
+    RenderTargetPoolEntry pooled{};
+    if (session->resources.take_pooled_render_target(width, height, &pooled)) {
+        texture = pooled.textureHandle;
+        framebuffer = pooled.framebufferHandle;
+    } else {
+        if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
+            setLastError("Effects chain exceeds the 128 MiB session GPU budget");
+            return false;
+        }
+        WlcRendererTarget created{};
+        if (!session->renderer->createRenderTarget(width, height, &created)) return false;
+        if (created.texture == 0 || created.framebuffer == 0) {
+            if (created.texture != 0 || created.framebuffer != 0) {
+                session->renderer->destroyRenderTarget(created);
+            }
+            setLastError("Renderer returned an invalid Effects intermediate target");
+            return false;
+        }
+        texture = created.texture;
+        framebuffer = created.framebuffer;
+        ++session->resources.renderTargetAllocations;
+    }
+    if (texture == 0 || framebuffer == 0) {
+        setLastError("Resource Manager returned an invalid pooled Effects target");
+        return false;
+    }
+    session->resources.add_active_bytes(bytes);
+    *output = {texture, framebuffer, width, height};
+    return true;
+}
+
+void releaseEffectsTarget(void* userData, const WlcEffectsTarget& target) {
+    auto* session = static_cast<RenderSession*>(userData);
+    if (session == nullptr || session->renderer == nullptr
+            || target.texture == 0 || target.framebuffer == 0
+            || target.width == 0 || target.height == 0) return;
+    const uint64_t bytes = static_cast<uint64_t>(target.width)
+            * target.height * 4ULL;
+    RenderTargetPoolEntry pooled{};
+    pooled.textureHandle = target.texture;
+    pooled.framebufferHandle = target.framebuffer;
+    pooled.width = target.width;
+    pooled.height = target.height;
+    pooled.bytes = bytes;
+    if (session->resources.cache_render_target(
+            pooled, 4, 32ULL * 1024ULL * 1024ULL)) {
+        session->resources.release_active_bytes(bytes);
+        return;
+    }
+    if (session->renderer->destroyRenderTarget(
+            {target.texture, target.framebuffer})) {
+        session->resources.release_active_bytes(bytes);
+    } else {
+        // Keep the bytes charged if deletion fails; under-counting would allow
+        // subsequent allocations to exceed the session GPU budget.
+        logError("Effects intermediate target release failed; %llu bytes remain charged",
+                static_cast<unsigned long long>(bytes));
+    }
 }
 
 }  // namespace
@@ -827,6 +901,116 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
 }
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId id, WlcTextureId handle, const uint8_t* pixels, uint32_t width, uint32_t height) {
     return wlc_graphics_texture_upload_format(id, handle, pixels, width, height, WLC_PIXEL_FORMAT_RGBA8);
+}
+
+
+extern "C" bool wlc_graphics_internal_execute_effects(
+        WlcSessionId id, WlcTextureId sourceHandle, WlcTextureId outputHandle,
+        const int32_t* passTypes, const float* passParameters,
+        uint32_t passCount) {
+    clearLastError();
+    if (sourceHandle == 0 || outputHandle == 0 || sourceHandle == outputHandle
+            || passTypes == nullptr || passParameters == nullptr
+            || passCount == 0 || passCount > WLC_EFFECTS_MAX_PASSES) {
+        setLastError("Invalid Effects chain arguments");
+        return false;
+    }
+
+    static const char* const passIds[] = {"normal", "tint", "gaussian_blur"};
+    static const uint32_t parameterCounts[] = {0, 4, 1};
+    WlcEffectsPass passes[WLC_EFFECTS_MAX_PASSES]{};
+    float values[WLC_EFFECTS_MAX_PASSES][4]{};
+    for (uint32_t i = 0; i < passCount; ++i) {
+        const int32_t type = passTypes[i];
+        if (type < 0 || type >= static_cast<int32_t>(
+                sizeof(passIds) / sizeof(passIds[0]))) {
+            setLastError("Effects chain contains an unsupported built-in pass type");
+            return false;
+        }
+        const uint32_t count = parameterCounts[type];
+        for (uint32_t parameter = 0; parameter < count; ++parameter) {
+            const float value = passParameters[i * 4U + parameter];
+            if (!std::isfinite(value)) {
+                setLastError("Effects chain parameters must be finite");
+                return false;
+            }
+            values[i][parameter] = value;
+        }
+        if (type == 1) {
+            for (uint32_t channel = 0; channel < 4; ++channel) {
+                if (values[i][channel] < 0.0f || values[i][channel] > 1.0f) {
+                    setLastError("Tint parameters must be within [0, 1]");
+                    return false;
+                }
+            }
+        } else if (type == 2) {
+            if (values[i][0] < 1.0f || values[i][0] > 24.0f
+                    || std::floor(values[i][0]) != values[i][0]) {
+                setLastError("Gaussian Blur radius must be an integer from 1 to 24");
+                return false;
+            }
+        }
+        passes[i] = {
+            passIds[type], 1,
+            count == 0 ? nullptr : values[i],
+            count,
+            type == 2 ? 1U : 0U
+        };
+    }
+
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->renderer == nullptr
+            || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for Effects chain execution");
+        return false;
+    }
+    if (session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Effects chain execution requires no active frame or nested render target");
+        return false;
+    }
+    auto source = session->resources.textures.find(sourceHandle);
+    auto output = session->resources.textures.find(outputHandle);
+    auto outputFramebuffer = session->resources.renderTargets.find(outputHandle);
+    if (source == session->resources.textures.end()
+            || output == session->resources.textures.end()
+            || outputFramebuffer == session->resources.renderTargets.end()
+            || !output->second.isRenderTarget
+            || source->second.width == 0 || source->second.height == 0
+            || source->second.format != WLC_PIXEL_FORMAT_RGBA8
+            || output->second.format != WLC_PIXEL_FORMAT_RGBA8
+            || source->second.width != output->second.width
+            || source->second.height != output->second.height
+            || source->second.backendTexture == output->second.backendTexture) {
+        setLastError("Effects require an RGBA8 source and a distinct same-size output render target");
+        return false;
+    }
+
+    const int32_t parentWidth = platformWidth(session);
+    const int32_t parentHeight = platformHeight(session);
+    if (parentWidth <= 0 || parentHeight <= 0) {
+        setLastError("Effects parent surface has invalid dimensions");
+        return false;
+    }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during Effects execution failed");
+        return false;
+    }
+
+    const WlcRendererTarget target{
+        output->second.backendTexture, outputFramebuffer->second
+    };
+    const WlcEffectsExecutionResult result = session->renderer->executeEffects(
+            source->second.backendTexture, source->second.width, source->second.height,
+            passes, passCount, session, acquireEffectsTarget, releaseEffectsTarget,
+            target, 0, parentWidth, parentHeight);
+    if (result.status != WlcEffectsResult::Success
+            || result.outputTexture != target.texture) {
+        if (getLastError().empty()) setLastError("Renderer Effects chain execution failed");
+        return false;
+    }
+    ++output->second.updates;
+    return true;
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
