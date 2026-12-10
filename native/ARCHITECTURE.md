@@ -310,3 +310,12 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - Render-target pool bookkeeping remains backend-neutral; GLES handle narrowing occurs only when calling the concrete GLES render-target adapter.
 - Host smoke coverage verifies default and alternate filter/wrap mappings, rejects invalid descriptors without mutating output, and keeps the existing resource-manager accounting test independent of GLES headers.
 - This change does not alter public C ABI/JNI, texture sampling values, render-target pooling policy, GPU budgets, or rendering behavior.
+
+
+## Graphics Core build-target boundary
+
+- `wlc_graphics_core` is a standalone position-independent static target containing the public graphics API implementation, session/resource orchestration, ResourceManager, and backend-neutral compositor policy/packet execution. Its source list has no Android, JNI, EGL, or GLES implementation files and it builds without an Android SDK.
+- `wlc_graphics` remains the single Android shared-library facade and retains the existing `libwlc_graphics.so` filename, public C ABI, and JNI entry points. It contains the Android/JNI/EGL composition root and the concrete GLES backend, and links `wlc_graphics_core` statically. This is a build/ownership boundary, not a second runtime shared library.
+- The GLES backend is selected by the Android composition root and injected through `WlcRendererBackendFactory`. Graphics Core does not select GLES, inspect GL capabilities, or include Android/EGL/GLES headers.
+- `wlc_graphics_core_host_smoke` links the actual CMake Core target and executes the existing production session-lifecycle smoke on the host. This proves that the Core target can be configured, compiled, linked, and exercised without Android/EGL/GLES stubs. Existing adapter and fake-renderer integration smokes remain in place.
+- Public C API and JNI symbols remain exported from the final Android facade. The internal platform/factory bridge remains private; no public ABI or JNI signature is changed.
