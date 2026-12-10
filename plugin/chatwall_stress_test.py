@@ -456,11 +456,15 @@ class StressTestSession(object):
                 output.append(row)
             return output
 
-        # The destination-preserving Engine path uses one horizontal/vertical
-        # 13-tap pair. Its radius>8 policy adjusts sigma/sample spacing; it does
-        # not execute a second pair in this API path.
-        scratch = convolve(source, True)
-        return convolve(scratch, False)
+        # Match the established Gaussian Blur iteration policy: radius > 8
+        # requires two horizontal/vertical pairs. The destination-preserving
+        # Effects path must preserve this same output contract without mutating
+        # the caller's source texture.
+        result = source
+        for _ in range(iterations):
+            scratch = convolve(result, True)
+            result = convolve(scratch, False)
+        return result
 
     def _effects_reference_grid(self, pass_types, parameters):
         if self.bitmap is None:
