@@ -2,6 +2,8 @@
 
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
+#include "wlc_gles_error_adapter.h"
+#include "wlc_gles_texture_format_adapter.h"
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
