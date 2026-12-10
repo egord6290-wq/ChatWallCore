@@ -14,8 +14,9 @@ public:
     }
     void shutdown() noexcept override { initialized = false; }
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override {
-        return format == WLC_PIXEL_FORMAT_RGBA8 || (es3 &&
-                (format == WLC_PIXEL_FORMAT_R8 || format == WLC_PIXEL_FORMAT_RG8));
+        return format == WLC_PIXEL_FORMAT_RGBA8 || format == WLC_PIXEL_FORMAT_RGB8
+                || (es3 && (format == WLC_PIXEL_FORMAT_R8
+                || format == WLC_PIXEL_FORMAT_RG8));
     }
     bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
                         const WlcTextureSampling&) override {
@@ -88,6 +89,7 @@ int main() {
     FakeRendererBackend backend;
     assert(backend.initialize(WlcRendererBackendContext{}, true));
     assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
+    assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
     assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
     assert(!backend.supportsPixelFormat(static_cast<WlcPixelFormat>(99)));
 
@@ -95,6 +97,12 @@ int main() {
     assert(backend.createTextures(2, handles, WlcTextureSampling{}));
     assert(handles[0] != 0 && handles[1] != 0 && handles[0] != handles[1]);
     assert(backend.drawTexture(handles[0], WlcTextureSampling{}, 1080, 2400));
+    const uint8_t pixel[4] = {255, 0, 0, 255};
+    assert(backend.uploadTexture(handles[0], pixel, 1, 1,
+            WLC_PIXEL_FORMAT_RGBA8, false, nullptr));
+    assert(backend.setTextureSampling(handles[0], WlcTextureSampling{}));
+    assert(backend.clearSurface(1080, 2400, 0, 0, 0, 1));
+    assert(backend.beginFrame(1080, 2400, 0, 0, 0, 1));
 
     WlcRendererTarget target{};
     assert(backend.createRenderTarget(128, 128, &target));
@@ -103,8 +111,17 @@ int main() {
     assert(backend.beginRenderTarget(target.framebuffer, 128, 128, 0, 0, 0, 0));
     assert(backend.restoreRenderTarget(0, 1080, 2400));
 
+    WlcRendererBlurTimings blurTimings{};
+    assert(backend.prepareBlurScratch(128, 128));
+    assert(backend.blurTexture(handles[0], 128, 128, 4,
+            1080, 2400, &blurTimings));
+    WlcCompositorDrawPacket packet{};
+    WlcCompositorDrawResources resources{};
+    resources.source = {handles[0], WlcTextureSampling{}};
+    assert(backend.drawCompositorPacket(packet, resources));
     backend.preparePresent();
     backend.finishPresent();
+    backend.releaseBlurResources();
     backend.destroyRenderTarget(target);
     backend.destroyTextures(handles, 2);
     backend.shutdown();
