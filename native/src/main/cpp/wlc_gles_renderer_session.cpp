@@ -82,6 +82,11 @@ bool WlcGlesRendererSession::supportsPixelFormat(WlcPixelFormat format) const no
     }
 }
 
+void* WlcGlesRendererSession::queryCapability(uint32_t capability) noexcept {
+    return capability == WLC_RENDERER_CAPABILITY_CUSTOM_SHADER
+            ? static_cast<WlcCustomShaderBackend*>(this) : nullptr;
+}
+
 bool WlcGlesRendererSession::registerCustomShader(
         const WlcCustomShaderDescriptor& descriptor, WlcCustomShaderId* output) {
     if (!initialized_ || output == nullptr) {

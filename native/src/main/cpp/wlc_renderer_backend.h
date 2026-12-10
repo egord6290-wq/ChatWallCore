@@ -44,18 +44,10 @@ public:
     virtual void shutdown() noexcept = 0;
     virtual bool supportsPixelFormat(WlcPixelFormat format) const noexcept = 0;
 
-    // Optional trusted custom-fragment-shader capability. Unsupported renderer
-    // backends fail closed without changing their existing rendering contract.
-    virtual bool registerCustomShader(const WlcCustomShaderDescriptor& descriptor,
-                                      WlcCustomShaderId* output) {
-        (void)descriptor; if (output != nullptr) *output = 0; return false;
-    }
-    virtual bool unregisterCustomShader(WlcCustomShaderId id) {
-        (void)id; return false;
-    }
-    virtual const WlcCustomShaderDescriptor* findCustomShader(
-            WlcCustomShaderId id) const noexcept {
-        (void)id; return nullptr;
+    // Optional backend capabilities are queried by stable numeric IDs. The
+    // renderer-neutral core does not depend on any extension's concrete type.
+    virtual void* queryCapability(uint32_t capability) noexcept {
+        (void)capability; return nullptr;
     }
 
     // Batch creation is transactional: on failure every output handle is zero.
