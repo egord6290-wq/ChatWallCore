@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.7-shader-lab-build8"
+__version__ = "0.1.8-shader-lab-build9"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -280,6 +280,13 @@ class ShaderLabSession(object):
             zero, zero, one, one, zero, one,
             one, one, one, one))
 
+    def _read_last_error(self):
+        try:
+            message = str(self._invoke("last_error"))
+        except Exception as error:
+            return "Unable to read native last_error: " + str(error)
+        return message if message else "<native last_error empty>"
+
     def _render(self):
         if self.closed or self.session_id <= 0 or self.texture_id <= 0:
             self.log("Render skipped: session/texture is not ready")
@@ -290,16 +297,21 @@ class ShaderLabSession(object):
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
-            raise RuntimeError("Frame begin failed: " + str(self._invoke("last_error")))
+            raise RuntimeError("Frame begin failed: " + self._read_last_error())
         drawn = False
+        draw_error = None
         try:
             drawn = self._draw_effect()
             if not drawn:
-                raise RuntimeError("Shader draw failed: " + str(self._invoke("last_error")))
+                # frame_end clears the native last-error slot, so snapshot the
+                # draw failure before presenting/closing the frame.
+                draw_error = self._read_last_error()
         finally:
             presented = bool(self._future("frame_end", renderer))
+        if not drawn:
+            raise RuntimeError("Shader draw failed: " + str(draw_error))
         if not presented:
-            raise RuntimeError("Frame presentation failed: " + str(self._invoke("last_error")))
+            raise RuntimeError("Frame presentation failed: " + self._read_last_error())
         self.log("Frame presented; effect=%s; texture_id=%d" % (
             self.effect, self.texture_id))
         self.set_status("GLES · " + self.effect + " · frame presented")
