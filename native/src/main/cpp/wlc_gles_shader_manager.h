@@ -88,6 +88,8 @@ public:
     bool setFloatArray(WlcGlesShaderHandle handle, const char* name,
                        GLsizei count, const GLfloat* values) noexcept;
     bool release(WlcGlesShaderHandle handle) noexcept;
+    // Releases all cached profile programs for one descriptor revision.
+    bool releaseDescriptor(const char* descriptorId, uint32_t revision) noexcept;
 
     // Context loss invalidates all GPU handles without issuing GLES commands.
     void invalidateContext(uint64_t newGeneration) noexcept;
@@ -117,6 +119,8 @@ private:
         uint64_t generation = 0;
         uint64_t lastUse = 0;
         std::string key;
+        std::string descriptorId;
+        uint32_t descriptorRevision = 0;
         std::vector<AttributeRecord> attributes;
         std::vector<UniformRecord> uniforms;
     };

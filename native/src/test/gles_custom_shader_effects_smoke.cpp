@@ -314,6 +314,10 @@ int main() {
     CHECK(trace.shaderSources.find("texture2D(") != std::string::npos);
     CHECK(trace.shaderSources.find("#version 300 es") == std::string::npos);
 
+    // Unregistering a descriptor releases all cached programs for its revision.
+    CHECK(manager.releaseDescriptor("custom.smoke.typed", 3));
+    CHECK(manager.size() == 0);
+
     manager.shutdown(true);
     g = nullptr;
     return 0;

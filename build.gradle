@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 group = 'com.chatwallcore'
-version = '0.28.0'
+version = '0.28.0-custom-shader-runtime-api-build1'
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
@@ -32,4 +32,10 @@ tasks.register('effectsApiSmoke', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.chatwallcore.EffectsApiSmoke'
+}
+
+tasks.register('customShaderApiSmoke', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.chatwallcore.CustomShaderApiSmoke'
 }

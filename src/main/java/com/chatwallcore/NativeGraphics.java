@@ -27,6 +27,14 @@ public final class NativeGraphics {
     public static final int EFFECT_PASS_TINT = 1;
     public static final int EFFECT_PASS_GAUSSIAN_BLUR = 2;
     public static final int EFFECT_PASS_COLOR_ADJUST = 3;
+    public static final int CUSTOM_PARAMETER_FLOAT = 0;
+    public static final int CUSTOM_PARAMETER_INT = 1;
+    public static final int CUSTOM_PARAMETER_VEC2 = 2;
+    public static final int CUSTOM_PARAMETER_VEC4 = 3;
+    public static final int CUSTOM_PARAMETER_HAS_MINIMUM = 1;
+    public static final int CUSTOM_PARAMETER_HAS_MAXIMUM = 2;
+    public static final int CUSTOM_PARAMETER_HAS_INT_MINIMUM = 4;
+    public static final int CUSTOM_PARAMETER_HAS_INT_MAXIMUM = 8;
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
@@ -1018,6 +1026,96 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Registers a trusted local GLSL descriptor. Every metadata array is
+         * copied before the operation is queued; float values use four slots per parameter.
+         */
+        public synchronized Future<Long> registerCustomShader(
+                final String shaderId, final int revision,
+                final String gles2FragmentSource, final String gles3FragmentSource,
+                String[] parameterNames, int[] parameterTypes,
+                float[] defaultValues, float[] minimumValues, float[] maximumValues,
+                int[] integerDefaults, int[] integerMinimums, int[] integerMaximums,
+                int[] parameterFlags) {
+            if (!isValidCustomShaderDescriptorRequest(shaderId, revision,
+                    gles2FragmentSource, gles3FragmentSource, parameterNames,
+                    parameterTypes, defaultValues, minimumValues, maximumValues,
+                    integerDefaults, integerMinimums, integerMaximums, parameterFlags)) {
+                throw new IllegalArgumentException("Invalid custom shader descriptor metadata");
+            }
+            final String[] ownedNames = parameterNames.clone();
+            final int[] ownedTypes = parameterTypes.clone();
+            final float[] ownedDefaults = defaultValues.clone();
+            final float[] ownedMinimums = minimumValues.clone();
+            final float[] ownedMaximums = maximumValues.clone();
+            final int[] ownedIntegerDefaults = integerDefaults.clone();
+            final int[] ownedIntegerMinimums = integerMinimums.clone();
+            final int[] ownedIntegerMaximums = integerMaximums.clone();
+            final int[] ownedFlags = parameterFlags.clone();
+            return executor.submit(new Callable<Long>() {
+                @Override public Long call() {
+                    if (closed || sessionId == 0L) return Long.valueOf(0L);
+                    return Long.valueOf(NativeGraphics.nativeRegisterCustomShader(
+                            sessionId, shaderId, revision, gles2FragmentSource,
+                            gles3FragmentSource, ownedNames, ownedTypes, ownedDefaults,
+                            ownedMinimums, ownedMaximums, ownedIntegerDefaults,
+                            ownedIntegerMinimums, ownedIntegerMaximums, ownedFlags));
+                }
+            });
+        }
+
+        /** Checks the exact session-scoped descriptor ID and revision. */
+        public synchronized Future<Boolean> hasCustomShader(
+                final long shaderId, final int revision) {
+            if (shaderId == 0L || revision <= 0) {
+                throw new IllegalArgumentException("Invalid custom shader ID or revision");
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(!closed && sessionId != 0L
+                            && NativeGraphics.nativeHasCustomShader(sessionId, shaderId, revision));
+                }
+            });
+        }
+
+        /** Unregisters a descriptor and releases its cached GLES programs. */
+        public synchronized Future<Boolean> unregisterCustomShader(final long shaderId) {
+            if (shaderId == 0L) throw new IllegalArgumentException("Custom shader ID must not be zero");
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(!closed && sessionId != 0L
+                            && NativeGraphics.nativeUnregisterCustomShader(sessionId, shaderId));
+                }
+            });
+        }
+
+        /**
+         * Executes one custom pass into a caller-owned same-size RGBA8 Render Target.
+         * Null snapshot arrays select descriptor defaults. Supplied arrays are copied
+         * synchronously before render-thread execution.
+         */
+        public synchronized Future<Boolean> executeCustomShader(
+                final long sourceTexture, final long outputTarget,
+                final long shaderId, final int revision,
+                int[] parameterTypes, float[] floatValues, int[] integerValues) {
+            if (sourceTexture == 0L || outputTarget == 0L
+                    || sourceTexture == outputTarget || shaderId == 0L || revision <= 0
+                    || !isValidCustomShaderSnapshot(parameterTypes, floatValues, integerValues)) {
+                throw new IllegalArgumentException("Invalid custom shader execution or parameter snapshot");
+            }
+            final int[] ownedTypes = parameterTypes == null ? null : parameterTypes.clone();
+            final float[] ownedFloats = floatValues == null ? null : floatValues.clone();
+            final int[] ownedIntegers = integerValues == null ? null : integerValues.clone();
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(!closed && sessionId != 0L
+                            && NativeGraphics.nativeExecuteCustomShader(sessionId,
+                                    sourceTexture, outputTarget, shaderId, revision,
+                                    ownedTypes, ownedFloats, ownedIntegers));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> deleteTexture(final long textureId) {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDeleteTexture(sessionId, textureId)); }
@@ -1135,6 +1233,72 @@ public final class NativeGraphics {
         }
     }
 
+    static boolean isValidCustomShaderDescriptorRequest(
+            String shaderId, int revision, String gles2Source, String gles3Source,
+            String[] names, int[] types, float[] defaults, float[] minimums,
+            float[] maximums, int[] integerDefaults, int[] integerMinimums,
+            int[] integerMaximums, int[] flags) {
+        if (shaderId == null || !shaderId.startsWith("custom.") || shaderId.length() < 3
+                || shaderId.length() > 96 || revision <= 0
+                || gles2Source == null || gles3Source == null
+                || gles2Source.length() == 0 || gles3Source.length() == 0
+                || gles2Source.length() > 32768 || gles3Source.length() > 32768
+                || gles2Source.indexOf('\0') >= 0 || gles3Source.indexOf('\0') >= 0
+                || names == null || types == null || defaults == null
+                || minimums == null || maximums == null || integerDefaults == null
+                || integerMinimums == null || integerMaximums == null || flags == null
+                || names.length > 16 || types.length != names.length
+                || defaults.length != names.length * 4
+                || minimums.length != names.length * 4 || maximums.length != names.length * 4
+                || integerDefaults.length != names.length
+                || integerMinimums.length != names.length
+                || integerMaximums.length != names.length || flags.length != names.length) {
+            return false;
+        }
+        int idSegments = 1;
+        boolean idSegmentEmpty = false;
+        for (int i = 0; i < shaderId.length(); i++) {
+            char c = shaderId.charAt(i);
+            if (c == '.') {
+                if (idSegmentEmpty) return false;
+                idSegments++;
+                idSegmentEmpty = true;
+            } else {
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
+                        && c != '_' && c != '-') return false;
+                idSegmentEmpty = false;
+            }
+        }
+        if (idSegmentEmpty || idSegments < 3) return false;
+        for (int i = 0; i < names.length; i++) {
+            String name = names[i];
+            if (name == null || name.length() == 0 || name.length() > 32
+                    || types[i] < CUSTOM_PARAMETER_FLOAT || types[i] > CUSTOM_PARAMETER_VEC4
+                    || (flags[i] & ~15) != 0) return false;
+            for (int j = 0; j < name.length(); j++) {
+                char c = name.charAt(j);
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '_') return false;
+            }
+            for (int j = 0; j < i; j++) if (name.equals(names[j])) return false;
+        }
+        return true;
+    }
+
+    static boolean isValidCustomShaderSnapshot(
+            int[] types, float[] floatValues, int[] integerValues) {
+        if (types == null && floatValues == null && integerValues == null) return true;
+        if (types == null || floatValues == null || integerValues == null
+                || types.length > 16 || floatValues.length != types.length * 4
+                || integerValues.length != types.length) return false;
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] < CUSTOM_PARAMETER_FLOAT || types[i] > CUSTOM_PARAMETER_VEC4) return false;
+            for (int component = 0; component < 4; component++) {
+                if (!isFinite(floatValues[i * 4 + component])) return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean isFinite(float value) {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
@@ -1227,6 +1391,15 @@ public final class NativeGraphics {
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeBlurTexture(long sessionId, long textureId, int radius);
     private static native boolean nativeExecuteEffects(long sessionId, long sourceTexture, long outputTarget, int[] passTypes, float[] parameters);
+    private static native long nativeRegisterCustomShader(long sessionId, String shaderId,
+            int revision, String gles2Source, String gles3Source, String[] names,
+            int[] types, float[] defaults, float[] minimums, float[] maximums,
+            int[] integerDefaults, int[] integerMinimums, int[] integerMaximums, int[] flags);
+    private static native boolean nativeHasCustomShader(long sessionId, long shaderId, int revision);
+    private static native boolean nativeUnregisterCustomShader(long sessionId, long shaderId);
+    private static native boolean nativeExecuteCustomShader(long sessionId, long sourceTexture,
+            long outputTarget, long shaderId, int revision, int[] types,
+            float[] floatValues, int[] integerValues);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
     private static native int nativeTextureCount(long sessionId);
     private static native long nativeGetLiveTextureCount();

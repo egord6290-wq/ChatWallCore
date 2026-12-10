@@ -31,7 +31,7 @@ jobs:
           "$SDKMANAGER" --install "build-tools;35.0.0"
           test -x "$ANDROID_HOME/build-tools/35.0.0/d8"
       - name: Compile Java
-        run: gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke
+        run: gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke
       - name: Convert JAR to DEX
         shell: bash
         run: |
@@ -46,7 +46,7 @@ jobs:
       - name: Upload DEX artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallCore-dex
+          name: ChatWallCore-dex-0.28.0-custom-shader-runtime-api-build1
           path: build/dex/classes.dex
           if-no-files-found: error
           retention-days: 30

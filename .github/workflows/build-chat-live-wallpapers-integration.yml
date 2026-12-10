@@ -2,7 +2,7 @@ name: Build ChatWallEngine and ChatLiveWallpapers
 
 on:
   push:
-    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/diagnostic-visual-hold-500ms-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/platform-context-contract-v1, engine/android-egl-platform-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-build-boundary-v1, engine/egl-context-loss-recovery-v1, engine/shader-consumer-api-v1, engine/channel-alpha-semantics-v1, engine/alpha-preview-policy-v1, engine/shader-manager-blur-integration-v1, engine/effects-runtime-api-v1, engine/effects-render-target-orientation-v1, engine/effects-texture-origin-contract-v1, engine/effects-color-adjust-runtime-api-v1 ]
+    branches: [ integration/telegram-native-still-surface, architecture/separate-engine-plugin, engine/resource-manager-v1, engine/asset-cache-manager-v1, engine/asset-cache-manager-hardening-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-failure-diagnostics-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/compositor-blend-policy-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/diagnostic-visual-hold-500ms-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/platform-context-contract-v1, engine/android-egl-platform-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-build-boundary-v1, engine/egl-context-loss-recovery-v1, engine/shader-consumer-api-v1, engine/channel-alpha-semantics-v1, engine/alpha-preview-policy-v1, engine/shader-manager-blur-integration-v1, engine/effects-runtime-api-v1, engine/effects-render-target-orientation-v1, engine/effects-texture-origin-contract-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-interface-policy-v1, engine/custom-shader-runtime-api-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -11,7 +11,7 @@ on:
       - '.github/workflows/build-chat-live-wallpapers-integration.yml'
       - 'build.gradle'
   pull_request:
-    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/texture-sampling-boundary-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-texture-draw-adapter-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/diagnostic-visual-hold-500ms-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/platform-context-contract-v1, engine/android-egl-platform-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-integration-host-v1, engine/shader-texture-pipeline-integration-v1, engine/shader-consumer-api-v1, engine/channel-alpha-semantics-v1, engine/alpha-preview-policy-v1, engine/effects-blur-pass-v1, engine/effects-render-target-orientation-v1, engine/effects-color-adjust-runtime-api-v1 ]
+    branches: [ native/render-target-pooling, integration/telegram-native-still-surface, architecture/platform-api-boundary, engine/resource-manager-v1, engine/asset-cache-consumer-preload-v1, engine/asset-cache-metadata-bounds-v1, engine/surface-lifecycle-tracing-v1, engine/asset-cache-active-pin-v1, engine/render-queue-serialization-v1, engine/asset-cache-64mib-validation-v1, diagnostics/compact-share-logs-v1, engine/memory-pressure-trim-v1, engine/adaptive-cache-recovery-v1, engine/asset-lease-idempotency-v1, engine/texture-sampling-boundary-v1, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-texture-draw-adapter-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/diagnostic-visual-hold-500ms-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/platform-context-contract-v1, engine/android-egl-platform-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-integration-host-v1, engine/shader-texture-pipeline-integration-v1, engine/shader-consumer-api-v1, engine/channel-alpha-semantics-v1, engine/alpha-preview-policy-v1, engine/effects-blur-pass-v1, engine/effects-render-target-orientation-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-interface-policy-v1, engine/custom-shader-runtime-api-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -60,9 +60,13 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeBlurTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeExecuteEffects' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRegisterCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeHasCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUnregisterCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeExecuteCustomShader' build/native/exports.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-${{ matrix.abi }}
+          name: ChatWallNative-0.36.4-custom-shader-runtime-api-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 14
@@ -90,7 +94,7 @@ jobs:
       - name: Build ChatWallCore DEX
         run: |
           set -euo pipefail
-          gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke
+          gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke
           mkdir -p build/dex
           JAR="$(find build/libs -maxdepth 1 -name 'ChatWallCore-*.jar' | head -n 1)"
           test -s "$JAR"
@@ -99,15 +103,15 @@ jobs:
       - name: Download ABI libraries
         uses: actions/download-artifact@v4
         with:
-          pattern: ChatWallNative-*
+          pattern: ChatWallNative-0.36.4-custom-shader-runtime-api-build1-*
           path: build/native-download
       - name: Assemble native ABI bundle
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-download/ChatWallNative-$abi/libwlc_graphics.so"
+            source="build/native-download/ChatWallNative-0.36.4-custom-shader-runtime-api-build1-$abi/libwlc_graphics.so"
             test -s "$source"
-            strings "$source" | grep -Fx '0.36.3-color-adjust-build1' >/dev/null
+            strings "$source" | grep -Fx '0.36.4-custom-shader-runtime-api-build1' >/dev/null
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
           done
@@ -122,8 +126,12 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.27.0' src/main/java/com/chatwallcore/ChatWallCore.java
-          grep -q '0.43.0-color-adjust-runtime-api-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.28.0-custom-shader-runtime-api-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q '0.44.0-custom-shader-runtime-api-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '"register_custom_shader": core.getDeclaredMethod("nativeRegisterCustomShader"' build/plugin/ChatWallEngine.plugin
+          grep -q '"has_custom_shader": core.getDeclaredMethod("nativeHasCustomShader"' build/plugin/ChatWallEngine.plugin
+          grep -q '"unregister_custom_shader": core.getDeclaredMethod("nativeUnregisterCustomShader"' build/plugin/ChatWallEngine.plugin
+          grep -q '"execute_custom_shader": core.getDeclaredMethod("nativeExecuteCustomShader"' build/plugin/ChatWallEngine.plugin
           python3 - <<'PY'
           from pathlib import Path
           source = Path("plugin/chatwall_engine.py").read_text(encoding="utf-8")
@@ -165,7 +173,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.43.0-color-adjust-runtime-api-build1
+          name: ChatWallEngine-0.44.0-custom-shader-runtime-api-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30

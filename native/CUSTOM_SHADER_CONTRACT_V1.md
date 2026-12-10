@@ -134,7 +134,9 @@ A call uses an immutable parameter snapshot. The Engine applies all values for t
 
 **Internal custom-pass execution implemented:** the GLES Effects adapter resolves a registered descriptor through the session Shader Manager in strict-interface mode, uses the Engine-owned full-screen vertex shader and source sampler, applies typed `uParam_*` values (or descriptor defaults), and draws into the caller-provided Effects Render Target. The generic Effects chain carries only a session-scoped opaque descriptor ID and a const per-pass typed snapshot; it does not expose GLES handles. Every pass is preflighted for descriptor ID/revision, parameter count/type/range, and zero auxiliary targets before the executor acquires intermediates or starts drawing. A bounded two-pass host integration smoke verifies GLES3 and GLES2 profile selection, cache reuse, all four parameter types, immutable distinct snapshots, default application, target ping-pong/release, and rejection of out-of-range values before GPU work.
 
-**Remaining custom-shader gates:** add the additive Engine Runtime API operations that copy caller values into immutable render-thread snapshots, then extend the isolated Shader Lab consumer for GLES3 and GLES2 device validation. The current internal path does not expose arbitrary GLSL through JNI or the public Runtime API.
+**Engine Runtime API v1 implemented:** the standalone NativeGraphics.Renderer API and ChatWallCore static bridge now expose descriptor registration, exact ID/revision lookup, unregistration, and one-pass custom execution. Registration accepts the two GLSL profile strings plus parallel typed metadata arrays (up to 16 parameters); the JNI boundary enforces source and array limits before constructing the descriptor, and the session registry deep-copies it. The Java bridge clones every metadata array before queueing work on the renderer executor. Execution accepts either no snapshot (all descriptor defaults) or a complete typed snapshot; Java clones supplied arrays synchronously, JNI copies them into bounded native stack storage, and the Effects adapter validates type, finiteness, and bounds before any scratch-target acquisition or draw. Unregistration releases matching cached Shader Manager programs before removing the descriptor. Lookup checks the exact session-scoped ID and revision.
+
+This Runtime API stage exposes a single custom pass into a caller-owned same-size RGBA8 Render Target. It does not yet expose arbitrary custom passes inside public multi-pass chains. The public Graphics Core C ABI remains unchanged; the additive JNI methods are private to the Engine DEX.
 
 ## 7. Color, alpha, and coordinate semantics
 
@@ -216,8 +218,8 @@ Host tests prove descriptor policy and lifecycle sequencing, not real GPU driver
 1. Land this contract as a documentation-only Draft PR.
 2. Implement renderer-side CPU descriptor registry and actual uniform reflection/type validation, with host coverage. Do not expose the public API yet.
 3. **Complete:** add a narrow internal GLES custom-pass path that reuses the existing Effects/render-target machinery.
-4. Add additive Engine Runtime API operations using opaque session-scoped IDs and copied parameter snapshots. Keep JNI/C ABI changes minimal and additive.
-5. Extend the isolated Shader Lab plugin with custom shader registration, parameter controls, and lifecycle tests.
+4. **Complete:** add additive Engine Runtime API registration/lookup/unregistration and one-pass execution using opaque session-scoped IDs and copied typed snapshots. JNI additions are private; the public C ABI remains unchanged.
+5. Extend the isolated Shader Lab plugin with custom shader registration, parameter controls, and lifecycle tests; validate real GLES3 and GLES2 contexts on device.
 6. Only after device validation, consider allowing custom passes inside linear Effects chains. Do not introduce a general graph in v1.
 
 No step may remove existing built-in effects, legacy media paths, diagnostics, or public API behavior.

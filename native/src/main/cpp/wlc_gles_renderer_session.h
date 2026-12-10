@@ -11,17 +11,24 @@
 #include "wlc_gles_texture_resource_adapter.h"
 #include "wlc_gles_shader_manager.h"
 #include "wlc_custom_shader_registry.h"
+#include "wlc_custom_shader_backend.h"
 
 #include <cstdint>
 
 // Concrete GLES renderer for one graphics session. It owns renderer-specific
 // pipeline and blur state and translates neutral backend handles at this edge.
-class WlcGlesRendererSession final : public WlcRendererBackend {
+class WlcGlesRendererSession final : public WlcRendererBackend, public WlcCustomShaderBackend {
 public:
     WlcGlesRendererSession() noexcept;
     bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
+    void* queryCapability(uint32_t capability) noexcept override;
+    bool registerCustomShader(const WlcCustomShaderDescriptor& descriptor,
+                              WlcCustomShaderId* output) override;
+    bool unregisterCustomShader(WlcCustomShaderId id) override;
+    const WlcCustomShaderDescriptor* findCustomShader(
+            WlcCustomShaderId id) const noexcept override;
 
     bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
                         const WlcTextureSampling& sampling) override;

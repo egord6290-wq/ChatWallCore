@@ -13,10 +13,39 @@
 #include <cstring>
 #include <new>
 #include <vector>
+#include <string>
+#include <utility>
 
 namespace {
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr jsize kMaxCustomParameters = 16;
 #define WLC_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "ChatWallNative", __VA_ARGS__)
+
+bool copyJavaString(JNIEnv* env, jstring input, size_t maximumBytes,
+                    std::string* output) {
+    if (env == nullptr || input == nullptr || output == nullptr) return false;
+    const jsize utf16Length = env->GetStringLength(input);
+    const jchar* chars = env->GetStringChars(input, nullptr);
+    if (chars == nullptr) return false;
+    bool containsNul = false;
+    for (jsize i = 0; i < utf16Length; ++i) {
+        if (chars[i] == 0) { containsNul = true; break; }
+    }
+    env->ReleaseStringChars(input, chars);
+    if (containsNul) return false;
+    const jsize utf8Length = env->GetStringUTFLength(input);
+    if (utf8Length <= 0 || static_cast<size_t>(utf8Length) > maximumBytes) return false;
+    const char* utf8 = env->GetStringUTFChars(input, nullptr);
+    if (utf8 == nullptr) return false;
+    try {
+        output->assign(utf8, static_cast<size_t>(utf8Length));
+    } catch (...) {
+        env->ReleaseStringUTFChars(input, utf8);
+        return false;
+    }
+    env->ReleaseStringUTFChars(input, utf8);
+    return !env->ExceptionCheck();
+}
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -413,6 +442,185 @@ Java_com_chatwallcore_NativeGraphics_nativeExecuteEffects(
             nativeTypes, nativeParameters, static_cast<uint32_t>(passCount))
             ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRegisterCustomShader(
+        JNIEnv* env, jclass, jlong sessionId, jstring shaderId, jint revision,
+        jstring gles2Source, jstring gles3Source, jobjectArray namesArray,
+        jintArray typesArray, jfloatArray defaultsArray, jfloatArray minimumsArray,
+        jfloatArray maximumsArray, jintArray intDefaultsArray,
+        jintArray intMinimumsArray, jintArray intMaximumsArray, jintArray flagsArray) {
+    if (env == nullptr || sessionId == 0 || revision <= 0 || shaderId == nullptr
+            || gles2Source == nullptr || gles3Source == nullptr
+            || namesArray == nullptr || typesArray == nullptr
+            || defaultsArray == nullptr || minimumsArray == nullptr
+            || maximumsArray == nullptr || intDefaultsArray == nullptr
+            || intMinimumsArray == nullptr || intMaximumsArray == nullptr
+            || flagsArray == nullptr) {
+        wlc_graphics_internal_set_last_error("Custom shader registration arguments must not be null");
+        return 0;
+    }
+
+    WlcCustomShaderDescriptor descriptor;
+    if (!copyJavaString(env, shaderId, 96, &descriptor.id)
+            || !copyJavaString(env, gles2Source,
+                    WlcCustomShaderRegistry::kMaxSourceBytesPerProfile,
+                    &descriptor.gles2FragmentSource)
+            || !copyJavaString(env, gles3Source,
+                    WlcCustomShaderRegistry::kMaxSourceBytesPerProfile,
+                    &descriptor.gles3FragmentSource)) {
+        wlc_graphics_internal_set_last_error("Custom shader ID or source is invalid or exceeds its byte limit");
+        return 0;
+    }
+    descriptor.revision = static_cast<uint32_t>(revision);
+    const jsize count = env->GetArrayLength(namesArray);
+    if (count < 0 || count > kMaxCustomParameters
+            || env->GetArrayLength(typesArray) != count
+            || env->GetArrayLength(defaultsArray) != count * 4
+            || env->GetArrayLength(minimumsArray) != count * 4
+            || env->GetArrayLength(maximumsArray) != count * 4
+            || env->GetArrayLength(intDefaultsArray) != count
+            || env->GetArrayLength(intMinimumsArray) != count
+            || env->GetArrayLength(intMaximumsArray) != count
+            || env->GetArrayLength(flagsArray) != count) {
+        wlc_graphics_internal_set_last_error("Custom shader parameter metadata arrays have inconsistent lengths");
+        return 0;
+    }
+
+    jint types[kMaxCustomParameters] = {};
+    jint intDefaults[kMaxCustomParameters] = {};
+    jint intMinimums[kMaxCustomParameters] = {};
+    jint intMaximums[kMaxCustomParameters] = {};
+    jint flags[kMaxCustomParameters] = {};
+    jfloat defaults[kMaxCustomParameters * 4] = {};
+    jfloat minimums[kMaxCustomParameters * 4] = {};
+    jfloat maximums[kMaxCustomParameters * 4] = {};
+    if (count > 0) {
+        env->GetIntArrayRegion(typesArray, 0, count, types);
+        env->GetIntArrayRegion(intDefaultsArray, 0, count, intDefaults);
+        env->GetIntArrayRegion(intMinimumsArray, 0, count, intMinimums);
+        env->GetIntArrayRegion(intMaximumsArray, 0, count, intMaximums);
+        env->GetIntArrayRegion(flagsArray, 0, count, flags);
+        env->GetFloatArrayRegion(defaultsArray, 0, count * 4, defaults);
+        env->GetFloatArrayRegion(minimumsArray, 0, count * 4, minimums);
+        env->GetFloatArrayRegion(maximumsArray, 0, count * 4, maximums);
+        if (env->ExceptionCheck()) return 0;
+    }
+
+    try {
+        descriptor.parameters.resize(static_cast<size_t>(count));
+        for (jsize i = 0; i < count; ++i) {
+            jstring name = static_cast<jstring>(env->GetObjectArrayElement(namesArray, i));
+            if (name == nullptr || env->ExceptionCheck()) return 0;
+            std::string copiedName;
+            const bool nameCopied = copyJavaString(env, name, 32, &copiedName);
+            env->DeleteLocalRef(name);
+            if (!nameCopied || types[i] < 0 || types[i] > 3 || (flags[i] & ~15) != 0) {
+                wlc_graphics_internal_set_last_error("Custom shader parameter name, type, or flags are invalid");
+                return 0;
+            }
+            WlcCustomShaderParameter& parameter = descriptor.parameters[static_cast<size_t>(i)];
+            parameter.name = std::move(copiedName);
+            parameter.type = static_cast<WlcCustomShaderParameterType>(types[i]);
+            for (int component = 0; component < 4; ++component) {
+                parameter.defaultValues[component] = defaults[i * 4 + component];
+                parameter.minimumValues[component] = minimums[i * 4 + component];
+                parameter.maximumValues[component] = maximums[i * 4 + component];
+            }
+            parameter.intDefault = intDefaults[i];
+            parameter.intMinimum = intMinimums[i];
+            parameter.intMaximum = intMaximums[i];
+            parameter.hasMinimum = (flags[i] & 1) != 0;
+            parameter.hasMaximum = (flags[i] & 2) != 0;
+            parameter.hasIntMinimum = (flags[i] & 4) != 0;
+            parameter.hasIntMaximum = (flags[i] & 8) != 0;
+        }
+    } catch (...) {
+        wlc_graphics_internal_set_last_error("Unable to copy custom shader descriptor metadata");
+        return 0;
+    }
+
+    WlcCustomShaderId registeredId = 0;
+    if (!wlc_graphics_internal_register_custom_shader(
+            static_cast<WlcSessionId>(sessionId), descriptor, &registeredId)) return 0;
+    return static_cast<jlong>(registeredId);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeHasCustomShader(
+        JNIEnv*, jclass, jlong sessionId, jlong shaderId, jint revision) {
+    return wlc_graphics_internal_has_custom_shader(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcCustomShaderId>(shaderId),
+            static_cast<uint32_t>(revision)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeUnregisterCustomShader(
+        JNIEnv*, jclass, jlong sessionId, jlong shaderId) {
+    return wlc_graphics_internal_unregister_custom_shader(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcCustomShaderId>(shaderId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeExecuteCustomShader(
+        JNIEnv* env, jclass, jlong sessionId, jlong sourceHandle, jlong outputHandle,
+        jlong shaderId, jint revision, jintArray typesArray,
+        jfloatArray floatValuesArray, jintArray intValuesArray) {
+    if (env == nullptr || sessionId == 0 || sourceHandle == 0 || outputHandle == 0
+            || shaderId == 0 || revision <= 0) {
+        wlc_graphics_internal_set_last_error("Invalid custom shader execution handles or revision");
+        return JNI_FALSE;
+    }
+    const bool omittedSnapshot = typesArray == nullptr
+            && floatValuesArray == nullptr && intValuesArray == nullptr;
+    if (!omittedSnapshot && (typesArray == nullptr || floatValuesArray == nullptr
+            || intValuesArray == nullptr)) {
+        wlc_graphics_internal_set_last_error("Custom shader snapshot arrays must be supplied together");
+        return JNI_FALSE;
+    }
+
+    WlcCustomShaderParameterValue values[kMaxCustomParameters]{};
+    uint32_t count = 0;
+    if (!omittedSnapshot) {
+        const jsize typeCount = env->GetArrayLength(typesArray);
+        if (typeCount < 0 || typeCount > kMaxCustomParameters
+                || env->GetArrayLength(floatValuesArray) != typeCount * 4
+                || env->GetArrayLength(intValuesArray) != typeCount) {
+            wlc_graphics_internal_set_last_error("Custom shader snapshot arrays have inconsistent lengths");
+            return JNI_FALSE;
+        }
+        jint types[kMaxCustomParameters] = {};
+        jint integers[kMaxCustomParameters] = {};
+        jfloat floats[kMaxCustomParameters * 4] = {};
+        if (typeCount > 0) {
+            env->GetIntArrayRegion(typesArray, 0, typeCount, types);
+            env->GetIntArrayRegion(intValuesArray, 0, typeCount, integers);
+            env->GetFloatArrayRegion(floatValuesArray, 0, typeCount * 4, floats);
+            if (env->ExceptionCheck()) return JNI_FALSE;
+        }
+        for (jsize i = 0; i < typeCount; ++i) {
+            if (types[i] < 0 || types[i] > 3) {
+                wlc_graphics_internal_set_last_error("Custom shader snapshot contains an unknown parameter type");
+                return JNI_FALSE;
+            }
+            values[i].type = static_cast<WlcCustomShaderParameterType>(types[i]);
+            values[i].intValue = integers[i];
+            for (int component = 0; component < 4; ++component) {
+                values[i].values[component] = floats[i * 4 + component];
+            }
+        }
+        count = static_cast<uint32_t>(typeCount);
+    }
+    return wlc_graphics_internal_execute_custom_shader(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcTextureId>(sourceHandle),
+            static_cast<WlcTextureId>(outputHandle),
+            static_cast<WlcCustomShaderId>(shaderId),
+            static_cast<uint32_t>(revision), !omittedSnapshot,
+            count == 0 ? nullptr : values, count) ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong id, jlong handle) {
     return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;

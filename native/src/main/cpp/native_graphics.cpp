@@ -7,6 +7,7 @@
 #include "wlc_compositor_command_executor.h"
 #include "wlc_compositor_mask_policy.h"
 #include "wlc_effects_executor.h"
+#include "wlc_custom_shader_backend.h"
 
 
 #include <atomic>
@@ -26,7 +27,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.3-color-adjust-build1";
+constexpr char kVersion[] = "0.36.4-custom-shader-runtime-api-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -195,6 +196,12 @@ RenderSession* findSessionLocked(WlcSessionId id) {
     RenderSession* session = findSessionAnyLocked(id);
     return session != nullptr && session->state == WLC_GRAPHICS_SESSION_READY
             ? session : nullptr;
+}
+
+WlcCustomShaderBackend* customShaderBackend(RenderSession* session) noexcept {
+    if (session == nullptr || session->renderer == nullptr) return nullptr;
+    return static_cast<WlcCustomShaderBackend*>(session->renderer->queryCapability(
+            WLC_RENDERER_CAPABILITY_CUSTOM_SHADER));
 }
 
 void rendererBackendSetError(void*, const char* message) {
@@ -1028,6 +1035,154 @@ extern "C" bool wlc_graphics_internal_execute_effects(
     if (result.status != WlcEffectsResult::Success
             || result.outputTexture != target.texture) {
         if (getLastError().empty()) setLastError("Renderer Effects chain execution failed");
+        return false;
+    }
+    ++output->second.updates;
+    return true;
+}
+
+bool wlc_graphics_internal_register_custom_shader(
+        WlcSessionId id, const WlcCustomShaderDescriptor& descriptor,
+        WlcCustomShaderId* output) {
+    clearLastError();
+    if (output != nullptr) *output = 0;
+    if (output == nullptr) {
+        setLastError("Custom shader registration output is null");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->renderer == nullptr
+            || session->ownerThread != std::this_thread::get_id()
+            || session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Custom shader registration requires an idle owning render session");
+        return false;
+    }
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    if (customBackend == nullptr
+            || !customBackend->registerCustomShader(descriptor, output)) {
+        setLastError("Custom shader descriptor registration failed");
+        return false;
+    }
+    return true;
+}
+
+bool wlc_graphics_internal_has_custom_shader(
+        WlcSessionId id, WlcCustomShaderId shaderId, uint32_t revision) {
+    clearLastError();
+    if (shaderId == 0 || revision == 0) return false;
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->renderer == nullptr
+            || session->ownerThread != std::this_thread::get_id()) return false;
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    const WlcCustomShaderDescriptor* descriptor = customBackend == nullptr
+            ? nullptr : customBackend->findCustomShader(shaderId);
+    return descriptor != nullptr && descriptor->revision == revision;
+}
+
+bool wlc_graphics_internal_unregister_custom_shader(
+        WlcSessionId id, WlcCustomShaderId shaderId) {
+    clearLastError();
+    if (shaderId == 0) return false;
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->renderer == nullptr
+            || session->ownerThread != std::this_thread::get_id()
+            || session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Custom shader release requires an idle owning render session");
+        return false;
+    }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during custom shader release failed");
+        return false;
+    }
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    if (customBackend == nullptr || !customBackend->unregisterCustomShader(shaderId)) {
+        setLastError("Custom shader descriptor release failed");
+        return false;
+    }
+    return true;
+}
+
+bool wlc_graphics_internal_execute_custom_shader(
+        WlcSessionId id, WlcTextureId sourceHandle, WlcTextureId outputHandle,
+        WlcCustomShaderId shaderId, uint32_t revision, bool hasSnapshot,
+        const WlcCustomShaderParameterValue* values, uint32_t valueCount) {
+    clearLastError();
+    if (sourceHandle == 0 || outputHandle == 0 || sourceHandle == outputHandle
+            || shaderId == 0 || revision == 0
+            || valueCount > WlcCustomShaderRegistry::kMaxParameterCount
+            || (valueCount != 0 && values == nullptr)) {
+        setLastError("Invalid custom shader Effects arguments");
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (session == nullptr || session->renderer == nullptr
+            || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for custom shader execution");
+        return false;
+    }
+    if (session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Custom shader execution requires no active frame or nested render target");
+        return false;
+    }
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    const WlcCustomShaderDescriptor* descriptor = customBackend == nullptr
+            ? nullptr : customBackend->findCustomShader(shaderId);
+    if (descriptor == nullptr || descriptor->revision != revision
+            || (hasSnapshot && valueCount == 0 && !descriptor->parameters.empty())
+            || (!hasSnapshot && (values != nullptr || valueCount != 0))) {
+        setLastError("Custom shader ID, descriptor revision, or snapshot presence is invalid");
+        return false;
+    }
+
+    auto source = session->resources.textures.find(sourceHandle);
+    auto output = session->resources.textures.find(outputHandle);
+    auto outputFramebuffer = session->resources.renderTargets.find(outputHandle);
+    if (source == session->resources.textures.end()
+            || output == session->resources.textures.end()
+            || outputFramebuffer == session->resources.renderTargets.end()
+            || !output->second.isRenderTarget
+            || source->second.width == 0 || source->second.height == 0
+            || source->second.width > 4096 || source->second.height > 4096
+            || source->second.format != WLC_PIXEL_FORMAT_RGBA8
+            || output->second.format != WLC_PIXEL_FORMAT_RGBA8
+            || source->second.width != output->second.width
+            || source->second.height != output->second.height
+            || source->second.backendTexture == output->second.backendTexture) {
+        setLastError("Custom shader requires an RGBA8 source and a distinct same-size output render target");
+        return false;
+    }
+
+    const int32_t parentWidth = platformWidth(session);
+    const int32_t parentHeight = platformHeight(session);
+    if (parentWidth <= 0 || parentHeight <= 0) {
+        setLastError("Custom shader parent surface has invalid dimensions");
+        return false;
+    }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during custom shader execution failed");
+        return false;
+    }
+
+    const WlcEffectsPass pass{
+        descriptor->id.c_str(), descriptor->revision,
+        nullptr, 0, 0, shaderId, values, valueCount
+    };
+    const WlcRendererTarget target{
+        output->second.backendTexture, outputFramebuffer->second
+    };
+    const WlcEffectsExecutionResult result = session->renderer->executeEffects(
+            source->second.backendTexture, source->second.width, source->second.height,
+            source->second.isRenderTarget, &pass, 1, session,
+            acquireEffectsTarget, releaseEffectsTarget,
+            target, 0, parentWidth, parentHeight);
+    if (result.status != WlcEffectsResult::Success
+            || result.outputTexture != target.texture) {
+        if (getLastError().empty()) setLastError("Renderer custom shader pass execution failed");
         return false;
     }
     ++output->second.updates;

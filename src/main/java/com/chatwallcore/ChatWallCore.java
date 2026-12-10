@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.27.0";
+    public static final String VERSION = "0.28.0-custom-shader-runtime-api-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -777,6 +777,43 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.executeEffects(
                 sourceTexture, outputTarget, passTypes, parameters);
+    }
+
+    /** Registers a trusted custom GLSL descriptor in this renderer session. */
+    public static synchronized Future<Long> nativeRegisterCustomShader(int id,
+            String shaderId, int revision, String gles2Source, String gles3Source,
+            String[] parameterNames, int[] parameterTypes, float[] defaults,
+            float[] minimums, float[] maximums, int[] integerDefaults,
+            int[] integerMinimums, int[] integerMaximums, int[] parameterFlags) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.registerCustomShader(
+                shaderId, revision, gles2Source, gles3Source, parameterNames,
+                parameterTypes, defaults, minimums, maximums, integerDefaults,
+                integerMinimums, integerMaximums, parameterFlags);
+    }
+
+    /** Looks up a session-scoped custom shader ID and exact descriptor revision. */
+    public static synchronized Future<Boolean> nativeHasCustomShader(
+            int id, long shaderId, int revision) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.hasCustomShader(shaderId, revision);
+    }
+
+    /** Unregisters a custom shader and releases cached GLES programs. */
+    public static synchronized Future<Boolean> nativeUnregisterCustomShader(
+            int id, long shaderId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.unregisterCustomShader(shaderId);
+    }
+
+    /** Executes one custom fragment pass into a caller-owned Render Target. */
+    public static synchronized Future<Boolean> nativeExecuteCustomShader(int id,
+            long sourceTexture, long outputTarget, long shaderId, int revision,
+            int[] parameterTypes, float[] floatValues, int[] integerValues) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.executeCustomShader(
+                sourceTexture, outputTarget, shaderId, revision,
+                parameterTypes, floatValues, integerValues);
     }
 
     public static synchronized Future<Boolean> nativeDeleteTexture(int id, long textureId) {

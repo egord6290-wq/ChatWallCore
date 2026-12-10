@@ -299,6 +299,14 @@ bool WlcGlesShaderManager::resolve(
     record.generation = contextGeneration_;
     record.lastUse = ++useCounter_;
     record.key = std::move(key);
+    try {
+        record.descriptorId = desc.id;
+        record.descriptorRevision = desc.revision;
+    } catch (...) {
+        setError("Unable to allocate shader descriptor ownership metadata");
+        destroyRecord(record, true);
+        return false;
+    }
     const char* interfaceError = nullptr;
     bool allocationFailed = false;
     try {
@@ -548,6 +556,22 @@ bool WlcGlesShaderManager::release(WlcGlesShaderHandle handle) noexcept {
     if (record == records_.end() || !validateHandle(&*record)) return false;
     destroyRecord(*record, true);
     records_.erase(record);
+    return true;
+}
+
+bool WlcGlesShaderManager::releaseDescriptor(
+        const char* descriptorId, uint32_t revision) noexcept {
+    if (descriptorId == nullptr || descriptorId[0] == '\0' || revision == 0) return false;
+    const bool contextCurrent = initialized_ && !contextIsLost();
+    for (auto record = records_.begin(); record != records_.end();) {
+        if (record->descriptorRevision == revision
+                && record->descriptorId == descriptorId) {
+            destroyRecord(*record, contextCurrent);
+            record = records_.erase(record);
+        } else {
+            ++record;
+        }
+    }
     return true;
 }
 
