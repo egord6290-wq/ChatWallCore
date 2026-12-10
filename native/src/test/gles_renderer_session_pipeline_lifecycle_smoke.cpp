@@ -179,6 +179,9 @@ int main() {
     Trace trace;
     g = &trace;
     WlcGlesRendererSession renderer;
+    CHECK(renderer.queryCapability(WLC_RENDERER_CAPABILITY_CUSTOM_SHADER)
+            == static_cast<WlcCustomShaderBackend*>(&renderer));
+    CHECK(renderer.queryCapability(0) == nullptr);
     const WlcRendererBackendContext context{&trace, setError, logMessage, markContextLost};
 
     // The renderer detects its own GLES capability only after a valid context is supplied.
@@ -284,9 +287,13 @@ int main() {
             "#version 300 es\nprecision mediump float; in vec2 vTexCoord;"
             "uniform sampler2D uTexture; out vec4 color;"
             "void main(){color=texture(uTexture,vTexCoord);}";
+    WlcCustomShaderBackend* customBackend = static_cast<WlcCustomShaderBackend*>(
+            renderer.queryCapability(WLC_RENDERER_CAPABILITY_CUSTOM_SHADER));
+    CHECK(customBackend != nullptr);
     WlcCustomShaderId retainedId = 0;
-    CHECK(renderer.customShaderRegistry().registerDescriptor(retainedDescriptor, &retainedId));
-    CHECK(retainedId != 0 && renderer.customShaderRegistry().size() == 1);
+    CHECK(customBackend->registerCustomShader(retainedDescriptor, &retainedId));
+    CHECK(retainedId != 0 && customBackend->findCustomShader(retainedId) != nullptr
+            && renderer.customShaderRegistry().size() == 1);
 
     const int32_t deletesBeforeLoss = trace.programsDeleted;
     trace.forceContextLost = true;
