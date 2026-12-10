@@ -1,8 +1,9 @@
 #include "wlc_effects_executor.h"
 
 #include <cstdint>
+#include <cstdio>
 
-#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "stress smoke failure at line %d, iteration %u\\n", __LINE__, iteration); return __LINE__; } } while (0)
 
 namespace {
 
