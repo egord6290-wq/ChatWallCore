@@ -439,38 +439,102 @@ class StressTestSession(object):
             weight_sum += (1.0 if tap == 0 else 2.0) * weight
         weights = [weight / weight_sum for weight in weights]
 
+        # Precompute the exact bilinear coordinate pairs used by the separable
+        # kernel. Horizontal samples interpolate only within one source row;
+        # vertical samples interpolate only within one source column.
+        x_samples = []
+        for x in range(width):
+            samples = []
+            for tap in range(-6, 7):
+                coordinate = max(
+                    0.0,
+                    min(float(width - 1), float(x) + float(tap) * sample_step),
+                )
+                x0 = int(math.floor(coordinate))
+                x1 = min(width - 1, x0 + 1)
+                samples.append((
+                    x0, x1, coordinate - float(x0), weights[abs(tap)],
+                ))
+            x_samples.append(samples)
+
+        y_samples = []
+        for y in range(height):
+            samples = []
+            for tap in range(-6, 7):
+                coordinate = max(
+                    0.0,
+                    min(float(height - 1), float(y) + float(tap) * sample_step),
+                )
+                y0 = int(math.floor(coordinate))
+                y1 = min(height - 1, y0 + 1)
+                samples.append((
+                    y0, y1, coordinate - float(y0), weights[abs(tap)],
+                ))
+            y_samples.append(samples)
+
         def convolve(image, horizontal):
             output = []
-            for y in range(height):
-                if y % 2 == 0:
-                    time.sleep(0)
-                row = []
-                for x in range(width):
-                    red = green = blue = alpha = 0.0
-                    for tap in range(-6, 7):
-                        offset = float(tap) * sample_step
-                        sample = self._reference_sample_linear(
-                            image,
-                            float(x) + offset if horizontal else float(x),
-                            float(y) if horizontal else float(y) + offset,
-                        )
-                        weight = weights[abs(tap)]
-                        sample_alpha = sample[3]
-                        red += sample[0] * sample_alpha * weight
-                        green += sample[1] * sample_alpha * weight
-                        blue += sample[2] * sample_alpha * weight
-                        alpha += sample_alpha * weight
-                    if alpha > 0.0001:
-                        pixel = (
-                            self._reference_quantize(red / alpha),
-                            self._reference_quantize(green / alpha),
-                            self._reference_quantize(blue / alpha),
-                            self._reference_quantize(alpha),
-                        )
-                    else:
-                        pixel = (0, 0, 0, 0)
-                    row.append(pixel)
-                output.append(row)
+            if horizontal:
+                for y in range(height):
+                    if y % 4 == 0:
+                        time.sleep(0)
+                    source_row = image[y]
+                    row = []
+                    for x in range(width):
+                        red = green = blue = alpha = 0.0
+                        for x0, x1, fraction, weight in x_samples[x]:
+                            pixel0 = source_row[x0]
+                            pixel1 = source_row[x1]
+                            inverse = 1.0 - fraction
+                            sample_red = float(pixel0[0]) * inverse + float(pixel1[0]) * fraction
+                            sample_green = float(pixel0[1]) * inverse + float(pixel1[1]) * fraction
+                            sample_blue = float(pixel0[2]) * inverse + float(pixel1[2]) * fraction
+                            sample_alpha = float(pixel0[3]) * inverse + float(pixel1[3]) * fraction
+                            red += sample_red * sample_alpha * weight
+                            green += sample_green * sample_alpha * weight
+                            blue += sample_blue * sample_alpha * weight
+                            alpha += sample_alpha * weight
+                        if alpha > 0.0001:
+                            pixel = (
+                                self._reference_quantize(red / alpha),
+                                self._reference_quantize(green / alpha),
+                                self._reference_quantize(blue / alpha),
+                                self._reference_quantize(alpha),
+                            )
+                        else:
+                            pixel = (0, 0, 0, 0)
+                        row.append(pixel)
+                    output.append(row)
+            else:
+                for y in range(height):
+                    if y % 4 == 0:
+                        time.sleep(0)
+                    row = []
+                    for x in range(width):
+                        red = green = blue = alpha = 0.0
+                        for y0, y1, fraction, weight in y_samples[y]:
+                            pixel0 = image[y0][x]
+                            pixel1 = image[y1][x]
+                            inverse = 1.0 - fraction
+                            sample_red = float(pixel0[0]) * inverse + float(pixel1[0]) * fraction
+                            sample_green = float(pixel0[1]) * inverse + float(pixel1[1]) * fraction
+                            sample_blue = float(pixel0[2]) * inverse + float(pixel1[2]) * fraction
+                            sample_alpha = float(pixel0[3]) * inverse + float(pixel1[3]) * fraction
+                            red += sample_red * sample_alpha * weight
+                            green += sample_green * sample_alpha * weight
+                            blue += sample_blue * sample_alpha * weight
+                            alpha += sample_alpha * weight
+                        if alpha > 0.0001:
+                            pixel = (
+                                self._reference_quantize(red / alpha),
+                                self._reference_quantize(green / alpha),
+                                self._reference_quantize(blue / alpha),
+                                self._reference_quantize(alpha),
+                            )
+                        else:
+                            pixel = (0, 0, 0, 0)
+                        row.append(pixel)
+                    output.append(row)
             return output
 
         # Match the established Gaussian Blur iteration policy: radius > 8
