@@ -197,3 +197,20 @@ reuse, framebuffer bind/restore, the four-entry cap and cache accounting. It als
 checks shared-budget rejection with a 49 MiB live FBO texture and 16 MiB pooled target:
 a further 64 MiB render target must be rejected before GPU allocation, without
 changing either active or cached byte accounting.
+
+
+## Graphics Core build boundary
+
+CMake builds `wlc_graphics_core` as a position-independent static library from
+platform-neutral session/resource/compositor sources. It has no Android, JNI,
+EGL, or GLES source dependencies and can be configured on a regular host.
+The Android `wlc_graphics` shared library remains the sole packaged runtime
+library: it links Core and contains the Android/JNI/EGL composition root plus
+the concrete GLES renderer. This preserves `libwlc_graphics.so`, the public
+C ABI, and all existing Java/JNI entry points while making the Core build
+boundary independently verifiable.
+
+The `wlc_graphics_core_host_smoke` target links the actual Core target and
+runs the existing session lifecycle coverage without Android or graphics API
+stubs. The existing Android ABI matrix continues to build and verify the
+packaged shared library and its exported symbols.
