@@ -296,7 +296,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     }
 
     if (!session->renderer->initialize(rendererBackendContext(session), session->supportsEs3)) {
-        setLastError("Unable to initialize the GLES renderer backend");
+        setLastError("Unable to initialize the renderer backend");
         destroySession(session);
         return 0;
     }
@@ -668,7 +668,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
         setPlatformError(session, "Platform make-current during render-target end failed"); return false;
     }
     // Resolve the destination before changing the logical nesting stack.
-    // Commit the pop only after GLES confirms the framebuffer/viewport restore.
+    // Commit the pop only after the renderer confirms the framebuffer/viewport restore.
     WlcBackendFramebufferHandle restoreFramebuffer = 0;
     int32_t restoreWidth = platformWidth(session);
     int32_t restoreHeight = platformHeight(session);
