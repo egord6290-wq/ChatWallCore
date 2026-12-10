@@ -38,7 +38,8 @@ jobs:
             wlc_graphics_core_host_smoke \
             wlc_graphics_resource_manager_integration_smoke \
             wlc_graphics_compositor_integration_smoke \
-            wlc_graphics_blur_integration_smoke --parallel 2
+            wlc_graphics_blur_integration_smoke \
+            wlc_gles_shader_manager_smoke --parallel 2
           ctest --test-dir build/native-core-host --output-on-failure
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/test/compositor_policy_smoke.cpp -o /tmp/wlc_compositor_policy_smoke
           /tmp/wlc_compositor_policy_smoke
