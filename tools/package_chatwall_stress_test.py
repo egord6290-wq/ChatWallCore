@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.6.3-surface-lifecycle-unblock-build1"',
-    '__build_marker__ = "20261211-stress-surface-lifecycle-unblock-001"',
+    '__version__ = "0.6.3-surface-lifecycle-unblock-build2"',
+    '__build_marker__ = "20261211-stress-surface-lifecycle-unblock-002"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -71,6 +71,9 @@ REQUIRED = (
     '_FUTURE_TIMEOUT_SECONDS = 15',
     'future.get(int(_FUTURE_TIMEOUT_SECONDS), TimeUnit.SECONDS)',
     'time.sleep(0)',
+    'return False',
+    'pending_surface_textures',
+    'future.get(int(_FUTURE_TIMEOUT_SECONDS), TimeUnit.SECONDS)',
     'def log_event(self, run_id, stage, message):',
     'def log_exception(self, message, error, run_id=None):',
     'def _show_logs_dialog(self, context):',
@@ -94,6 +97,7 @@ FORBIDDEN = (
     'native_api["',
     'GLES20.',
     'GLES30.',
+    'completed.wait(5.0)',
 )
 
 
