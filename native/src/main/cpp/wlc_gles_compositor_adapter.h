@@ -12,8 +12,6 @@ struct WlcGlesCompositorContext {
     void (*setError)(void*, const char*) = nullptr;
     bool (*checkError)(void*, const char*) = nullptr;
     uint32_t shaderProgram = 0;
-    WlcGlesShaderManager* shaderManager = nullptr;
-    uint64_t shaderHandle = 0;
     uint32_t vertexBuffer = 0;
     int32_t positionAttribute = -1;
     int32_t texCoordAttribute = -1;
@@ -29,6 +27,8 @@ struct WlcGlesCompositorContext {
     int32_t maskCombineUniform = -1;
     int32_t channelModeUniform = -1;
     int32_t blendModeUniform = -1;
+    WlcGlesShaderManager* shaderManager = nullptr;
+    uint64_t shaderHandle = 0;
 };
 
 class WlcGlesCompositorAdapter final : public WlcCompositorCommandSink {
