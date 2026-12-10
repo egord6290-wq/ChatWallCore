@@ -119,6 +119,10 @@ jobs:
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUploadTextureFormat' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeSetTextureSampling' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeRegisterCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeHasCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeUnregisterCustomShader' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_NativeGraphics_nativeExecuteCustomShader' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDrawTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeTextureCount' build/native/exports.txt
@@ -163,7 +167,7 @@ jobs:
       - name: Upload native library
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-${{ matrix.abi }}
+          name: ChatWallNative-0.36.4-custom-shader-runtime-api-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -186,19 +190,19 @@ jobs:
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-bundle/downloaded/ChatWallNative-${abi}/libwlc_graphics.so"
+            source="build/native-bundle/downloaded/ChatWallNative-0.36.4-custom-shader-runtime-api-build1-${abi}/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/${abi}"
             cp "$source" "build/native-bundle/lib/${abi}/libwlc_graphics.so"
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.33.0-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.36.4-custom-shader-runtime-api-build1-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.33.0-all-abis
-          path: build/ChatWallNative-0.33.0-all-abis.zip
+          name: ChatWallNative-0.36.4-custom-shader-runtime-api-build1-all-abis
+          path: build/ChatWallNative-0.36.4-custom-shader-runtime-api-build1-all-abis.zip
           if-no-files-found: error
           retention-days: 30
