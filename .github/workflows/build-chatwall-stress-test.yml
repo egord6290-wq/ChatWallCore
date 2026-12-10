@@ -6,6 +6,7 @@ on:
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
+      - 'tools/test_chatwall_stress_reference.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
     branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1 ]
@@ -27,7 +28,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Verify CPU Gaussian reference pixel equivalence
+      - name: Verify CPU Gaussian equivalence and lazy profile preparation
         run: python3 tools/test_chatwall_stress_reference.py --source plugin/chatwall_stress_test.py
       - name: Package standalone Stress Test plugin
         run: |
