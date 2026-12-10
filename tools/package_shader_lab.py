@@ -49,8 +49,8 @@ REQUIRED = (
     "Custom GLSL · пользовательский фрагментный шейдер",
     "GLSL ES 1.00 · GLES 2.0",
     "GLSL ES 3.00 · GLES 3.0",
-    'add_custom_button("Запустить"',
-    'add_custom_button("Снять регистрацию"',
+    'add_custom_button(custom_shader_actions_primary, "Запустить"',
+    'add_custom_button(custom_shader_actions_secondary, "Снять регистрацию"',
 )
 FORBIDDEN = (
     "CHATWALL DEX BEGIN",

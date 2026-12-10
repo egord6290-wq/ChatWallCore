@@ -80,8 +80,8 @@ jobs:
           assert 'uniform float uParam_amount;' in plugin
           assert 'GLSL ES 1.00 · GLES 2.0' in plugin
           assert 'GLSL ES 3.00 · GLES 3.0' in plugin
-          assert 'add_custom_button("Запустить"' in plugin
-          assert 'add_custom_button("Снять регистрацию"' in plugin
+          assert 'add_custom_button(custom_shader_actions_primary, "Запустить"' in plugin
+          assert 'add_custom_button(custom_shader_actions_secondary, "Снять регистрацию"' in plugin
           assert '"draw_fit", renderer, texture' not in plugin
           assert 'onSurfaceTextureDestroyed' in plugin
           assert "CHATWALL DEX BEGIN" not in plugin
