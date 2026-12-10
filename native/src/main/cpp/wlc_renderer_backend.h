@@ -58,6 +58,13 @@ public:
     virtual bool drawTexture(WlcBackendTextureHandle texture,
                              const WlcTextureSampling& sampling,
                              int32_t viewportWidth, int32_t viewportHeight) = 0;
+    // Render-target textures use GL-native vertical origin. Backends that do
+    // not distinguish origins retain the legacy draw behavior by default.
+    virtual bool drawRenderTargetTexture(WlcBackendTextureHandle texture,
+                                         const WlcTextureSampling& sampling,
+                                         int32_t viewportWidth, int32_t viewportHeight) {
+        return drawTexture(texture, sampling, viewportWidth, viewportHeight);
+    }
 
     // Compatibility preview texture is backend-owned and intentionally not
     // registered in ResourceManager. Core retains dimensions and statistics.
@@ -93,14 +100,15 @@ public:
     // targets remain caller-owned through ResourceManager callbacks.
     virtual WlcEffectsExecutionResult executeEffects(
             WlcBackendTextureHandle sourceTexture, uint32_t width, uint32_t height,
-            const WlcEffectsPass* passes, uint32_t passCount,
+            bool sourceIsRenderTarget, const WlcEffectsPass* passes, uint32_t passCount,
             void* targetUserData,
             bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
             void (*releaseTarget)(void*, const WlcEffectsTarget&),
             const WlcRendererTarget& output,
             WlcBackendFramebufferHandle parentFramebuffer,
             int32_t parentViewportWidth, int32_t parentViewportHeight) {
-        (void)sourceTexture; (void)width; (void)height; (void)passes; (void)passCount;
+        (void)sourceTexture; (void)width; (void)height; (void)sourceIsRenderTarget;
+        (void)passes; (void)passCount;
         (void)targetUserData; (void)acquireTarget; (void)releaseTarget; (void)output;
         (void)parentFramebuffer; (void)parentViewportWidth; (void)parentViewportHeight;
         WlcEffectsExecutionResult result{};
