@@ -8,7 +8,7 @@ on:
       - 'tools/package_chatwall_stress_test.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
-    branches: [ plugin/chatwall-stress-test-design-v1 ]
+    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
