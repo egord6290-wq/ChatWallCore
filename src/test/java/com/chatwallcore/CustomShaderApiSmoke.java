@@ -55,6 +55,10 @@ public final class CustomShaderApiSmoke {
                 "custom.Bad", 1, es2, es3, names, types, defaults,
                 minimums, maximums, integerDefaults, integerMinimums,
                 integerMaximums, flags), "invalid descriptor ID accepted");
+        check(!NativeGraphics.isValidCustomShaderDescriptorRequest(
+                "custom.onlyone", 1, es2, es3, names, types, defaults,
+                minimums, maximums, integerDefaults, integerMinimums,
+                integerMaximums, flags), "descriptor with too few ID segments accepted");
 
         check(NativeGraphics.isValidCustomShaderSnapshot(null, null, null),
                 "default snapshot rejected");

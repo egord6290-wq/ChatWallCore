@@ -1255,11 +1255,21 @@ public final class NativeGraphics {
                 || integerMaximums.length != names.length || flags.length != names.length) {
             return false;
         }
+        int idSegments = 1;
+        boolean idSegmentEmpty = false;
         for (int i = 0; i < shaderId.length(); i++) {
             char c = shaderId.charAt(i);
-            if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
-                    && c != '.' && c != '_' && c != '-') return false;
+            if (c == '.') {
+                if (idSegmentEmpty) return false;
+                idSegments++;
+                idSegmentEmpty = true;
+            } else {
+                if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')
+                        && c != '_' && c != '-') return false;
+                idSegmentEmpty = false;
+            }
         }
+        if (idSegmentEmpty || idSegments < 3) return false;
         for (int i = 0; i < names.length; i++) {
             String name = names[i];
             if (name == null || name.length() == 0 || name.length() > 32
