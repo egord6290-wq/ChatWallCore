@@ -468,8 +468,6 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
         setPlatformError(session, "Platform make-current during texture batch create failed");
         return false;
     }
-    if (!ensureTexturePipeline(session)) return false;
-
     try {
         session->resources.textures.reserve(session->resources.textures.size() + count);
     } catch (const std::bad_alloc&) {
@@ -824,7 +822,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     const double makeCurrentMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - makeCurrentStart).count();
     const auto pipelineStart = std::chrono::steady_clock::now();
-    if (!ensureTexturePipeline(session)) return false;
+    if (!session->renderer->prepareBlur()) return false;
     const double pipelineMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - pipelineStart).count();
     const auto scratchStart = std::chrono::steady_clock::now();
