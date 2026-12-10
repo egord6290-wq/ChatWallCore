@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.5.0-surface-recreation-build1"',
-    '__build_marker__ = "20261211-stress-surface-recreate-001"',
+    '__version__ = "0.5.1-surface-recreation-fix-build1"',
+    '__build_marker__ = "20261211-stress-surface-recreate-fix-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -26,6 +26,7 @@ REQUIRED = (
     'def _run_lifecycle_stress(self):',
     'def request_surface_texture_recreation_stress(self):',
     'def _replace_texture_view_worker(self, previous_surface_texture, cycle):',
+    'new_view.setSurfaceTextureListener(callbacks)',
     'def _run_surface_texture_recreation_stress(self):',
     'SurfaceTexture Recreation Stress',
     'surface_recreation_destroyed_event',
