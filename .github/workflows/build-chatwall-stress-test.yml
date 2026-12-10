@@ -52,6 +52,7 @@ jobs:
           assert "def _run_surface_texture_recreation_stress(self):" in plugin
           assert "def _replace_texture_view_worker(self, previous_surface_texture, cycle):" in plugin
           assert "SurfaceTexture Recreation Stress" in plugin
+          assert "Old TextureView SurfaceTexture destruction confirmed" in plugin
           assert "Surface detach/reattach" in plugin
           assert "renderer_recreated=0" in plugin
           assert "def request_texture_stress(self):" in plugin
