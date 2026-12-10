@@ -42,6 +42,7 @@ jobs:
             wlc_graphics_effects_integration_smoke \
             wlc_effects_executor_smoke \
             wlc_effects_executor_stress_smoke \
+            wlc_color_adjust_contract_smoke \
             wlc_gles_shader_manager_smoke wlc_gles_blur_shader_manager_smoke --parallel 2
           ctest --test-dir build/native-core-host --output-on-failure
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/test/compositor_policy_smoke.cpp -o /tmp/wlc_compositor_policy_smoke
