@@ -52,7 +52,7 @@ jobs:
           assert '"execute_effects"' in plugin
           assert '"create_render_target"' in plugin
           assert '"Normal → Tint → Blur"' in plugin
-          assert '"Color Adjust"' in plugin
+          assert 'Color Adjust · ручная настройка' in plugin
           assert "def _prepare_color_adjust(self):" in plugin
           assert "Array.setInt(pass_types, 0, 3)" in plugin
           assert "color_adjust" in plugin
