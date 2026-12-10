@@ -73,7 +73,7 @@ The remaining core/backend coupling is:
 
 - `RenderSession` still constructs and stores the concrete `WlcGlesRendererSession` instead of receiving an abstract `WlcRendererBackend` instance.
 - The legacy `wlc_graphics_render_rgba` preview path still uses GLES-specific texture upload and full-screen presentation helpers for the backend-owned default texture.
-- The core still supplies the GLES error-queue callback used by the backend, and `native_graphics_android.cpp` still queries the GL version to report ES3 capability to the renderer.
+- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root and still queries the GL version to report ES3 capability to the renderer.
 
 The following responsibilities intentionally stay in the core:
 
@@ -113,8 +113,8 @@ The following responsibilities intentionally stay in the core:
 2. [Complete] Implement the concrete GLES backend and move session pipeline/blur ownership behind it.
 3. [Complete] Route independent texture creation, deletion, upload, sampling, and draw through the backend.
 4. [Complete] Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the backend.
-5. [In progress] Inject the backend through the abstract interface, move legacy preview presentation behind neutral methods, and remove GLES headers/types from the graphics core.
-6. Add host fake-backend tests that exercise core lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
+5. [Complete] Inject the backend through the abstract interface, move legacy preview upload/presentation behind neutral methods, and remove GLES headers/types from the graphics core.
+6. [In progress] Add host fake-backend tests that exercise core lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
 7. Run all native ABI builds, DEX/Engine/Consumer packaging checks, and artifact-content guards.
 8. On the real Android device, run Quick EGL and Extended GPU Regression separately. Also verify the legacy video/GIF/WebP path and both diagnostics in the final .plugin.
 
