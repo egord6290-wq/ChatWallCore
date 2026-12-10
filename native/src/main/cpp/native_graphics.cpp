@@ -1378,12 +1378,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
         pooled.bytes = it->second.bytes;
         if (!session->resources.cache_render_target(
                 pooled, 4, 32ULL * 1024ULL * 1024ULL)) {
-            wlc_gles_render_target_destroy({static_cast<GLuint>(it->second.backendTexture),
-                    static_cast<GLuint>(framebuffer->second)});
+            if (!session->renderer.destroyRenderTarget(
+                    {it->second.backendTexture, framebuffer->second})) return false;
         }
         session->resources.renderTargets.erase(framebuffer);
     } else if (it->second.backendTexture) {
-        wlc_gles_texture_resource_delete(static_cast<GLuint>(it->second.backendTexture));
+        if (!session->renderer.destroyTextures(&it->second.backendTexture, 1)) return false;
     }
     if (!checkGlError("Independent texture deletion failed")) return false;
     session->resources.release_active_bytes(it->second.bytes);
