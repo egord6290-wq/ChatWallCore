@@ -173,3 +173,10 @@ Each stage is independently testable. No stage may remove existing rendering beh
 - This is a visual consumer of the manager-backed standard texture pipeline, not an arbitrary GLSL editor. New shader programs and UV-distortion demos require a later descriptor/effect API stage.
 
 Device acceptance remains separate from host packaging: verify Engine discovery, each effect mode, Surface recreation, dialog close, plugin unload, and actual rendered output on Android. A normal Surface recreation must not be reported as a verified EGL context-loss recovery test.
+
+
+## Shader Lab build 0.1.1 — callback and diagnostics hardening
+
+- Fix dynamic-proxy listener constructors by invoking the generated Java proxy superclass initializer before storing Python callback/session state. This applies to TextureView, click, and dialog-dismiss listeners.
+- Add an isolated 500-entry Shader Lab log buffer with timestamps, traceback capture, a selectable in-plugin log viewer, and clipboard export. Logs cover plugin/session startup, UI effect clicks, Surface lifecycle, renderer/texture setup, frame submission, worker failures, and teardown.
+- Logging remains local to Shader Lab and does not change ChatWallEngine diagnostics or ChatLiveWallpapers.

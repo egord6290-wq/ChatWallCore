@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """Shader Lab — isolated visual consumer of the installed ChatWallEngine runtime API."""
+import datetime
 import queue
 import sys
 import threading
+import traceback
 
 from android_utils import run_on_ui_thread
 from base_plugin import BasePlugin
+from android.content import ClipData
 from java import dynamic_proxy, jclass
 from java.lang import Float, Integer, Long, String
 from org.telegram.messenger import ApplicationLoader
@@ -16,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0-shader-lab-build1"
+__version__ = "0.1.1-shader-lab-build2"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -40,6 +43,7 @@ _DismissListener = _J("android.content.DialogInterface$OnDismissListener")
 
 class _TextureCallbacks(dynamic_proxy(_TextureListener)):
     def __init__(self, session):
+        super().__init__()
         self.session = session
 
     def onSurfaceTextureAvailable(self, surface_texture, width, height):
@@ -57,6 +61,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
 
 class _ButtonClick(dynamic_proxy(_ClickListener)):
     def __init__(self, callback):
+        super().__init__()
         self.callback = callback
 
     def onClick(self, view):
@@ -99,6 +104,7 @@ class ShaderLabSession(object):
         self.texture_callbacks = _TextureCallbacks(self)
         self.dismiss_callback = _DialogDismiss(self)
         self.click_callbacks = []
+        self.log("Session created; renderer_id=" + str(self.renderer_id))
 
     def log(self, message):
         self.plugin.log("[ShaderLab] " + str(message))
@@ -130,7 +136,8 @@ class ShaderLabSession(object):
             try:
                 function(*args)
             except Exception as error:
-                self.log("worker operation failed: " + str(error))
+                self.log("ERROR: worker operation failed: " + str(error))
+                self.plugin.log_exception("Worker traceback", error)
                 self.set_status("Ошибка: " + str(error))
 
     def _invoke(self, name, *args):
@@ -168,12 +175,15 @@ class ShaderLabSession(object):
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
+        self.log("Surface available: %dx%d" % (int(width), int(height)))
         self.enqueue(self._attach_and_render, surface_texture, int(width), int(height))
 
     def on_surface_size_changed(self, width, height):
+        self.log("Surface size changed: %dx%d" % (int(width), int(height)))
         self.enqueue(self._render)
 
     def on_surface_destroyed(self):
+        self.log("Surface destroyed callback")
         completed = threading.Event()
         with self.lock:
             already_closing = self.closed
@@ -189,6 +199,7 @@ class ShaderLabSession(object):
     def _attach_and_render(self, surface_texture, width, height):
         if self.closed:
             return
+        self.log("Attaching renderer to Surface")
         if self.session_id > 0 or self.surface is not None:
             self._detach_surface_worker()
         Surface = _J("android.view.Surface")
@@ -199,6 +210,7 @@ class ShaderLabSession(object):
                 raise RuntimeError("EGL Surface attach failed")
             self.surface = surface
             self.session_id = attached
+            self.log("Surface attached; session_id=" + str(self.session_id))
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
                 raise RuntimeError("GPU texture allocation failed")
@@ -208,7 +220,7 @@ class ShaderLabSession(object):
                                          Long(self.texture_id), self.bitmap))
             if not uploaded:
                 raise RuntimeError("Test texture upload failed")
-            self.log("Surface attached; test texture uploaded; size=%dx%d" % (width, height))
+            self.log("Test texture uploaded: texture_id=%d size=%dx%d" % (self.texture_id, width, height))
             self.set_status("GLES готов. Активный эффект: " + self.effect)
             self._render()
         except Exception:
@@ -249,7 +261,9 @@ class ShaderLabSession(object):
 
     def _render(self):
         if self.closed or self.session_id <= 0 or self.texture_id <= 0:
+            self.log("Render skipped: session/texture is not ready")
             return
+        self.log("Render begin; effect=" + self.effect)
         renderer = Integer(self.renderer_id)
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
@@ -264,6 +278,7 @@ class ShaderLabSession(object):
             presented = bool(self._future("frame_end", renderer))
         if not presented:
             raise RuntimeError("Frame presentation failed: " + str(self._invoke("last_error")))
+        self.log("Frame presented; effect=" + self.effect)
         self.set_status("GLES · " + self.effect + " · frame presented")
 
     def select_effect(self, effect):
@@ -273,6 +288,7 @@ class ShaderLabSession(object):
             if self.closed:
                 return
             self.effect = effect
+        self.log("Effect selected: " + effect)
         self.set_status("Переключение эффекта: " + effect)
         self.enqueue(self._render)
 
@@ -321,6 +337,7 @@ class ShaderLabSession(object):
         with self.lock:
             if self.closed:
                 return
+            self.log("Session close requested")
             self.closed = True
             self.ops.put((self._shutdown_worker, ()))
             self.ops.put(None)
@@ -331,25 +348,164 @@ class ChatWallShaderLabPlugin(BasePlugin):
         super().__init__()
         self.ctx = None
         self.session = None
+        self._log_lock = threading.RLock()
+        self._log_lines = []
+        self._log_view = None
+        self._log_scroll = None
+        self._logs_dialog = None
+        self._logs_close_listener = None
 
     def log(self, message):
+        line = datetime.datetime.now().strftime("%H:%M:%S") + " " + str(message)
         try:
-            super().log(str(message))
+            super().log(line)
+        except Exception:
+            pass
+        try:
+            with self._log_lock:
+                self._log_lines.append(line)
+                if len(self._log_lines) > 500:
+                    self._log_lines = self._log_lines[-500:]
+            self._refresh_log_view()
         except Exception:
             pass
 
+    def log_exception(self, message, error):
+        self.log("ERROR: " + str(message) + ": " + str(error))
+        details = traceback.format_exc()
+        if details and details.strip() != "NoneType: None":
+            for line in details.rstrip().splitlines():
+                self.log("TRACE: " + line)
+
+    def _refresh_log_view(self):
+        if self._log_view is None:
+            return
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+        def update():
+            try:
+                if self._log_view is not None:
+                    self._log_view.setText(String(content))
+                    if self._log_scroll is not None:
+                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+            except Exception:
+                pass
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def _show_logs_dialog(self, context):
+        try:
+            if self._logs_dialog is not None and self._logs_dialog.isShowing():
+                return
+        except Exception:
+            pass
+        Dialog = _J("android.app.Dialog")
+        LinearLayout = _J("android.widget.LinearLayout")
+        Button = _J("android.widget.Button")
+        ScrollView = _J("android.widget.ScrollView")
+        TextView = _J("android.widget.TextView")
+        LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+        dialog = Dialog(context)
+        dialog.setTitle(String("ChatWall Shader Lab — логи"))
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        heading = TextView(context)
+        heading.setText(String("Диагностические логи Shader Lab"))
+        heading.setTextSize(18)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LayoutParams(-1, -2))
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LayoutParams(-1, 0, 1.0))
+        buttons = LinearLayout(context)
+        buttons.setOrientation(LinearLayout.HORIZONTAL)
+        copy_button = Button(context)
+        copy_button.setText(String("Копировать"))
+        copy_button.setAllCaps(False)
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(close_button, LayoutParams(0, -2, 1.0))
+        root.addView(buttons, LayoutParams(-1, -2))
+
+        plugin = self
+        class CopyLogsClickListener(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                plugin._copy_logs(context)
+
+        class CloseLogsClickListener(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                try:
+                    dialog.dismiss()
+                except Exception:
+                    pass
+                if plugin._logs_dialog is dialog:
+                    plugin._logs_dialog = None
+                    plugin._log_view = None
+                    plugin._log_scroll = None
+
+        copy_listener = CopyLogsClickListener()
+        close_listener = CloseLogsClickListener()
+        copy_button.setOnClickListener(copy_listener)
+        close_button.setOnClickListener(close_listener)
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+        self._logs_dialog = dialog
+        self._logs_close_listener = close_listener
+        self._logs_copy_listener = copy_listener
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("Открыт просмотр логов.")
+
+    def _copy_logs(self, context):
+        try:
+            with self._log_lock:
+                content = "\n".join(self._log_lines)
+            if not content:
+                content = "ChatWall Shader Lab: лог пуст."
+            clipboard = context.getSystemService(String("clipboard"))
+            clipboard.setPrimaryClip(ClipData.newPlainText(
+                String("ChatWall Shader Lab logs"), String(content)))
+            self.log("Логи скопированы в буфер обмена (" + str(len(content)) + " символов).")
+        except Exception as error:
+            self.log_exception("Не удалось скопировать логи", error)
+
+    def _open_logs_from_settings(self):
+        try:
+            from client_utils import get_last_fragment
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("Нет активного окна для просмотра логов")
+            self._show_logs_dialog(fragment.getContext())
+        except Exception as error:
+            self.log_exception("Не удалось открыть просмотр логов", error)
+
     def on_plugin_load(self):
         self.ctx = ApplicationLoader.applicationContext
+        self.log("Shader Lab plugin loaded; version " + str(__version__))
 
     def on_plugin_unload(self):
         session = self.session
         self.session = None
         if session is not None:
+            self.log("Plugin unload: closing active Shader Lab session")
             try:
                 run_on_ui_thread(session.dialog.dismiss)
             except Exception:
                 pass
             session.close()
+        self.log("Shader Lab plugin unloaded")
 
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
@@ -383,6 +539,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             self.session = None
         try:
             runtime = self._runtime_api()
+            self.log("Engine runtime API connected; version=" + str(runtime.get("version", "unknown")))
             Dialog = _J("android.app.Dialog")
             LinearLayout = _J("android.widget.LinearLayout")
             Button = _J("android.widget.Button")
@@ -407,7 +564,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 button = Button(self.ctx)
                 button.setText(String(label))
                 button.setAllCaps(False)
-                callback = _ButtonClick(lambda: session.select_effect(effect))
+                def on_effect_click(selected=effect):
+                    self.log("UI click: effect=" + selected)
+                    session.select_effect(selected)
+                callback = _ButtonClick(on_effect_click)
                 session.click_callbacks.append(callback)
                 button.setOnClickListener(callback)
                 controls.addView(button, LayoutParams(0, -2, 1.0))
@@ -434,7 +594,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         except Exception as error:
             if session is not None:
                 session.close()
-            self.log("Shader Lab open failed: " + str(error))
+            self.log_exception("Shader Lab open failed", error)
             try:
                 from android.widget import Toast
                 Toast.makeText(self.ctx, String(str(error)), Toast.LENGTH_LONG).show()
@@ -448,6 +608,17 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 text="Открыть изолированную GPU-песочницу",
                 subtext="Обычный вывод, оттенок, grayscale и red-to-alpha. Требуется ChatWallEngine.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
+            ),
+            Divider(),
+            Text(
+                text="Просмотр диагностических логов",
+                icon="msg_info",
+                on_click=lambda _: self._open_logs_from_settings(),
+            ),
+            Text(
+                text="Скопировать диагностические логи",
+                icon="msg_copy",
+                on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
             ),
             Divider(),
             Text(text="Плагин не изменяет ChatLiveWallpapers и не содержит копию Engine DEX/native."),
