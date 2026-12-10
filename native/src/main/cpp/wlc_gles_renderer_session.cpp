@@ -3,9 +3,9 @@
 #include "wlc_gles_texture_format_adapter.h"
 #include "wlc_gles_error_adapter.h"
 #include "wlc_compositor_command_executor.h"
+#include "wlc_gles_version.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <GLES2/gl2.h>
 #include <limits>
 #include <new>
@@ -17,12 +17,8 @@ bool WlcGlesRendererSession::initialize(
     }
     context_ = context;
     const GLubyte* version = glGetString(GL_VERSION);
-    int majorVersion = 0;
-    int minorVersion = 0;
-    supportsEs3_ = version != nullptr
-            && std::sscanf(reinterpret_cast<const char*>(version),
-                    "OpenGL ES %d.%d", &majorVersion, &minorVersion) == 2
-            && majorVersion >= 3;
+    supportsEs3_ = wlc_gles_version_supports_es3(
+            reinterpret_cast<const char*>(version));
     initialized_ = true;
     return true;
 }
