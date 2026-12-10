@@ -30,6 +30,9 @@ struct WlcRendererBlurTimings {
 // Handles are opaque and must never be interpreted by Graphics Core.
 class WlcRendererBackend {
 public:
+    // The destructor must be context-independent and must not issue graphics
+    // API commands. GPU resources belong in shutdown(), which the core invokes
+    // while the platform context is current whenever context activation succeeds.
     virtual ~WlcRendererBackend() = default;
 
     // Called with the platform execution context current. The backend detects
