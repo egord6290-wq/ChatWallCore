@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.6.3-surface-lifecycle-unblock-build2"',
-    '__build_marker__ = "20261211-stress-surface-lifecycle-unblock-002"',
+    '__version__ = "0.6.3-surface-lifecycle-unblock-build3"',
+    '__build_marker__ = "20261211-stress-surface-lifecycle-unblock-003"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -67,6 +67,8 @@ REQUIRED = (
     'return False',
     'pending_surface_textures',
     'Surface cleanup queued asynchronously',
+    'surface_detach_confirmed',
+    'SurfaceTexture retained because Engine detach was not confirmed.',
     'def _release_surface_texture(self, surface_texture):',
     '_FUTURE_TIMEOUT_SECONDS = 15',
     'future.get(int(_FUTURE_TIMEOUT_SECONDS), TimeUnit.SECONDS)',

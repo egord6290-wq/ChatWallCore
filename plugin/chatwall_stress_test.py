@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.3-surface-lifecycle-unblock-build2"
-__build_marker__ = "20261211-stress-surface-lifecycle-unblock-002"
+__version__ = "0.6.3-surface-lifecycle-unblock-build3"
+__build_marker__ = "20261211-stress-surface-lifecycle-unblock-003"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -134,6 +134,7 @@ class StressTestSession(object):
         self.run_id = uuid.uuid4().hex[:10]
         self.renderer_id = 0
         self.session_id = 0
+        self.surface_detach_confirmed = True
         self.texture_id = 0
         self.surface = None
         self.surface_texture = None
@@ -1118,14 +1119,17 @@ class StressTestSession(object):
             if surface_texture is not None:
                 self.pending_surface_textures.append(surface_texture)
             # This callback runs on Android's UI thread. Never wait here.
-            if self.closed and self.shutdown_complete and surface_texture is not None:
-                self.pending_surface_textures.remove(surface_texture)
-                threading.Thread(
-                    target=self._release_surface_texture,
+            if self.closed and self.shutdown_complete:
+                if surface_texture is not None and self.surface_detach_confirmed:
+                    self.pending_surface_textures.remove(surface_texture)
+                    threading.Thread(
+                        target=self._release_surface_texture,
                     args=(surface_texture,),
                     name="ChatWallSurfaceRelease-" + self.run_id,
-                    daemon=True,
-                ).start()
+                        daemon=True,
+                    ).start()
+                elif surface_texture is not None:
+                    self.log("CLEANUP_WARN", "Late SurfaceTexture retained: Engine detach was not confirmed.")
             elif not self.surface_recreation_waiting and not self.surface_cleanup_queued:
                 self.surface_cleanup_queued = True
                 self.ops.put((self._detach_surface_worker, ()))
@@ -1135,6 +1139,9 @@ class StressTestSession(object):
         return False
 
     def _release_surface_texture(self, surface_texture):
+        if not self.surface_detach_confirmed:
+            self.log("CLEANUP_WARN", "SurfaceTexture retained: Engine detach has not been confirmed.")
+            return
         try:
             surface_texture.release()
             self.log("CLEANUP", "Retained SurfaceTexture released after Engine detach.")
@@ -1170,6 +1177,7 @@ class StressTestSession(object):
                 raise RuntimeError("EGL Surface attach failed: " + self._native_error())
             self.surface = surface
             self.session_id = attached
+            self.surface_detach_confirmed = False
             self.report("PASS", "attach_surface -> session " + str(attached))
 
             self.log("STAGE", "03/05 Allocate and upload calibration texture")
@@ -1442,7 +1450,7 @@ class StressTestSession(object):
                 self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
 
     def _detach_surface_worker(self, completed=None):
-        detached_safely = self.session_id <= 0
+        detached_safely = self.session_id <= 0 or self.surface_detach_confirmed
         try:
             self.ready = False
             self._delete_texture_worker()
@@ -1457,6 +1465,7 @@ class StressTestSession(object):
                         self.log("CLEANUP_ERROR", detail)
                     else:
                         detached_safely = True
+                        self.surface_detach_confirmed = True
                         self.session_id = 0
                         self.log("CLEANUP", "Engine Surface detached.")
                 except Exception as error:
@@ -1504,6 +1513,8 @@ class StressTestSession(object):
             except Exception as error:
                 self.log("CLEANUP_WARN", "Bitmap recycle: " + str(error))
             self.bitmap = None
+        if self.pending_surface_textures and not self.surface_detach_confirmed:
+            self.cleanup_errors.append("SurfaceTexture retained because Engine detach was not confirmed.")
         self.shutdown_complete = True
         if self.cleanup_errors:
             self.report("FAIL", "cleanup: " + "; ".join(self.cleanup_errors))
