@@ -28,6 +28,7 @@ add_library(
     src/main/cpp/wlc_gles_render_target_adapter.cpp
     src/main/cpp/wlc_gles_blur_adapter.cpp
     src/main/cpp/wlc_gles_texture_pipeline_adapter.cpp
+    src/main/cpp/wlc_gles_renderer_session.cpp
     src/main/cpp/wlc_gles_texture_draw_adapter.cpp
     src/main/cpp/wlc_gles_frame_adapter.cpp
     src/main/cpp/native_graphics_android.cpp

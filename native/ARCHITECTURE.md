@@ -72,7 +72,7 @@ The native library is split into four layers. The split is intentionally increme
 
 - `src/main/cpp/wlc_gles_blur_adapter.h/.cpp` owns the GLES implementation of the existing separable Gaussian blur: scratch RGBA8 texture/FBO creation and destruction, lazy shader program creation, cached locations, Gaussian weight generation, horizontal/vertical 13-tap passes, and default-target/viewport cleanup.
 - The adapter requires an already-current GLES context on the owning render thread. It uses the existing GLES texture, framebuffer, shader, program, buffer, draw, and state utilities; it does not create a second low-level resource API.
-- `RenderSession` owns the per-session blur state. The graphics core retains public API validation, session/thread/frame checks, context activation, the 64 MiB per-scratch limit, shared 128 MiB session budget admission/accounting, texture update statistics, and performance logging.
+- `WlcGlesRendererSession` owns the per-session blur state and scratch/program lifecycle. The graphics core retains public API validation, session/thread/frame checks, context activation, the 64 MiB per-scratch limit, shared 128 MiB session budget admission/accounting, texture update statistics, and performance logging.
 - Existing behavior is preserved: RGBA8 independent textures only, radius 1–24, a separable 13-tap Gaussian kernel, two iterations for radii above 8, premultiplied-alpha sampling, and reusable dimension-matched scratch storage.
 - The adapter does not change the public C API/JNI contract or the consumer plugin.
 
@@ -93,9 +93,15 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES full-screen texture draw adapter
 
 - `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: viewport setup, standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
-- The adapter borrows the session-owned `WlcGlesTexturePipeline` and texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface. Viewport dimensions are resolved by the core and passed explicitly.
+- The adapter borrows the `WlcGlesTexturePipeline` owned by `WlcGlesRendererSession` and the selected texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface. Viewport dimensions are resolved by the core and passed explicitly.
 - `native_graphics.cpp` retains session/thread checks, surface-dimension lookup, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
 - The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
+
+### GLES renderer session resource owner
+
+- `src/main/cpp/wlc_gles_renderer_session.h/.cpp` owns the session-scoped standard texture pipeline and Gaussian blur state. It centralizes pipeline initialization/destruction, full-screen texture drawing, blur scratch resize/execution, and the GLES shader bindings consumed by the compositor adapter.
+- `RenderSession` now stores this owner rather than the concrete `WlcGlesTexturePipeline` and `WlcGlesBlurState` structures. GPU teardown order remains explicit: blur resources are released before independent textures, then the standard pipeline is released while the platform context is current.
+- This is an ownership extraction, not yet the complete `WlcRendererBackend` implementation. Texture creation/upload/sampling, render targets, frame lifecycle, compositor command submission, and opaque-handle conversion still have call sites in `native_graphics.cpp` and are scheduled for later interface migrations.
 
 ### GLES frame and surface-presentation adapter
 
