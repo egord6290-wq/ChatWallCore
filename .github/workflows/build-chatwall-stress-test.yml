@@ -54,6 +54,7 @@ jobs:
           assert "def request_texture_stress(self):" in plugin
           assert "def _run_texture_stress(self):" in plugin
           assert "report_finalized" in plugin
+          assert "Run report finalized." in plugin
           assert "CHATWALL DEX BEGIN" not in plugin
           assert "CHATWALL NATIVE BEGIN" not in plugin
           assert "libwlc_graphics.so" not in plugin
