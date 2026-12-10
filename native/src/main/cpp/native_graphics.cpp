@@ -1092,7 +1092,7 @@ bool wlc_graphics_internal_unregister_custom_shader(
 
 bool wlc_graphics_internal_execute_custom_shader(
         WlcSessionId id, WlcTextureId sourceHandle, WlcTextureId outputHandle,
-        WlcCustomShaderId shaderId, uint32_t revision,
+        WlcCustomShaderId shaderId, uint32_t revision, bool hasSnapshot,
         const WlcCustomShaderParameterValue* values, uint32_t valueCount) {
     clearLastError();
     if (sourceHandle == 0 || outputHandle == 0 || sourceHandle == outputHandle
@@ -1116,8 +1116,10 @@ bool wlc_graphics_internal_execute_custom_shader(
     }
     const WlcCustomShaderDescriptor* descriptor =
             session->renderer->findCustomShader(shaderId);
-    if (descriptor == nullptr || descriptor->revision != revision) {
-        setLastError("Custom shader ID or descriptor revision is invalid");
+    if (descriptor == nullptr || descriptor->revision != revision
+            || (hasSnapshot && valueCount == 0 && !descriptor->parameters.empty())
+            || (!hasSnapshot && (values != nullptr || valueCount != 0))) {
+        setLastError("Custom shader ID, descriptor revision, or snapshot presence is invalid");
         return false;
     }
 

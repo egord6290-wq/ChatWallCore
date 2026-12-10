@@ -82,7 +82,7 @@ bool wlc_graphics_internal_unregister_custom_shader(
 bool wlc_graphics_internal_execute_custom_shader(
         WlcSessionId session_id, WlcTextureId source_texture_id,
         WlcTextureId output_target_id, WlcCustomShaderId shader_id,
-        uint32_t revision, const WlcCustomShaderParameterValue* values,
-        uint32_t value_count);
+        uint32_t revision, bool has_snapshot,
+        const WlcCustomShaderParameterValue* values, uint32_t value_count);
 #endif
 #endif

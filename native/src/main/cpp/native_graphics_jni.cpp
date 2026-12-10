@@ -617,7 +617,7 @@ Java_com_chatwallcore_NativeGraphics_nativeExecuteCustomShader(
             static_cast<WlcTextureId>(sourceHandle),
             static_cast<WlcTextureId>(outputHandle),
             static_cast<WlcCustomShaderId>(shaderId),
-            static_cast<uint32_t>(revision),
+            static_cast<uint32_t>(revision), !omittedSnapshot,
             count == 0 ? nullptr : values, count) ? JNI_TRUE : JNI_FALSE;
 }
 
