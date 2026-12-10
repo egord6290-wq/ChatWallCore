@@ -376,6 +376,43 @@ Java_com_chatwallcore_NativeGraphics_nativeBlurTexture(JNIEnv*, jclass, jlong id
     return wlc_graphics_texture_blur(static_cast<WlcSessionId>(id),
             static_cast<WlcTextureId>(handle), static_cast<int32_t>(radius)) ? JNI_TRUE : JNI_FALSE;
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeExecuteEffects(
+        JNIEnv* env, jclass, jlong id, jlong sourceHandle, jlong outputHandle,
+        jintArray passTypesArray, jfloatArray passParametersArray) {
+    if (passTypesArray == nullptr || passParametersArray == nullptr) {
+        wlc_graphics_internal_set_last_error("Effects pass arrays must not be null");
+        return JNI_FALSE;
+    }
+    const jsize passCount = env->GetArrayLength(passTypesArray);
+    const jsize parameterCount = env->GetArrayLength(passParametersArray);
+    if (passCount < 1 || passCount > 8 || parameterCount != passCount * 4) {
+        wlc_graphics_internal_set_last_error(
+                "Effects requires 1..8 pass types and exactly four floats per pass");
+        return JNI_FALSE;
+    }
+    jint types[8] = {};
+    jfloat parameters[32] = {};
+    env->GetIntArrayRegion(passTypesArray, 0, passCount, types);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    env->GetFloatArrayRegion(passParametersArray, 0, parameterCount, parameters);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    int32_t nativeTypes[8] = {};
+    float nativeParameters[32] = {};
+    for (jsize i = 0; i < passCount; ++i) {
+        nativeTypes[i] = static_cast<int32_t>(types[i]);
+    }
+    for (jsize i = 0; i < parameterCount; ++i) {
+        nativeParameters[i] = static_cast<float>(parameters[i]);
+    }
+    return wlc_graphics_internal_execute_effects(
+            static_cast<WlcSessionId>(id),
+            static_cast<WlcTextureId>(sourceHandle),
+            static_cast<WlcTextureId>(outputHandle),
+            nativeTypes, nativeParameters, static_cast<uint32_t>(passCount))
+            ? JNI_TRUE : JNI_FALSE;
+}
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDeleteTexture(JNIEnv*, jclass, jlong id, jlong handle) {
     return wlc_graphics_texture_delete(static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle)) ? JNI_TRUE : JNI_FALSE;
