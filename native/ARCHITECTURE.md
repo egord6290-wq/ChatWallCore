@@ -12,8 +12,9 @@ The native library is split into four layers. The split is intentionally increme
 ### Graphics core
 
 - `src/main/cpp/native_graphics.cpp` owns sessions, public texture handles, resource accounting, scene/compositor policy, and platform orchestration.
-- Independent texture operations, render targets, frame lifecycle, blur, and compositor packet execution now call the `WlcRendererBackend` operation surface.
-- The current composition root still instantiates the concrete `WlcGlesRendererSession`; a follow-up will inject it through an abstract backend owner and move the legacy RGBA preview path behind neutral presentation methods. Until then, the core is not fully renderer-independent.
+- Each session owns a `std::unique_ptr<WlcRendererBackend>` injected by the platform composition root through a backend factory.
+- Independent texture operations, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution call only the neutral backend contract. Graphics Core no longer includes GLES headers or calls GLES adapters directly.
+- The Android composition root currently selects GLES; EGL capability reporting and lifecycle remain the next platform-boundary extraction.
 
 ### Resource manager boundary
 
