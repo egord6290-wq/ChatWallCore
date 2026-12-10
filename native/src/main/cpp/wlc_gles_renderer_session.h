@@ -12,10 +12,10 @@
 class WlcGlesRendererSession {
 public:
     bool ensureTexturePipeline(const WlcGlesTexturePipelineContext& context);
-    void destroy() noexcept;
+    void destroyBlur() noexcept;
+    void destroyTexturePipeline() noexcept;
 
     GLuint defaultTexture() const noexcept;
-    GLuint vertexBuffer() const noexcept;
     bool drawFullscreen(const WlcGlesTextureDrawContext& context,
                         GLuint texture, int32_t viewportWidth,
                         int32_t viewportHeight, const char* drawError);
