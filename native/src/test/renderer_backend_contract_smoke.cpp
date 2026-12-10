@@ -13,7 +13,7 @@ public:
         es3 = supportsEs3;
         return true;
     }
-    void shutdown() noexcept override { initialized = false; }
+    void shutdown() noexcept override { initialized = false; previewAllocated = false; }
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override {
         return format == WLC_PIXEL_FORMAT_RGBA8 || format == WLC_PIXEL_FORMAT_RGB8
                 || (es3 && (format == WLC_PIXEL_FORMAT_R8
@@ -37,6 +37,16 @@ public:
     bool drawTexture(WlcBackendTextureHandle texture, const WlcTextureSampling&,
                      int32_t width, int32_t height) override {
         return initialized && texture != 0 && width > 0 && height > 0;
+    }
+    bool uploadPreviewRgba(const uint8_t* pixels, uint32_t width,
+                           uint32_t height, bool reuseStorage) override {
+        if (!initialized || pixels == nullptr || width == 0 || height == 0
+                || (reuseStorage && !previewAllocated)) return false;
+        previewAllocated = true;
+        return true;
+    }
+    bool drawPreview(int32_t width, int32_t height) override {
+        return initialized && previewAllocated && width > 0 && height > 0;
     }
     bool createRenderTarget(uint32_t width, uint32_t height,
                             WlcRendererTarget* output) override {
@@ -81,6 +91,7 @@ public:
 
     bool initialized = false;
     bool es3 = false;
+    bool previewAllocated = false;
     WlcBackendTextureHandle nextHandle = 1;
 };
 
@@ -98,6 +109,10 @@ int main() {
     WLC_CHECK(backend.createTextures(2, handles, WlcTextureSampling{}));
     WLC_CHECK(handles[0] != 0 && handles[1] != 0 && handles[0] != handles[1]);
     WLC_CHECK(backend.drawTexture(handles[0], WlcTextureSampling{}, 1080, 2400));
+    const uint8_t previewPixel[4] = {0, 0, 0, 255};
+    WLC_CHECK(backend.uploadPreviewRgba(previewPixel, 1, 1, false));
+    WLC_CHECK(backend.drawPreview(1080, 2400));
+    WLC_CHECK(backend.uploadPreviewRgba(previewPixel, 1, 1, true));
     const uint8_t pixel[4] = {255, 0, 0, 255};
     WLC_CHECK(backend.uploadTexture(handles[0], pixel, 1, 1,
             WLC_PIXEL_FORMAT_RGBA8, false, nullptr));
