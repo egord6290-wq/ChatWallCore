@@ -204,6 +204,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
                 "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
+                "delete_texture": core.getDeclaredMethod("nativeDeleteTexture", Integer.TYPE, Long.TYPE),
                 "create_textures": core.getDeclaredMethod("nativeCreateTextures", Integer.TYPE, Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
                 "bitmap_upload_stats": core.getDeclaredMethod("nativeGetBitmapUploadStats"),
