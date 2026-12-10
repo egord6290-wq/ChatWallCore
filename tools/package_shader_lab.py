@@ -11,7 +11,7 @@ REQUIRED = (
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
-    '"calibration-8x8-v2"',
+    "pattern=calibration-8x8-v2",
     'onSurfaceTextureDestroyed',
     'native_api',
 )
