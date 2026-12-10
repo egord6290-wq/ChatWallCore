@@ -106,6 +106,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             source="build/native-download/ChatWallNative-$abi/libwlc_graphics.so"
             test -s "$source"
+            strings "$source" | grep -Fxq '0.32.0'
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
           done
