@@ -1,0 +1,235 @@
+#include "wlc_android_egl_platform.h"
+#include "wlc_graphics_internal.h"
+#include "wlc_renderer_backend.h"
+#include "EGL/egl.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <new>
+#include <string>
+#include <vector>
+
+#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
+
+namespace {
+struct Trace {
+    std::vector<std::string> events;
+    bool displayAvailable = true;
+    bool initializeSucceeds = true;
+    bool es3ConfigAvailable = true;
+    bool es2ConfigAvailable = true;
+    bool es3ContextSucceeds = true;
+    bool es2ContextSucceeds = true;
+    bool visualSucceeds = true;
+    bool geometrySucceeds = true;
+    bool surfaceSucceeds = true;
+    bool makeCurrentSucceeds = true;
+    bool swapSucceeds = true;
+    EGLint error = EGL_SUCCESS;
+    int es3ContextRequests = 0;
+    int es2ContextRequests = 0;
+    int surfaceDestroyCount = 0;
+    int contextDestroyCount = 0;
+    int terminateCount = 0;
+    int windowAcquireCount = 0;
+    int windowReleaseCount = 0;
+    int rendererInitializeCount = 0;
+    int rendererShutdownCount = 0;
+    int rendererDestructorCount = 0;
+} *g = nullptr;
+
+void record(const char* event) { if (g) g->events.emplace_back(event); }
+void logIgnore(const char*) {}
+
+class FakeRenderer final : public WlcRendererBackend {
+public:
+    ~FakeRenderer() override { record("renderer_destructor"); ++g->rendererDestructorCount; }
+    bool initialize(const WlcRendererBackendContext&) override {
+        record("renderer_initialize"); ++g->rendererInitializeCount; return true;
+    }
+    void shutdown() noexcept override {
+        record("renderer_shutdown"); ++g->rendererShutdownCount;
+    }
+    bool supportsPixelFormat(WlcPixelFormat) const noexcept override { return false; }
+    bool createTextures(uint32_t, WlcBackendTextureHandle*, const WlcTextureSampling&) override { return false; }
+    bool destroyTextures(const WlcBackendTextureHandle*, uint32_t) override { return false; }
+    bool uploadTexture(WlcBackendTextureHandle, const uint8_t*, uint32_t, uint32_t,
+                       WlcPixelFormat, bool, double*) override { return false; }
+    bool setTextureSampling(WlcBackendTextureHandle, const WlcTextureSampling&) override { return false; }
+    bool drawTexture(WlcBackendTextureHandle, const WlcTextureSampling&, int32_t, int32_t) override { return false; }
+    bool uploadPreviewRgba(const uint8_t*, uint32_t, uint32_t, bool) override { return false; }
+    bool drawPreview(int32_t, int32_t) override { return false; }
+    bool createRenderTarget(uint32_t, uint32_t, WlcRendererTarget*) override { return false; }
+    bool destroyRenderTarget(const WlcRendererTarget&) override { return false; }
+    bool beginRenderTarget(WlcBackendFramebufferHandle, uint32_t, uint32_t,
+                           float, float, float, float) override { return false; }
+    bool restoreRenderTarget(WlcBackendFramebufferHandle, int32_t, int32_t) override { return false; }
+    bool clearSurface(int32_t, int32_t, float, float, float, float) override { return false; }
+    bool beginFrame(int32_t, int32_t, float, float, float, float) override { return false; }
+    void preparePresent() noexcept override {}
+    void finishPresent() noexcept override {}
+    bool prepareBlur() override { return false; }
+    void releaseBlurResources() noexcept override { record("renderer_blur_release"); }
+    bool prepareBlurScratch(uint32_t, uint32_t) override { return false; }
+    bool blurTexture(WlcBackendTextureHandle, uint32_t, uint32_t, int32_t,
+                     int32_t, int32_t, WlcRendererBlurTimings*) override { return false; }
+    bool drawCompositorPacket(const WlcCompositorDrawPacket&,
+                              const WlcCompositorDrawResources&) override { return false; }
+};
+
+WlcRendererBackend* createRenderer() noexcept {
+    record("renderer_factory");
+    return new (std::nothrow) FakeRenderer();
+}
+
+bool has(const char* name) {
+    return std::find(g->events.begin(), g->events.end(), name) != g->events.end();
+}
+size_t indexOf(const char* name) {
+    const auto it = std::find(g->events.begin(), g->events.end(), name);
+    return it == g->events.end() ? g->events.size()
+                                 : static_cast<size_t>(it - g->events.begin());
+}
+}
+
+EGLDisplay eglGetDisplay(void*) {
+    record("egl_get_display");
+    if (!g->displayAvailable) { g->error = EGL_BAD_DISPLAY; return EGL_NO_DISPLAY; }
+    return reinterpret_cast<EGLDisplay>(static_cast<uintptr_t>(1));
+}
+EGLBoolean eglInitialize(EGLDisplay, EGLint* major, EGLint* minor) {
+    record("egl_initialize");
+    if (!g->initializeSucceeds) { g->error = EGL_BAD_DISPLAY; return EGL_FALSE; }
+    *major = 1; *minor = 5; return EGL_TRUE;
+}
+EGLBoolean eglChooseConfig(EGLDisplay, const EGLint* attrs, EGLConfig* config,
+                           EGLint, EGLint* count) {
+    const EGLint* p = attrs;
+    EGLint renderable = 0;
+    while (p && *p != EGL_NONE) {
+        if (*p == EGL_RENDERABLE_TYPE) { renderable = p[1]; break; }
+        p += 2;
+    }
+    const bool es3 = renderable == 0x0040;
+    record(es3 ? "choose_es3_config" : "choose_es2_config");
+    const bool available = es3 ? g->es3ConfigAvailable : g->es2ConfigAvailable;
+    *count = available ? 1 : 0;
+    if (available) *config = reinterpret_cast<EGLConfig>(static_cast<uintptr_t>(2));
+    return EGL_TRUE;
+}
+EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint* attrs) {
+    const EGLint version = attrs[1];
+    if (version == 3) {
+        record("create_es3_context"); ++g->es3ContextRequests;
+        if (!g->es3ContextSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_NO_CONTEXT; }
+        return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(3));
+    }
+    record("create_es2_context"); ++g->es2ContextRequests;
+    if (!g->es2ContextSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_NO_CONTEXT; }
+    return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(4));
+}
+EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint* value) {
+    record("get_visual");
+    if (!g->visualSucceeds) { g->error = EGL_BAD_DISPLAY; return EGL_FALSE; }
+    *value = 42; return EGL_TRUE;
+}
+EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, void*, const EGLint*) {
+    record("create_window_surface");
+    if (!g->surfaceSucceeds) { g->error = EGL_BAD_SURFACE; return EGL_NO_SURFACE; }
+    return reinterpret_cast<EGLSurface>(static_cast<uintptr_t>(5));
+}
+EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context) {
+    record(context == EGL_NO_CONTEXT ? "egl_unbind" : "egl_make_current");
+    if (!g->makeCurrentSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
+    return EGL_TRUE;
+}
+EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) {
+    record("egl_swap");
+    if (!g->swapSucceeds) { g->error = EGL_BAD_SURFACE; return EGL_FALSE; }
+    return EGL_TRUE;
+}
+EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface) {
+    record("destroy_surface"); ++g->surfaceDestroyCount; return EGL_TRUE;
+}
+EGLBoolean eglDestroyContext(EGLDisplay, EGLContext) {
+    record("destroy_context"); ++g->contextDestroyCount; return EGL_TRUE;
+}
+EGLBoolean eglTerminate(EGLDisplay) {
+    record("terminate_display"); ++g->terminateCount; return EGL_TRUE;
+}
+EGLint eglGetError() { const EGLint e = g->error; g->error = EGL_SUCCESS; return e; }
+
+void ANativeWindow_acquire(ANativeWindow* w) {
+    ++w->references; ++g->windowAcquireCount; record("window_acquire");
+}
+void ANativeWindow_release(ANativeWindow* w) {
+    --w->references; ++g->windowReleaseCount; record("window_release");
+}
+int ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int32_t, int32_t) {
+    record("set_buffers_geometry"); return g->geometrySucceeds ? 0 : -1;
+}
+int32_t ANativeWindow_getWidth(ANativeWindow* w) { return w->width; }
+int32_t ANativeWindow_getHeight(ANativeWindow* w) { return w->height; }
+
+int main() {
+    wlc_graphics_internal_set_logger(logIgnore);
+
+    // Full production Android/EGL platform adapter -> Graphics Core -> renderer lifecycle.
+    Trace success;
+    g = &success;
+    ANativeWindow window{640, 480, 1};
+    WlcGraphicsPlatform platform{};
+    char error[256]{};
+    CHECK(wlc_android_egl_platform_create(&window, &platform, error, sizeof(error)));
+    CHECK(window.references == 2 && success.windowAcquireCount == 1);
+    CHECK(platform.width(platform.context) == 640 && platform.height(platform.context) == 480);
+    CHECK(platform.swap_buffers(platform.context));
+    CHECK(has("egl_swap"));
+    CHECK(platform.make_current(platform.context));
+    CHECK(success.es3ContextRequests == 1 && success.es2ContextRequests == 0);
+
+    const WlcSessionId session = wlc_graphics_internal_attach_platform(&platform, createRenderer);
+    CHECK(session != 0 && success.rendererInitializeCount == 1);
+    CHECK(indexOf("egl_make_current") < indexOf("renderer_factory"));
+    CHECK(indexOf("renderer_factory") < indexOf("renderer_initialize"));
+    CHECK(wlc_graphics_internal_detach_platform(session));
+    CHECK(wlc_graphics_active_session_count() == 0);
+    CHECK(success.rendererShutdownCount == 1 && success.rendererDestructorCount == 1);
+    CHECK(indexOf("renderer_shutdown") < indexOf("renderer_destructor"));
+    CHECK(indexOf("renderer_destructor") < indexOf("destroy_surface"));
+    CHECK(indexOf("destroy_surface") < indexOf("destroy_context"));
+    CHECK(indexOf("destroy_context") < indexOf("terminate_display"));
+    CHECK(indexOf("terminate_display") < indexOf("window_release"));
+    CHECK(window.references == 1 && success.windowReleaseCount == 1);
+
+    // ES3 context failure is drained and falls back to a real ES2 config/context.
+    Trace fallback;
+    g = &fallback;
+    fallback.es3ContextSucceeds = false;
+    ANativeWindow fallbackWindow{320, 240, 1};
+    WlcGraphicsPlatform fallbackPlatform{};
+    CHECK(wlc_android_egl_platform_create(&fallbackWindow, &fallbackPlatform,
+                                           error, sizeof(error)));
+    CHECK(fallback.es3ContextRequests == 1 && fallback.es2ContextRequests == 1);
+    fallbackPlatform.destroy(fallbackPlatform.context);
+    CHECK(fallbackWindow.references == 1 && fallback.windowReleaseCount == 1);
+    CHECK(fallback.contextDestroyCount == 1 && fallback.terminateCount == 1);
+
+    // A window-surface creation failure rolls back the acquired context/display/window.
+    Trace failure;
+    g = &failure;
+    failure.surfaceSucceeds = false;
+    ANativeWindow failedWindow{100, 100, 1};
+    WlcGraphicsPlatform failedPlatform{};
+    failedPlatform.context = reinterpret_cast<void*>(static_cast<uintptr_t>(99));
+    CHECK(!wlc_android_egl_platform_create(&failedWindow, &failedPlatform,
+                                            error, sizeof(error)));
+    CHECK(failedPlatform.context == nullptr && failedPlatform.destroy == nullptr);
+    CHECK(failedWindow.references == 1 && failure.windowAcquireCount == 1
+            && failure.windowReleaseCount == 1);
+    CHECK(failure.contextDestroyCount == 1 && failure.terminateCount == 1);
+    CHECK(failure.surfaceDestroyCount == 0);
+
+    g = nullptr;
+    return 0;
+}
