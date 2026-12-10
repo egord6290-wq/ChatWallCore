@@ -29,7 +29,7 @@ REQUIRED = (
     'def _run_surface_texture_recreation_stress(self):',
     'SurfaceTexture Recreation Stress',
     'def on_surface_updated(self, generation):',
-    'def _arm_visual_verification(self, expected_bitmap, cycle):',
+    'def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):',
     'def _wait_visual_verification(self, cycle, timeout_seconds=3.0):',
     'VISUAL PASS:',
     'VISUAL FAIL:',
