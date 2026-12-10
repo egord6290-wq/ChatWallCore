@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.4-effects-reference-kernel-optimized-build1"
-__build_marker__ = "20261211-stress-effects-reference-kernel-001"
+__version__ = "0.6.5-lazy-effects-reference-build1"
+__build_marker__ = "20261211-stress-lazy-effects-reference-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -853,20 +853,25 @@ class StressTestSession(object):
             if output_target <= 0:
                 raise RuntimeError("Effects output Render Target creation failed: " + self._native_error())
             self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
+            # Build each independent CPU oracle only when its profile is first
+            # reached. The cached 4x4 grid is reused by the second stress cycle.
             expected_grids = {}
-            for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
-                reference_started = time.time()
-                self.log("REFERENCE", "CPU oracle started for %s; cooperative row yields enabled." % str(profile_name))
-                expected_grids[profile_name] = self._effects_reference_grid(pass_types, parameters)
-                self.log("REFERENCE", "CPU oracle generated for %s in %.2f ms: 4x4 samples from uploaded Bitmap and Engine pass parameters." % (
-                    str(profile_name), (time.time() - reference_started) * 1000.0,
-                ))
             for cycle in range(1, _EFFECTS_STRESS_CYCLES + 1):
                 if self.closed:
                     raise RuntimeError("Effects Stress cancelled by window close")
                 for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
                     if self.closed:
                         raise RuntimeError("Effects Stress cancelled by window close")
+                    expected_grid = expected_grids.get(profile_name)
+                    if expected_grid is None:
+                        self.set_status("Effects Stress · подготовка " + str(profile_name))
+                        reference_started = time.time()
+                        self.log("REFERENCE", "CPU oracle started for %s; lazy preparation; cooperative row yields enabled." % str(profile_name))
+                        expected_grid = self._effects_reference_grid(pass_types, parameters)
+                        expected_grids[profile_name] = expected_grid
+                        self.log("REFERENCE", "CPU oracle generated for %s in %.2f ms: 4x4 samples from uploaded Bitmap and Engine pass parameters." % (
+                            str(profile_name), (time.time() - reference_started) * 1000.0,
+                        ))
                     int_array, float_array = self._effect_java_arrays(pass_types, parameters)
                     executed = bool(self._future(
                         "execute_effects",
@@ -878,7 +883,7 @@ class StressTestSession(object):
                             str(profile_name), len(pass_types), self._native_error(),
                         ))
                     passes_completed += len(pass_types)
-                    self._present_effect_target(output_target, cycle, profile_name, expected_grids[profile_name])
+                    self._present_effect_target(output_target, cycle, profile_name, expected_grid)
                     chains_completed += 1
                     self.report("PASS", "Effects chain %s completed; cycle=%d/%d passes=%d output_target=%d" % (
                         str(profile_name), cycle, _EFFECTS_STRESS_CYCLES,
