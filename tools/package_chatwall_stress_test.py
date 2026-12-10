@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.1.0-runtime-build1"',
-    '__build_marker__ = "20261210-stress-runtime-001"',
+    '__version__ = "0.1.0-runtime-build2"',
+    '__build_marker__ = "20261210-stress-runtime-002"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -17,6 +17,9 @@ REQUIRED = (
     '"draw_texture_tint"',
     '"frame_end"',
     'def _worker_loop(self):',
+    'def engine_is_current(self, runtime):',
+    'ENGINE_GONE',
+    'Reuse renderer after Surface recreation',
     'def _finalize_failure(self):',
     'def _shutdown_worker(self):',
     'def log_event(self, run_id, stage, message):',
