@@ -264,6 +264,8 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 
 
 ### GLES textured-quad pipeline adapter
+- `gles_texture_pipeline_adapter_smoke` compiles the production pipeline adapter and shader-program builder against isolated host GLES stubs. It covers shader creation/compile/link failures, required attribute/uniform lookup, VBO/default-texture allocation rollback, GL-error cleanup, successful handle/location publication, idempotent ensure, partial-state recovery, and idempotent destruction. Every failed initialization now uses the full pipeline destroy/reset path so stale attribute and uniform locations cannot survive after the GL program is deleted.
+- The smoke validates resource ownership and adapter failure sequencing, not real GPU shader compilation, driver-specific uniform optimization, rendered pixels, or performance. GLES 2.0/3.0 shader behavior remains subject to Android device validation.
 
 - `wlc_gles_texture_pipeline_adapter.h/.cpp` owns creation and teardown of the session's standard textured-quad shader program, its required attribute/uniform locations, the static quad VBO, and the default texture object.
 - The adapter preserves the existing vertex data/layout, shader sources and mask/channel/blend behavior. It reports shader diagnostics through narrow callbacks and validates the completed pipeline before publishing it as ready.

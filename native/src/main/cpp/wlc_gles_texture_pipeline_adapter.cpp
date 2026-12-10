@@ -55,7 +55,7 @@ bool wlc_gles_texture_pipeline_ensure(
     }
     if (pipeline->shaderProgram != 0 || pipeline->vertexBuffer != 0
             || pipeline->defaultTexture != 0) {
-        destroyObjects(pipeline);
+        wlc_gles_texture_pipeline_destroy(pipeline);
         setError(context, "Texture pipeline contained partial resources; reset before retry");
         return false;
     }
@@ -123,7 +123,7 @@ bool wlc_gles_texture_pipeline_ensure(
     if (!wlc_gles_shader_locations_valid(
             locations, sizeof(locations) / sizeof(locations[0]))) {
         setError(context, "Required texture shader attributes are unavailable");
-        destroyObjects(pipeline);
+        wlc_gles_texture_pipeline_destroy(pipeline);
         return false;
     }
 
@@ -138,11 +138,11 @@ bool wlc_gles_texture_pipeline_ensure(
     pipeline->defaultTexture = wlc_gles_texture_create(WlcTextureSampling{});
     if (pipeline->vertexBuffer == 0 || pipeline->defaultTexture == 0) {
         setError(context, "Unable to allocate texture pipeline resources");
-        destroyObjects(pipeline);
+        wlc_gles_texture_pipeline_destroy(pipeline);
         return false;
     }
     if (!checkError(context, "Texture pipeline initialization failed")) {
-        destroyObjects(pipeline);
+        wlc_gles_texture_pipeline_destroy(pipeline);
         return false;
     }
     return true;

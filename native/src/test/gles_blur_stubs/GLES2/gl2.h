@@ -15,6 +15,7 @@ typedef float GLfloat;
 #define GL_TRUE 1
 #define GL_ARRAY_BUFFER 0x8892
 #define GL_DYNAMIC_DRAW 0x88E8
+#define GL_STATIC_DRAW 0x88E4
 #define GL_FLOAT 0x1406
 #define GL_TRIANGLE_STRIP 0x0005
 #define GL_TEXTURE_2D 0x0DE1
