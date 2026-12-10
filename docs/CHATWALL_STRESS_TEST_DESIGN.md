@@ -1,6 +1,6 @@
 # ChatWallStressTest — architecture and implementation contract
 
-Status: design only. No runtime code, Engine API, Consumer behavior, or existing diagnostics are changed by this document.
+Status: living architecture and implementation contract. Runtime changes remain confined to the standalone StressTest consumer unless a separately reviewed Engine diagnostics change is explicitly approved.
 
 ## Purpose
 
@@ -121,9 +121,11 @@ The test plugin must not automatically unload or reload Shader Lab, ChatLiveWall
 
 ### 6. Bounded combined soak
 
-A combined profile repeatedly performs a representative sequence of upload/update, Effects execution, presentation, and cleanup for a fixed duration. It records latency distributions and failure counts, and ends with a mandatory resource-baseline check.
+A combined profile runs four bounded rounds of the existing Texture Stress (three cycles per round) and Effects Stress (eight chains / 26 passes per round), with a two-second inter-round cooldown and a 180-second hard ceiling. Each round verifies the persistent diagnostic renderer/session/texture identity and presents a checkpoint frame. The run records Engine API/Future wall-time distributions, completed operation counts, and Java heap observations.
 
-Default and maximum duration/iteration limits must be explicit in code and visible in the UI. No hidden background stress continues after the dialog or plugin is closed.
+The first implementation can verify only its own transient resource ledger (created handles equal successfully deleted handles). The current public Runtime API does not expose Engine-global, native, or GPU resource counters; those measurements must be labelled unavailable, not inferred from the local ledger. Java heap observations are not GPU/native memory measurements. A future additive read-only Engine diagnostics API may strengthen the baseline check in its own reviewed PR.
+
+The four-round iteration ceiling, two-second cooldown, and 180-second workload-admission limit must be explicit in code and visible in the UI. Cleanup operations remain permitted after the work deadline so timeout handling can never prevent resource release. Cancellation-on-window-close must remain explicit. No hidden background stress continues after the dialog or plugin is closed.
 
 ## Metrics and reporting
 
