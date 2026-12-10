@@ -259,7 +259,8 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - Object and storage operations share one narrow error context and one render-thread/current-context contract. The adapter reports GL failures through callbacks and returns measured upload-command duration before error inspection.
 - The graphics core retains public handles, registry transactions, neutral format/dimension validation, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, performance labels, and session lifetime. Backend format translation and GLES upload calls are inside `WlcGlesRendererSession`.
 - The adapter does not own the session or ResourceManager and does not absorb render-target or Gaussian-blur scratch texture lifecycles. Those remain with their existing owners.
-- Host runtime smoke coverage exercises batch success and rollback, object deletion, allocation/update selection, upload command ordering, sampling success/failure, and missing error callbacks. Android NDK CI compiles the module for all supported ABIs.
+- `gles_texture_resource_smoke` compiles the production adapter against deterministic GLES wrapper stubs. It covers batch creation/rollback, idempotent deletion, allocation versus same-storage update, upload binding and unpack alignment, sampling validation, upload timing initialization, incomplete callback contracts, invalid handles/dimensions/pixels, and GL-error propagation for create, upload, and sampling paths. It verifies rejected operations issue no GL commands and that failed batch creation clears partially published handles.
+- The smoke validates adapter orchestration and failure contracts, not actual driver uploads, texture contents, sampling output, GPU synchronization, or performance. Android NDK CI separately compiles the module for all supported ABIs.
 
 
 ### GLES textured-quad pipeline adapter
