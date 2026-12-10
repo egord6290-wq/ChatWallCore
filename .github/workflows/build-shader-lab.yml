@@ -2,14 +2,14 @@ name: Build ChatWall Shader Lab
 
 on:
   push:
-    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1 ]
+    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
       - 'native/SHADER_SYSTEM_DESIGN.md'
       - '.github/workflows/build-shader-lab.yml'
   pull_request:
-    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1 ]
+    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
@@ -40,7 +40,7 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.2.2-color-adjust-sliders-build1"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build1"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -72,6 +72,16 @@ jobs:
           assert '"Gaussian Blur"' in plugin
           assert '"gaussian_blur"' in plugin
           assert "calibration-8x8-v2" in plugin
+          assert '"register_custom_shader"' in plugin
+          assert '"has_custom_shader"' in plugin
+          assert '"unregister_custom_shader"' in plugin
+          assert '"execute_custom_shader"' in plugin
+          assert 'custom.shader_lab.user' in plugin
+          assert 'uniform float uParam_amount;' in plugin
+          assert 'GLSL ES 1.00 · GLES 2.0' in plugin
+          assert 'GLSL ES 3.00 · GLES 3.0' in plugin
+          assert 'add_custom_button("Запустить"' in plugin
+          assert 'add_custom_button("Снять регистрацию"' in plugin
           assert '"draw_fit", renderer, texture' not in plugin
           assert 'onSurfaceTextureDestroyed' in plugin
           assert "CHATWALL DEX BEGIN" not in plugin
@@ -82,7 +92,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.2.2-color-adjust-sliders-build1
+          name: ChatWallShaderLab-0.3.0-custom-shader-build1
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30

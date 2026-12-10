@@ -19,10 +19,35 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.2-color-adjust-sliders-build1"
+__version__ = "0.3.0-custom-shader-build1"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
+
+
+_CUSTOM_SHADER_ID = "custom.shader_lab.user"
+_CUSTOM_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 inverted = vec3(1.0) - source.rgb;
+    gl_FragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+_CUSTOM_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 inverted = vec3(1.0) - source.rgb;
+    fragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
 
 
 _JC = {}
@@ -97,7 +122,7 @@ class _SeekBarChange(dynamic_proxy(_SeekBarListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust", "custom_shader")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -123,6 +148,18 @@ class ShaderLabSession(object):
         self.color_adjust_render_pending = False
         self.color_adjust_seekbars = {}
         self.color_adjust_value_labels = {}
+        self.custom_shader_id = 0
+        self.custom_shader_revision = 0
+        self.custom_shader_registered_sources = None
+        self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
+        self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
+        self.custom_shader_target_id = 0
+        self.custom_shader_amount = 0.5
+        self.custom_shader_parameter_revision = 0
+        self.custom_shader_render_pending = False
+        self.custom_shader_seekbar = None
+        self.custom_shader_value_label = None
+        self.custom_editor_dialog = None
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -359,6 +396,187 @@ class ShaderLabSession(object):
                  (preset, values[0], values[1], values[2],
                   self.texture_id, self.color_adjust_target_id))
 
+    def _custom_shader_metadata_arrays(self):
+        Array = _J("java.lang.reflect.Array")
+        names = Array.newInstance(_J("java.lang.String"), 1)
+        types = Array.newInstance(Integer.TYPE, 1)
+        defaults = Array.newInstance(Float.TYPE, 4)
+        minimums = Array.newInstance(Float.TYPE, 4)
+        maximums = Array.newInstance(Float.TYPE, 4)
+        integer_defaults = Array.newInstance(Integer.TYPE, 1)
+        integer_minimums = Array.newInstance(Integer.TYPE, 1)
+        integer_maximums = Array.newInstance(Integer.TYPE, 1)
+        flags = Array.newInstance(Integer.TYPE, 1)
+        Array.set(names, 0, String("amount"))
+        Array.setInt(types, 0, 0)  # Float
+        Array.setFloat(defaults, 0, 0.5)
+        Array.setFloat(minimums, 0, 0.0)
+        Array.setFloat(maximums, 0, 1.0)
+        Array.setInt(integer_defaults, 0, 0)
+        Array.setInt(integer_minimums, 0, 0)
+        Array.setInt(integer_maximums, 0, 0)
+        Array.setInt(flags, 0, 3)  # Inclusive float minimum and maximum.
+        return (names, types, defaults, minimums, maximums,
+                integer_defaults, integer_minimums, integer_maximums, flags)
+
+    def _register_custom_shader_worker(self):
+        if self.closed or self.session_id <= 0:
+            return False
+        sources = (str(self.custom_shader_gles2_source), str(self.custom_shader_gles3_source))
+        if self.custom_shader_id > 0 and sources == self.custom_shader_registered_sources:
+            if bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                 Long(self.custom_shader_id), Integer(self.custom_shader_revision))):
+                return True
+            self.custom_shader_id = 0
+            self.custom_shader_registered_sources = None
+
+        metadata = self._custom_shader_metadata_arrays()
+        revision = self.custom_shader_revision + 1
+        registered_id = int(self._future(
+            "register_custom_shader", Integer(self.renderer_id), String(_CUSTOM_SHADER_ID),
+            Integer(revision), String(sources[0]), String(sources[1]), *metadata))
+        if registered_id <= 0:
+            raise RuntimeError("Custom GLSL registration failed: " + self._read_last_error())
+        if not bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                 Long(registered_id), Integer(revision))):
+            try:
+                self._future("unregister_custom_shader", Integer(self.renderer_id), Long(registered_id))
+            except Exception:
+                pass
+            raise RuntimeError("Custom GLSL registration lookup failed: " + self._read_last_error())
+
+        old_id = self.custom_shader_id
+        self.custom_shader_id = registered_id
+        self.custom_shader_revision = revision
+        self.custom_shader_registered_sources = sources
+        if old_id > 0 and old_id != registered_id:
+            if not bool(self._future("unregister_custom_shader", Integer(self.renderer_id), Long(old_id))):
+                self.log("WARNING: previous custom shader descriptor could not be released")
+        self.log("Custom GLSL registered: id=%d revision=%d parameters=1 profile=GLES2+GLES3" %
+                 (registered_id, revision))
+        self.set_status("Custom GLSL зарегистрирован · revision " + str(revision))
+        return True
+
+    def set_custom_shader_sources(self, gles2_source, gles3_source):
+        source2 = str(gles2_source).strip()
+        source3 = str(gles3_source).strip()
+        if not source2 or not source3:
+            raise ValueError("Оба GLSL-профиля должны содержать исходный код")
+        if len(source2.encode("utf-8")) > 32768 or len(source3.encode("utf-8")) > 32768:
+            raise ValueError("Размер каждого GLSL-профиля не должен превышать 32 KiB")
+        with self.lock:
+            if self.closed:
+                return
+            self.custom_shader_gles2_source = source2
+            self.custom_shader_gles3_source = source3
+            self.effect = "custom_shader"
+        self.enqueue(self._register_custom_shader_worker)
+        self.select_effect("custom_shader")
+        self.log("Custom GLSL source updated from editor")
+
+    def check_custom_shader(self):
+        def check():
+            if self.custom_shader_id <= 0:
+                self.set_status("Custom GLSL ещё не зарегистрирован")
+                return
+            present = bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(self.custom_shader_id), Integer(self.custom_shader_revision)))
+            self.log("Custom GLSL lookup: id=%d revision=%d present=%s" %
+                     (self.custom_shader_id, self.custom_shader_revision, str(present)))
+            self.set_status("Custom GLSL · " + ("зарегистрирован" if present else "не найден"))
+        self.enqueue(check)
+
+    def unregister_custom_shader(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.effect = "normal"
+        self.enqueue(self._unregister_custom_shader_worker)
+        self.enqueue(self._render)
+
+    def _unregister_custom_shader_worker(self):
+        shader_id = self.custom_shader_id
+        if shader_id <= 0 or self.session_id <= 0:
+            self.custom_shader_id = 0
+            self.custom_shader_registered_sources = None
+            self.set_status("Custom GLSL не зарегистрирован")
+            return
+        released = bool(self._future(
+            "unregister_custom_shader", Integer(self.renderer_id), Long(shader_id)))
+        if not released:
+            raise RuntimeError("Custom GLSL unregister failed: " + self._read_last_error())
+        self.log("Custom GLSL unregistered: id=" + str(shader_id))
+        self.custom_shader_id = 0
+        self.custom_shader_registered_sources = None
+        self.set_status("Custom GLSL регистрация снята")
+
+    def _prepare_custom_shader(self):
+        if self.custom_shader_target_id <= 0:
+            self.custom_shader_target_id = int(self._future(
+                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+            if self.custom_shader_target_id <= 0:
+                raise RuntimeError("Custom GLSL output Render Target allocation failed")
+            self.log("Custom GLSL output target allocated: texture_id=" + str(
+                self.custom_shader_target_id))
+        if self.custom_shader_id <= 0:
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("Custom GLSL registration did not complete")
+        Array = _J("java.lang.reflect.Array")
+        types = Array.newInstance(Integer.TYPE, 1)
+        floats = Array.newInstance(Float.TYPE, 4)
+        integers = Array.newInstance(Integer.TYPE, 1)
+        Array.setInt(types, 0, 0)
+        Array.setFloat(floats, 0, float(self.custom_shader_amount))
+        Array.setFloat(floats, 1, 0.0)
+        Array.setFloat(floats, 2, 0.0)
+        Array.setFloat(floats, 3, 0.0)
+        Array.setInt(integers, 0, 0)
+        executed = bool(self._future(
+            "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+            Long(self.custom_shader_target_id), Long(self.custom_shader_id),
+            Integer(self.custom_shader_revision), types, floats, integers))
+        if not executed:
+            raise RuntimeError("Custom GLSL execution failed: " + self._read_last_error())
+        self.log("Custom GLSL pass completed: id=%d revision=%d amount=%.2f source=%d output=%d" %
+                 (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
+                  self.texture_id, self.custom_shader_target_id))
+
+    def _schedule_custom_shader_render_locked(self):
+        self.custom_shader_parameter_revision += 1
+        if not self.custom_shader_render_pending:
+            self.custom_shader_render_pending = True
+            self.ops.put((self._render_custom_shader_latest, ()))
+
+    def _render_custom_shader_latest(self):
+        while True:
+            with self.lock:
+                if self.closed or self.effect != "custom_shader":
+                    self.custom_shader_render_pending = False
+                    return
+                revision = self.custom_shader_parameter_revision
+            try:
+                self._render()
+            except Exception:
+                with self.lock:
+                    self.custom_shader_render_pending = False
+                raise
+            with self.lock:
+                if (self.closed or self.effect != "custom_shader"
+                        or revision == self.custom_shader_parameter_revision):
+                    self.custom_shader_render_pending = False
+                    return
+
+    def set_custom_shader_amount(self, amount):
+        amount = max(0.0, min(1.0, float(amount)))
+        with self.lock:
+            if self.closed:
+                return
+            self.custom_shader_amount = amount
+            self.effect = "custom_shader"
+            self._schedule_custom_shader_render_locked()
+        self.set_status("Custom GLSL · amount %.2f" % amount)
+
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur":
@@ -367,6 +585,8 @@ class ShaderLabSession(object):
             active_texture = self.effects_output_target_id
         elif self.effect == "color_adjust":
             active_texture = self.color_adjust_target_id
+        elif self.effect == "custom_shader":
+            active_texture = self.custom_shader_target_id
         else:
             active_texture = self.texture_id
         texture = Long(active_texture)
@@ -424,6 +644,8 @@ class ShaderLabSession(object):
             self._prepare_effects_chain()
         if self.effect == "color_adjust":
             self._prepare_color_adjust()
+        if self.effect == "custom_shader":
+            self._prepare_custom_shader()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
@@ -448,6 +670,8 @@ class ShaderLabSession(object):
             active_texture = self.effects_output_target_id
         elif self.effect == "color_adjust":
             active_texture = self.color_adjust_target_id
+        elif self.effect == "custom_shader":
+            active_texture = self.custom_shader_target_id
         else:
             active_texture = self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
@@ -558,10 +782,16 @@ class ShaderLabSession(object):
         self.enqueue(self._render)
 
     def _delete_texture_worker(self):
+        if self.custom_shader_id > 0 and self.session_id > 0:
+            try:
+                self._unregister_custom_shader_worker()
+            except Exception as error:
+                self.log("custom shader release warning: " + str(error))
         for label, texture_id in (("source", self.texture_id),
                                   ("blur", self.blur_texture_id),
                                   ("effects_output", self.effects_output_target_id),
-                                  ("color_adjust_output", self.color_adjust_target_id)):
+                                  ("color_adjust_output", self.color_adjust_target_id),
+                                  ("custom_shader_output", self.custom_shader_target_id)):
             if self.session_id > 0 and texture_id > 0:
                 try:
                     self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
@@ -572,6 +802,9 @@ class ShaderLabSession(object):
         self.blur_ready = False
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
+        self.custom_shader_target_id = 0
+        self.custom_shader_id = 0
+        self.custom_shader_registered_sources = None
 
     def _detach_surface_worker(self, completed=None):
         try:
@@ -607,6 +840,13 @@ class ShaderLabSession(object):
             self.bitmap = None
 
     def close(self):
+        editor = self.custom_editor_dialog
+        self.custom_editor_dialog = None
+        if editor is not None:
+            try:
+                run_on_ui_thread(editor.dismiss)
+            except Exception:
+                pass
         with self.lock:
             if self.closed:
                 return
@@ -810,7 +1050,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
         api = runtime.get("native_api")
         required = ("create_renderer", "attach_surface", "create_texture", "create_render_target",
                     "upload_bitmap", "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
-                    "blur_texture", "execute_effects", "frame_end", "delete_texture",
+                    "blur_texture", "execute_effects", "register_custom_shader", "has_custom_shader",
+                    "unregister_custom_shader", "execute_custom_shader", "frame_end", "delete_texture",
                     "detach_surface", "destroy_renderer")
         if not isinstance(api, dict):
             raise RuntimeError("Engine native API недоступен")
@@ -839,6 +1080,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Button = _J("android.widget.Button")
             TextView = _J("android.widget.TextView")
             SeekBar = _J("android.widget.SeekBar")
+            EditText = _J("android.widget.EditText")
+            ScrollView = _J("android.widget.ScrollView")
             TextureView = _J("android.view.TextureView")
             LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
 
@@ -858,6 +1101,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             chain_controls.setOrientation(LinearLayout.HORIZONTAL)
             color_adjust_controls = LinearLayout(activity)
             color_adjust_controls.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_controls = LinearLayout(activity)
+            custom_shader_controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -949,6 +1194,113 @@ class ChatWallShaderLabPlugin(BasePlugin):
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
             controls.addView(color_adjust_controls, LayoutParams(-1, -2))
+            custom_shader_heading = TextView(activity)
+            custom_shader_heading.setText(String("Custom GLSL · пользовательский фрагментный шейдер"))
+            custom_shader_heading.setTextSize(13)
+            custom_shader_heading.setPadding(0, 8, 0, 2)
+            controls.addView(custom_shader_heading, LayoutParams(-1, -2))
+
+            def add_custom_button(label, callback_fn):
+                button = Button(activity)
+                button.setText(String(label))
+                button.setAllCaps(False)
+                callback = _ButtonClick(callback_fn)
+                session.click_callbacks.append(callback)
+                button.setOnClickListener(callback)
+                custom_shader_controls.addView(button, LayoutParams(0, -2, 1.0))
+
+            def open_custom_editor():
+                editor = Dialog(activity)
+                editor.setTitle(String("Custom GLSL · редактор"))
+                editor_root = LinearLayout(activity)
+                editor_root.setOrientation(LinearLayout.VERTICAL)
+                editor_root.setPadding(dp(12), dp(10), dp(12), dp(10))
+                editor_scroll = ScrollView(activity)
+                editor_content = LinearLayout(activity)
+                editor_content.setOrientation(LinearLayout.VERTICAL)
+                contract_note = TextView(activity)
+                contract_note.setText(String(
+                    "Сохраняй интерфейс v1: uniform sampler2D uTexture и "
+                    "uniform float uParam_amount. Vertex shader и координаты принадлежат Engine."
+                ))
+                contract_note.setTextSize(12)
+                editor_content.addView(contract_note, LayoutParams(-1, -2))
+
+                label2 = TextView(activity)
+                label2.setText(String("GLSL ES 1.00 · GLES 2.0"))
+                editor_content.addView(label2, LayoutParams(-1, -2))
+                source2 = EditText(activity)
+                source2.setSingleLine(False)
+                source2.setMinLines(7)
+                source2.setGravity(48)
+                source2.setText(String(session.custom_shader_gles2_source))
+                editor_content.addView(source2, LayoutParams(-1, dp(190)))
+
+                label3 = TextView(activity)
+                label3.setText(String("GLSL ES 3.00 · GLES 3.0"))
+                editor_content.addView(label3, LayoutParams(-1, -2))
+                source3 = EditText(activity)
+                source3.setSingleLine(False)
+                source3.setMinLines(7)
+                source3.setGravity(48)
+                source3.setText(String(session.custom_shader_gles3_source))
+                editor_content.addView(source3, LayoutParams(-1, dp(190)))
+                editor_scroll.addView(editor_content)
+                editor_root.addView(editor_scroll, LayoutParams(-1, 0, 1.0))
+
+                register_button = Button(activity)
+                register_button.setText(String("Зарегистрировать GLSL"))
+                register_button.setAllCaps(False)
+                def save_sources():
+                    try:
+                        session.set_custom_shader_sources(
+                            str(source2.getText().toString()),
+                            str(source3.getText().toString()))
+                        editor.dismiss()
+                    except Exception as error:
+                        self.log_exception("Custom GLSL editor validation failed", error)
+                        session.set_status("Ошибка GLSL: " + str(error))
+                register_callback = _ButtonClick(save_sources)
+                session.click_callbacks.append(register_callback)
+                register_button.setOnClickListener(register_callback)
+                editor_root.addView(register_button, LayoutParams(-1, -2))
+                editor.setContentView(editor_root)
+                session.custom_editor_dialog = editor
+                editor.show()
+
+            add_custom_button("Редактор GLSL", open_custom_editor)
+            add_custom_button("Запустить", lambda: session.select_effect("custom_shader"))
+            add_custom_button("Проверить", session.check_custom_shader)
+            add_custom_button("Снять регистрацию", session.unregister_custom_shader)
+            controls.addView(custom_shader_controls, LayoutParams(-1, -2))
+
+            custom_parameter_row = LinearLayout(activity)
+            custom_parameter_row.setOrientation(LinearLayout.HORIZONTAL)
+            custom_parameter_label = TextView(activity)
+            custom_parameter_label.setText(String("amount"))
+            custom_parameter_label.setTextSize(12)
+            custom_parameter_label.setGravity(16)
+            custom_parameter_row.addView(custom_parameter_label, LayoutParams(dp(92), dp(40)))
+            custom_parameter_seekbar = SeekBar(activity)
+            custom_parameter_seekbar.setMax(100)
+            custom_parameter_seekbar.setProgress(50)
+            custom_parameter_row.addView(custom_parameter_seekbar, LayoutParams(0, dp(40), 1.0))
+            custom_parameter_value = TextView(activity)
+            custom_parameter_value.setTextSize(12)
+            custom_parameter_value.setGravity(17)
+            custom_parameter_value.setText(String("0.50"))
+            custom_parameter_row.addView(custom_parameter_value, LayoutParams(dp(48), dp(40)))
+            def on_custom_amount(progress):
+                amount = float(progress) / 100.0
+                custom_parameter_value.setText(String("%.2f" % amount))
+                session.set_custom_shader_amount(amount)
+            custom_parameter_callback = _SeekBarChange(on_custom_amount)
+            session.seek_callbacks.append(custom_parameter_callback)
+            custom_parameter_seekbar.setOnSeekBarChangeListener(custom_parameter_callback)
+            session.custom_shader_seekbar = custom_parameter_seekbar
+            session.custom_shader_value_label = custom_parameter_value
+            controls.addView(custom_parameter_row, LayoutParams(-1, -2))
+
             add_color_adjust_slider("brightness", "Яркость", 100)
             add_color_adjust_slider("contrast", "Контраст", 100)
             add_color_adjust_slider("saturation", "Насыщенность", 100)
@@ -958,7 +1310,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
             session.texture_view = texture_view
 
-            root.addView(controls, LayoutParams(-1, -2))
+            controls_scroll = ScrollView(activity)
+            controls_scroll.setFillViewport(False)
+            controls_scroll.addView(controls)
+            root.addView(controls_scroll, LayoutParams(-1, dp(360)))
             root.addView(texture_view, LayoutParams(-1, 0, 1.0))
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
@@ -982,7 +1337,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain, четыре пресета и ручные слайдеры яркости, контраста и насыщенности. Требуется ChatWallEngine с Effects API Color Adjust.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain, Color Adjust и пользовательские GLSL ES 1.00/3.00 с параметром amount. Требуется ChatWallEngine с Custom Shader Runtime API.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),

@@ -7,7 +7,7 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.2.2-color-adjust-sliders-build1"',
+    '__version__ = "0.3.0-custom-shader-build1"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -38,6 +38,19 @@ REQUIRED = (
     'native_api',
     "draw_error = self._read_last_error()",
     "def _read_last_error(self):",
+    '"register_custom_shader"',
+    '"has_custom_shader"',
+    '"unregister_custom_shader"',
+    '"execute_custom_shader"',
+    '_CUSTOM_SHADER_ID = "custom.shader_lab.user"',
+    "def _custom_shader_metadata_arrays(self):",
+    "def _prepare_custom_shader(self):",
+    "def set_custom_shader_amount(self, amount):",
+    "Custom GLSL · пользовательский фрагментный шейдер",
+    "GLSL ES 1.00 · GLES 2.0",
+    "GLSL ES 3.00 · GLES 3.0",
+    'add_custom_button("Запустить"',
+    'add_custom_button("Снять регистрацию"',
 )
 FORBIDDEN = (
     "CHATWALL DEX BEGIN",
