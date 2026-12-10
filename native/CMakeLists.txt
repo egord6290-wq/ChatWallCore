@@ -53,6 +53,30 @@ if(NOT ANDROID)
     enable_testing()
     add_test(NAME wlc_graphics_core_host_smoke
              COMMAND wlc_graphics_core_host_smoke)
+
+    # Integration smokes link the exact production Core archive instead of
+    # recompiling its source list independently in CI shell commands.
+    function(wlc_add_core_host_smoke target source)
+        add_executable(${target} ${source})
+        target_include_directories(${target} PRIVATE include src/main/cpp)
+        target_compile_features(${target} PRIVATE cxx_std_17)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Werror)
+        target_link_libraries(${target} PRIVATE wlc_graphics_core Threads::Threads)
+        add_test(NAME ${target} COMMAND ${target})
+    endfunction()
+
+    wlc_add_core_host_smoke(
+        wlc_graphics_resource_manager_integration_smoke
+        src/test/graphics_resource_manager_integration_smoke.cpp
+    )
+    wlc_add_core_host_smoke(
+        wlc_graphics_compositor_integration_smoke
+        src/test/graphics_compositor_integration_smoke.cpp
+    )
+    wlc_add_core_host_smoke(
+        wlc_graphics_blur_integration_smoke
+        src/test/graphics_blur_integration_smoke.cpp
+    )
 endif()
 
 # The final Android facade keeps the existing libwlc_graphics.so name and

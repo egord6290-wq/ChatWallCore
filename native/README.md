@@ -214,3 +214,20 @@ The `wlc_graphics_core_host_smoke` target links the actual Core target and
 runs the existing session lifecycle coverage without Android or graphics API
 stubs. The existing Android ABI matrix continues to build and verify the
 packaged shared library and its exported symbols.
+
+
+### Host integration coverage
+
+The host CMake build includes lifecycle, ResourceManager, compositor, and blur integration smokes linked against the actual `wlc_graphics_core` archive. Run them with:
+
+```sh
+cmake -S native -B build/native-core-host -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native-core-host --target \
+  wlc_graphics_core_host_smoke \
+  wlc_graphics_resource_manager_integration_smoke \
+  wlc_graphics_compositor_integration_smoke \
+  wlc_graphics_blur_integration_smoke --parallel 2
+ctest --test-dir build/native-core-host --output-on-failure
+```
+
+These fake-renderer tests cover Core integration and do not replace Android device validation of EGL, Surface, JNI, or real GPU execution.
