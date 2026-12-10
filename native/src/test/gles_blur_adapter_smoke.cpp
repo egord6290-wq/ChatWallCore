@@ -1,0 +1,259 @@
+#include "wlc_gles_blur_adapter.h"
+
+#include "wlc_gles_buffer.h"
+#include "wlc_gles_draw.h"
+#include "wlc_gles_framebuffer.h"
+#include "wlc_gles_program.h"
+#include "wlc_gles_shader.h"
+#include "wlc_gles_state.h"
+#include "wlc_gles_texture.h"
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+
+namespace {
+
+struct Trace {
+    GLuint nextTexture = 10;
+    GLuint nextFramebuffer = 20;
+    GLuint nextProgram = 30;
+    bool framebufferComplete = true;
+    bool buildProgramFails = false;
+    bool drawFails = false;
+    int32_t drawFailAt = -1;
+    int32_t drawCalls = 0;
+    int32_t checkCalls = 0;
+    int32_t failCheckAt = -1;
+    int32_t attributeQueries = 0;
+    int32_t uniformQueries = 0;
+    int32_t programDeletes = 0;
+    int32_t textureDeletes = 0;
+    int32_t framebufferDeletes = 0;
+    int32_t scratchAllocations = 0;
+    int32_t textureBinds = 0;
+    int32_t framebufferBinds = 0;
+    int32_t viewportCalls = 0;
+    int32_t programBuilds = 0;
+    int32_t programUses = 0;
+    int32_t bufferAllocations = 0;
+    int32_t uniformCalls = 0;
+    GLuint boundFramebuffer = 0;
+    GLuint boundTexture = 0;
+    GLuint attachedTexture = 0;
+    GLuint lastProgram = 0;
+    GLint lastViewportWidth = 0;
+    GLint lastViewportHeight = 0;
+    std::vector<GLuint> attachedTextures;
+    std::vector<GLuint> sampledTextures;
+    std::vector<GLuint> drawFramebuffers;
+    std::string lastError;
+    std::string lastLog;
+    std::string missingLocation;
+};
+
+Trace* gTrace = nullptr;
+
+void setError(void* userData, const char* message) {
+    auto* trace = static_cast<Trace*>(userData);
+    if (trace) trace->lastError = message ? message : "";
+}
+bool checkError(void* userData, const char*) {
+    auto* trace = static_cast<Trace*>(userData);
+    if (!trace) return false;
+    ++trace->checkCalls;
+    return trace->failCheckAt != trace->checkCalls;
+}
+void logMessage(void* userData, const char* message) {
+    auto* trace = static_cast<Trace*>(userData);
+    if (trace) trace->lastLog = message ? message : "";
+}
+
+}  // namespace
+
+GLuint wlc_gles_build_program(const char* vertex, const char* fragment,
+                              char* error, size_t capacity) {
+    if (!gTrace) return 0;
+    ++gTrace->programBuilds;
+    if (!vertex || !fragment || std::strstr(vertex, "aPosition") == nullptr
+            || std::strstr(fragment, "uWeights[7]") == nullptr) {
+        if (error && capacity) std::snprintf(error, capacity, "Unexpected blur shader source");
+        return 0;
+    }
+    if (gTrace->buildProgramFails) {
+        if (error && capacity) std::snprintf(error, capacity, "synthetic shader compile failure");
+        return 0;
+    }
+    if (error && capacity) error[0] = '\0';
+    return gTrace->nextProgram++;
+}
+
+GLuint wlc_gles_texture_create(const WlcTextureSampling&) {
+    return gTrace ? gTrace->nextTexture++ : 0;
+}
+void wlc_gles_texture_delete(GLuint texture) {
+    if (gTrace && texture) ++gTrace->textureDeletes;
+}
+void wlc_gles_texture_bind(GLenum, GLuint texture) {
+    if (!gTrace) return;
+    ++gTrace->textureBinds;
+    gTrace->boundTexture = texture;
+    if (gTrace->boundFramebuffer != 0) gTrace->sampledTextures.push_back(texture);
+}
+void wlc_gles_texture_allocate(GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) {
+    if (gTrace) ++gTrace->scratchAllocations;
+}
+
+GLuint wlc_gles_framebuffer_create(void) {
+    return gTrace ? gTrace->nextFramebuffer++ : 0;
+}
+void wlc_gles_framebuffer_delete(GLuint framebuffer) {
+    if (gTrace && framebuffer) ++gTrace->framebufferDeletes;
+}
+void wlc_gles_framebuffer_bind(GLuint framebuffer) {
+    if (!gTrace) return;
+    ++gTrace->framebufferBinds;
+    gTrace->boundFramebuffer = framebuffer;
+}
+void wlc_gles_framebuffer_attach_texture(GLuint texture) {
+    if (!gTrace) return;
+    gTrace->attachedTexture = texture;
+    gTrace->attachedTextures.push_back(texture);
+}
+GLenum wlc_gles_framebuffer_status(void) {
+    return gTrace && gTrace->framebufferComplete ? GL_FRAMEBUFFER_COMPLETE : 0;
+}
+
+void wlc_gles_buffer_bind(GLenum, GLuint) {}
+void wlc_gles_buffer_allocate(GLenum, GLsizeiptr, const void*, GLenum) {
+    if (gTrace) ++gTrace->bufferAllocations;
+}
+void wlc_gles_program_use(GLuint program) {
+    if (!gTrace) return;
+    ++gTrace->programUses;
+    gTrace->lastProgram = program;
+}
+void wlc_gles_program_delete(GLuint program) {
+    if (gTrace && program) ++gTrace->programDeletes;
+}
+GLint wlc_gles_program_attribute_location(GLuint, const char* name) {
+    if (!gTrace) return -1;
+    ++gTrace->attributeQueries;
+    return gTrace->missingLocation == name ? -1 : (std::strcmp(name, "aPosition") == 0 ? 0 : 1);
+}
+GLint wlc_gles_program_uniform_location(GLuint, const char* name) {
+    if (!gTrace) return -1;
+    ++gTrace->uniformQueries;
+    return gTrace->missingLocation == name ? -1 : 2 + gTrace->uniformQueries;
+}
+void wlc_gles_uniform_1i(GLint, GLint) { if (gTrace) ++gTrace->uniformCalls; }
+void wlc_gles_uniform_1f(GLint, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
+void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
+void wlc_gles_uniform_1fv(GLint, GLsizei count, const GLfloat*) {
+    if (gTrace && count == 7) ++gTrace->uniformCalls;
+}
+void wlc_gles_disable(GLenum) {}
+void wlc_gles_viewport(GLint, GLint, GLsizei width, GLsizei height) {
+    if (!gTrace) return;
+    ++gTrace->viewportCalls;
+    gTrace->lastViewportWidth = width;
+    gTrace->lastViewportHeight = height;
+}
+void wlc_gles_active_texture(GLenum) {}
+bool wlc_gles_draw_arrays(GLenum, GLint, GLsizei,
+                          const WlcGlesVertexAttribute* attributes, size_t count) {
+    if (!gTrace || !attributes || count != 2) return false;
+    ++gTrace->drawCalls;
+    gTrace->drawFramebuffers.push_back(gTrace->boundFramebuffer);
+    return gTrace->drawFailAt != gTrace->drawCalls;
+}
+
+int main() {
+    Trace trace;
+    gTrace = &trace;
+    const WlcGlesBlurContext context{&trace, setError, checkError, logMessage};
+
+    // Scratch target creation validates completeness and rolls back partial resources.
+    WlcGlesBlurState scratch{};
+    trace.framebufferComplete = false;
+    CHECK(!wlc_gles_blur_scratch_create(context, &scratch, 64, 32));
+    CHECK(scratch.texture == 0 && scratch.framebuffer == 0);
+    CHECK(trace.textureDeletes == 1 && trace.framebufferDeletes == 1);
+    CHECK(trace.boundFramebuffer == 0);
+    trace.framebufferComplete = true;
+    CHECK(wlc_gles_blur_scratch_create(context, &scratch, 64, 32));
+    CHECK(scratch.texture != 0 && scratch.framebuffer != 0);
+    CHECK(scratch.width == 64 && scratch.height == 32);
+
+    // Invalid adapter input must not compile shaders or issue draws.
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 0, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.programBuilds == 0 && trace.drawCalls == 0);
+
+    // Shader build failure is reported and restores the default framebuffer/viewport.
+    trace.buildProgramFails = true;
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.programBuilds == 1);
+    CHECK(trace.lastError.find("synthetic shader compile failure") != std::string::npos);
+    CHECK(trace.boundFramebuffer == 0 && trace.lastViewportWidth == 800
+            && trace.lastViewportHeight == 600);
+    trace.buildProgramFails = false;
+
+    // Missing required interface locations rejects and deletes the linked program.
+    trace.missingLocation = "uDirection";
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.programDeletes == 1);
+    CHECK(scratch.program == 0 && scratch.directionUniform == -1);
+    CHECK(trace.lastError.find("missing required attributes or uniforms") != std::string::npos);
+    trace.missingLocation.clear();
+
+    // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
+    WlcGlesBlurTimings timings{};
+    CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
+    CHECK(scratch.program != 0 && trace.programBuilds == 3);
+    CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
+    CHECK(trace.drawCalls == 2 && timings.iterations == 1);
+    CHECK(trace.drawFramebuffers.size() == 2);
+    CHECK(trace.drawFramebuffers[0] == scratch.framebuffer
+            && trace.drawFramebuffers[1] == scratch.framebuffer);
+    CHECK(trace.attachedTextures[trace.attachedTextures.size() - 2] == scratch.texture);
+    CHECK(trace.attachedTextures.back() == 41);
+    CHECK(trace.sampledTextures[trace.sampledTextures.size() - 2] == 41);
+    CHECK(trace.sampledTextures.back() == scratch.texture);
+    CHECK(timings.programMs >= 0.0 && timings.passesMs >= 0.0);
+    CHECK(trace.boundFramebuffer == 0 && trace.lastViewportWidth == 800
+            && trace.lastViewportHeight == 600);
+
+    // Cached program is reused; larger radius performs two separable iterations.
+    CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 9, 800, 600, &timings));
+    CHECK(trace.programBuilds == 3 && trace.drawCalls == 6);
+    CHECK(timings.iterations == 2);
+
+    // Horizontal draw failure restores default target and reports a useful error.
+    trace.drawFailAt = trace.drawCalls + 1;
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.boundFramebuffer == 0);
+    CHECK(trace.lastError.find("horizontal draw layout is invalid") != std::string::npos);
+    trace.drawFailAt = -1;
+
+    // A failed GL error check after a pass also restores state.
+    trace.failCheckAt = trace.checkCalls + 1;
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.boundFramebuffer == 0);
+    trace.failCheckAt = -1;
+
+    // Program and scratch resources are released exactly once.
+    const int32_t programDeletesBeforeDestroy = trace.programDeletes;
+    wlc_gles_blur_destroy(&scratch);
+    CHECK(scratch.program == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
+    CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
+    CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
+    wlc_gles_blur_destroy(&scratch);
+    CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
+    CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
+
+    gTrace = nullptr;
+    return 0;
+}
