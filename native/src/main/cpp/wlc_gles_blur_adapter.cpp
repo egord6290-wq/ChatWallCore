@@ -8,6 +8,7 @@
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_shader_validation.h"
+#include "wlc_gles_shader_manager.h"
 
 #include <algorithm>
 #include <chrono>
@@ -33,60 +34,73 @@ void logMessage(const WlcGlesBlurContext& context, const char* message) {
     }
 }
 
-void restoreDefaultTarget(int32_t viewportWidth, int32_t viewportHeight) {
+void restoreDefaultTarget(const WlcGlesBlurContext& context,
+                         int32_t viewportWidth, int32_t viewportHeight) {
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    wlc_gles_program_use(0);
+    if (context.shaderManager != nullptr) context.shaderManager->unbind();
     wlc_gles_framebuffer_bind(0);
     wlc_gles_viewport(0, 0, viewportWidth, viewportHeight);
 }
 
-GLuint buildBlurProgram(const WlcGlesBlurContext& context) {
-    static const char* vertexSource =
+const WlcGlesShaderDesc& blurShaderDescriptor() {
+    static const char* vertexEs2 =
         "attribute vec2 aPosition;\n"
         "attribute vec2 aTexCoord;\n"
         "varying vec2 vTexCoord;\n"
         "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
-    static const char* fragmentSource =
+    static const char* fragmentEs2 =
         "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
         "precision highp float;\n"
         "#else\n"
         "precision mediump float;\n"
         "#endif\n"
-        "varying vec2 vTexCoord;\n"
-        "uniform sampler2D uTexture;\n"
-        "uniform vec2 uTexelSize;\n"
-        "uniform vec2 uDirection;\n"
-        "uniform float uRadius;\n"
-        "uniform float uWeights[7];\n"
-        "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }\n"
-        "void main(){\n"
-        " vec2 d=uTexelSize*uDirection*uRadius;\n"
-        " vec4 c=pm(vTexCoord)*uWeights[0];\n"
-        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];\n"
-        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];\n"
-        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];\n"
-        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];\n"
-        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];\n"
-        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];\n"
-        " if(c.a>0.0001) c.rgb/=c.a;\n"
-        " gl_FragColor=c;\n"
-        "}\n";
-
-    char diagnostic[512] = {};
-    const GLuint program = wlc_gles_build_program(
-            vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
-    if (program == 0) {
-        const char* message = diagnostic[0] == '\0'
-                ? "OpenGL ES program creation failed" : diagnostic;
-        setError(context, message);
-        char log[640] = {};
-        std::snprintf(log, sizeof(log), "Gaussian blur pipeline: %s", message);
-        logMessage(context, log);
-    }
-    return program;
+        "varying vec2 vTexCoord; uniform sampler2D uTexture; uniform vec2 uTexelSize;"
+        "uniform vec2 uDirection; uniform float uRadius; uniform float uWeights[7];"
+        "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }"
+        "void main(){ vec2 d=uTexelSize*uDirection*uRadius; vec4 c=pm(vTexCoord)*uWeights[0];"
+        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];"
+        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];"
+        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];"
+        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];"
+        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];"
+        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];"
+        " if(c.a>0.0001) c.rgb/=c.a; gl_FragColor=c; }\n";
+    static const char* vertexEs3 =
+        "#version 300 es\n"
+        "in vec2 aPosition; in vec2 aTexCoord; out vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
+    static const char* fragmentEs3 =
+        "#version 300 es\n"
+        "precision highp float; in vec2 vTexCoord; out vec4 fragColor;"
+        "uniform sampler2D uTexture; uniform vec2 uTexelSize; uniform vec2 uDirection;"
+        "uniform float uRadius; uniform float uWeights[7];"
+        "vec4 pm(vec2 uv){ vec4 c=texture(uTexture,uv); c.rgb*=c.a; return c; }"
+        "void main(){ vec2 d=uTexelSize*uDirection*uRadius; vec4 c=pm(vTexCoord)*uWeights[0];"
+        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];"
+        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];"
+        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];"
+        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];"
+        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];"
+        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];"
+        " if(c.a>0.0001) c.rgb/=c.a; fragColor=c; }\n";
+    static const WlcGlesShaderAttributeDesc attributes[] = {
+        {"aPosition", 0, true}, {"aTexCoord", 1, true}
+    };
+    static const WlcGlesShaderUniformDesc uniforms[] = {
+        {"uTexture", WlcGlesUniformType::Int, true},
+        {"uTexelSize", WlcGlesUniformType::Vec2, true},
+        {"uDirection", WlcGlesUniformType::Vec2, true},
+        {"uRadius", WlcGlesUniformType::Float, true},
+        {"uWeights", WlcGlesUniformType::FloatArray, true}
+    };
+    static const WlcGlesShaderDesc descriptor = {
+        "builtin.gaussian-blur.separable-13tap", 1,
+        vertexEs2, fragmentEs2, vertexEs3, fragmentEs3,
+        attributes, 2, uniforms, 5
+    };
+    return descriptor;
 }
-
 }  // namespace
 
 void wlc_gles_blur_scratch_destroy(WlcGlesBlurState* state) {
