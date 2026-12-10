@@ -27,7 +27,8 @@ struct WlcEffectsExecutorContext {
                           WlcEffectsTarget* output) = nullptr;
     void (*releaseTarget)(void* userData, const WlcEffectsTarget& target) = nullptr;
     bool (*executePass)(void* userData, const WlcEffectsPass& pass,
-                        uint64_t inputTexture, const WlcEffectsTarget& output,
+                        uint64_t inputTexture, bool inputIsRenderTarget,
+                        const WlcEffectsTarget& output,
                         const WlcEffectsTarget* auxiliaryTargets,
                         uint32_t auxiliaryTargetCount) = nullptr;
     bool (*restoreParentTarget)(void* userData, uint64_t framebuffer,
@@ -46,6 +47,8 @@ enum class WlcEffectsResult : uint8_t {
 
 struct WlcEffectsExecution {
     uint64_t sourceTexture = 0;
+    // Texture origin is neutral resource metadata, not a GLES handle detail.
+    bool sourceIsRenderTarget = false;
     uint32_t width = 0;
     uint32_t height = 0;
     const WlcEffectsPass* passes = nullptr;
