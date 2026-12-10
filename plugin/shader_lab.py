@@ -345,7 +345,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             try:
                 run_on_ui_thread(session.dialog.dismiss)
             except Exception:
-                session.close()
+                pass
+            session.close()
 
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
