@@ -319,3 +319,8 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - The GLES backend is selected by the Android composition root and injected through `WlcRendererBackendFactory`. Graphics Core does not select GLES, inspect GL capabilities, or include Android/EGL/GLES headers.
 - `wlc_graphics_core_host_smoke` links the actual CMake Core target and executes the existing production session-lifecycle smoke on the host. This proves that the Core target can be configured, compiled, linked, and exercised without Android/EGL/GLES stubs. Existing adapter and fake-renderer integration smokes remain in place.
 - Public C API and JNI symbols remain exported from the final Android facade. The internal platform/factory bridge remains private; no public ABI or JNI signature is changed.
+
+
+## Graphics Core integration coverage
+
+The host CMake test suite links the same `wlc_graphics_core` static target that the Android facade consumes. Session lifecycle, ResourceManager integration, compositor packet/frame integration, and blur/resource-budget integration tests therefore exercise the compiled Core archive rather than recompiling a parallel source list in the CI shell. These tests use a fake renderer and fake platform callbacks; they validate Core orchestration and contracts, not actual GPU driver behavior. GLES adapter tests remain separate and continue to compile the concrete adapter units against their focused test doubles.

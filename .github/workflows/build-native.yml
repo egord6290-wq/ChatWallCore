@@ -35,7 +35,12 @@ jobs:
           set -euo pipefail
           cmake -S native -B build/native-core-host -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native-core-host --target wlc_graphics_core_host_smoke --parallel 2
-          build/native-core-host/wlc_graphics_core_host_smoke
+          cmake --build build/native-core-host --target \
+            wlc_graphics_core_host_smoke \
+            wlc_graphics_resource_manager_integration_smoke \
+            wlc_graphics_compositor_integration_smoke \
+            wlc_graphics_blur_integration_smoke --parallel 2
+          ctest --test-dir build/native-core-host --output-on-failure
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/test/compositor_policy_smoke.cpp -o /tmp/wlc_compositor_policy_smoke
           /tmp/wlc_compositor_policy_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/test/compositor_geometry_mask_smoke.cpp -o /tmp/wlc_compositor_geometry_mask_smoke
@@ -48,14 +53,10 @@ jobs:
           /tmp/wlc_renderer_backend_contract_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_version_smoke.cpp -o /tmp/wlc_gles_version_smoke
           /tmp/wlc_gles_version_smoke
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Inative/include -Inative/src/main/cpp native/src/main/cpp/native_graphics.cpp native/src/main/cpp/wlc_resource_manager.cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/main/cpp/wlc_compositor_draw_packet.cpp native/src/main/cpp/wlc_compositor_command_executor.cpp native/src/test/graphics_session_lifecycle_smoke.cpp -o /tmp/wlc_graphics_session_lifecycle_smoke
-          /tmp/wlc_graphics_session_lifecycle_smoke
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Inative/include -Inative/src/main/cpp native/src/main/cpp/native_graphics.cpp native/src/main/cpp/wlc_resource_manager.cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/main/cpp/wlc_compositor_draw_packet.cpp native/src/main/cpp/wlc_compositor_command_executor.cpp native/src/test/graphics_resource_manager_integration_smoke.cpp -o /tmp/wlc_graphics_resource_manager_integration_smoke
-          /tmp/wlc_graphics_resource_manager_integration_smoke
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Inative/include -Inative/src/main/cpp native/src/main/cpp/native_graphics.cpp native/src/main/cpp/wlc_resource_manager.cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/main/cpp/wlc_compositor_draw_packet.cpp native/src/main/cpp/wlc_compositor_command_executor.cpp native/src/test/graphics_compositor_integration_smoke.cpp -o /tmp/wlc_graphics_compositor_integration_smoke
-          /tmp/wlc_graphics_compositor_integration_smoke
-          g++ -std=c++17 -Wall -Wextra -Werror -pthread -Inative/include -Inative/src/main/cpp native/src/main/cpp/native_graphics.cpp native/src/main/cpp/wlc_resource_manager.cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/main/cpp/wlc_compositor_draw_packet.cpp native/src/main/cpp/wlc_compositor_command_executor.cpp native/src/test/graphics_blur_integration_smoke.cpp -o /tmp/wlc_graphics_blur_integration_smoke
-          /tmp/wlc_graphics_blur_integration_smoke
+
+
+
+
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_blur_adapter.cpp native/src/main/cpp/wlc_gles_shader.cpp native/src/test/gles_blur_adapter_smoke.cpp -o /tmp/wlc_gles_blur_adapter_smoke
           /tmp/wlc_gles_blur_adapter_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_render_target_adapter.cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_render_target_adapter_smoke.cpp -o /tmp/wlc_gles_render_target_adapter_smoke
