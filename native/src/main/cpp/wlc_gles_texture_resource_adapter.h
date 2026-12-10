@@ -1,6 +1,7 @@
 #pragma once
 
 #include <GLES2/gl2.h>
+#include "wlc_graphics_resource_types.h"
 
 #include <cstdint>
 
@@ -17,10 +18,7 @@ bool wlc_gles_texture_resource_create_batch(
         const WlcGlesTextureResourceContext& context,
         uint32_t count,
         GLuint* output,
-        GLint minFilter,
-        GLint magFilter,
-        GLint wrapS,
-        GLint wrapT,
+        const WlcTextureSampling& sampling,
         const char* errorOperation);
 
 void wlc_gles_texture_resource_delete(GLuint texture);
@@ -43,9 +41,6 @@ bool wlc_gles_texture_resource_upload(
 bool wlc_gles_texture_resource_apply_sampling(
         const WlcGlesTextureResourceContext& context,
         GLuint texture,
-        GLint minFilter,
-        GLint magFilter,
-        GLint wrapS,
-        GLint wrapT,
+        const WlcTextureSampling& sampling,
         const char* invalidDescriptorError,
         const char* glErrorOperation);
