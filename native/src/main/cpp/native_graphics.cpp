@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.35.1";
+constexpr char kVersion[] = "0.35.2";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -1058,11 +1058,31 @@ static bool drawTextureRegionUvTintMultiMask(
         resources.secondMask = {maskIt2->second.backendTexture, maskIt2->second.sampling};
     }
 
+    if (resources.source.object == 0) {
+        setLastError("Compositor draw rejected: source backend texture handle is zero");
+        return false;
+    }
+    if ((packetInput.mask.firstEnabled && resources.firstMask.object == 0)
+            || (packetInput.mask.secondEnabled && resources.secondMask.object == 0)) {
+        setLastError("Compositor draw rejected: enabled mask has a zero backend texture handle");
+        return false;
+    }
     if (!platformMakeCurrent(session)) {
         setPlatformError(session, "Platform make-current during compositor layer draw failed");
         return false;
     }
-    return session->renderer->drawCompositorPacket(drawPacket, resources);
+    if (!session->renderer->drawCompositorPacket(drawPacket, resources)) {
+        if (getLastError().empty()) {
+            char message[160] = {};
+            std::snprintf(message, sizeof(message),
+                    "Renderer rejected compositor draw without a diagnostic (channelMode=%d)",
+                    channelMode);
+            setLastError(message);
+            logError("%s", message);
+        }
+        return false;
+    }
+    return true;
 }
 
 static bool drawTextureRegionUvTintMaskPivot(
