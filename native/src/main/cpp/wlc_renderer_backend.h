@@ -32,8 +32,9 @@ class WlcRendererBackend {
 public:
     virtual ~WlcRendererBackend() = default;
 
-    virtual bool initialize(const WlcRendererBackendContext& context,
-                            bool platformSupportsEs3) = 0;
+    // Called with the platform execution context current. The backend detects
+    // its own API capabilities; platform code does not pass renderer-specific flags.
+    virtual bool initialize(const WlcRendererBackendContext& context) = 0;
     virtual void shutdown() noexcept = 0;
     virtual bool supportsPixelFormat(WlcPixelFormat format) const noexcept = 0;
 

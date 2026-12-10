@@ -15,8 +15,7 @@
 // pipeline and blur state and translates neutral backend handles at this edge.
 class WlcGlesRendererSession final : public WlcRendererBackend {
 public:
-    bool initialize(const WlcRendererBackendContext& context,
-                    bool platformSupportsEs3) override;
+    bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
 

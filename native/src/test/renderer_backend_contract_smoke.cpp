@@ -8,9 +8,9 @@ namespace {
 
 class FakeRendererBackend final : public WlcRendererBackend {
 public:
-    bool initialize(const WlcRendererBackendContext&, bool supportsEs3) override {
+    bool initialize(const WlcRendererBackendContext&) override {
         initialized = true;
-        es3 = supportsEs3;
+        es3 = true;
         return true;
     }
     void shutdown() noexcept override { initialized = false; previewAllocated = false; }
@@ -100,7 +100,7 @@ public:
 
 int main() {
     FakeRendererBackend backend;
-    WLC_CHECK(backend.initialize(WlcRendererBackendContext{}, true));
+    WLC_CHECK(backend.initialize(WlcRendererBackendContext{}));
     WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
     WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));

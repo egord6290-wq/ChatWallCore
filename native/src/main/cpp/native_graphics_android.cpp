@@ -3,11 +3,9 @@
 #include "wlc_egl_backend.h"
 #include "wlc_gles_renderer_factory.h"
 
-#include <GLES2/gl2.h>
 #include <android/log.h>
 
 #include <new>
-#include <string>
 
 namespace {
 
@@ -75,10 +73,6 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         return 0;
     }
 
-    const char* glVersion = reinterpret_cast<const char*>(glGetString(GL_VERSION));
-    const bool supportsEs3 = glVersion != nullptr
-            && std::string(glVersion).find("OpenGL ES 3") != std::string::npos;
-
     const WlcGraphicsPlatform platform = {
         backend,
         makeCurrent,
@@ -89,7 +83,7 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         destroyPlatform
     };
     return wlc_graphics_internal_attach_platform(
-            &platform, supportsEs3, wlc_gles_renderer_create);
+            &platform, wlc_gles_renderer_create);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(

@@ -1,7 +1,5 @@
 #include "wlc_egl_backend.h"
 
-#include <GLES2/gl2.h>
-
 #include <cstdio>
 #include <cstring>
 

@@ -29,9 +29,12 @@ typedef struct WlcGraphicsPlatform {
     void (*destroy)(void* context);
 } WlcGraphicsPlatform;
 
+/* C++-only composition-root bridge: the renderer factory is a C++ interface. */
+#ifdef __cplusplus
 WlcSessionId wlc_graphics_internal_attach_platform(
-        const WlcGraphicsPlatform* platform, bool supports_es3,
+        const WlcGraphicsPlatform* platform,
         WlcRendererBackendFactory renderer_factory);
+#endif
 bool wlc_graphics_internal_detach_platform(WlcSessionId session_id);
 
 /* Private bridge used by the JNI adapter; not part of the public engine ABI. */

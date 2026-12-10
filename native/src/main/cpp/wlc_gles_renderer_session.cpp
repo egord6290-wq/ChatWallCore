@@ -3,18 +3,22 @@
 #include "wlc_gles_texture_format_adapter.h"
 #include "wlc_gles_error_adapter.h"
 #include "wlc_compositor_command_executor.h"
+#include "wlc_gles_version.h"
 
 #include <algorithm>
+#include <GLES2/gl2.h>
 #include <limits>
 #include <new>
 
 bool WlcGlesRendererSession::initialize(
-        const WlcRendererBackendContext& context, bool platformSupportsEs3) {
+        const WlcRendererBackendContext& context) {
     if (initialized_ || context.setError == nullptr || context.logMessage == nullptr) {
         return false;
     }
     context_ = context;
-    supportsEs3_ = platformSupportsEs3;
+    const GLubyte* version = glGetString(GL_VERSION);
+    supportsEs3_ = wlc_gles_version_supports_es3(
+            reinterpret_cast<const char*>(version));
     initialized_ = true;
     return true;
 }

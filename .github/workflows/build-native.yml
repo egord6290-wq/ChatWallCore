@@ -43,6 +43,8 @@ jobs:
           /tmp/wlc_compositor_command_executor_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/include -Inative/src/main/cpp native/src/test/renderer_backend_contract_smoke.cpp -o /tmp/wlc_renderer_backend_contract_smoke
           /tmp/wlc_renderer_backend_contract_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_version_smoke.cpp -o /tmp/wlc_gles_version_smoke
+          /tmp/wlc_gles_version_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_shader_validation_smoke.cpp -o /tmp/wlc_gles_shader_validation_smoke
           /tmp/wlc_gles_shader_validation_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_pass_state_smoke.cpp -o /tmp/wlc_gles_pass_state_smoke
