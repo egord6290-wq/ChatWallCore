@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.1-surface-recreation-fix-build1"
-__build_marker__ = "20261211-stress-surface-recreate-fix-001"
+__version__ = "0.6.0-effects-chain-stress-build1"
+__build_marker__ = "20261211-stress-effects-chain-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -32,6 +32,26 @@ __icon__ = "ChatWallCorePlugins/0"
 _LOG_LIMIT = 2000
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
+_EFFECTS_STRESS_CYCLES = 2
+_EFFECTS_STRESS_PROFILES = (
+    ("normal-1", (0,), (0.0, 0.0, 0.0, 0.0), "match"),
+    ("tint-1", (1,), (0.72, 0.88, 1.0, 1.0), "different"),
+    ("normal-tint-blur-3", (0, 1, 2), (
+        0.0, 0.0, 0.0, 0.0,
+        0.82, 0.68, 1.0, 1.0,
+        20.0, 0.0, 0.0, 0.0,
+    ), "different"),
+    ("mixed-chain-8", (0, 1, 0, 2, 1, 0, 2, 1), (
+        0.0, 0.0, 0.0, 0.0,
+        0.88, 0.72, 1.0, 1.0,
+        0.0, 0.0, 0.0, 0.0,
+        12.0, 0.0, 0.0, 0.0,
+        1.0, 0.78, 0.62, 1.0,
+        0.0, 0.0, 0.0, 0.0,
+        20.0, 0.0, 0.0, 0.0,
+        0.72, 0.90, 1.0, 1.0,
+    ), "different"),
+)
 _TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
 _REQUIRED_API = (
     "create_renderer",
@@ -138,6 +158,8 @@ class StressTestSession(object):
         self.lifecycle_stress_active = False
         self.surface_texture_stress_queued = False
         self.surface_texture_stress_active = False
+        self.effects_stress_queued = False
+        self.effects_stress_active = False
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -151,6 +173,7 @@ class StressTestSession(object):
         self.visual_expected = None
         self.visual_cycle = 0
         self.visual_result = None
+        self.visual_mode = "match"
         self.suites_run = ["Engine API / GLES Smoke"]
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
@@ -337,15 +360,16 @@ class StressTestSession(object):
             for y in range(4)
         ]
 
-    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):
+    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle", visual_mode="match"):
         expected = self._visual_sample_grid(expected_bitmap)
         with self.lock:
             self.visual_event.clear()
             self.visual_expected = expected
             self.visual_cycle = int(cycle)
             self.visual_result = None
+            self.visual_mode = str(visual_mode)
             self.visual_armed = True
-        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s cycle=%d generation=%d." % (str(visual_label), int(cycle), self.view_generation))
+        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s mode=%s cycle=%d generation=%d." % (str(visual_label), str(visual_mode), int(cycle), self.view_generation))
 
     def on_surface_updated(self, generation):
         with self.lock:
@@ -355,6 +379,7 @@ class StressTestSession(object):
             event = self.visual_event
             expected = self.visual_expected
             cycle = self.visual_cycle
+            visual_mode = self.visual_mode
         result = None
         captured = None
         try:
@@ -377,12 +402,16 @@ class StressTestSession(object):
                                 count += 1
                     matches = max(matches, count)
             unique_colors = len(set(pixel for row in observed for pixel in row))
-            passed = matches >= 12 and unique_colors >= 6
+            if visual_mode == "different":
+                passed = matches <= 8 and unique_colors >= 6
+            else:
+                passed = matches >= 12 and unique_colors >= 6
             result = {
                 "passed": passed,
                 "matches": matches,
                 "unique_colors": unique_colors,
                 "cycle": cycle,
+                "mode": visual_mode,
             }
         except Exception as error:
             result = {"passed": False, "error": str(error), "cycle": cycle}
@@ -396,8 +425,8 @@ class StressTestSession(object):
             self.visual_result = result
         event.set()
         if result.get("passed"):
-            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d matches=%d/16 unique_colors=%d." % (
-                cycle, result["matches"], result["unique_colors"],
+            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d mode=%s matches=%d/16 unique_colors=%d." % (
+                cycle, visual_mode, result["matches"], result["unique_colors"],
             ))
         else:
             self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
@@ -421,6 +450,151 @@ class StressTestSession(object):
             str(visual_label), int(cycle), result["matches"], result["unique_colors"],
         ))
 
+    def request_effects_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("EFFECTS", "Effects Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0 or self.texture_id <= 0:
+                self.log("EFFECTS", "Effects Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            required = ("create_render_target", "execute_effects", "frame_begin",
+                        "draw_texture_tint", "frame_end", "delete_texture")
+            missing = [name for name in required if name not in self.api]
+            if missing:
+                self.log("EFFECTS", "Effects Stress unavailable; Engine API methods missing: " + ", ".join(missing))
+                self.set_status("Effects API недоступен: " + ", ".join(missing))
+                return
+            if (self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("EFFECTS", "Effects Stress ignored: another stress suite is queued/running.")
+                return
+            self.effects_stress_queued = True
+            self.ops.put((self._run_effects_stress, ()))
+
+    def _effect_java_arrays(self, pass_types, parameters):
+        Array = _J("java.lang.reflect.Array")
+        int_values = Array.newInstance(Integer.TYPE, len(pass_types))
+        float_values = Array.newInstance(Float.TYPE, len(parameters))
+        for index, value in enumerate(pass_types):
+            Array.setInt(int_values, int(index), int(value))
+        for index, value in enumerate(parameters):
+            Array.setFloat(float_values, int(index), float(value))
+        return int_values, float_values
+
+    def _present_effect_target(self, target_id, cycle, profile_name, visual_mode):
+        renderer = Integer(self.renderer_id)
+        self._arm_visual_verification(
+            self.bitmap, cycle,
+            visual_label="Effects " + str(profile_name),
+            visual_mode=visual_mode,
+        )
+        begun = bool(self._future(
+            "frame_begin", renderer,
+            Float(0.035), Float(0.045), Float(0.065), Float(1.0),
+        ))
+        if not begun:
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+            raise RuntimeError("Effects presentation frame_begin failed: " + self._native_error())
+        drawn = False
+        draw_error = None
+        try:
+            drawn = bool(self._future(
+                "draw_texture_tint", renderer, Long(target_id),
+                Float(0.0), Float(0.0), Float(1.0), Float(1.0),
+                Float(0.0), Float(1.0),
+                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+            ))
+            if not drawn:
+                draw_error = self._native_error()
+        finally:
+            presented = bool(self._future("frame_end", renderer))
+        if not drawn:
+            raise RuntimeError("Effects output draw failed for %s: %s" % (str(profile_name), str(draw_error)))
+        if not presented:
+            raise RuntimeError("Effects output frame_end failed for %s: %s" % (str(profile_name), self._native_error()))
+        self._wait_visual_verification(cycle, visual_label="Effects " + str(profile_name))
+
+    def _run_effects_stress(self):
+        with self.lock:
+            self.effects_stress_queued = False
+            if self.closed:
+                return
+            self.effects_stress_active = True
+        if "Effects Stress" not in self.suites_run:
+            self.suites_run.append("Effects Stress")
+        renderer_id = self.renderer_id
+        output_target = 0
+        chains_completed = 0
+        passes_completed = 0
+        primary_error = None
+        self.log("STAGE", "Effects Stress started: cycles=%d profiles=%d max_passes=8" % (
+            _EFFECTS_STRESS_CYCLES, len(_EFFECTS_STRESS_PROFILES),
+        ))
+        self.set_status("Effects Stress · цепочки 1–8 проходов")
+        try:
+            output_target = int(self._future(
+                "create_render_target", Integer(renderer_id), Integer(128), Integer(128),
+            ))
+            if output_target <= 0:
+                raise RuntimeError("Effects output Render Target creation failed: " + self._native_error())
+            self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
+            for cycle in range(1, _EFFECTS_STRESS_CYCLES + 1):
+                if self.closed:
+                    raise RuntimeError("Effects Stress cancelled by window close")
+                for profile_name, pass_types, parameters, visual_mode in _EFFECTS_STRESS_PROFILES:
+                    if self.closed:
+                        raise RuntimeError("Effects Stress cancelled by window close")
+                    int_array, float_array = self._effect_java_arrays(pass_types, parameters)
+                    executed = bool(self._future(
+                        "execute_effects",
+                        Integer(renderer_id), Long(self.texture_id), Long(output_target),
+                        int_array, float_array,
+                    ))
+                    if not executed:
+                        raise RuntimeError("Effects chain %s (%d passes) failed: %s" % (
+                            str(profile_name), len(pass_types), self._native_error(),
+                        ))
+                    passes_completed += len(pass_types)
+                    self._present_effect_target(output_target, cycle, profile_name, visual_mode)
+                    chains_completed += 1
+                    self.report("PASS", "Effects chain %s completed; cycle=%d/%d passes=%d output_target=%d" % (
+                        str(profile_name), cycle, _EFFECTS_STRESS_CYCLES,
+                        len(pass_types), output_target,
+                    ))
+            self.report("PASS", "Effects Stress completed: chains=%d passes=%d output_target_reused=1" % (
+                chains_completed, passes_completed,
+            ))
+            self.set_status("Effects Stress завершён · цепочки 1–8 проходов")
+        except Exception as error:
+            primary_error = error
+            self.report("FAIL", "Effects Stress failed: " + str(error))
+            self.set_status("Effects Stress: ошибка — " + str(error))
+        finally:
+            if output_target > 0:
+                try:
+                    deleted = bool(self._future(
+                        "delete_texture", Integer(renderer_id), Long(output_target),
+                    ))
+                    if not deleted:
+                        raise RuntimeError("delete_texture returned false for Effects output target %d: %s" % (
+                            output_target, self._native_error(),
+                        ))
+                    self.report("PASS", "Effects output Render Target deleted -> handle %d" % output_target)
+                except Exception as cleanup_error:
+                    self.report("FAIL", "Effects Render Target cleanup failed: " + str(cleanup_error))
+                    if primary_error is None:
+                        primary_error = cleanup_error
+            with self.lock:
+                self.effects_stress_active = False
+        if primary_error is not None:
+            raise primary_error
+
     def request_texture_stress(self):
         with self.lock:
             if self.closed:
@@ -434,8 +608,9 @@ class StressTestSession(object):
                 self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
-                self.log("TEXTURE", "Texture Stress request ignored: another lifecycle suite is active.")
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("TEXTURE", "Texture Stress request ignored: another stress suite is active.")
                 return
             self.texture_stress_queued = True
             self.ops.put((self._run_texture_stress, ()))
@@ -453,8 +628,9 @@ class StressTestSession(object):
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: Texture Stress is active.")
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
-                self.log("LIFECYCLE", "Lifecycle Stress request ignored: another lifecycle suite is queued/running.")
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None:
                 self.log("LIFECYCLE", "Lifecycle Stress unavailable: TextureView SurfaceTexture is absent.")
@@ -529,7 +705,8 @@ class StressTestSession(object):
                 return
             if (self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
                 self.log("LIFECYCLE", "SurfaceTexture Recreation ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None or self.texture_view is None:
@@ -1375,6 +1552,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
             controls.addView(surface_recreate, LayoutParams(0, -2, 1.0))
 
+            effects_controls = LinearLayout(activity)
+            effects_controls.setOrientation(LinearLayout.HORIZONTAL)
+            effects_stress = Button(activity)
+            effects_stress.setText(String("Effects Stress"))
+            effects_stress.setAllCaps(False)
+            effects_callback = _ButtonClick(session.request_effects_stress)
+            session.click_callbacks.append(effects_callback)
+            effects_stress.setOnClickListener(effects_callback)
+            effects_controls.addView(effects_stress, LayoutParams(0, -2, 1.0))
+
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
@@ -1384,6 +1571,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             session.texture_layout_params = LayoutParams(-1, 0, 1.0)
 
             root.addView(controls, LayoutParams(-1, -2))
+            root.addView(effects_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
