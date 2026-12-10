@@ -271,24 +271,32 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     }
     session->platform = *platform;
     session->ownerThread = std::this_thread::get_id();
-    if (rendererFactory != nullptr) {
-        session->renderer.reset(rendererFactory());
-    }
-
-    if (session->renderer == nullptr) {
-        setLastError("Unable to create the selected renderer backend");
-        destroySession(session);
-        return 0;
-    }
 
     if (session->platform.make_current == nullptr
             || session->platform.swap_buffers == nullptr
             || session->platform.width == nullptr
             || session->platform.height == nullptr
-            || session->platform.destroy == nullptr
-            || !platformMakeCurrent(session)) {
-        setLastError("Graphics platform is incomplete or could not make its context current");
-        logError("Graphics platform is incomplete or could not make its context current");
+            || session->platform.destroy == nullptr) {
+        setLastError("Graphics platform is incomplete");
+        logError("Graphics platform is incomplete");
+        destroySession(session);
+        return 0;
+    }
+
+    if (!platformMakeCurrent(session)) {
+        setLastError("Graphics platform could not make its context current");
+        logError("Graphics platform could not make its context current");
+        destroySession(session);
+        return 0;
+    }
+
+    // Renderer creation and initialization happen only after the platform
+    // contract is valid and its execution context is current.
+    if (rendererFactory != nullptr) {
+        session->renderer.reset(rendererFactory());
+    }
+    if (session->renderer == nullptr) {
+        setLastError("Unable to create the selected renderer backend");
         destroySession(session);
         return 0;
     }
