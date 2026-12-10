@@ -4,6 +4,7 @@
 
 constexpr uint32_t WLC_EFFECTS_MAX_PASSES = 8;
 constexpr uint32_t WLC_EFFECTS_MAX_PARAMETERS = 16;
+constexpr uint32_t WLC_EFFECTS_MAX_AUXILIARY_TARGETS = 1;
 
 struct WlcEffectsTarget {
     uint64_t texture = 0;
@@ -17,6 +18,7 @@ struct WlcEffectsPass {
     uint32_t revision = 0;
     const float* parameters = nullptr;
     uint32_t parameterCount = 0;
+    uint32_t auxiliaryTargetCount = 0;
 };
 
 struct WlcEffectsExecutorContext {
@@ -25,7 +27,9 @@ struct WlcEffectsExecutorContext {
                           WlcEffectsTarget* output) = nullptr;
     void (*releaseTarget)(void* userData, const WlcEffectsTarget& target) = nullptr;
     bool (*executePass)(void* userData, const WlcEffectsPass& pass,
-                        uint64_t inputTexture, const WlcEffectsTarget& output) = nullptr;
+                        uint64_t inputTexture, const WlcEffectsTarget& output,
+                        const WlcEffectsTarget* auxiliaryTargets,
+                        uint32_t auxiliaryTargetCount) = nullptr;
     bool (*restoreParentTarget)(void* userData, uint64_t framebuffer,
                                 int32_t viewportWidth, int32_t viewportHeight) = nullptr;
 };
