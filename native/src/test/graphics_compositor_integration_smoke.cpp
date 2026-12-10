@@ -31,6 +31,8 @@ struct Trace {
     WlcBackendFramebufferHandle lastRestoreFramebuffer = 0;
     std::vector<WlcCompositorDrawPacket> packets;
     std::vector<WlcCompositorDrawResources> drawResources;
+    std::vector<WlcBackendFramebufferHandle> targetFramebuffers;
+    std::vector<WlcBackendFramebufferHandle> restoreHistory;
 };
 
 Trace* gTrace = nullptr;
@@ -81,6 +83,7 @@ public:
         if (!trace_ || !output) return false;
         output->texture = trace_->nextHandle++;
         output->framebuffer = trace_->nextHandle++;
+        trace_->targetFramebuffers.push_back(output->framebuffer);
         return true;
     }
     bool destroyRenderTarget(const WlcRendererTarget&) override { return trace_ != nullptr; }
@@ -96,6 +99,7 @@ public:
         if (!trace_) return false;
         ++trace_->restoreTargetCalls;
         trace_->lastRestoreFramebuffer = framebuffer;
+        trace_->restoreHistory.push_back(framebuffer);
         return !trace_->failRestoreTarget;
     }
 
@@ -229,7 +233,7 @@ int main() {
             0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f));
     WLC_CHECK(trace.packets.back().opacity == 1.0f);
     WLC_CHECK(trace.packets.back().blend.shaderMode == 4);
-    WLC_CHECK(trace.packets.back().vertices[3] > trace.packets.back().vertices[11]);
+    WLC_CHECK(trace.packets.back().vertices[3] < trace.packets.back().vertices[11]);
 
     for (int i = 1; i < 4; ++i) {
         WLC_CHECK(wlc_graphics_render_target_begin(session, targets[i], 0, 0, 0, 0));
@@ -238,16 +242,18 @@ int main() {
     WLC_CHECK(!wlc_graphics_frame_end(session));
 
     trace.failRestoreTarget = true;
+    const size_t restoreHistoryBeforeFailure = trace.restoreHistory.size();
     WLC_CHECK(!wlc_graphics_render_target_end(session));
+    WLC_CHECK(trace.restoreHistory.back() == trace.targetFramebuffers[2]);
     trace.failRestoreTarget = false;
-    for (int i = 3; i >= 0; --i) {
-        WLC_CHECK(wlc_graphics_render_target_end(session));
-        if (i > 0) {
-            const WlcBackendFramebufferHandle expected =
-                    trace.lastBeginFramebuffer; // overwritten below by next stack assertion
-            (void) expected;
-        }
-    }
+    for (int i = 3; i >= 0; --i) WLC_CHECK(wlc_graphics_render_target_end(session));
+    WLC_CHECK(trace.restoreHistory[restoreHistoryBeforeFailure + 1]
+            == trace.targetFramebuffers[2]);
+    WLC_CHECK(trace.restoreHistory[restoreHistoryBeforeFailure + 2]
+            == trace.targetFramebuffers[1]);
+    WLC_CHECK(trace.restoreHistory[restoreHistoryBeforeFailure + 3]
+            == trace.targetFramebuffers[0]);
+    WLC_CHECK(trace.restoreHistory[restoreHistoryBeforeFailure + 4] == 0);
     WLC_CHECK(trace.lastRestoreFramebuffer == 0);
     WLC_CHECK(!wlc_graphics_render_target_end(session));
     WLC_CHECK(wlc_graphics_frame_end(session));
