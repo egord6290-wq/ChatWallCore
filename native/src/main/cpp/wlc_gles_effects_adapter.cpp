@@ -5,6 +5,9 @@
 #include "wlc_gles_program.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+
+#include <cstring>
+#include <limits>
 #include "wlc_gles_shader_manager.h"
 
 namespace {
@@ -46,7 +49,7 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
     if (context == nullptr || context->shaderManager == nullptr
             || context->texturePipeline == nullptr || inputTexture == 0
-            || inputTexture > UINT32_MAX || output.texture == 0
+            || inputTexture > static_cast<uint64_t>(std::numeric_limits<GLuint>::max()) || output.texture == 0
             || output.framebuffer == 0 || output.width == 0 || output.height == 0
             || context->shaderManager->contextIsLost()) return false;
 
@@ -58,13 +61,8 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
         return false;
     }
 
-    const bool isNormal = pass.id != nullptr && pass.id[0] == 'n'
-            && pass.id[1] == 'o' && pass.id[2] == 'r'
-            && pass.id[3] == 'm' && pass.id[4] == 'a' && pass.id[5] == 'l'
-            && pass.id[6] == '\0';
-    const bool isTint = pass.id != nullptr && pass.id[0] == 't'
-            && pass.id[1] == 'i' && pass.id[2] == 'n'
-            && pass.id[3] == 't' && pass.id[4] == '\0';
+    const bool isNormal = pass.id != nullptr && std::strcmp(pass.id, "normal") == 0;
+    const bool isTint = pass.id != nullptr && std::strcmp(pass.id, "tint") == 0;
     if ((!isNormal && !isTint) || (isNormal && pass.parameterCount != 0)
             || (isTint && pass.parameterCount != 4)
             || (isTint && pass.parameters == nullptr)) {
@@ -125,7 +123,9 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
 bool restoreParent(void* userData, uint64_t framebuffer,
                    int32_t width, int32_t height) {
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
-    if (context == nullptr || framebuffer > UINT32_MAX) return false;
+    if (context == nullptr || context->shaderManager == nullptr
+            || context->shaderManager->contextIsLost()
+            || framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())) return false;
     const WlcGlesRenderTargetContext targetContext{
         context->userData, context->setError, context->checkError};
     return wlc_gles_render_target_restore(targetContext,
