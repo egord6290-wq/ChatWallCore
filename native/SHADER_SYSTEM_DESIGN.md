@@ -161,3 +161,16 @@ Each stage is independently testable. No stage may remove existing rendering beh
 - Context loss invalidates handles without issuing GL deletion calls on a lost context.
 - Host tests cover deterministic manager policy and failure cleanup before Shader Lab is used.
 - Shader Lab is a separate Engine consumer; ChatLiveWallpapers is untouched by shader experiments.
+
+
+## Texture channel interpretation contract
+
+The standard GLES texture pipeline exposes stable channel modes through the validated Engine draw API:
+
+- Mode 0: preserve the sampled RGBA color.
+- Mode 1: display the source red channel as opaque grayscale.
+- Mode 2: preserve the original RGB channels and replace alpha with the source red channel.
+- Mode 3: display source red as grayscale and use source green as alpha (legacy channel-combination behavior).
+- Mode 4: display source red as opaque grayscale, intended for inspecting an alpha mask without blending it into the background.
+
+Mode 2 must not replace RGB with white or grayscale. The shader applies the selected interpretation before the existing tint, opacity, mask, and blend policy. The native API accepts channel modes 0..4; mask-channel selection remains 0..3. GLES 2.0 and GLES 3.0 shader variants must implement identical channel semantics.

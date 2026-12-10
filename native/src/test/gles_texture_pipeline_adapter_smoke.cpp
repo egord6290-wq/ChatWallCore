@@ -28,6 +28,7 @@ struct Trace {
     std::string missingLocation;
     std::string lastError;
     std::string lastLog;
+    std::string shaderSourceText;
     int32_t shaderCreates = 0;
     int32_t shaderCompiles = 0;
     int32_t shaderDeletes = 0;
@@ -74,7 +75,15 @@ GLuint glCreateShader(GLenum) {
     ++gTrace->shaderCreates;
     return gTrace->shaderCreateFails ? 0 : gTrace->nextShader++;
 }
-void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+void glShaderSource(GLuint, GLsizei count, const GLchar* const* strings, const GLint* lengths) {
+    if (!gTrace || !strings) return;
+    for (GLsizei i = 0; i < count; ++i) {
+        if (!strings[i]) continue;
+        const size_t length = lengths && lengths[i] >= 0
+                ? static_cast<size_t>(lengths[i]) : std::strlen(strings[i]);
+        gTrace->shaderSourceText.append(strings[i], length);
+    }
+}
 void glCompileShader(GLuint) {
     if (gTrace) ++gTrace->shaderCompiles;
 }
@@ -246,6 +255,11 @@ int main() {
 
     // A successful pipeline publishes all handles and all required locations.
     CHECK(wlc_gles_texture_pipeline_ensure(context, &pipeline));
+    // Channel mode 2 preserves source RGB while moving red into alpha.
+    // Channel mode 4 previews the red-derived alpha mask as opaque grayscale.
+    CHECK(trace.shaderSourceText.find("color=vec4(color.rgb,color.r)") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("color=vec4(color.r,color.r,color.r,1.0)") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("color=vec4(1.0,1.0,1.0,color.r)") == std::string::npos);
     CHECK(pipeline.shaderProgram != 0 && pipeline.vertexBuffer != 0
             && pipeline.defaultTexture != 0);
     CHECK(pipeline.positionAttribute == 0 && pipeline.texCoordAttribute == 1);

@@ -975,7 +975,7 @@ static bool drawTextureRegionUvTintMultiMask(
             !std::isfinite(pivotX) || !std::isfinite(pivotY) || pivotX < 0.0f || pivotX > 1.0f ||
             pivotY < 0.0f || pivotY > 1.0f || !validChannel(opacity) || !validChannel(red) || !validChannel(green) ||
             !validChannel(blue) || !validChannel(tintAlpha) || maskMode < 0 || maskMode > 3
-            || channelMode < 0 || channelMode > 3 || maskMode2 < 0 || maskMode2 > 3
+            || channelMode < 0 || channelMode > 4 || maskMode2 < 0 || maskMode2 > 3
             || combineMode < 0 || combineMode > 3 || blendMode < 0 || blendMode > 3 ||
             !std::isfinite(u0) || !std::isfinite(v0) ||
             !std::isfinite(u1) || !std::isfinite(v1) || u0 < 0.0f || v0 < 0.0f ||
@@ -1090,7 +1090,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_multi_mask(
         int32_t mask1Channel, int32_t mask2Channel, int32_t combineMode, int32_t channelMode,
         float x, float y, float width, float height, float rotationRadians, float opacity,
         float u0, float v0, float u1, float v1) {
-    if (channelMode < 0 || channelMode > 3 || mask1Channel < 0 || mask1Channel > 3
+    if (channelMode < 0 || channelMode > 4 || mask1Channel < 0 || mask1Channel > 3
             || mask2Channel < 0 || mask2Channel > 3 || combineMode < 0 || combineMode > 3
             || mask1Handle == 0 || mask2Handle == 0 || mask1Handle == mask2Handle) {
         setLastError("Invalid multi-mask handles, channel selection, or combine mode");
@@ -1119,8 +1119,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw_region_channels(
         int32_t channelMode, int32_t maskChannel,
         float x, float y, float width, float height, float rotationRadians, float opacity,
         float u0, float v0, float u1, float v1) {
-    if (channelMode < 0 || channelMode > 3 || maskChannel < 0 || maskChannel > 3) {
-        setLastError("Invalid channel interpretation; channelMode and maskChannel must be 0..3");
+    if (channelMode < 0 || channelMode > 4 || maskChannel < 0 || maskChannel > 3) {
+        setLastError("Invalid channel interpretation; channelMode must be 0..4 and maskChannel must be 0..3");
         return false;
     }
     return drawTextureRegionUvTintMaskPivot(id, textureHandle, maskHandle, maskChannel, channelMode,
