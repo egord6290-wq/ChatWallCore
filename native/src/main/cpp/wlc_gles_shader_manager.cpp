@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <limits>
 #include <new>
+#include <utility>
 
 WlcGlesShaderManager::WlcGlesShaderManager(
         const WlcGlesShaderManagerContext& context, uint32_t capacity) noexcept
@@ -327,7 +328,7 @@ bool WlcGlesShaderManager::setFloatArray(
 void WlcGlesShaderManager::destroyRecord(
         ProgramRecord& record, bool contextCurrent) noexcept {
     if (record.program != 0 && contextCurrent) wlc_gles_program_delete(record.program);
-    if (boundHandle_ == record.handle) {
+    if (contextCurrent && record.handle != 0 && boundHandle_ == record.handle) {
         wlc_gles_program_use(0);
         boundHandle_ = 0;
     }
