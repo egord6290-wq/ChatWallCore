@@ -318,7 +318,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - `wlc_graphics` remains the single Android shared-library facade and retains the existing `libwlc_graphics.so` filename, public C ABI, and JNI entry points. It contains the Android/JNI/EGL composition root and the concrete GLES backend, and links `wlc_graphics_core` statically. This is a build/ownership boundary, not a second runtime shared library.
 - The GLES backend is selected by the Android composition root and injected through `WlcRendererBackendFactory`. Graphics Core does not select GLES, inspect GL capabilities, or include Android/EGL/GLES headers.
 - `wlc_graphics_core_host_smoke` links the actual CMake Core target and executes the existing production session-lifecycle smoke on the host. This proves that the Core target can be configured, compiled, linked, and exercised without Android/EGL/GLES stubs. Existing adapter and fake-renderer integration smokes remain in place.
-- Public C API and JNI symbols remain exported from the final Android facade. The internal platform/factory bridge remains private; no public ABI or JNI signature is changed.
+- Existing public C API and JNI signatures remain compatible and exported from the final Android facade. The new session-state JNI entry point is an additive private bridge used by the Engine DEX; the platform/factory contract remains private.
 
 
 ## EGL session-loss and recovery contract

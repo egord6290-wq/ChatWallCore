@@ -48,7 +48,7 @@ The existing first-frame PERF record remains authoritative for the selected bitm
 
 - Production ChatLiveWallpapers consumer and ChatWallEngine Surface host only.
 - CPU Asset Cache Manager implementation and policy are unchanged.
-- The public native C ABI and JNI signatures remain unchanged. The private platform callback contract gains normalized failure classification.
+- Existing public native C ABI and JNI signatures remain unchanged; an additive private JNI session-state bridge exposes the internal lifecycle status to the Engine DEX. The private platform callback contract gains normalized failure classification.
 - EGL loss moves the session into a terminal state. It is detached and recreated only against a still-valid Android Surface.
 - The consumer discards old GPU handles and rebuilds textures from the retained CPU Bitmap cache; the CPU Asset Cache Manager policy is unchanged.
 - A context-lost teardown skips GLES deletion calls and relies on EGL context destruction to release driver-owned resources.
