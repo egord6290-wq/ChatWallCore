@@ -211,6 +211,12 @@ This device run validates the ResourceManager integration and the exercised GLES
 - `graphics_compositor_integration_smoke` compiles the actual Graphics Core and drives those public operations through a fake renderer. It verifies frame-state guards, invalid-input rejection, layer packet/resource binding, two-mask configuration, all four blend modes, premultiplied render-target sampling, V-flipped render-target UVs, four-level target nesting, cycle rejection, parent/default framebuffer restoration, failed-begin rollback, failed-restore retry, draw failure propagation, swap failure handling, and session teardown.
 - The smoke runs in Native CI without Android, EGL, or GPU access. It validates orchestration and policy handoff, not pixel output or GLES driver behavior.
 
+## Gaussian blur host integration
+
+- `graphics_blur_integration_smoke` compiles the actual Graphics Core and exercises the public in-place Gaussian blur API through a fake renderer. It covers radius and source validation, active-frame/thread-context guards, backend preparation and execution failures, scratch allocation/reuse on matching dimensions, scratch replacement on dimension changes, update-stat accounting, and release during session teardown.
+- The smoke also verifies that blur scratch bytes share the existing 128 MiB session budget with independent textures and that budget rejection occurs before scratch/backend allocation. The test uses synthetic backend handles and does not allocate real GPU or 256 MiB pixel buffers.
+- The smoke runs in Native CI without Android, EGL, or GPU access. It validates Graphics Core orchestration and accounting, not Gaussian pixel output, shader compilation, or GLES driver behavior.
+
 ## Renderer backend separation is now an active architecture goal
 
 The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
