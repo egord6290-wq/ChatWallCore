@@ -1091,6 +1091,10 @@ static bool drawTextureRegionUvTintMultiMask(
         resources.secondMask = {maskIt2->second.backendTexture, maskIt2->second.sampling};
     }
 
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during compositor layer draw failed");
+        return false;
+    }
     return session->renderer.drawCompositorPacket(drawPacket, resources);
 }
 
