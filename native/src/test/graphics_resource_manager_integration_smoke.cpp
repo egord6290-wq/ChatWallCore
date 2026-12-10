@@ -227,6 +227,7 @@ int main() {
     WLC_CHECK(uploadRgba(textureSession, budgetTextures[2], 4096, 4096));
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, budgetTextures[1]));
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, budgetTextures[2]));
+    WLC_CHECK(wlc_graphics_texture_delete(textureSession, batch[1]));
 
     // Exact-size render-target pool reuse must not allocate a second backend target.
     WlcTextureId target = wlc_graphics_render_target_create(textureSession, 64, 64);
