@@ -19,6 +19,7 @@ struct Trace {
     bool es3ConfigAvailable = true;
     bool es2ConfigAvailable = true;
     bool es3ContextSucceeds = true;
+    EGLint es3ContextError = EGL_BAD_CONTEXT;
     bool es2ContextSucceeds = true;
     bool visualSucceeds = true;
     bool geometrySucceeds = true;
@@ -121,7 +122,7 @@ EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint* att
     const EGLint version = attrs[1];
     if (version == 3) {
         record("create_es3_context"); ++g->es3ContextRequests;
-        if (!g->es3ContextSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_NO_CONTEXT; }
+        if (!g->es3ContextSucceeds) { g->error = g->es3ContextError; return EGL_NO_CONTEXT; }
         return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(3));
     }
     record("create_es2_context"); ++g->es2ContextRequests;
@@ -215,6 +216,26 @@ int main() {
     fallbackPlatform.destroy(fallbackPlatform.context);
     CHECK(fallbackWindow.references == 1 && fallback.windowReleaseCount == 1);
     CHECK(fallback.contextDestroyCount == 1 && fallback.terminateCount == 1);
+
+    // EGL_CONTEXT_LOST during the ES3 probe is terminal: do not drain it and
+    // silently continue with ES2; release the acquired display/window instead.
+    Trace es3ContextLost;
+    g = &es3ContextLost;
+    es3ContextLost.es3ContextSucceeds = false;
+    es3ContextLost.es3ContextError = EGL_CONTEXT_LOST;
+    ANativeWindow contextLostWindow{320, 240, 1};
+    WlcGraphicsPlatform contextLostPlatform{};
+    CHECK(!wlc_android_egl_platform_create(&contextLostWindow, &contextLostPlatform,
+                                            error, sizeof(error)));
+    CHECK(es3ContextLost.es3ContextRequests == 1
+            && es3ContextLost.es2ContextRequests == 0);
+    CHECK(std::string(error).find("0x300e") != std::string::npos);
+    CHECK(contextLostPlatform.context == nullptr && contextLostPlatform.destroy == nullptr);
+    CHECK(contextLostWindow.references == 1
+            && es3ContextLost.windowAcquireCount == 1
+            && es3ContextLost.windowReleaseCount == 1);
+    CHECK(es3ContextLost.contextDestroyCount == 0
+            && es3ContextLost.terminateCount == 1);
 
     // A window-surface creation failure rolls back the acquired context/display/window.
     Trace failure;
