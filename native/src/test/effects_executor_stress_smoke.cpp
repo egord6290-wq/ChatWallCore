@@ -72,7 +72,10 @@ int main() {
 
         // Periodically fail acquisition before drawing, and periodically fail
         // a pass after a varying amount of work has completed.
-        if (iteration % 23 == 0) trace.failAcquireAt = 1 + (iteration % 3);
+        if (iteration % 23 == 0 && passCount > 1) {
+            const uint32_t availableScratch = passCount > 2 ? 2 : 1;
+            trace.failAcquireAt = 1 + (iteration % availableScratch);
+        }
         if (iteration % 17 == 0) trace.failPassAt = 1 + (iteration % passCount);
 
         WlcEffectsExecution execution{};
