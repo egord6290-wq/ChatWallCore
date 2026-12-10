@@ -1,6 +1,6 @@
 # ChatWallStressTest — architecture and implementation contract
 
-Status: design only. No runtime code, Engine API, Consumer behavior, or existing diagnostics are changed by this document.
+Status: living architecture and implementation contract. Runtime changes remain confined to the standalone StressTest consumer unless a separately reviewed Engine diagnostics change is explicitly approved.
 
 ## Purpose
 
