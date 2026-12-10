@@ -211,6 +211,11 @@ This device run validates the ResourceManager integration and the exercised GLES
 - `graphics_compositor_integration_smoke` compiles the actual Graphics Core and drives those public operations through a fake renderer. It verifies frame-state guards, invalid-input rejection, layer packet/resource binding, two-mask configuration, all four blend modes, premultiplied render-target sampling, V-flipped render-target UVs, four-level target nesting, cycle rejection, parent/default framebuffer restoration, failed-begin rollback, failed-restore retry, draw failure propagation, swap failure handling, and session teardown.
 - The smoke runs in Native CI without Android, EGL, or GPU access. It validates orchestration and policy handoff, not pixel output or GLES driver behavior.
 
+## GLES Gaussian blur adapter host coverage
+
+- `gles_blur_adapter_smoke` compiles the production blur adapter and shader-program builder against isolated host GLES stubs. It exercises shader compile/link failure cleanup, required attribute/uniform lookup, cached program reuse, scratch framebuffer completeness and rollback, horizontal/vertical pass ordering, one- versus two-iteration radius behavior, GL error/draw failure restoration, and idempotent resource teardown.
+- The GLES calls are deterministic stubs: this verifies adapter orchestration and cleanup contracts, not actual driver shader compilation, rendered pixels, GPU synchronization, or performance. Android/GLES device validation remains separate.
+
 ## Gaussian blur host integration
 
 - `graphics_blur_integration_smoke` compiles the actual Graphics Core and exercises the public in-place Gaussian blur API through a fake renderer. It covers radius and source validation, active-frame/thread-context guards, backend preparation and execution failures, scratch allocation/reuse on matching dimensions, scratch replacement on dimension changes, update-stat accounting, and release during session teardown.
