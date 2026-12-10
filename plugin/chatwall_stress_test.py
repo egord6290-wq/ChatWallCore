@@ -286,10 +286,11 @@ class StressTestSession(object):
 
     def _future(self, name, *args):
         started = time.time()
-        if self.soak_stress_active:
+        cleanup_methods = ("frame_end", "delete_texture", "detach_surface", "destroy_renderer")
+        if self.soak_stress_active and name not in cleanup_methods:
             remaining = _SOAK_MAX_DURATION_SECONDS - (started - self.soak_started_at)
             if remaining <= _FUTURE_TIMEOUT_SECONDS:
-                raise RuntimeError("Soak hard deadline reached; refusing to start another Engine Future.")
+                raise RuntimeError("Soak work deadline reached; refusing new work while preserving cleanup operations.")
         future = self._invoke(name, *args)
         if future is None:
             raise RuntimeError("Engine returned no Future for " + name)
@@ -1105,7 +1106,7 @@ class StressTestSession(object):
         self.log("STAGE", "Combined Soak Stress started: rounds=%d interval=%.1fs hard_limit=%ds." % (
             _SOAK_ROUNDS, _SOAK_INTERVAL_SECONDS, _SOAK_MAX_DURATION_SECONDS,
         ))
-        self.report("MANUAL", "Soak duration is bounded by %d rounds and a %d-second hard limit; close the window to cancel." % (
+        self.report("MANUAL", "Soak workload admission is bounded by %d rounds and a %d-second limit; cleanup operations may finish afterward. Close the window to cancel." % (
             _SOAK_ROUNDS, _SOAK_MAX_DURATION_SECONDS,
         ))
         self.report("MANUAL", "Memory metrics are Java heap only. Native/GPU memory and Engine-global resource counters are not exposed by the current public Runtime API.")
