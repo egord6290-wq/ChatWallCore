@@ -149,7 +149,7 @@ WlcGlesFrameContext WlcGlesRendererSession::frameContext() noexcept {
 }
 
 WlcGlesBlurContext WlcGlesRendererSession::blurContext() noexcept {
-    return {this, setErrorCallback, checkErrorCallback, logMessageCallback};
+    return {this, setErrorCallback, checkErrorCallback, &shaderManager_, logMessageCallback};
 }
 
 bool WlcGlesRendererSession::createTextures(
@@ -403,7 +403,7 @@ bool WlcGlesRendererSession::prepareBlur() {
 }
 
 void WlcGlesRendererSession::releaseBlurResources() noexcept {
-    wlc_gles_blur_destroy(&blur_);
+    wlc_gles_blur_destroy(blurContext(), &blur_);
 }
 
 bool WlcGlesRendererSession::drawFullscreen(
