@@ -16,6 +16,8 @@ REQUIRED = (
     "Integer(4)",
     'onSurfaceTextureDestroyed',
     'native_api',
+    "draw_error = self._read_last_error()",
+    "def _read_last_error(self):",
 )
 FORBIDDEN = (
     "CHATWALL DEX BEGIN",
@@ -38,6 +40,10 @@ def main() -> None:
         raise SystemExit("Shader Lab source is missing required API/lifecycle markers: " + repr(missing))
     if forbidden:
         raise SystemExit("Shader Lab must not embed Engine payloads: " + repr(forbidden))
+    snapshot = source.find("draw_error = self._read_last_error()")
+    frame_end = source.find('presented = bool(self._future("frame_end", renderer))')
+    if snapshot < 0 or frame_end < 0 or snapshot > frame_end:
+        raise SystemExit("Shader Lab must snapshot native draw errors before frame_end clears them")
     ast.parse(source, filename=str(args.source))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(source, encoding="utf-8", newline="\n")
