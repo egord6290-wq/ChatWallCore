@@ -39,7 +39,7 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES buffer utility
 
 - `src/main/cpp/wlc_gles_buffer.h/.cpp` owns buffer object creation/deletion, binding, storage allocation, and sub-data updates.
-- The helper requires an already-current GLES context on the render thread. Vertex-buffer handles, layouts, upload timing, and draw submission remain owned by the graphics core.
+- The helper requires an already-current GLES context on the render thread. `WlcGlesRendererSession` owns vertex-buffer handles, layouts, upload timing, and draw submission policy.
 - The presentation pipeline, compositor vertex updates, and Gaussian-blur quad uploads use this utility; the core no longer calls the GLES buffer-object API directly.
 
 ### GLES framebuffer utility
@@ -80,13 +80,13 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
-- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
+- The utility consumes the currently bound array buffer but does not own or change its binding. `WlcGlesRendererSession` retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
 
 ### GLES program and uniform utility
 
 - `src/main/cpp/wlc_gles_program.h/.cpp` owns program attribute/uniform lookup, program activation/deletion, and typed uniform submission.
-- The utility requires an already-current GLES context on the render thread. Program handles and cached locations remain owned by the graphics core/session.
+- The utility requires an already-current GLES context on the render thread. Program handles and cached locations are owned by `WlcGlesRendererSession`.
 - The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
 - This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
 
@@ -109,7 +109,7 @@ The native library is split into four layers. The split is intentionally increme
 - Standalone clear preserves stale-driver-error draining and checks viewport, clear-color, and clear commands independently. The adapter stops before EGL/platform buffer swap; the graphics core remains responsible for presenting the cleared surface.
 - Compositor frame begin delegates the default-framebuffer bind, viewport, blend reset, and clear sequence to the shared GLES pass-state adapter. Frame presentation continues to release transient framebuffer/program/buffer bindings and preserve the existing post-present blend cleanup.
 - The adapter requires an already-current GLES context on the owning render thread. Error checking and stale-error draining are supplied through explicit callbacks; it owns no session, render-target stack, EGL/Surface lifecycle, or platform swap.
-- The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and frame-active state transitions. Public C ABI/JNI and diagnostic scenarios remain unchanged.
+- The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and logical frame-active state transitions. The renderer backend executes the GLES frame commands. Public C ABI/JNI and diagnostic scenarios remain unchanged.
 
 ### Compositor policy boundary
 
