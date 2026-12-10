@@ -69,9 +69,12 @@ The following responsibilities are now implemented behind `WlcRendererBackend` b
 - Blur scratch resize/release and Gaussian blur execution.
 - Compositor adapter construction, shader/VBO/uniform state, and opaque-handle conversion.
 
-The remaining platform/backend coupling is:
+The platform/backend composition boundary is now split as follows:
 
-- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root. The EGL adapter creates the context and performs the ES3-to-ES2 fallback; after the context is current, `WlcGlesRendererSession` queries its own GLES version. No GLES-specific capability flag crosses the platform attach contract.
+- `native_graphics_android.cpp` is the composition root. It selects the GLES renderer factory and attaches the neutral platform returned by `wlc_android_egl_platform_create`.
+- `wlc_android_egl_platform.h/.cpp` owns creation of the `WlcGraphicsPlatform` callback table, callback wiring, platform-context ownership transfer, and adapter-level failure cleanup.
+- `wlc_egl_backend.cpp` owns the native-window reference and EGL display/config/context/surface lifecycle, including the existing ES3-to-ES2 fallback, buffer geometry, make-current, swap, dimensions, and teardown.
+- After the platform has made its context current, `WlcGlesRendererSession` queries its own GLES version. No GLES-specific capability flag crosses the platform attach contract.
 
 The following responsibilities intentionally stay in the core:
 
