@@ -945,14 +945,13 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 session.color_adjust_value_labels[name] = value_view
                 controls.addView(row, LayoutParams(-1, -2))
 
-            add_color_adjust_slider("brightness", "Яркость", 100)
-            add_color_adjust_slider("contrast", "Контраст", 100)
-            add_color_adjust_slider("saturation", "Насыщенность", 100)
-
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
             controls.addView(color_adjust_controls, LayoutParams(-1, -2))
+            add_color_adjust_slider("brightness", "Яркость", 100)
+            add_color_adjust_slider("contrast", "Контраст", 100)
+            add_color_adjust_slider("saturation", "Насыщенность", 100)
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
