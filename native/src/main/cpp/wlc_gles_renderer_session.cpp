@@ -20,8 +20,8 @@ bool WlcGlesRendererSession::initialize(
 }
 
 void WlcGlesRendererSession::shutdown() noexcept {
-    destroyBlur();
-    destroyTexturePipeline();
+    releaseBlurResources();
+    wlc_gles_texture_pipeline_destroy(&texturePipeline_);
     context_ = {};
     supportsEs3_ = false;
     initialized_ = false;
@@ -308,12 +308,8 @@ bool WlcGlesRendererSession::ensureTexturePipeline(
     return wlc_gles_texture_pipeline_ensure(context, &texturePipeline_);
 }
 
-void WlcGlesRendererSession::destroyBlur() noexcept {
+void WlcGlesRendererSession::releaseBlurResources() noexcept {
     wlc_gles_blur_destroy(&blur_);
-}
-
-void WlcGlesRendererSession::destroyTexturePipeline() noexcept {
-    wlc_gles_texture_pipeline_destroy(&texturePipeline_);
 }
 
 GLuint WlcGlesRendererSession::defaultTexture() const noexcept {
@@ -325,34 +321,6 @@ bool WlcGlesRendererSession::drawFullscreen(
         int32_t viewportWidth, int32_t viewportHeight, const char* drawError) {
     return wlc_gles_texture_draw_fullscreen(context, texturePipeline_, texture,
             viewportWidth, viewportHeight, drawError);
-}
-
-uint32_t WlcGlesRendererSession::blurWidth() const noexcept {
-    return blur_.width;
-}
-
-uint32_t WlcGlesRendererSession::blurHeight() const noexcept {
-    return blur_.height;
-}
-
-void WlcGlesRendererSession::destroyBlurScratch() noexcept {
-    wlc_gles_blur_scratch_destroy(&blur_);
-}
-
-bool WlcGlesRendererSession::createBlurScratch(
-        const WlcGlesBlurContext& context, uint32_t width, uint32_t height) {
-    return wlc_gles_blur_scratch_create(context, &blur_, width, height);
-}
-
-bool WlcGlesRendererSession::executeBlur(
-        const WlcGlesBlurContext& context, GLuint sourceTexture,
-        uint32_t width, uint32_t height, int32_t radius,
-        int32_t viewportWidth, int32_t viewportHeight,
-        WlcGlesBlurTimings* timings) {
-    if (texturePipeline_.vertexBuffer == 0) return false;
-    return wlc_gles_blur_execute(context, &blur_, sourceTexture,
-            texturePipeline_.vertexBuffer, width, height, radius,
-            viewportWidth, viewportHeight, timings);
 }
 
 void WlcGlesRendererSession::populateCompositorContext(
