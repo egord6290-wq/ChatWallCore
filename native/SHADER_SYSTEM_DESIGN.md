@@ -1,6 +1,6 @@
 # Shader System Architecture
 
-Status: architecture implemented; Shader Manager foundation and first GLES texture-pipeline integration are in progress/under validation.
+Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab device validation on Redmi Note 14 4G / Android 16. Multi-pass Effects Layer is the next architecture and implementation stage.
 
 ## Goals
 
@@ -12,7 +12,7 @@ The system must support built-in rendering pipelines and future independent Engi
 
 - Do not modify ChatLiveWallpapers to exercise or validate the Shader System.
 - Do not add shader-specific GLES types, handles, or commands to renderer-neutral Graphics Core.
-- Migrate existing renderer pipelines incrementally. The standard textured-quad pipeline is the first manager-backed integration; Gaussian blur remains unchanged until its own migration.
+- Migrate existing renderer pipelines incrementally. The standard textured-quad pipeline and Gaussian Blur are manager-backed; additional effect composition is staged separately.
 - Do not introduce a public C ABI or JNI change until the internal ownership and lifecycle contracts are implemented and covered.
 - Do not add Vulkan now. It remains a long-term option only if a concrete product or technical need appears.
 - Do not remove or combine the Quick EGL diagnostic and Extended GPU Regression.
@@ -191,3 +191,76 @@ Mode 2 must not replace RGB with white or grayscale. The shader applies the sele
 - The blur adapter retains ownership of its framebuffer and scratch texture. The 13-tap sampling kernel, premultiplied-alpha handling, radius/iteration policy, pass order, timing fields, and destination accounting are unchanged.
 - Uniform submission uses the manager's typed API; no direct program compilation, program deletion, or raw uniform submission remains in the blur adapter.
 - Host smoke exercises shader compile/link/interface failures, cache reuse, typed uniform dispatch, one- and two-iteration passes, failure cleanup, and manager-owned program release. Host coverage does not replace device-side GLES2/GLES3 visual validation.
+
+
+## Multi-pass Effects Layer architecture
+
+### Purpose and scope
+
+The Effects Layer composes multiple built-in shader operations into one ordered GPU effect chain. It is the next stage after the Shader Manager and the first manager-backed texture and Gaussian Blur pipelines. The initial implementation is an internal Engine capability exercised only through the isolated Shader Lab consumer.
+
+The first delivery is deliberately bounded:
+- Support ordered passes over one source texture, with an explicit output.
+- Reuse the existing built-in texture, channel, tint, and Gaussian Blur operations where their semantics fit.
+- Add a small number of deterministic pass descriptors; do not expose arbitrary GLSL or a user shader editor.
+- Keep GLES 2.0 as the mandatory fallback and GLES 3.0 as the preferred profile when supported.
+- Keep the existing single-pass APIs and wallpaper/media paths unchanged.
+
+### Ownership boundaries
+
+- **Graphics Core** remains renderer-neutral. It may validate neutral resource handles, dimensions, frame state, and resource budgets, but must not know shader IDs, GLSL, uniforms, or GLES pass commands.
+- **GLES renderer session** owns the Effects Layer executor, per-session Shader Manager references, and context-local intermediate GPU resources. The executor runs only on the owning render thread while the session context is current.
+- **Shader Manager** remains the sole owner of shader program records. Effect passes refer to opaque manager handles or stable built-in descriptors; they never own or delete GL program objects.
+- **Render-target adapter** remains responsible for GLES framebuffer/texture object operations. The Effects Layer schedules passes and leases intermediate targets through an explicit resource contract; it must not duplicate low-level framebuffer code.
+- **Shader Lab** remains a thin consumer of validated Engine operations. It must not receive raw GL names, locations, shader-manager handles, or internal renderer objects.
+
+### Pass and chain model
+
+A pass is an immutable execution description containing:
+- a stable built-in effect ID and revision;
+- a validated parameter block with explicit types and finite/range-checked values;
+- an input texture reference;
+- an output target reference and dimensions;
+- sampling and alpha/color-space expectations required by that built-in effect.
+
+A chain is an ordered list of passes with a single declared source and final output. The first implementation does not need a general-purpose graph, branching, cycles, or user-authored nodes. Linear chains cover the immediate requirement and keep scheduling deterministic.
+
+Each pass consumes the previous pass output. Intermediate outputs alternate between two compatible scratch targets (ping-pong) when more than one pass is required. A pass must never sample from the texture currently attached as its own output framebuffer. The source remains immutable unless an existing API explicitly documents in-place mutation; chain execution must not silently overwrite the caller's source.
+
+### Resource and state rules
+
+- Intermediate targets must use the existing render-target allocation, validation, and accounting policy; do not create an untracked second GPU memory budget.
+- Respect the existing per-session 128 MiB GPU resource budget and render-target pool limits. If the required chain cannot reserve its intermediates, fail before drawing and leave the source and caller-visible output unchanged.
+- Validate dimensions, formats, pass count, parameter values, and all input/output handles before the first pass.
+- Acquire/prepare all required intermediates transactionally. Roll back every successfully acquired target if preparation fails.
+- Bind each output target with its own viewport, execute exactly one pass, and restore the parent/default framebuffer and viewport on every success and failure path.
+- Do not depend on implicit GL state left by a previous pass. Each pass explicitly binds its shader, uniforms, texture units, sampling policy, target, viewport, and blend policy.
+- Keep alpha handling explicit. Existing premultiplied-alpha Gaussian Blur behavior must remain unchanged; effect composition must not accidentally mix premultiplied and straight-alpha assumptions.
+- Context loss invalidates all context-local intermediate resources and shader handles without issuing GLES deletion calls against a lost context. CPU-side built-in descriptors and chain descriptions remain recoverable.
+
+### Failure contract
+
+A chain is atomic from the caller's perspective: validation and resource reservation happen before the first draw; on a pass failure, no partial output is published as the completed result. The executor reports the failing pass ID and stage (target acquisition, shader resolution, bind/uniform setup, draw, or target restoration). Context loss is terminal for the current renderer session and aborts all remaining passes immediately. Ordinary shader or target failures remain recoverable operation failures.
+
+### Initial built-in sequence and validation
+
+The first on-device chain should be simple and diagnostic:
+1. Normal texture pass.
+2. Tint pass with fixed, visibly non-neutral parameters.
+3. Gaussian Blur pass.
+4. Final output pass.
+
+A second chain should include Alpha Preview followed by Blur to verify that channel interpretation and alpha behavior are explicit rather than inherited accidentally. Shader Lab must retain one immutable calibration source texture across mode/chain switches so that input mutation cannot hide pipeline errors.
+
+Host coverage should use fake renderer/resource operations to verify validation, ordered pass execution, ping-pong selection, transactional target acquisition, cleanup, restoration on every failure point, and context-loss abort. GLES-stub coverage should verify concrete target/pass command sequencing. Host tests do not claim real driver correctness or visual output; Shader Lab device runs provide that evidence.
+
+### Delivery stages
+
+1. **Architecture and contracts** — this section; define linear chain semantics, renderer ownership, target/resource accounting, state restoration, failure behavior, and test boundaries.
+2. **Effects executor foundation** — internal linear pass model and deterministic executor, with fake-renderer host tests. No public API or Shader Lab UI changes yet.
+3. **GLES pass integration** — execute manager-backed built-in passes using existing Render Target and draw adapters; add GLES-stub sequencing/rollback tests.
+4. **Validated Engine API** — expose only a bounded high-level chain operation or named built-in presets. Keep raw shader/program state private; avoid arbitrary source injection.
+5. **Shader Lab chain controls** — add named test chains and pass-by-pass diagnostics. Continue using the isolated plugin, not ChatLiveWallpapers.
+6. **Additional built-ins** — only after chain lifecycle, resource accounting, and device validation are stable.
+
+No stage may remove existing one-pass operations, blur behavior, media paths, diagnostics, or public API compatibility.
