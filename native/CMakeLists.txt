@@ -87,6 +87,15 @@ if(NOT ANDROID)
         src/test/graphics_blur_integration_smoke.cpp
     )
 
+    add_executable(wlc_effects_executor_stress_smoke
+        src/test/effects_executor_stress_smoke.cpp
+        src/main/cpp/wlc_effects_executor.cpp
+    )
+    target_include_directories(wlc_effects_executor_stress_smoke PRIVATE src/main/cpp)
+    target_compile_features(wlc_effects_executor_stress_smoke PRIVATE cxx_std_17)
+    target_compile_options(wlc_effects_executor_stress_smoke PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME wlc_effects_executor_stress_smoke COMMAND wlc_effects_executor_stress_smoke)
+
     add_executable(wlc_graphics_effects_integration_smoke
         src/test/graphics_effects_integration_smoke.cpp
         src/main/cpp/wlc_effects_executor.cpp
