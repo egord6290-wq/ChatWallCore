@@ -32,6 +32,9 @@ public:
     bool drawTexture(WlcBackendTextureHandle texture,
                      const WlcTextureSampling& sampling,
                      int32_t viewportWidth, int32_t viewportHeight) override;
+    bool uploadPreviewRgba(const uint8_t* pixels, uint32_t width,
+                           uint32_t height, bool reuseStorage) override;
+    bool drawPreview(int32_t viewportWidth, int32_t viewportHeight) override;
 
     bool createRenderTarget(uint32_t width, uint32_t height,
                             WlcRendererTarget* output) override;
@@ -58,10 +61,7 @@ public:
     bool drawCompositorPacket(const WlcCompositorDrawPacket& packet,
                               const WlcCompositorDrawResources& resources) override;
 
-    // Legacy preview uses the backend-owned default texture; its public upload
-    // path is migrated separately from independent ResourceManager textures.
     bool ensureTexturePipeline(const WlcGlesTexturePipelineContext& context);
-    GLuint defaultTexture() const noexcept;
     bool drawFullscreen(const WlcGlesTextureDrawContext& context,
                         GLuint texture, int32_t viewportWidth,
                         int32_t viewportHeight, const char* drawError);
