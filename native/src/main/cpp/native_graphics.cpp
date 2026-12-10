@@ -2,7 +2,6 @@
 #include "wlc_resource_manager.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_texture_resource_adapter.h"
-#include "wlc_gles_texture_format_adapter.h"
 #include "wlc_gles_error_adapter.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_frame_adapter.h"
@@ -35,7 +34,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.31.0";
+constexpr char kVersion[] = "0.32.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -154,12 +153,12 @@ void destroySession(RenderSession* session) {
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
             if (entry.second.backendTexture != 0) {
-                wlc_gles_texture_resource_delete(static_cast<GLuint>(entry.second.backendTexture));
+                session->renderer.destroyTextures(&entry.second.backendTexture, 1);
             }
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
-        session->renderer.destroyTexturePipeline();
+        session->renderer.shutdown();
     }
 
     if (session->platform.destroy != nullptr) {
@@ -272,6 +271,27 @@ void frameClearErrors(void*) {
     wlc_gles_error_clear();
 }
 
+void rendererBackendSetError(void*, const char* message) {
+    setLastError(message);
+}
+
+void rendererBackendLogMessage(void*, const char* message) {
+    logError("%s", message == nullptr ? "" : message);
+}
+
+bool rendererBackendCheckError(void*, const char* operation) {
+    return checkGlError(operation);
+}
+
+void rendererBackendClearErrors(void*) {
+    wlc_gles_error_clear();
+}
+
+WlcRendererBackendContext rendererBackendContext(RenderSession* session) {
+    return {session, rendererBackendSetError, rendererBackendLogMessage,
+            rendererBackendCheckError, rendererBackendClearErrors};
+}
+
 WlcGlesFrameContext frameContext(RenderSession* session) {
     return {session, frameSetError, frameCheckError, frameClearErrors};
 }
@@ -324,12 +344,12 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     return true;
 }
 
-bool drawTextureOnSession(RenderSession* session, GLuint texture) {
+bool drawTextureOnSession(RenderSession* session, WlcBackendTextureHandle texture,
+                          const WlcTextureSampling& sampling) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
-    if (!session->renderer.drawFullscreen(textureDrawContext(session),
-            texture, width, height, "Independent texture draw failed")) {
+    if (!session->renderer.drawTexture(texture, sampling, width, height)) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
@@ -377,6 +397,12 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
             || !platformMakeCurrent(session)) {
         setLastError("Graphics platform is incomplete or could not make its context current");
         logError("Graphics platform is incomplete or could not make its context current");
+        destroySession(session);
+        return 0;
+    }
+
+    if (!session->renderer.initialize(rendererBackendContext(session), session->supportsEs3)) {
+        setLastError("Unable to initialize the GLES renderer backend");
         destroySession(session);
         return 0;
     }
@@ -559,10 +585,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
     }
 
     const auto batchStart = std::chrono::steady_clock::now();
-    GLuint glIds[kMaxSessionTextures] = {};
-    if (!wlc_gles_texture_resource_create_batch(textureResourceContext(session),
-            count, glIds, WlcTextureSampling{},
-            "Independent texture batch initialization failed")) {
+    WlcBackendTextureHandle backendHandles[kMaxSessionTextures] = {};
+    if (!session->renderer.createTextures(count, backendHandles, WlcTextureSampling{})) {
         return false;
     }
 
@@ -571,7 +595,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
         for (uint32_t i = 0; i < count; ++i) {
             const WlcTextureId handle = session->resources.nextTextureId + i;
             TextureResource resource;
-            resource.backendTexture = glIds[i];
+            resource.backendTexture = backendHandles[i];
             const auto result = session->resources.textures.emplace(handle, resource);
             if (!result.second) {
                 setLastError("Duplicate texture handle during batch registration");
@@ -585,7 +609,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
     }
     if (inserted != count) {
         for (uint32_t i = 0; i < inserted; ++i) session->resources.textures.erase(textureIds[i]);
-        wlc_gles_texture_resource_delete_batch(glIds, count);
+        session->renderer.destroyTextures(backendHandles, count);
         std::fill(textureIds, textureIds + count, 0);
         return false;
     }
@@ -967,14 +991,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     auto it = session->resources.textures.find(handle);
     if (it == session->resources.textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
-    if (!ensureTexturePipeline(session)) return false;
-    if (!wlc_gles_texture_resource_apply_sampling(textureResourceContext(session),
-            static_cast<GLuint>(it->second.backendTexture), it->second.sampling,
-            "Invalid stored texture sampling descriptor",
-            "Independent texture sampling setup failed")) {
-        return false;
-    }
-    return drawTextureOnSession(session, static_cast<GLuint>(it->second.backendTexture));
+    return drawTextureOnSession(session, it->second.backendTexture, it->second.sampling);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
