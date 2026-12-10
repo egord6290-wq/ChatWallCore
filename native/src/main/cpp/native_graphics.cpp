@@ -1243,7 +1243,6 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     } else if (it->second.backendTexture) {
         if (!session->renderer->destroyTextures(&it->second.backendTexture, 1)) return false;
     }
-    if (!checkGlError("Independent texture deletion failed")) return false;
     session->resources.release_active_bytes(it->second.bytes);
     session->resources.textures.erase(it);
     gLiveIndependentTextures.fetch_sub(1);
