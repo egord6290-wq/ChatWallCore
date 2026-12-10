@@ -209,6 +209,8 @@ int main() {
     CHECK(trace.programDeletes == 2);
     CHECK(trace.bufferCreates == 0 && trace.textureCreates == 0);
     CHECK(trace.lastError == "Required texture shader attributes are unavailable");
+    CHECK(pipeline.shaderProgram == 0 && pipeline.positionAttribute == -1
+            && pipeline.texCoordAttribute == -1 && pipeline.blendModeUniform == -1);
     trace.missingLocation.clear();
 
     // Buffer allocation failure releases the linked program.
@@ -223,7 +225,6 @@ int main() {
     trace.textureCreateFails = true;
     CHECK(!wlc_gles_texture_pipeline_ensure(context, &pipeline));
     CHECK(trace.programDeletes == 4 && trace.bufferDeletes == 1);
-    trace.textureDeletes = 1; // the failed texture factory returned no object
     trace.textureCreateFails = false;
 
     // GL error after all allocations also rolls the complete bundle back.
@@ -233,6 +234,8 @@ int main() {
     CHECK(trace.textureDeletes == 2);
     CHECK(pipeline.shaderProgram == 0 && pipeline.vertexBuffer == 0
             && pipeline.defaultTexture == 0);
+    CHECK(pipeline.positionAttribute == -1 && pipeline.alphaUniform == -1
+            && pipeline.blendModeUniform == -1);
     trace.errorCheckFails = false;
 
     // A successful pipeline publishes all handles and all required locations.
