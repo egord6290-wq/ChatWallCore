@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.0-texture-build1"
-__build_marker__ = "20261210-stress-texture-001"
+__version__ = "0.3.0-lifecycle-build1"
+__build_marker__ = "20261211-stress-lifecycle-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -31,6 +31,7 @@ __icon__ = "ChatWallCorePlugins/0"
 
 _LOG_LIMIT = 2000
 _TEXTURE_STRESS_CYCLES = 3
+_LIFECYCLE_STRESS_CYCLES = 3
 _TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
 _REQUIRED_API = (
     "create_renderer",
@@ -112,6 +113,7 @@ class StressTestSession(object):
         self.session_id = 0
         self.texture_id = 0
         self.surface = None
+        self.surface_texture = None
         self.bitmap = None
         self.texture_view = None
         self.status_view = None
@@ -128,6 +130,8 @@ class StressTestSession(object):
         self.report_finalized = False
         self.texture_stress_queued = False
         self.texture_stress_active = False
+        self.lifecycle_stress_queued = False
+        self.lifecycle_stress_active = False
         self.suites_run = ["Engine API / GLES Smoke"]
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
@@ -267,6 +271,8 @@ class StressTestSession(object):
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
+        with self.lock:
+            self.surface_texture = surface_texture
         self.log("SURFACE", "Surface available: %dx%d" % (int(width), int(height)))
         self.enqueue(self._attach_and_smoke, surface_texture, int(width), int(height))
 
@@ -286,13 +292,96 @@ class StressTestSession(object):
             if self.texture_stress_queued or self.texture_stress_active:
                 self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
                 return
+            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
+                self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
+                return
+            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
+                self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
+                return
             self.texture_stress_queued = True
             self.ops.put((self._run_texture_stress, ()))
+
+    def request_lifecycle_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("LIFECYCLE", "Lifecycle Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if self.texture_stress_queued or self.texture_stress_active:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: Texture Stress is active.")
+                return
+            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: suite is already queued/running.")
+                return
+            if self.surface_texture is None:
+                self.log("LIFECYCLE", "Lifecycle Stress unavailable: TextureView SurfaceTexture is absent.")
+                self.set_status("SurfaceTexture недоступна")
+                return
+            self.lifecycle_stress_queued = True
+            self.ops.put((self._run_lifecycle_stress, ()))
+
+    def _run_lifecycle_stress(self):
+        with self.lock:
+            self.lifecycle_stress_queued = False
+            if self.closed:
+                return
+            self.lifecycle_stress_active = True
+            surface_texture = self.surface_texture
+        if "Lifecycle Stress" not in self.suites_run:
+            self.suites_run.append("Lifecycle Stress")
+        if surface_texture is None:
+            self.lifecycle_stress_active = False
+            raise RuntimeError("Lifecycle Stress cancelled: SurfaceTexture is unavailable.")
+        renderer = self.renderer_id
+        completed = 0
+        self.log("STAGE", "Lifecycle Stress started: cycles=%d; mode=Surface detach/reattach; renderer reuse" % _LIFECYCLE_STRESS_CYCLES)
+        self.set_status("Lifecycle Stress · повторное подключение Surface")
+        try:
+            for cycle in range(1, _LIFECYCLE_STRESS_CYCLES + 1):
+                with self.lock:
+                    if self.closed or self.surface_texture is None:
+                        raise RuntimeError("Lifecycle Stress interrupted: TextureView SurfaceTexture was destroyed.")
+                previous_session = self.session_id
+                self.log("LIFECYCLE", "Cycle %d/%d: detaching session %d" % (
+                    cycle, _LIFECYCLE_STRESS_CYCLES, previous_session,
+                ))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Lifecycle Stress detach invariant failed after cycle %d." % cycle)
+                self.report("PASS", "cycle %d Surface detached; renderer %d retained" % (cycle, renderer))
+                with self.lock:
+                    if self.closed or self.surface_texture is None:
+                        raise RuntimeError("Lifecycle Stress interrupted before Surface reattach.")
+                    surface_texture = self.surface_texture
+                self._attach_and_smoke(
+                    surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()), "lifecycle-rebind-%d" % cycle,
+                )
+                if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Lifecycle Stress reattach invariant failed after cycle %d." % cycle)
+                completed += 1
+                self.report("PASS", "cycle %d/%d reattached Surface and rendered frame; renderer=%d session=%d" % (
+                    cycle, _LIFECYCLE_STRESS_CYCLES, self.renderer_id, self.session_id,
+                ))
+            self.report("PASS", "Lifecycle Stress completed: rebind_cycles=%d renderer_recreated=0" % completed)
+            self.log("STAGE", "Lifecycle Stress completed; diagnostic Surface remains attached until close.")
+            self.set_status("Lifecycle Stress завершён · Renderer сохранён")
+        except Exception as error:
+            self.report("FAIL", "Lifecycle Stress failed: " + str(error))
+            self.set_status("Lifecycle Stress: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.lifecycle_stress_active = False
 
     def on_surface_destroyed(self):
         self.log("LIFECYCLE", "TextureView Surface destroyed callback")
         completed = threading.Event()
         with self.lock:
+            self.surface_texture = None
             closing = self.closed
             if not closing:
                 self.ops.put((self._detach_surface_worker, (completed,)))
@@ -301,7 +390,7 @@ class StressTestSession(object):
                 self.log("WARN", "Surface detach did not finish within 5 seconds.")
         return True
 
-    def _attach_and_smoke(self, surface_texture, width, height):
+    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke"):
         if self.closed:
             return
         Surface = _J("android.view.Surface")
@@ -347,7 +436,7 @@ class StressTestSession(object):
 
             self.ready = True
             self.set_status("Engine подключён · Surface готов · запускаю кадр")
-            self._run_frame("initial-smoke")
+            self._run_frame(reason)
         except Exception:
             self.report("FAIL", "Surface smoke failed")
             try:
@@ -401,7 +490,7 @@ class StressTestSession(object):
         self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
         if source == "initial-smoke":
             self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
-            self.set_status("Smoke успешно завершён · можно запускать Texture Stress")
+            self.set_status("Smoke успешно завершён · доступны Texture и Lifecycle Stress")
         else:
             self.log("FRAME", "Frame presented; source=" + str(source))
 
@@ -946,8 +1035,15 @@ class ChatWallStressTestPlugin(BasePlugin):
             texture_callback = _ButtonClick(session.request_texture_stress)
             session.click_callbacks.append(texture_callback)
             texture_stress.setOnClickListener(texture_callback)
+            lifecycle_stress = Button(activity)
+            lifecycle_stress.setText(String("Lifecycle Stress"))
+            lifecycle_stress.setAllCaps(False)
+            lifecycle_callback = _ButtonClick(session.request_lifecycle_stress)
+            session.click_callbacks.append(lifecycle_callback)
+            lifecycle_stress.setOnClickListener(lifecycle_callback)
             controls.addView(rerun, LayoutParams(0, -2, 1.0))
             controls.addView(texture_stress, LayoutParams(0, -2, 1.0))
+            controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
