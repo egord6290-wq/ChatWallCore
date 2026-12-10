@@ -90,6 +90,7 @@ if(NOT ANDROID)
     add_executable(wlc_gles_blur_shader_manager_smoke
         src/test/gles_blur_adapter_smoke.cpp
         src/main/cpp/wlc_gles_blur_adapter.cpp
+        src/main/cpp/wlc_gles_effects_adapter.cpp
         src/main/cpp/wlc_gles_shader.cpp
         src/main/cpp/wlc_gles_shader_manager.cpp
     )
