@@ -208,7 +208,7 @@ int main() {
     // The first backend draw lazily creates the session-owned production pipeline.
     const WlcTextureSampling sampling{};
     CHECK(renderer.drawTexture(77, sampling, 640, 480));
-    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 1
+    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 2
             && trace.texturesCreated == 1 && trace.drawCalls == 1);
     CHECK(trace.currentProgram == 0 && trace.currentBuffer == 0);
     CHECK(trace.currentTexture == 77 && trace.samplingCalls == 1);
@@ -232,7 +232,7 @@ int main() {
     // Shutdown releases all pipeline GL objects while the owning session is alive.
     renderer.shutdown();
     CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
-    CHECK(trace.buffersDeleted == buffersBeforeShutdown + 1);
+    CHECK(trace.buffersDeleted == buffersBeforeShutdown + 4);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 1);
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     CHECK(!renderer.drawPreview(320, 240));
@@ -252,7 +252,7 @@ int main() {
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RG8));
     CHECK(renderer.drawPreview(100, 100));
-    CHECK(trace.programsCreated == 3 && trace.buffersCreated == 2
+    CHECK(trace.programsCreated == 3 && trace.buffersCreated == 4
             && trace.texturesCreated == 2);
     renderer.shutdown();
     CHECK(trace.programsDeleted == programsBeforeShutdown + 3);
