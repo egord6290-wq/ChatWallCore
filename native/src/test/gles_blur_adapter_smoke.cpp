@@ -23,7 +23,8 @@ struct Trace {
     GLuint nextFramebuffer = 20;
     GLuint nextProgram = 30;
     bool framebufferComplete = true;
-    bool buildProgramFails = false;
+    bool failShaderCompile = false;
+    bool failProgramLink = false;
     bool drawFails = false;
     int32_t drawFailAt = -1;
     int32_t drawCalls = 0;
@@ -38,7 +39,11 @@ struct Trace {
     int32_t textureBinds = 0;
     int32_t framebufferBinds = 0;
     int32_t viewportCalls = 0;
-    int32_t programBuilds = 0;
+    int32_t programCreateCalls = 0;
+    int32_t shaderCompileCalls = 0;
+    int32_t shaderDeletes = 0;
+    int32_t failedProgramDeletes = 0;
+    GLuint nextShader = 100;
     int32_t programUses = 0;
     int32_t bufferAllocations = 0;
     int32_t uniformCalls = 0;
@@ -75,21 +80,40 @@ void logMessage(void* userData, const char* message) {
 
 }  // namespace
 
-GLuint wlc_gles_build_program(const char* vertex, const char* fragment,
-                              char* error, size_t capacity) {
+GLuint glCreateShader(GLenum) {
+    return gTrace ? gTrace->nextShader++ : 0;
+}
+void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+void glCompileShader(GLuint) {
+    if (gTrace) ++gTrace->shaderCompileCalls;
+}
+void glGetShaderiv(GLuint, GLenum pname, GLint* params) {
+    if (!gTrace || !params) return;
+    *params = (pname == GL_COMPILE_STATUS && !gTrace->failShaderCompile) ? GL_TRUE : GL_FALSE;
+}
+void glGetShaderInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
+    if (output) std::strcpy(output, "synthetic shader compile failure");
+}
+void glDeleteShader(GLuint shader) {
+    if (gTrace && shader) ++gTrace->shaderDeletes;
+}
+GLuint glCreateProgram(void) {
     if (!gTrace) return 0;
-    ++gTrace->programBuilds;
-    if (!vertex || !fragment || std::strstr(vertex, "aPosition") == nullptr
-            || std::strstr(fragment, "uWeights[7]") == nullptr) {
-        if (error && capacity) std::snprintf(error, capacity, "Unexpected blur shader source");
-        return 0;
-    }
-    if (gTrace->buildProgramFails) {
-        if (error && capacity) std::snprintf(error, capacity, "synthetic shader compile failure");
-        return 0;
-    }
-    if (error && capacity) error[0] = '\0';
+    ++gTrace->programCreateCalls;
     return gTrace->nextProgram++;
+}
+void glAttachShader(GLuint, GLuint) {}
+void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
+void glLinkProgram(GLuint) {}
+void glGetProgramiv(GLuint, GLenum pname, GLint* params) {
+    if (!gTrace || !params) return;
+    *params = (pname == GL_LINK_STATUS && !gTrace->failProgramLink) ? GL_TRUE : GL_FALSE;
+}
+void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
+    if (output) std::strcpy(output, "synthetic program link failure");
+}
+void glDeleteProgram(GLuint program) {
+    if (gTrace && program) ++gTrace->failedProgramDeletes;
 }
 
 GLuint wlc_gles_texture_create(const WlcTextureSampling&) {
@@ -191,16 +215,16 @@ int main() {
 
     // Invalid adapter input must not compile shaders or issue draws.
     CHECK(!wlc_gles_blur_execute(context, &scratch, 0, 7, 64, 32, 4, 800, 600, nullptr));
-    CHECK(trace.programBuilds == 0 && trace.drawCalls == 0);
+    CHECK(trace.programCreateCalls == 0 && trace.drawCalls == 0);
 
     // Shader build failure is reported and restores the default framebuffer/viewport.
-    trace.buildProgramFails = true;
+    trace.failShaderCompile = true;
     CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
-    CHECK(trace.programBuilds == 1);
+    CHECK(trace.programCreateCalls == 0);
     CHECK(trace.lastError.find("synthetic shader compile failure") != std::string::npos);
     CHECK(trace.boundFramebuffer == 0 && trace.lastViewportWidth == 800
             && trace.lastViewportHeight == 600);
-    trace.buildProgramFails = false;
+    trace.failShaderCompile = false;
 
     // Missing required interface locations rejects and deletes the linked program.
     trace.missingLocation = "uDirection";
@@ -213,7 +237,7 @@ int main() {
     // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
     WlcGlesBlurTimings timings{};
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
-    CHECK(scratch.program != 0 && trace.programBuilds == 3);
+    CHECK(scratch.program != 0 && trace.programCreateCalls == 2);
     CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
     CHECK(trace.drawCalls == 2 && timings.iterations == 1);
     CHECK(trace.drawFramebuffers.size() == 2);
@@ -229,7 +253,7 @@ int main() {
 
     // Cached program is reused; larger radius performs two separable iterations.
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 9, 800, 600, &timings));
-    CHECK(trace.programBuilds == 3 && trace.drawCalls == 6);
+    CHECK(trace.programCreateCalls == 2 && trace.drawCalls == 6);
     CHECK(timings.iterations == 2);
 
     // Horizontal draw failure restores default target and reports a useful error.
