@@ -180,9 +180,11 @@ int main() {
     WLC_CHECK(wlc_graphics_frame_begin(session, 0.1f, 0.2f, 0.3f, 1.0f));
     WLC_CHECK(!wlc_graphics_frame_begin(session, 0.0f, 0.0f, 0.0f, 1.0f));
     WLC_CHECK(!wlc_graphics_texture_create(session));
+    WLC_CHECK(wlc_graphics_render_target_create(session, 32, 32) == 0);
     WLC_CHECK(!wlc_graphics_texture_upload(session, textures[0],
             nullptr, 4, 4));
     WLC_CHECK(!wlc_graphics_texture_delete(session, textures[0]));
+    WLC_CHECK(!wlc_graphics_texture_set_sampling(session, textures[0], 1, 1, 0, 0));
 
     // Layer packets preserve source/mask handles, geometry, tint, opacity and blend policy.
     WLC_CHECK(wlc_graphics_texture_draw_region_tint(session, textures[0],
@@ -217,6 +219,12 @@ int main() {
     WLC_CHECK(!wlc_graphics_texture_draw_region_multi_mask(session,
             textures[0], textures[1], textures[1], 0, 0, 0, 0,
             0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f));
+    const uint32_t drawsBeforeInvalidGeometry = trace.drawCalls;
+    WLC_CHECK(!wlc_graphics_texture_draw_region(session, textures[0],
+            0.9f, 0.9f, 0.2f, 0.2f, 0.0f, 1.0f));
+    WLC_CHECK(!wlc_graphics_texture_draw_region(session, 0xFFFFFFFFULL,
+            0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f));
+    WLC_CHECK(trace.drawCalls == drawsBeforeInvalidGeometry);
 
     // Render-target nesting is bounded, cycle-safe, and restores each parent FBO.
     trace.failBeginTarget = true;
