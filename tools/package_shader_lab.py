@@ -7,7 +7,7 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.2.1-color-adjust-build1"',
+    '__version__ = "0.2.2-color-adjust-sliders-build1"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -19,6 +19,13 @@ REQUIRED = (
     '"Color Adjust"',
     "def _prepare_color_adjust(self):",
     "Array.setInt(pass_types, 0, 3)",
+    '_SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")',
+    'seek_bar.setMax(200)',
+    'add_color_adjust_slider("brightness", "Яркость", 100)',
+    'add_color_adjust_slider("contrast", "Контраст", 100)',
+    'add_color_adjust_slider("saturation", "Насыщенность", 100)',
+    "def set_color_adjust_parameter(self, name, value):",
+    "def _render_color_adjust_latest(self):",
     '"brightness"',
     '"contrast"',
     '"saturation"',
