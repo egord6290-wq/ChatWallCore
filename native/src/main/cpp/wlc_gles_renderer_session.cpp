@@ -6,9 +6,14 @@
 #include "wlc_gles_version.h"
 
 #include <algorithm>
+#include <atomic>
 #include <GLES2/gl2.h>
 #include <limits>
 #include <new>
+
+namespace {
+std::atomic<uint64_t> gNextShaderContextGeneration{1};
+}
 
 bool WlcGlesRendererSession::initialize(
         const WlcRendererBackendContext& context) {
@@ -20,15 +25,41 @@ bool WlcGlesRendererSession::initialize(
     const GLubyte* version = glGetString(GL_VERSION);
     supportsEs3_ = wlc_gles_version_supports_es3(
             reinterpret_cast<const char*>(version));
+    contextLost_ = false;
+    const uint64_t generation = gNextShaderContextGeneration.fetch_add(1);
+    if (generation == 0) {
+        context_ = {};
+        supportsEs3_ = false;
+        setErrorCallback(this, "Shader context generation space exhausted");
+        return false;
+    }
+    const WlcGlesShaderManagerContext shaderContext{
+        this, setErrorCallback, checkErrorCallback, isContextLostCallback
+    };
+    if (!shaderManager_.initialize(
+            supportsEs3_ ? WlcGlesShaderProfile::GLES3 : WlcGlesShaderProfile::GLES2,
+            generation)) {
+        context_ = {};
+        supportsEs3_ = false;
+        return false;
+    }
     initialized_ = true;
     return true;
 }
 
 void WlcGlesRendererSession::shutdown() noexcept {
-    releaseBlurResources();
-    wlc_gles_texture_pipeline_destroy(&texturePipeline_);
+    if (contextLost_) {
+        shaderManager_.shutdown(false);
+        blur_ = {};
+        texturePipeline_ = {};
+    } else {
+        shaderManager_.shutdown(true);
+        releaseBlurResources();
+        wlc_gles_texture_pipeline_destroy(&texturePipeline_);
+    }
     context_ = {};
     supportsEs3_ = false;
+    contextLost_ = false;
     initialized_ = false;
 }
 
@@ -71,9 +102,17 @@ bool WlcGlesRendererSession::checkErrorCallback(void* userData, const char* oper
 
 void WlcGlesRendererSession::markContextLostCallback(void* userData) {
     auto* self = static_cast<WlcGlesRendererSession*>(userData);
-    if (self != nullptr && self->context_.markContextLost != nullptr) {
-        self->context_.markContextLost(self->context_.userData);
+    if (self != nullptr) {
+        self->contextLost_ = true;
+        if (self->context_.markContextLost != nullptr) {
+            self->context_.markContextLost(self->context_.userData);
+        }
     }
+}
+
+bool WlcGlesRendererSession::isContextLostCallback(void* userData) {
+    auto* self = static_cast<WlcGlesRendererSession*>(userData);
+    return self == nullptr || self->contextLost_;
 }
 
 bool WlcGlesRendererSession::clearErrorsCallback(void* userData) {
