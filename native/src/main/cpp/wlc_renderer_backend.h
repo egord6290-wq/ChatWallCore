@@ -42,8 +42,8 @@ public:
     // Batch creation is transactional: on failure every output handle is zero.
     virtual bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
                                 const WlcTextureSampling& sampling) = 0;
-    virtual void destroyTextures(const WlcBackendTextureHandle* handles,
-                                 uint32_t count) noexcept = 0;
+    virtual bool destroyTextures(const WlcBackendTextureHandle* handles,
+                                 uint32_t count) = 0;
     virtual bool uploadTexture(WlcBackendTextureHandle texture,
                                const uint8_t* pixels, uint32_t width,
                                uint32_t height, WlcPixelFormat format,
@@ -55,7 +55,7 @@ public:
 
     virtual bool createRenderTarget(uint32_t width, uint32_t height,
                                     WlcRendererTarget* output) = 0;
-    virtual void destroyRenderTarget(const WlcRendererTarget& target) noexcept = 0;
+    virtual bool destroyRenderTarget(const WlcRendererTarget& target) = 0;
     virtual bool beginRenderTarget(WlcBackendFramebufferHandle framebuffer,
                                    uint32_t width, uint32_t height,
                                    float red, float green, float blue, float alpha) = 0;
