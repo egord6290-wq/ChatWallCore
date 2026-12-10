@@ -575,7 +575,7 @@ class StressTestSession(object):
                     replacement_bitmap.recycle()
                 except Exception:
                     pass
-            self.report("FAIL", "Surface smoke failed")
+            self.report("FAIL", "Surface attach/frame verification failed")
             try:
                 self._detach_surface_worker()
             except Exception as cleanup_error:
@@ -624,7 +624,10 @@ class StressTestSession(object):
         if not presented:
             raise RuntimeError("frame_end/presentation failed: " + self._native_error())
 
-        self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
+        if str(source).startswith("lifecycle-rebind-"):
+            self.report("PASS", "API PASS: frame_begin + draw_texture_tint + frame_end; source=" + str(source))
+        else:
+            self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
         if source == "initial-smoke":
             self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
             self.set_status("Smoke успешно завершён · доступны Texture и Lifecycle Stress")
