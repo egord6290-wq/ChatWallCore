@@ -97,7 +97,7 @@ def main() -> None:
             "%s must reject concurrent suite requests during Soak" % name
         )
 
-    assert 'Soak · 4 раунда / ≤180с' in source, "Soak UI control must show the default and maximum duration"
+    assert 'Soak · 4 раунда / 180с лимит' in source, "Soak UI control must show the default and maximum duration"
     assert "Engine-global/native/GPU resource baseline is unavailable" in source
     assert "Java heap observations MiB" in source
     print("Combined Soak guards PASS: bounded rounds/time, cancellation, serialized workloads, local resource ledger, latency cap, and honest unavailable metrics.")
