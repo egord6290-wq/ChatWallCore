@@ -100,6 +100,7 @@ if(ANDROID)
         wlc_graphics
         SHARED
         src/main/cpp/wlc_gles_shader.cpp
+        src/main/cpp/wlc_gles_shader_manager.cpp
         src/main/cpp/wlc_gles_texture.cpp
         src/main/cpp/wlc_gles_texture_resource_adapter.cpp
         src/main/cpp/wlc_gles_texture_sampling_adapter.cpp
