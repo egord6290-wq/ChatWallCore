@@ -549,9 +549,9 @@ class StressTestSession(object):
 
         def replace_view():
             try:
-                parent = old_view.getParent()
-                if parent is None:
-                    raise RuntimeError("Old TextureView has no parent; cannot replace it.")
+                parent = self.texture_parent
+                if parent is None or old_view.getParent() is None:
+                    raise RuntimeError("Old TextureView is detached from its diagnostic container.")
                 layout_params = old_view.getLayoutParams()
                 parent.removeView(old_view)
                 TextureView = _J("android.view.TextureView")
