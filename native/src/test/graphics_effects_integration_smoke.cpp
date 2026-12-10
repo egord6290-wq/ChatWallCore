@@ -100,7 +100,7 @@ public:
 
     WlcEffectsExecutionResult executeEffects(
             WlcBackendTextureHandle sourceTexture, uint32_t width, uint32_t height,
-            const WlcEffectsPass* passes, uint32_t passCount,
+            bool sourceIsRenderTarget, const WlcEffectsPass* passes, uint32_t passCount,
             void* targetUserData,
             bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
             void (*releaseTarget)(void*, const WlcEffectsTarget&),
