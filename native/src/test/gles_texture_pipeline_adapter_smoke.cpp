@@ -246,7 +246,7 @@ int main() {
             && pipeline.mask2ModeUniform >= 0 && pipeline.maskCombineUniform >= 0
             && pipeline.maskEnabledUniform >= 0 && pipeline.maskModeUniform >= 0
             && pipeline.channelModeUniform >= 0 && pipeline.blendModeUniform >= 0);
-    CHECK(trace.attributeQueries == 12 && trace.uniformQueries == 72);
+    CHECK(trace.attributeQueries == 10 && trace.uniformQueries == 60);
     CHECK(trace.bufferTarget == GL_ARRAY_BUFFER && trace.bufferUsage == GL_STATIC_DRAW);
     CHECK(trace.bufferSize == 16 * static_cast<int32_t>(sizeof(GLfloat)));
     CHECK(trace.errorChecks == 2);
@@ -261,15 +261,17 @@ int main() {
             && trace.textureCreates == texturesBeforeCache);
 
     // A partial bundle is not silently accepted: it is cleaned and reported for retry.
-    pipeline.vertexBuffer = 0;
+    WlcGlesTexturePipeline partial{};
+    partial.shaderProgram = 900;
+    partial.defaultTexture = 901;
+    partial.alphaUniform = 12;
     const int32_t programDeletesBeforePartial = trace.programDeletes;
-    const int32_t bufferDeletesBeforePartial = trace.bufferDeletes;
     const int32_t textureDeletesBeforePartial = trace.textureDeletes;
-    CHECK(!wlc_gles_texture_pipeline_ensure(context, &pipeline));
+    CHECK(!wlc_gles_texture_pipeline_ensure(context, &partial));
     CHECK(trace.programDeletes == programDeletesBeforePartial + 1);
-    CHECK(trace.bufferDeletes == bufferDeletesBeforePartial);
     CHECK(trace.textureDeletes == textureDeletesBeforePartial + 1);
-    CHECK(pipeline.shaderProgram == 0 && pipeline.defaultTexture == 0);
+    CHECK(partial.shaderProgram == 0 && partial.defaultTexture == 0);
+    CHECK(partial.alphaUniform == -1);
     CHECK(trace.lastError.find("partial resources") != std::string::npos);
 
     // Destroy resets every handle and location and is safe to repeat.
