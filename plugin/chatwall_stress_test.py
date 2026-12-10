@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.0-surface-recreation-build1"
-__build_marker__ = "20261211-stress-surface-recreate-001"
+__version__ = "0.5.1-surface-recreation-fix-build1"
+__build_marker__ = "20261211-stress-surface-recreate-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -566,6 +566,7 @@ class StressTestSession(object):
                 self.texture_callback_refs.append(callbacks)
                 self.texture_callbacks = callbacks
                 self.texture_view = new_view
+                new_view.setSurfaceTextureListener(callbacks)
                 parent.addView(new_view, layout_params)
                 self.log("LIFECYCLE", "Replaced TextureView instance for recreation cycle %d." % int(cycle))
             except Exception as error:
