@@ -19,6 +19,7 @@ struct WlcCompositorMaskPolicy {
 };
 
 // Resolves shader-facing mask configuration without GLES types or calls.
-// Mode ranges intentionally match the existing shader contract (0..3).
+// Mask channel selectors and combine mode remain 0..3; texture channel
+// interpretation additionally supports mode 4 (opaque red-channel preview).
 bool wlc_compositor_build_mask_policy(const WlcCompositorMaskInput& input,
                                       WlcCompositorMaskPolicy* output) noexcept;
