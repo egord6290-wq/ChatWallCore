@@ -204,12 +204,21 @@ int main() {
     WLC_CHECK(wlc_graphics_texture_get_stats(textureSession, batch[0],
             &width, &height, &allocations, &updates));
     WLC_CHECK(width == 16 && height == 8 && allocations == 3 && updates == 1);
+    WLC_CHECK(textureTrace.uploadReuseHistory.size() == 5);
+    WLC_CHECK(!textureTrace.uploadReuseHistory[0]
+            && !textureTrace.uploadReuseHistory[1]
+            && textureTrace.uploadReuseHistory[2]
+            && !textureTrace.uploadReuseHistory[3]
+            && !textureTrace.uploadReuseHistory[4]);
 
     WLC_CHECK(wlc_graphics_texture_set_sampling(textureSession, batch[0], 0, 1, 2, 1));
     textureTrace.failDestroyTextures = true;
     WLC_CHECK(!wlc_graphics_texture_delete(textureSession, batch[0]));
     WLC_CHECK(wlc_graphics_texture_count(textureSession) == 2);
     WLC_CHECK(wlc_graphics_live_texture_count() == initialLiveTextures + 2);
+    WLC_CHECK(wlc_graphics_texture_get_stats(textureSession, batch[0],
+            &width, &height, &allocations, &updates));
+    WLC_CHECK(width == 16 && height == 8 && allocations == 3 && updates == 1);
     textureTrace.failDestroyTextures = false;
     WLC_CHECK(wlc_graphics_texture_delete(textureSession, batch[0]));
     WLC_CHECK(!wlc_graphics_texture_delete(textureSession, batch[0]));
