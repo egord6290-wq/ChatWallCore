@@ -1,0 +1,185 @@
+# ChatWallStressTest — architecture and implementation contract
+
+Status: design only. No runtime code, Engine API, Consumer behavior, or existing diagnostics are changed by this document.
+
+## Purpose
+
+ChatWallStressTest is a standalone ExteraGram plugin that validates an installed ChatWallEngine through the Engine's public runtime API on a real Android device.
+
+It complements, rather than replaces, the existing test layers:
+
+- Native host smoke / CTest validates renderer-neutral policy, ownership, failure cleanup, and repeatability without a GPU.
+- Android build and DEX checks validate ABI/JNI packaging and Java bridge compatibility.
+- ChatWallStressTest validates the installed Engine runtime, real EGL/GLES execution, resource lifecycle, and coexistence with other plugins on-device.
+
+The plugin is a test consumer, not a second Engine, not a replacement for Shader Lab, and not a production dependency of ChatLiveWallpapers.
+
+## Repository and dependency boundary
+
+- Keep the implementation in its own plugin source and standalone packaging workflow.
+- Do not embed ChatWallEngine DEX, native libraries, shader sources, or private renderer implementation.
+- Do not modify ChatLiveWallpapers to run tests.
+- Do not put stress scheduling, test UI, report formatting, or test-only state in Engine.
+- The only permitted Engine-side work is a separately reviewed, additive, read-only diagnostics surface if the current public API cannot report a required invariant.
+- Never expose raw GL names, framebuffer handles, shader program handles, uniform locations, or arbitrary GLSL through the stress plugin.
+
+The first implementation branch is based on `engine/effects-runtime-api-v1` (the head of Draft PR #107), because it contains the validated Effects Runtime API needed by the test consumer. It must remain stacked on that dependency until the Engine API PR chain is integrated. It must not modify the active Shader Lab branch.
+
+## Engine discovery and handshake
+
+Use the existing in-process handoff already used by Shader Lab:
+
+1. Resolve the loaded Python module `chatwall_engine` from `sys.modules`.
+2. Read its active Engine instance.
+3. Call `get_runtime_api()`.
+4. Require a supported `api_version` and validate every method needed by the selected test before starting.
+5. Record the Engine plugin version and Native Core version separately.
+
+This is an in-process module registry bridge, not a host-guaranteed plugin dependency or IPC service. Do not invent a Plugin Manager API or assume automatic dependency ordering.
+
+Discovery behavior:
+- If Engine is absent or not ready, show a clear unavailable state and allow an explicit retry.
+- If Engine becomes unavailable during a test, stop scheduling new work, drain the test worker, and attempt cleanup using the captured API references before reporting the connection loss.
+- Never keep using a stale API snapshot for a new test run. Resolve and validate the active Engine instance again at each run.
+- Do not force-enable, unload, or reload another plugin from ChatWallStressTest.
+
+A future client-lease / unload-notification contract may be considered only if real device testing demonstrates that polling and orderly cleanup are insufficient. It is not a prerequisite for the first implementation.
+
+## Runtime ownership and execution
+
+Each test run owns:
+- its own test UI and diagnostic Surface/TextureView;
+- one renderer handle created through the Engine API;
+- one renderer session attached to that test Surface;
+- only the textures and Render Targets created by that run;
+- one serialized worker queue for all renderer operations;
+- its report and cancellation state.
+
+The test plugin must not borrow, replace, resize, or render into the live wallpaper Surface or Shader Lab Surface. It must not call GLES directly. All graphics work goes through the Engine API and therefore follows the Engine's renderer-session owner-thread contract.
+
+The worker queue serializes calls and waits for each Engine Future before issuing dependent operations. UI callbacks only enqueue work. Surface destruction, cancellation, and plugin unload must stop new submissions and run idempotent cleanup in this order:
+
+1. finish or cancel the current operation where the API permits;
+2. delete run-owned textures and Render Targets while the session is valid;
+3. detach the test Surface;
+4. destroy the renderer handle;
+5. release Android Surface/TextureView and bitmap objects;
+6. verify cleanup using supported read-only counters, when available.
+
+A test failure must never skip cleanup. Cleanup failures are reported separately from the original test failure.
+
+## Test suites
+
+### 1. Engine API and handshake
+
+- Engine absent / not ready / unsupported API version.
+- Required-method validation before creating resources.
+- Renderer creation, Surface attach, basic texture upload, frame begin/draw/end, detach, and destroy.
+- Error propagation and Future completion behavior.
+- Re-resolve Engine before a subsequent run and confirm version/API metadata.
+
+### 2. Shader and Effects
+
+Exercise only validated built-in effects exposed by the Engine API:
+- Normal;
+- Tint;
+- Gaussian Blur;
+- supported combinations and chain lengths from 1 through 8 passes.
+
+Vary valid parameters, source dimensions, and Bitmap-origin versus Render-Target-origin inputs. Check success/failure status, output publication, frame presentation, and cleanup. Use a fixed asymmetric calibration texture so orientation and channel regressions are visible.
+
+Do not attempt arbitrary GLSL compilation or access Shader Manager internals. Shader compilation/cache-specific tests belong in Engine host tests or a future explicit diagnostic API.
+
+### 3. Texture and Render Target resources
+
+- Repeated create/upload/update/draw/delete cycles.
+- Repeated Render Target create/use/delete cycles across a bounded set of dimensions.
+- Same-size update versus dimension-change behavior where the public API exposes it.
+- Pool reuse and budget rejection/rollback where observable through supported Engine diagnostics.
+- Stale-handle and double-delete rejection where the public API defines those operations.
+- Final resource/session counters must return to the pre-test baseline.
+
+The first version must use conservative, explicit limits. It must not allocate unbounded textures, deliberately exhaust device memory, or run an unlimited loop. Every stress profile has a fixed duration, iteration ceiling, and resource budget.
+
+### 4. Surface and session lifecycle
+
+- Attach, render, detach, and reattach.
+- Surface size change.
+- Test UI close while idle and while work is queued.
+- StressTest plugin unload while a run is active.
+- Engine unavailable/replaced between runs.
+- Context recreation only when the host/device naturally provides a supported lifecycle event; do not mislabel ordinary Surface recreation as proven EGL context loss.
+
+### 5. Plugin integration
+
+- Run ChatWallStressTest alongside Shader Lab and, when installed, ChatLiveWallpapers.
+- Confirm that each consumer receives a distinct renderer/session and that test resources do not appear in another consumer's session.
+- Verify that closing or unloading StressTest releases only its own resources.
+- Detect Engine disappearance and report it as an integration/lifecycle event, not as a shader failure.
+
+The test plugin must not automatically unload or reload Shader Lab, ChatLiveWallpapers, or ChatWallEngine. Cross-plugin load/unload scenarios requiring user action are initiated manually and clearly labelled.
+
+### 6. Bounded combined soak
+
+A combined profile repeatedly performs a representative sequence of upload/update, Effects execution, presentation, and cleanup for a fixed duration. It records latency distributions and failure counts, and ends with a mandatory resource-baseline check.
+
+Default and maximum duration/iteration limits must be explicit in code and visible in the UI. No hidden background stress continues after the dialog or plugin is closed.
+
+## Metrics and reporting
+
+Every report records:
+- StressTest plugin version and unique build marker;
+- Engine plugin version, Native Core version, and Engine API version;
+- Android version, ABI, and available GLES profile/capabilities when exposed by the Engine;
+- selected suite/profile, start/end time, duration, iterations, and completed operations;
+- operation latency (min/average/max/p95) measured around the public API/Future boundary;
+- pass/fail/skip counts and first failure per stage;
+- cleanup result and before/after resource counters where supported.
+
+Do not label API/Future wall-clock latency as pure GPU execution time. Do not report GPU memory usage, GPU utilization, FPS, or driver-level timings unless those values are actually measured and supplied by a supported Engine diagnostic API. Missing metrics are marked unavailable, never estimated.
+
+Reports are exportable as text and copyable from the plugin UI. A report must distinguish:
+- test assertion failure;
+- Engine API rejection;
+- Surface/context lifecycle interruption;
+- Engine/plugin disappearance;
+- cleanup failure;
+- unsupported or unavailable measurement.
+
+## Minimal diagnostic API gap
+
+The current runtime API supports renderer/session operations, but its published `native_api` map does not yet expose every read-only counter needed for independent leak verification.
+
+Before resource-baseline assertions are implemented, inspect the exact Engine API branch and add only the minimum additive read-only metrics required, preferably grouped under a dedicated `diagnostics_api` map:
+- active native session count;
+- per-renderer live texture-handle count;
+- per-renderer texture/resource count or bounded resource stats, if already available internally.
+
+No raw backend handles or mutation operations belong in this diagnostics map. API version 1 may remain compatible if additions are optional and consumers check for their presence; otherwise define an explicit API version transition and compatibility policy before implementation. Do not use reflection into private DEX classes as a workaround.
+
+## Build and CI
+
+Build `ChatWallStressTest.plugin` as a standalone artifact with an independent version and unique build marker. The package must contain only the StressTest plugin source and must not contain Engine DEX/native payloads.
+
+CI should verify:
+- Python syntax and package construction;
+- plugin ID, version, and build marker;
+- standalone artifact has no embedded DEX/native payload;
+- all suites and cancellation/cleanup entry points are present;
+- duration, iteration, and resource ceilings are enforced;
+- Engine API method names and compatibility checks match the declared contract;
+- existing Engine Quick EGL and Extended GPU Regression controls remain untouched and present in the Engine artifact.
+
+Validation layers must be reported separately: CI, host tests, Android build/DEX tests, and real-device tests. A successful package build does not prove EGL/GPU behavior.
+
+## Delivery sequence
+
+1. Land this design contract as a Draft-only documentation PR.
+2. Implement the standalone plugin shell, Engine discovery/handshake, UI, worker queue, cancellation, and cleanup.
+3. Add API smoke and bounded resource tests using only the existing Engine API.
+4. Add Effects/Shader tests and collect on-device visual/latency results.
+5. Add the smallest required read-only Engine diagnostics API in a separate dependent Draft PR, only after confirming the gap.
+6. Add lifecycle and multi-consumer integration tests.
+7. Add bounded combined soak, report export, package guards, and device validation.
+
+The existing Quick EGL diagnostic and Extended GPU Regression remain two independent mandatory Engine diagnostics throughout. ChatWallStressTest is a third, separate consumer tool; it does not replace or merge either diagnostic.
