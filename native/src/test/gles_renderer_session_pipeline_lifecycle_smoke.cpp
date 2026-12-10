@@ -55,7 +55,16 @@ void glAttachShader(GLuint, GLuint) {}
 void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
-    if (value) *value = pname == GL_LINK_STATUS ? GL_TRUE : GL_FALSE;
+    if (value == nullptr) return;
+    if (pname == GL_LINK_STATUS) {
+        *value = GL_TRUE;
+    } else if (pname == GL_ACTIVE_UNIFORMS) {
+        *value = 17;
+    } else if (pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        *value = 32;
+    } else {
+        *value = 0;
+    }
 }
 void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
     if (output) output[0] = '\0';
@@ -265,6 +274,16 @@ int main() {
     WlcGlesShaderHandle cachedBeforeLoss = 0;
     CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedBeforeLoss));
     CHECK(cachedBeforeLoss != 0 && renderer.shaderManager().size() == 1);
+    WlcCustomShaderDescriptor retainedDescriptor;
+    retainedDescriptor.id = "custom.session.retained";
+    retainedDescriptor.revision = 1;
+    retainedDescriptor.gles2FragmentSource = "precision mediump float; void main(){gl_FragColor=vec4(1.0);}";
+    retainedDescriptor.gles3FragmentSource =
+            "#version 300 es\nprecision mediump float; out vec4 color; void main(){color=vec4(1.0);}";
+    WlcCustomShaderId retainedId = 0;
+    CHECK(renderer.customShaderRegistry().registerDescriptor(retainedDescriptor, &retainedId));
+    CHECK(retainedId != 0 && renderer.customShaderRegistry().size() == 1);
+
     const int32_t deletesBeforeLoss = trace.programsDeleted;
     trace.forceContextLost = true;
     WlcGlesShaderDesc secondShaderDesc = shaderDesc;
@@ -274,7 +293,10 @@ int main() {
     CHECK(lostHandle == 0 && renderer.shaderManager().size() == 0);
     CHECK(!renderer.shaderManager().bind(cachedBeforeLoss));
     CHECK(trace.programsDeleted == deletesBeforeLoss);
+    // The CPU descriptor survives EGL loss and is released only with the session.
+    CHECK(renderer.customShaderRegistry().find(retainedId) != nullptr);
     renderer.shutdown();
+    CHECK(renderer.customShaderRegistry().size() == 0);
     CHECK(trace.programsDeleted == deletesBeforeLoss);
     trace.forceContextLost = false;
 

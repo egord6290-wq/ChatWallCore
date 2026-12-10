@@ -128,7 +128,9 @@ Each parameter declaration contains a name, type, default value, and optional bo
 
 A call uses an immutable parameter snapshot. The Engine applies all values for that draw/pass; it does not depend on values left in GL state by a previous shader or consumer. Unspecified parameters use their declared defaults. No partial parameter update may be observed halfway through a draw.
 
-**Required implementation gate:** the current Shader Manager validates declared names and locations, but its descriptor metadata alone does not prove that the linked GLSL uniform has the declared GLSL type. Before custom shaders are exposed, the GLES backend must reflect each active uniform's actual GL type and array size after link and compare it with the descriptor. A mismatch must fail validation before the program enters the cache. Host stubs must cover matching and mismatching reflected types for both supported profiles.
+**Internal foundation implemented:** the GLES Shader Manager now enumerates linked active uniforms, normalizes array base names, and compares actual GL types and array sizes with declared metadata before publishing a program into the cache. The session-owned CPU descriptor registry also retains deep copies of both fragment-profile sources and typed parameter metadata across EGL context loss, clearing them only at session shutdown.
+
+**Remaining custom-source gate:** before exposing the custom-shader API, the custom descriptor path must enforce the reserved Engine interface and reject undeclared active uniforms/samplers, map each `uParam_<name>` declaration to its typed metadata, and connect registry IDs to the existing Effects/render-target execution path. The current internal reflection hardens declared uniforms for all Shader Manager clients; it does not by itself establish the complete custom-source policy.
 
 ## 7. Color, alpha, and coordinate semantics
 

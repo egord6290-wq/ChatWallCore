@@ -94,6 +94,28 @@ A missing required uniform or a type mismatch fails program validation. Optional
 
 Uniform values are supplied per draw/pass; the manager does not silently retain arbitrary GL state across unrelated pipelines. Any CPU-side default values belong to the descriptor or caller-owned material/parameter block, not to an implicit global state cache.
 
+### Custom shader descriptor registry foundation
+
+The first internal custom-shader foundation is deliberately CPU-only:
+
+- `WlcCustomShaderRegistry` is owned by each `WlcGlesRendererSession`; it stores deep copies of the logical descriptor, both fragment-profile source strings, and typed parameter metadata.
+- Registration validates the `custom.<namespace>.<name>` ID, positive revision, per-profile and combined UTF-8 source limits, parameter count/name uniqueness, supported parameter types, finite defaults, and inclusive bounds.
+- Identical ID/revision/content registration is idempotent. The same ID/revision with different content is rejected; a new revision may coexist without replacing the old descriptor.
+- Registry IDs are monotonically allocated and are not reused after unregister. The registry remains intact when the EGL context is lost and is cleared only when the renderer session is shut down.
+- The registry does not compile or execute source and is not exposed through JNI or the public Runtime API yet.
+
+### Linked uniform reflection
+
+After a program links, the GLES Shader Manager enumerates active uniforms with `glGetActiveUniform` and validates each declared uniform against the driver's linked interface before publishing a cache record:
+
+- `Int` accepts GL integer and 2D sampler uniforms; `Float`, `Vec2`, and `Vec4` require their exact GLES types.
+- Float-array declarations carry an expected element count; the linked array length must match exactly, and updates cannot exceed that length.
+- The driver-reported `name[0]` form for arrays is normalized to the descriptor's base name.
+- Missing required uniforms, type mismatches, and array-size mismatches delete the partial program while the context is healthy and never enter the cache.
+- Reflection failures are checked through the renderer's existing context/error callback before further GL work.
+
+This foundation hardens all current Shader Manager clients, including the textured-quad and Gaussian Blur programs. It does not yet expose arbitrary GLSL or a custom Effects pass.
+
 ## Shader profiles and compatibility
 
 - GLES 2.0 / GLSL ES 1.00 is the mandatory fallback profile.

@@ -10,6 +10,91 @@
 #include <new>
 #include <utility>
 
+namespace {
+
+struct ActiveUniformRecord {
+    std::string name;
+    GLenum type = 0;
+    GLint arraySize = 0;
+};
+
+std::string normalizedUniformName(const GLchar* name) {
+    std::string result = name == nullptr ? std::string() : std::string(name);
+    if (result.size() >= 3 && result.compare(result.size() - 3, 3, "[0]") == 0) {
+        result.resize(result.size() - 3);
+    }
+    return result;
+}
+
+bool readActiveUniforms(GLuint program,
+                        std::vector<ActiveUniformRecord>* output) {
+    if (output == nullptr) return false;
+    output->clear();
+    GLint count = 0;
+    GLint maximumNameLength = 0;
+    glGetProgramiv(program, GL_ACTIVE_UNIFORMS, &count);
+    glGetProgramiv(program, GL_ACTIVE_UNIFORM_MAX_LENGTH, &maximumNameLength);
+    if (count < 0 || count > 256
+            || (count > 0 && (maximumNameLength <= 0 || maximumNameLength > 1024))) {
+        return false;
+    }
+    if (count == 0) return true;
+
+    std::vector<GLchar> name;
+    try {
+        name.resize(static_cast<size_t>(maximumNameLength) + 1, '\0');
+        output->reserve(static_cast<size_t>(count));
+        for (GLint index = 0; index < count; ++index) {
+            GLsizei length = 0;
+            GLint arraySize = 0;
+            GLenum type = 0;
+            std::fill(name.begin(), name.end(), '\0');
+            glGetActiveUniform(program, static_cast<GLuint>(index),
+                    maximumNameLength, &length, &arraySize, &type, name.data());
+            if (length <= 0 || length >= maximumNameLength || arraySize <= 0) {
+                return false;
+            }
+            ActiveUniformRecord record;
+            record.name = normalizedUniformName(name.data());
+            record.type = type;
+            record.arraySize = arraySize;
+            if (record.name.empty()) return false;
+            output->push_back(std::move(record));
+        }
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+bool reflectedTypeMatches(WlcGlesUniformType expected, GLenum actual) noexcept {
+    switch (expected) {
+        case WlcGlesUniformType::Int:
+            return actual == GL_INT || actual == GL_SAMPLER_2D;
+        case WlcGlesUniformType::Float:
+        case WlcGlesUniformType::FloatArray:
+            return actual == GL_FLOAT;
+        case WlcGlesUniformType::Vec2:
+            return actual == GL_FLOAT_VEC2;
+        case WlcGlesUniformType::Vec4:
+            return actual == GL_FLOAT_VEC4;
+    }
+    return false;
+}
+
+const ActiveUniformRecord* findActiveUniform(
+        const std::vector<ActiveUniformRecord>& uniforms,
+        const char* expectedName) noexcept {
+    if (expectedName == nullptr) return nullptr;
+    for (const ActiveUniformRecord& uniform : uniforms) {
+        if (uniform.name == expectedName) return &uniform;
+    }
+    return nullptr;
+}
+
+}  // namespace
+
+
 WlcGlesShaderManager::WlcGlesShaderManager(
         const WlcGlesShaderManagerContext& context, uint32_t capacity) noexcept
     : context_(context), capacity_(capacity == 0 ? 1 : capacity) {
@@ -75,6 +160,7 @@ std::string WlcGlesShaderManager::makeKey(const WlcGlesShaderDesc& desc) const {
     for (uint32_t i = 0; i < desc.uniformCount; ++i) {
         append(desc.uniforms[i].name);
         key += std::to_string(static_cast<unsigned int>(desc.uniforms[i].type));
+        key += ':' + std::to_string(desc.uniforms[i].arraySize);
         key += desc.uniforms[i].required ? "r|" : "o|";
     }
     return key;
@@ -83,7 +169,7 @@ std::string WlcGlesShaderManager::makeKey(const WlcGlesShaderDesc& desc) const {
 bool WlcGlesShaderManager::resolve(
         const WlcGlesShaderDesc& desc, WlcGlesShaderHandle* output) noexcept {
     if (output != nullptr) *output = 0;
-    if (!initialized_ || output == nullptr || desc.id == nullptr
+    if (!initialized_ || contextIsLost() || output == nullptr || desc.id == nullptr
             || desc.id[0] == '\0' || desc.revision == 0
             || desc.attributeCount > 32 || desc.uniformCount > 128
             || (desc.attributeCount > 0 && desc.attributes == nullptr)
@@ -114,8 +200,11 @@ bool WlcGlesShaderManager::resolve(
         }
     }
     for (uint32_t i = 0; i < desc.uniformCount; ++i) {
-        if (desc.uniforms[i].name == nullptr || desc.uniforms[i].name[0] == '\0') {
-            setError("Shader descriptor contains an invalid uniform name");
+        if (desc.uniforms[i].name == nullptr || desc.uniforms[i].name[0] == '\0'
+                || desc.uniforms[i].arraySize == 0
+                || (desc.uniforms[i].type != WlcGlesUniformType::FloatArray
+                    && desc.uniforms[i].arraySize != 1)) {
+            setError("Shader descriptor contains an invalid uniform declaration");
             return false;
         }
         for (uint32_t j = 0; j < i; ++j) {
@@ -160,12 +249,35 @@ bool WlcGlesShaderManager::resolve(
         setError(diagnostic[0] == '\0' ? "Shader compile/link failed" : diagnostic);
         return false;
     }
+    if (!context_.checkError(context_.userData,
+            "Shader Manager program compile/link failed")) {
+        const bool contextCurrent = !contextIsLost();
+        if (contextCurrent) wlc_gles_program_delete(bindingsProgram);
+        return false;
+    }
+
+    std::vector<ActiveUniformRecord> activeUniforms;
+    const bool reflectionSucceeded = readActiveUniforms(bindingsProgram, &activeUniforms);
+    const bool reflectionHealthy = context_.checkError(context_.userData,
+            "Shader Manager linked-uniform reflection failed");
+    if (!reflectionHealthy) {
+        const bool contextCurrent = !contextIsLost();
+        if (contextCurrent) wlc_gles_program_delete(bindingsProgram);
+        return false;
+    }
+    if (!reflectionSucceeded) {
+        setError("Unable to reflect linked shader uniforms");
+        wlc_gles_program_delete(bindingsProgram);
+        return false;
+    }
 
     ProgramRecord record;
     record.program = bindingsProgram;
     record.generation = contextGeneration_;
     record.lastUse = ++useCounter_;
     record.key = std::move(key);
+    const char* interfaceError = nullptr;
+    bool allocationFailed = false;
     try {
         record.attributes.reserve(desc.attributeCount);
         record.uniforms.reserve(desc.uniformCount);
@@ -173,36 +285,51 @@ bool WlcGlesShaderManager::resolve(
             const GLint location = wlc_gles_program_attribute_location(
                     bindingsProgram, desc.attributes[i].name);
             if (desc.attributes[i].required && location < 0) {
-                setError("Required shader attribute is unavailable after link");
-                destroyRecord(record, true);
-                return false;
+                interfaceError = "Required shader attribute is unavailable after link";
+                break;
             }
             record.attributes.push_back({desc.attributes[i].name, location,
                                           desc.attributes[i].required});
         }
-        for (uint32_t i = 0; i < desc.uniformCount; ++i) {
-            const GLint location = wlc_gles_program_uniform_location(
-                    bindingsProgram, desc.uniforms[i].name);
-            if (desc.uniforms[i].required && location < 0) {
-                setError("Required shader uniform is unavailable after link");
-                destroyRecord(record, true);
-                return false;
+        if (interfaceError == nullptr) {
+            for (uint32_t i = 0; i < desc.uniformCount; ++i) {
+                const GLint location = wlc_gles_program_uniform_location(
+                        bindingsProgram, desc.uniforms[i].name);
+                if (desc.uniforms[i].required && location < 0) {
+                    interfaceError = "Required shader uniform is unavailable after link";
+                    break;
+                }
+                const ActiveUniformRecord* reflected = location < 0 ? nullptr
+                        : findActiveUniform(activeUniforms, desc.uniforms[i].name);
+                if (location >= 0 && (reflected == nullptr
+                        || !reflectedTypeMatches(desc.uniforms[i].type, reflected->type)
+                        || reflected->arraySize
+                                != static_cast<GLint>(desc.uniforms[i].arraySize))) {
+                    interfaceError = "Linked shader uniform type or array size does not match its descriptor";
+                    break;
+                }
+                record.uniforms.push_back({desc.uniforms[i].name, desc.uniforms[i].type,
+                                           location, desc.uniforms[i].required,
+                                           static_cast<GLint>(desc.uniforms[i].arraySize)});
             }
-            record.uniforms.push_back({desc.uniforms[i].name, desc.uniforms[i].type,
-                                       location, desc.uniforms[i].required});
         }
     } catch (...) {
-        setError("Unable to allocate shader interface metadata");
+        allocationFailed = true;
+    }
+
+    if (!context_.checkError(context_.userData,
+            "Shader Manager program interface validation failed")) {
+        const bool contextCurrent = !contextIsLost();
+        destroyRecord(record, contextCurrent);
+        return false;
+    }
+    if (allocationFailed || interfaceError != nullptr) {
+        setError(allocationFailed ? "Unable to allocate shader interface metadata"
+                                   : interfaceError);
         destroyRecord(record, true);
         return false;
     }
 
-    if (!context_.checkError(context_.userData, "Shader Manager program resolution failed")) {
-        const bool contextCurrent = context_.isContextLost == nullptr
-                || !context_.isContextLost(context_.userData);
-        destroyRecord(record, contextCurrent);
-        return false;
-    }
     record.handle = nextHandle_++;
     if (record.handle == 0) record.handle = nextHandle_++;
     *output = record.handle;
@@ -236,8 +363,8 @@ const WlcGlesShaderManager::UniformRecord* WlcGlesShaderManager::findUniform(
 }
 
 bool WlcGlesShaderManager::validateHandle(ProgramRecord* record) noexcept {
-    if (!initialized_ || record == nullptr || record->program == 0
-            || record->generation != contextGeneration_) {
+    if (!initialized_ || contextIsLost() || record == nullptr
+            || record->program == 0 || record->generation != contextGeneration_) {
         setError("Invalid or stale shader program handle");
         return false;
     }
@@ -370,7 +497,8 @@ bool WlcGlesShaderManager::setFloatArray(
     if (!validateHandle(record) || boundHandle_ != handle) return false;
     const UniformRecord* uniform = findUniform(*record, name);
     if (uniform == nullptr || uniform->type != WlcGlesUniformType::FloatArray
-            || uniform->location < 0 || count <= 0 || values == nullptr) {
+            || uniform->location < 0 || count <= 0
+            || count > uniform->arraySize || values == nullptr) {
         setError("Shader float-array uniform is invalid or has a type mismatch");
         return false;
     }

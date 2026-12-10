@@ -34,6 +34,12 @@ typedef char GLchar;
 #define GL_FRAGMENT_SHADER 0x8B30
 #define GL_COMPILE_STATUS 0x8B81
 #define GL_LINK_STATUS 0x8B82
+#define GL_ACTIVE_UNIFORMS 0x8B86
+#define GL_ACTIVE_UNIFORM_MAX_LENGTH 0x8B87
+#define GL_INT 0x1404
+#define GL_FLOAT_VEC2 0x8B50
+#define GL_FLOAT_VEC4 0x8B52
+#define GL_SAMPLER_2D 0x8B5E
 GLuint glCreateShader(GLenum type);
 void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* string, const GLint* length);
 void glCompileShader(GLuint shader);
@@ -46,6 +52,33 @@ void glBindAttribLocation(GLuint program, GLuint index, const GLchar* name);
 void glLinkProgram(GLuint program);
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params);
 void glGetProgramInfoLog(GLuint program, GLsizei maxLength, GLsizei* length, GLchar* infoLog);
+inline void glGetActiveUniform(GLuint, GLuint index, GLsizei bufSize,
+                               GLsizei* length, GLint* size, GLenum* type, GLchar* name) {
+    static const char* names[] = {
+        "uTexture", "uTexelSize", "uDirection", "uRadius", "uWeights[0]",
+        "uAlpha", "uTint", "uMask", "uMaskEnabled", "uMaskMode",
+        "uMask2", "uMask2Enabled", "uMask2Mode", "uMaskCombine",
+        "uChannelMode", "uBlendMode", "uAmount"
+    };
+    static const GLenum types[] = {
+        GL_SAMPLER_2D, GL_FLOAT_VEC2, GL_FLOAT_VEC2, GL_FLOAT, GL_FLOAT,
+        GL_FLOAT, GL_FLOAT_VEC4, GL_SAMPLER_2D, GL_FLOAT, GL_FLOAT,
+        GL_SAMPLER_2D, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT, GL_FLOAT
+    };
+    static const GLint sizes[] = {
+        1, 1, 1, 1, 7, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+    };
+    if (index >= 17 || bufSize <= 0 || name == nullptr) return;
+    GLsizei copied = 0;
+    while (names[index][copied] != '\0' && copied < bufSize - 1) {
+        name[copied] = names[index][copied];
+        ++copied;
+    }
+    name[copied] = '\0';
+    if (length != nullptr) *length = copied;
+    if (size != nullptr) *size = sizes[index];
+    if (type != nullptr) *type = types[index];
+}
 void glDeleteProgram(GLuint program);
 
 void glEnableVertexAttribArray(GLuint index);

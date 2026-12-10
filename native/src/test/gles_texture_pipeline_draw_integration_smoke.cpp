@@ -57,7 +57,16 @@ void glAttachShader(GLuint, GLuint) {}
 void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
-    if (value) *value = pname == GL_LINK_STATUS && !g->programLinkFails ? GL_TRUE : GL_FALSE;
+    if (value == nullptr) return;
+    if (pname == GL_LINK_STATUS) {
+        *value = g->programLinkFails ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_ACTIVE_UNIFORMS) {
+        *value = 17;
+    } else if (pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        *value = 32;
+    } else {
+        *value = 0;
+    }
 }
 void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
     if (output) std::strcpy(output, "stub link failure");

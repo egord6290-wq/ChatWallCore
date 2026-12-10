@@ -114,9 +114,15 @@ void glBindAttribLocation(GLuint, GLuint, const GLchar*) {
 }
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint, GLenum pname, GLint* params) {
-    if (gTrace && params) {
-        *params = pname == GL_LINK_STATUS && !gTrace->programLinkFails
-                ? GL_TRUE : GL_FALSE;
+    if (!gTrace || params == nullptr) return;
+    if (pname == GL_LINK_STATUS) {
+        *params = gTrace->programLinkFails ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_ACTIVE_UNIFORMS) {
+        *params = 17;
+    } else if (pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        *params = 32;
+    } else {
+        *params = 0;
     }
 }
 void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {

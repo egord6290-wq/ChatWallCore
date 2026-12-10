@@ -144,6 +144,15 @@ if(NOT ANDROID)
     target_compile_features(wlc_gles_shader_manager_smoke PRIVATE cxx_std_17)
     target_compile_options(wlc_gles_shader_manager_smoke PRIVATE -Wall -Wextra -Werror)
     add_test(NAME wlc_gles_shader_manager_smoke COMMAND wlc_gles_shader_manager_smoke)
+
+    add_executable(wlc_custom_shader_registry_smoke
+        src/test/custom_shader_registry_smoke.cpp
+        src/main/cpp/wlc_custom_shader_registry.cpp
+    )
+    target_include_directories(wlc_custom_shader_registry_smoke PRIVATE src/main/cpp)
+    target_compile_features(wlc_custom_shader_registry_smoke PRIVATE cxx_std_17)
+    target_compile_options(wlc_custom_shader_registry_smoke PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME wlc_custom_shader_registry_smoke COMMAND wlc_custom_shader_registry_smoke)
 endif()
 
 # The final Android facade keeps the existing libwlc_graphics.so name and
@@ -154,6 +163,7 @@ if(ANDROID)
         SHARED
         src/main/cpp/wlc_gles_shader.cpp
         src/main/cpp/wlc_gles_shader_manager.cpp
+        src/main/cpp/wlc_custom_shader_registry.cpp
         src/main/cpp/wlc_gles_texture.cpp
         src/main/cpp/wlc_gles_texture_resource_adapter.cpp
         src/main/cpp/wlc_gles_texture_sampling_adapter.cpp
