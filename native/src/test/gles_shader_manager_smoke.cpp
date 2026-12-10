@@ -217,5 +217,18 @@ int main() {
     assert(deleteProgramCalls == programsDeletedBeforePipeline + 1);
     assert(bufferDeleteCalls == 1 && textureDeleteCalls == 1);
     pipelineManager.shutdown(true);
+
+    // The same descriptor must select its explicit GLES 3.0 source profile.
+    assert(pipelineManager.initialize(WlcGlesShaderProfile::GLES3, 5));
+    WlcGlesTexturePipeline es3Pipeline{};
+    assert(wlc_gles_texture_pipeline_ensure(pipelineContext, &es3Pipeline));
+    assert(es3Pipeline.shaderHandle != 0 && pipelineManager.size() == 1);
+    assert(pipelineManager.bind(es3Pipeline.shaderHandle));
+    assert(currentProgram == es3Pipeline.shaderProgram);
+    pipelineManager.unbind();
+    assert(currentProgram == 0);
+    wlc_gles_texture_pipeline_destroy(&es3Pipeline);
+    assert(pipelineManager.size() == 0);
+    pipelineManager.shutdown(true);
     return 0;
 }
