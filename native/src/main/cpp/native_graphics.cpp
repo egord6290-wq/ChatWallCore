@@ -208,8 +208,6 @@ void rendererBackendMarkContextLost(void* userData) {
     auto* session = static_cast<RenderSession*>(userData);
     if (session == nullptr || session->state != WLC_GRAPHICS_SESSION_READY) return;
     session->state = WLC_GRAPHICS_SESSION_CONTEXT_LOST;
-    setLastError("OpenGL ES reported GL_CONTEXT_LOST; session is terminal until detach");
-    logError("OpenGL ES reported GL_CONTEXT_LOST; session is terminal until detach");
 }
 
 WlcRendererBackendContext rendererBackendContext(RenderSession* session) {

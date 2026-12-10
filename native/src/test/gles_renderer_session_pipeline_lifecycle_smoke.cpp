@@ -88,7 +88,7 @@ void wlc_gles_active_texture(GLenum) {}
 void wlc_gles_disable(GLenum) {}
 
 bool wlc_gles_error_check(const WlcGlesErrorContext&, const char*) { return true; }
-void wlc_gles_error_clear() {}
+bool wlc_gles_error_clear(const WlcGlesErrorContext&) { return true; }
 bool wlc_gles_texture_format_resolve(int32_t format, WlcGlesTextureFormat* output) {
     if (!output || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) return false;
     output->internalFormat = GL_RGBA; output->externalFormat = GL_RGBA;
