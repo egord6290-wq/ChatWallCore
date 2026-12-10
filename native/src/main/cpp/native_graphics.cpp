@@ -150,7 +150,7 @@ void destroySession(RenderSession* session) {
         }
         session->resources.renderTargetPool.clear();
         session->resources.renderTargetPoolBytes = 0;
-        session->renderer.destroy();
+        session->renderer.destroyBlur();
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
             if (entry.second.backendTexture != 0) {
@@ -159,6 +159,7 @@ void destroySession(RenderSession* session) {
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
+        session->renderer.destroyTexturePipeline();
     }
 
     if (session->platform.destroy != nullptr) {
