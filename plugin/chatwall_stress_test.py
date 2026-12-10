@@ -123,6 +123,8 @@ class StressTestSession(object):
         self.lock = threading.RLock()
         self.ops = queue.Queue()
         self.click_callbacks = []
+        self.view_generation = 1
+        self.texture_callback_refs = []
         self.texture_callbacks = _TextureCallbacks(self, self.view_generation)
         self.texture_callback_refs.append(self.texture_callbacks)
         self.dismiss_callback = _DialogDismiss(self)
@@ -139,8 +141,6 @@ class StressTestSession(object):
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
-        self.view_generation = 1
-        self.texture_callback_refs = []
         self.activity = None
         self.texture_parent = None
         self.texture_layout_params = None
