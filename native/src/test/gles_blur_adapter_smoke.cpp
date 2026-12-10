@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "CHECK failed at %d: %s\\n", __LINE__, #condition); return __LINE__; } } while (0)
 
 namespace {
 
