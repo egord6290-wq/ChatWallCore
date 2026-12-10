@@ -624,7 +624,7 @@ class StressTestSession(object):
                 self._attach_and_smoke(
                     new_surface_texture, dimensions[0], dimensions[1],
                     "textureview-recreate-%d" % cycle,
-                    visual_cycle=100 + cycle,
+                    visual_cycle=cycle,
                     visual_label="SurfaceTexture recreation",
                 )
                 if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
