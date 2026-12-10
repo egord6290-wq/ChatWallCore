@@ -135,8 +135,7 @@ bool wlc_gles_texture_pipeline_ensure(
     };
     pipeline->vertexBuffer = wlc_gles_buffer_create(
             GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-    pipeline->defaultTexture = wlc_gles_texture_create(
-            GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+    pipeline->defaultTexture = wlc_gles_texture_create(WlcTextureSampling{});
     if (pipeline->vertexBuffer == 0 || pipeline->defaultTexture == 0) {
         setError(context, "Unable to allocate texture pipeline resources");
         destroyObjects(pipeline);
