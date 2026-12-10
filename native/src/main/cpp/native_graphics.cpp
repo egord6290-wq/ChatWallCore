@@ -926,6 +926,8 @@ extern "C" bool wlc_graphics_internal_execute_effects(
         return false;
     }
 
+    // Stable built-in IDs: 0 normal, 1 tint, 2 gaussian_blur, 3 color_adjust.
+    // Color Adjust packs brightness, contrast, saturation; slot four is reserved.
     static const char* const passIds[] = {"normal", "tint", "gaussian_blur", "color_adjust"};
     static const uint32_t parameterCounts[] = {0, 4, 1, 3};
     WlcEffectsPass passes[WLC_EFFECTS_MAX_PASSES]{};
