@@ -746,6 +746,7 @@ class _NativeStillWall:
         except Exception as e:
             self._diag("attach-or-first-render-error", expected_generation=generation, error=str(e))
             self.log("Native chat renderer error: " + str(e))
+            self._recover_lost_surface(generation, "attach-first-render-error")
 
     def on_surface_created(self, surface):
         self._diag("surface-created-callback", wrapper=self._diag_token(surface))
@@ -771,12 +772,60 @@ class _NativeStillWall:
             generation = self.generation
         self._enqueue(self._render_worker, generation)
 
+    def _recover_lost_surface(self, generation, reason):
+        if not self._attached or self._attached_surface is None:
+            return False
+        with self._lock:
+            if (self.closed or not self.active or not self.surface_valid
+                    or generation != self.generation):
+                return False
+            surface = self._attached_surface
+        try:
+            if not bool(surface.isValid()):
+                self._diag("recovery-deferred", reason=reason, surface_valid=False)
+                return False
+            Integer = jclass("java.lang.Integer")
+            state = int(self._future("session_state", Integer(self.renderer_id)))
+            if state not in (1, 2):
+                return False
+            state_name = "surface-lost" if state == 1 else "context-lost"
+            self._diag("recovery-start", reason=reason, failure=state_name,
+                       surface=self._diag_token(surface))
+            new_session = int(self._future(
+                "recover_surface", Integer(self.renderer_id), surface) or 0)
+            if new_session <= 0:
+                self._attached = False
+                self.wallpaper_texture = self.overlay_texture = 0
+                self._diag("recovery-attach-failed", failure=state_name)
+                return False
+            # GPU handles belong to the old EGL context. Keep the CPU Bitmap cache,
+            # but force all GPU resources to be recreated in the new session.
+            self.wallpaper_texture = self.overlay_texture = 0
+            self._attached = True
+            self._attached_surface = surface
+            self._perf_attach_at = time.monotonic()
+            self._diag("recovery-complete", failure=state_name, session=new_session)
+            self._render(generation)
+            return True
+        except Exception as e:
+            self._diag("recovery-error", reason=reason, error=str(e))
+            self.log("Native EGL recovery failed: " + str(e))
+            return False
+
     def _render_worker(self, generation):
+        with self._lock:
+            can_attach = (not self.closed and self.active and self.surface_valid
+                          and generation == self.generation and not self._attached)
+            surface = self.surface
+        if can_attach and surface is not None:
+            self._attach_worker(surface, generation)
+            return
         try:
             self._render(generation)
         except Exception as e:
             self._diag("render-error", expected_generation=generation, error=str(e))
             self.log("Native redraw error: " + str(e))
+            self._recover_lost_surface(generation, "render-error")
 
     def on_surface_destroyed(self):
         self._diag("surface-destroyed-callback")
