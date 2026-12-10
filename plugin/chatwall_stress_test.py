@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0-runtime-build1"
-__build_marker__ = "20261210-stress-runtime-001"
+__version__ = "0.1.0-runtime-build2"
+__build_marker__ = "20261210-stress-runtime-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -178,9 +178,13 @@ class StressTestSession(object):
             try:
                 function(*args)
             except Exception as error:
-                self.log("ERROR", str(error))
+                if "ChatWallEngine disappeared" in str(error):
+                    self.log("ENGINE_GONE", str(error))
+                    self.report("INTERRUPTED", "Engine plugin disappeared; queued work cancelled.")
+                else:
+                    self.log("ERROR", str(error))
+                    self.report("FAIL", "worker: " + str(error))
                 self.plugin.log_exception("Worker operation failed", error, self.run_id)
-                self.report("FAIL", "worker: " + str(error))
                 self.set_status("Ошибка: " + str(error))
                 with self.lock:
                     if not self.closed:
@@ -194,6 +198,11 @@ class StressTestSession(object):
                         self.ops.put(None)
 
     def _invoke(self, name, *args):
+        # Teardown and frame-end remain best-effort callable through the captured
+        # API snapshot after Engine unload; new work requires the same live instance.
+        cleanup_methods = ("frame_end", "delete_texture", "detach_surface", "destroy_renderer", "last_error")
+        if name not in cleanup_methods and not self.plugin.engine_is_current(self.runtime):
+            raise RuntimeError("ChatWallEngine disappeared during the run; new operations were stopped.")
         method = self.api.get(name)
         if method is None:
             raise RuntimeError("ChatWallEngine API method is missing: " + name)
@@ -270,13 +279,19 @@ class StressTestSession(object):
             return
         Surface = _J("android.view.Surface")
         surface = Surface(surface_texture)
-        self.log("STAGE", "01/05 Create renderer")
         try:
-            renderer = int(self._invoke("create_renderer"))
-            if renderer <= 0:
-                raise RuntimeError("Engine returned invalid renderer handle")
-            self.renderer_id = renderer
-            self.report("PASS", "create_renderer -> " + str(renderer))
+            if self.session_id > 0 or self.surface is not None:
+                self._detach_surface_worker()
+            if self.renderer_id <= 0:
+                self.log("STAGE", "01/05 Create renderer")
+                renderer = int(self._invoke("create_renderer"))
+                if renderer <= 0:
+                    raise RuntimeError("Engine returned invalid renderer handle")
+                self.renderer_id = renderer
+                self.report("PASS", "create_renderer -> " + str(renderer))
+            else:
+                self.log("STAGE", "01/05 Reuse renderer after Surface recreation")
+                self.report("PASS", "reusing renderer -> " + str(self.renderer_id))
 
             self.log("STAGE", "02/05 Attach diagnostic Surface")
             attached = int(self._future(
@@ -293,7 +308,8 @@ class StressTestSession(object):
             if texture <= 0:
                 raise RuntimeError("GPU texture allocation failed: " + self._native_error())
             self.texture_id = texture
-            self.bitmap = self._make_test_bitmap()
+            if self.bitmap is None:
+                self.bitmap = self._make_test_bitmap()
             uploaded = bool(self._future(
                 "upload_bitmap", Integer(self.renderer_id),
                 Long(self.texture_id), self.bitmap,
@@ -663,6 +679,18 @@ class ChatWallStressTestPlugin(BasePlugin):
         self.log("UI: resolved Activity from " + source)
         return activity
 
+    def engine_is_current(self, runtime):
+        module = sys.modules.get("chatwall_engine")
+        active = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        expected = runtime.get("_engine_instance")
+        if active is None or expected is None or active is not expected:
+            return False
+        getter = getattr(active, "get_runtime_api", None)
+        try:
+            return callable(getter) and getter() is not None
+        except Exception:
+            return False
+
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
         engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
@@ -680,6 +708,7 @@ class ChatWallStressTestPlugin(BasePlugin):
         if missing:
             raise RuntimeError("Engine API неполон; отсутствуют: " + ", ".join(missing))
         runtime = dict(runtime)
+        runtime["_engine_instance"] = engine
         runtime["plugin_version"] = getattr(module, "__version__", "unknown")
         self.log("ENGINE: handshake OK; plugin=%s native=%s api=%s" % (
             runtime["plugin_version"], runtime.get("version", "unknown"), api_version
