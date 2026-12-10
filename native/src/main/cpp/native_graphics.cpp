@@ -1325,7 +1325,7 @@ extern "C" void wlc_graphics_internal_get_last_error(char* output, size_t capaci
 extern "C" uint32_t wlc_graphics_internal_session_state(WlcSessionId id) {
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionAnyLocked(id);
-    return session == nullptr ? WLC_GRAPHICS_SESSION_UNKNOWN
+    return session == nullptr ? static_cast<uint32_t>(WLC_GRAPHICS_SESSION_UNKNOWN)
                               : static_cast<uint32_t>(session->state);
 }
 

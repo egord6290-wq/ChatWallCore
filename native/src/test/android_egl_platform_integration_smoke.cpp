@@ -140,7 +140,7 @@ EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, void*, const EGLint*) {
 }
 EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context) {
     record(context == EGL_NO_CONTEXT ? "egl_unbind" : "egl_make_current");
-    if (!g->makeCurrentSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
+    if (!g->makeCurrentSucceeds) { if (g->error == EGL_SUCCESS) g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
     return EGL_TRUE;
 }
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) {
