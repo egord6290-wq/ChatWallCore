@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ChatWallStressTest — standalone on-device Engine API and GLES smoke tester."""
 import datetime
+import math
 import os
 import queue
 import sys
@@ -22,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.0-effects-chain-stress-build1"
-__build_marker__ = "20261211-stress-effects-chain-001"
+__version__ = "0.6.1-effects-reference-verify-build1"
+__build_marker__ = "20261211-stress-effects-reference-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -34,13 +35,13 @@ _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
 _EFFECTS_STRESS_CYCLES = 2
 _EFFECTS_STRESS_PROFILES = (
-    ("normal-1", (0,), (0.0, 0.0, 0.0, 0.0), "match"),
-    ("tint-1", (1,), (0.72, 0.88, 1.0, 1.0), "different"),
+    ("normal-1", (0,), (0.0, 0.0, 0.0, 0.0), "reference"),
+    ("tint-1", (1,), (0.72, 0.88, 1.0, 1.0), "reference"),
     ("normal-tint-blur-3", (0, 1, 2), (
         0.0, 0.0, 0.0, 0.0,
         0.82, 0.68, 1.0, 1.0,
         20.0, 0.0, 0.0, 0.0,
-    ), "different"),
+    ), "reference"),
     ("mixed-chain-8", (0, 1, 0, 2, 1, 0, 2, 1), (
         0.0, 0.0, 0.0, 0.0,
         0.88, 0.72, 1.0, 1.0,
@@ -50,7 +51,7 @@ _EFFECTS_STRESS_PROFILES = (
         0.0, 0.0, 0.0, 0.0,
         20.0, 0.0, 0.0, 0.0,
         0.72, 0.90, 1.0, 1.0,
-    ), "different"),
+    ), "reference"),
 )
 _TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
 _REQUIRED_API = (
@@ -360,8 +361,168 @@ class StressTestSession(object):
             for y in range(4)
         ]
 
-    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle", visual_mode="match"):
-        expected = self._visual_sample_grid(expected_bitmap)
+    @staticmethod
+    def _reference_quantize(value):
+        return max(0, min(255, int(float(value) + 0.5)))
+
+    @staticmethod
+    def _reference_sample_linear(image, x, y):
+        height = len(image)
+        width = len(image[0])
+        x = max(0.0, min(float(width - 1), float(x)))
+        y = max(0.0, min(float(height - 1), float(y)))
+        x0 = int(math.floor(x))
+        y0 = int(math.floor(y))
+        x1 = min(width - 1, x0 + 1)
+        y1 = min(height - 1, y0 + 1)
+        tx = x - float(x0)
+        ty = y - float(y0)
+        p00 = image[y0][x0]
+        p10 = image[y0][x1]
+        p01 = image[y1][x0]
+        p11 = image[y1][x1]
+        result = []
+        for channel in range(4):
+            top = float(p00[channel]) * (1.0 - tx) + float(p10[channel]) * tx
+            bottom = float(p01[channel]) * (1.0 - tx) + float(p11[channel]) * tx
+            result.append(top * (1.0 - ty) + bottom * ty)
+        return result
+
+    def _reference_bitmap_pixels(self, bitmap):
+        width = int(bitmap.getWidth())
+        height = int(bitmap.getHeight())
+        Array = _J("java.lang.reflect.Array")
+        pixels = Array.newInstance(Integer.TYPE, width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        image = []
+        for y in range(height):
+            row = []
+            for x in range(width):
+                value = int(Array.getInt(pixels, y * width + x))
+                row.append((
+                    (value >> 16) & 255,
+                    (value >> 8) & 255,
+                    value & 255,
+                    (value >> 24) & 255,
+                ))
+            image.append(row)
+        return image
+
+    def _reference_blur(self, source, radius):
+        width = len(source[0])
+        height = len(source)
+        iterations = 2 if int(radius) > 8 else 1
+        iteration_scale = math.sqrt(float(iterations))
+        sigma = max(0.65, float(radius) / (3.0 * iteration_scale))
+        sample_step = max(0.75, float(radius) / (6.0 * iteration_scale))
+        weights = []
+        weight_sum = 0.0
+        for tap in range(7):
+            distance = float(tap) * sample_step
+            weight = math.exp(-(distance * distance) / (2.0 * sigma * sigma))
+            weights.append(weight)
+            weight_sum += (1.0 if tap == 0 else 2.0) * weight
+        weights = [weight / weight_sum for weight in weights]
+
+        def convolve(image, horizontal):
+            output = []
+            for y in range(height):
+                row = []
+                for x in range(width):
+                    red = green = blue = alpha = 0.0
+                    for tap in range(-6, 7):
+                        offset = float(tap) * sample_step
+                        sample = self._reference_sample_linear(
+                            image,
+                            float(x) + offset if horizontal else float(x),
+                            float(y) if horizontal else float(y) + offset,
+                        )
+                        weight = weights[abs(tap)]
+                        sample_alpha = sample[3]
+                        red += sample[0] * sample_alpha * weight
+                        green += sample[1] * sample_alpha * weight
+                        blue += sample[2] * sample_alpha * weight
+                        alpha += sample_alpha * weight
+                    if alpha > 0.0001:
+                        pixel = (
+                            self._reference_quantize(red / alpha),
+                            self._reference_quantize(green / alpha),
+                            self._reference_quantize(blue / alpha),
+                            self._reference_quantize(alpha),
+                        )
+                    else:
+                        pixel = (0, 0, 0, 0)
+                    row.append(pixel)
+                output.append(row)
+            return output
+
+        # The destination-preserving Engine path uses one horizontal/vertical
+        # 13-tap pair. Its radius>8 policy adjusts sigma/sample spacing; it does
+        # not execute a second pair in this API path.
+        scratch = convolve(source, True)
+        return convolve(scratch, False)
+
+    def _effects_reference_grid(self, pass_types, parameters):
+        if self.bitmap is None:
+            raise RuntimeError("CPU Effects reference requires the uploaded calibration Bitmap.")
+        image = self._reference_bitmap_pixels(self.bitmap)
+        parameter_index = 0
+        for pass_type in pass_types:
+            pass_type = int(pass_type)
+            if pass_type == 0:
+                image = [[tuple(pixel) for pixel in row] for row in image]
+            elif pass_type == 1:
+                if parameter_index + 4 > len(parameters):
+                    raise RuntimeError("CPU reference: incomplete Tint parameters.")
+                tint = tuple(float(value) for value in parameters[parameter_index:parameter_index + 4])
+                parameter_index += 4
+                tinted = []
+                for row in image:
+                    tinted_row = []
+                    for pixel in row:
+                        tinted_row.append(tuple(
+                            self._reference_quantize(float(pixel[channel]) * tint[channel])
+                            for channel in range(4)
+                        ))
+                    tinted.append(tinted_row)
+                image = tinted
+            elif pass_type == 2:
+                if parameter_index >= len(parameters):
+                    raise RuntimeError("CPU reference: missing Gaussian Blur radius.")
+                radius = int(float(parameters[parameter_index]))
+                parameter_index += 1
+                if radius < 1 or radius > 24:
+                    raise RuntimeError("CPU reference: Gaussian Blur radius is outside Engine limits.")
+                image = self._reference_blur(image, radius)
+            else:
+                raise RuntimeError("CPU reference: unsupported Effects pass type %d." % pass_type)
+        if parameter_index != len(parameters):
+            raise RuntimeError("CPU reference did not consume the complete parameter array.")
+
+        view = self.texture_view
+        view_width = int(view.getWidth()) if view is not None else int(self.bitmap.getWidth())
+        view_height = int(view.getHeight()) if view is not None else int(self.bitmap.getHeight())
+        if view_width <= 0 or view_height <= 0:
+            raise RuntimeError("CPU reference cannot resolve TextureView dimensions.")
+        image_width = len(image[0])
+        image_height = len(image)
+        expected = []
+        for grid_y in range(4):
+            screen_y = int((float(grid_y) + 0.5) * float(view_height) / 4.0)
+            texture_y = ((float(screen_y) + 0.5) / float(view_height)) * float(image_height) - 0.5
+            row = []
+            for grid_x in range(4):
+                screen_x = int((float(grid_x) + 0.5) * float(view_width) / 4.0)
+                texture_x = ((float(screen_x) + 0.5) / float(view_width)) * float(image_width) - 0.5
+                pixel = self._reference_sample_linear(image, texture_x, texture_y)
+                row.append(tuple(
+                    max(0, min(31, int(float(pixel[channel]) * 31.0 / 255.0 + 0.5)))
+                    for channel in range(3)
+                ))
+            expected.append(row)
+        return expected
+
+    def _arm_visual_expected_grid(self, expected, cycle, visual_label, visual_mode):
         with self.lock:
             self.visual_event.clear()
             self.visual_expected = expected
@@ -369,7 +530,18 @@ class StressTestSession(object):
             self.visual_result = None
             self.visual_mode = str(visual_mode)
             self.visual_armed = True
-        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s mode=%s cycle=%d generation=%d." % (str(visual_label), str(visual_mode), int(cycle), self.view_generation))
+        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s mode=%s cycle=%d generation=%d." % (
+            str(visual_label), str(visual_mode), int(cycle), self.view_generation,
+        ))
+
+    def _arm_visual_reference_verification(self, expected_grid, cycle, visual_label):
+        if not expected_grid or len(expected_grid) != 4:
+            raise RuntimeError("CPU Effects reference grid is not a 4x4 sample set.")
+        self._arm_visual_expected_grid(expected_grid, cycle, visual_label, "reference")
+
+    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle", visual_mode="match"):
+        expected = self._visual_sample_grid(expected_bitmap)
+        self._arm_visual_expected_grid(expected, cycle, visual_label, visual_mode)
 
     def on_surface_updated(self, generation):
         with self.lock:
@@ -402,17 +574,53 @@ class StressTestSession(object):
                                 count += 1
                     matches = max(matches, count)
             unique_colors = len(set(pixel for row in observed for pixel in row))
-            if visual_mode == "different":
+            if visual_mode == "reference":
+                best_matches = -1
+                best_max_error = 999
+                best_total_error = 999999
+                for flip_y in (False, True):
+                    for flip_x in (False, True):
+                        candidate_matches = 0
+                        candidate_max_error = 0
+                        candidate_total_error = 0
+                        for y in range(4):
+                            for x in range(4):
+                                expected_y = 3 - y if flip_y else y
+                                expected_x = 3 - x if flip_x else x
+                                target = expected[expected_y][expected_x]
+                                actual = observed[y][x]
+                                deltas = [abs(int(actual[channel]) - int(target[channel])) for channel in range(3)]
+                                pixel_error = max(deltas)
+                                candidate_max_error = max(candidate_max_error, pixel_error)
+                                candidate_total_error += sum(deltas)
+                                if pixel_error <= 2:
+                                    candidate_matches += 1
+                        if (candidate_matches > best_matches
+                                or (candidate_matches == best_matches and candidate_total_error < best_total_error)):
+                            best_matches = candidate_matches
+                            best_max_error = candidate_max_error
+                            best_total_error = candidate_total_error
+                matches = best_matches
+                mean_error = float(best_total_error) / 48.0
+                passed = matches >= 14 and unique_colors >= 4
+                result = {
+                    "passed": passed,
+                    "matches": matches,
+                    "unique_colors": unique_colors,
+                    "cycle": cycle,
+                    "mode": visual_mode,
+                    "max_channel_error": best_max_error,
+                    "mean_channel_error": mean_error,
+                    "tolerance": 2,
+                }
+            elif visual_mode == "different":
                 passed = matches <= 8 and unique_colors >= 6
+                result = {"passed": passed, "matches": matches, "unique_colors": unique_colors,
+                          "cycle": cycle, "mode": visual_mode}
             else:
                 passed = matches >= 12 and unique_colors >= 6
-            result = {
-                "passed": passed,
-                "matches": matches,
-                "unique_colors": unique_colors,
-                "cycle": cycle,
-                "mode": visual_mode,
-            }
+                result = {"passed": passed, "matches": matches, "unique_colors": unique_colors,
+                          "cycle": cycle, "mode": visual_mode}
         except Exception as error:
             result = {"passed": False, "error": str(error), "cycle": cycle}
         finally:
@@ -425,9 +633,15 @@ class StressTestSession(object):
             self.visual_result = result
         event.set()
         if result.get("passed"):
-            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d mode=%s matches=%d/16 unique_colors=%d." % (
-                cycle, visual_mode, result["matches"], result["unique_colors"],
-            ))
+            if visual_mode == "reference":
+                self.log("VISUAL", "TextureView output matched CPU reference: cycle=%d matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31 unique_colors=%d." % (
+                    cycle, result["matches"], result["tolerance"], result["max_channel_error"],
+                    result["mean_channel_error"], result["unique_colors"],
+                ))
+            else:
+                self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d mode=%s matches=%d/16 unique_colors=%d." % (
+                    cycle, visual_mode, result["matches"], result["unique_colors"],
+                ))
         else:
             self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
 
@@ -446,9 +660,15 @@ class StressTestSession(object):
             detail = str(result) if result else "TextureView callback returned no verification result."
             self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
             raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
-        self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
-            str(visual_label), int(cycle), result["matches"], result["unique_colors"],
-        ))
+        if result.get("mode") == "reference":
+            self.report("PASS", "VISUAL PASS: %s cycle %d; reference_matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31" % (
+                str(visual_label), int(cycle), result["matches"], result["tolerance"],
+                result["max_channel_error"], result["mean_channel_error"],
+            ))
+        else:
+            self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
+                str(visual_label), int(cycle), result["matches"], result["unique_colors"],
+            ))
 
     def request_effects_stress(self):
         with self.lock:
@@ -485,12 +705,11 @@ class StressTestSession(object):
             Array.setFloat(float_values, int(index), float(value))
         return int_values, float_values
 
-    def _present_effect_target(self, target_id, cycle, profile_name, visual_mode):
+    def _present_effect_target(self, target_id, cycle, profile_name, expected_grid):
         renderer = Integer(self.renderer_id)
-        self._arm_visual_verification(
-            self.bitmap, cycle,
+        self._arm_visual_reference_verification(
+            expected_grid, cycle,
             visual_label="Effects " + str(profile_name),
-            visual_mode=visual_mode,
         )
         begun = bool(self._future(
             "frame_begin", renderer,
@@ -544,10 +763,14 @@ class StressTestSession(object):
             if output_target <= 0:
                 raise RuntimeError("Effects output Render Target creation failed: " + self._native_error())
             self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
+            expected_grids = {}
+            for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
+                expected_grids[profile_name] = self._effects_reference_grid(pass_types, parameters)
+                self.log("REFERENCE", "CPU oracle generated for %s: 4x4 samples from uploaded Bitmap and Engine pass parameters." % str(profile_name))
             for cycle in range(1, _EFFECTS_STRESS_CYCLES + 1):
                 if self.closed:
                     raise RuntimeError("Effects Stress cancelled by window close")
-                for profile_name, pass_types, parameters, visual_mode in _EFFECTS_STRESS_PROFILES:
+                for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
                     if self.closed:
                         raise RuntimeError("Effects Stress cancelled by window close")
                     int_array, float_array = self._effect_java_arrays(pass_types, parameters)
@@ -561,7 +784,7 @@ class StressTestSession(object):
                             str(profile_name), len(pass_types), self._native_error(),
                         ))
                     passes_completed += len(pass_types)
-                    self._present_effect_target(output_target, cycle, profile_name, visual_mode)
+                    self._present_effect_target(output_target, cycle, profile_name, expected_grids[profile_name])
                     chains_completed += 1
                     self.report("PASS", "Effects chain %s completed; cycle=%d/%d passes=%d output_target=%d" % (
                         str(profile_name), cycle, _EFFECTS_STRESS_CYCLES,
