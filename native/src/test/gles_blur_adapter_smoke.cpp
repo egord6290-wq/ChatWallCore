@@ -226,6 +226,13 @@ int main() {
             && trace.lastViewportHeight == 600);
     trace.failShaderCompile = false;
 
+    // Program link failure deletes the partially created GL program.
+    trace.failProgramLink = true;
+    CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
+    CHECK(trace.failedProgramDeletes == 1);
+    CHECK(trace.lastError.find("synthetic program link failure") != std::string::npos);
+    trace.failProgramLink = false;
+
     // Missing required interface locations rejects and deletes the linked program.
     trace.missingLocation = "uDirection";
     CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
@@ -237,7 +244,7 @@ int main() {
     // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
     WlcGlesBlurTimings timings{};
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
-    CHECK(scratch.program != 0 && trace.programCreateCalls == 2);
+    CHECK(scratch.program != 0 && trace.programCreateCalls == 3);
     CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
     CHECK(trace.drawCalls == 2 && timings.iterations == 1);
     CHECK(trace.drawFramebuffers.size() == 2);
