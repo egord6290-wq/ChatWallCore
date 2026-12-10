@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.3.0-lifecycle-build1"',
-    '__build_marker__ = "20261211-stress-lifecycle-001"',
+    '__version__ = "0.4.0-visual-verify-build1"',
+    '__build_marker__ = "20261211-stress-visual-verify-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -24,6 +24,11 @@ REQUIRED = (
     '_LIFECYCLE_STRESS_CYCLES = 3',
     'def request_lifecycle_stress(self):',
     'def _run_lifecycle_stress(self):',
+    'def on_surface_updated(self):',
+    'def _arm_visual_verification(self, expected_bitmap, cycle):',
+    'def _wait_visual_verification(self, cycle, timeout_seconds=3.0):',
+    'VISUAL PASS:',
+    'VISUAL FAIL:',
     'Surface detach/reattach',
     'renderer_recreated=0',
     'def request_texture_stress(self):',
