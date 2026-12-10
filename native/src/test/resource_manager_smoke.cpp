@@ -13,8 +13,8 @@ bool wlc_resource_manager_smoke_test() {
     if (resources.textureBytes != 4096) return false;
 
     RenderTargetPoolEntry target{};
-    target.textureId = 7;
-    target.framebufferId = 9;
+    target.textureHandle = 7;
+    target.framebufferHandle = 9;
     target.width = 32;
     target.height = 16;
     target.bytes = 2048;
@@ -23,7 +23,7 @@ bool wlc_resource_manager_smoke_test() {
 
     RenderTargetPoolEntry reused{};
     if (!resources.take_pooled_render_target(32, 16, &reused)) return false;
-    if (reused.textureId != target.textureId || reused.framebufferId != target.framebufferId) return false;
+    if (reused.textureHandle != target.textureHandle || reused.framebufferHandle != target.framebufferHandle) return false;
     if (resources.renderTargetPoolBytes != 0 || resources.renderTargetReuses != 1) return false;
 
     resources.release_active_bytes(4096);
