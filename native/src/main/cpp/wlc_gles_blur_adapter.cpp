@@ -3,8 +3,6 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_framebuffer.h"
-#include "wlc_gles_program.h"
-#include "wlc_gles_shader.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_shader_validation.h"
@@ -13,7 +11,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 
 namespace {
 
@@ -26,12 +23,6 @@ void setError(const WlcGlesBlurContext& context, const char* message) {
 bool checkError(const WlcGlesBlurContext& context, const char* operation) {
     return context.checkError != nullptr
             && context.checkError(context.userData, operation);
-}
-
-void logMessage(const WlcGlesBlurContext& context, const char* message) {
-    if (context.logMessage != nullptr) {
-        context.logMessage(context.userData, message);
-    }
 }
 
 void restoreDefaultTarget(const WlcGlesBlurContext& context,
@@ -166,8 +157,8 @@ bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
 void wlc_gles_blur_destroy(const WlcGlesBlurContext& context, WlcGlesBlurState* state) {
     if (state == nullptr) return;
     wlc_gles_blur_scratch_destroy(state);
-    if (state->shaderManager != nullptr && state->shaderHandle != 0
-            && !state->shaderManager->contextIsLost()) {
+    if (state->shaderManager != nullptr && state->shaderManager == context.shaderManager
+            && state->shaderHandle != 0 && !state->shaderManager->contextIsLost()) {
         state->shaderManager->release(state->shaderHandle);
     }
     state->shaderManager = nullptr;
