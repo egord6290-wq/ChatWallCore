@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.6.3-surface-lifecycle-unblock-build4"',
-    '__build_marker__ = "20261211-stress-surface-lifecycle-unblock-004"',
+    '__version__ = "0.6.4-effects-reference-kernel-optimized-build1"',
+    '__build_marker__ = "20261211-stress-effects-reference-kernel-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
