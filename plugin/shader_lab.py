@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.1-color-adjust-build1"
+__version__ = "0.2.2-color-adjust-sliders-build1"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -39,6 +39,7 @@ def _J(name):
 _TextureListener = _J("android.view.TextureView$SurfaceTextureListener")
 _ClickListener = _J("android.view.View$OnClickListener")
 _DismissListener = _J("android.content.DialogInterface$OnDismissListener")
+_SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")
 
 
 class _TextureCallbacks(dynamic_proxy(_TextureListener)):
@@ -77,6 +78,22 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
         self.session.close()
 
 
+class _SeekBarChange(dynamic_proxy(_SeekBarListener)):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def onProgressChanged(self, seek_bar, progress, from_user):
+        if from_user:
+            self.callback(int(progress))
+
+    def onStartTrackingTouch(self, seek_bar):
+        pass
+
+    def onStopTrackingTouch(self, seek_bar):
+        pass
+
+
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
@@ -97,6 +114,15 @@ class ShaderLabSession(object):
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
         self.color_adjust_preset = "neutral"
+        self.color_adjust_values = {
+            "brightness": 0.0,
+            "contrast": 1.0,
+            "saturation": 1.0,
+        }
+        self.color_adjust_revision = 0
+        self.color_adjust_render_pending = False
+        self.color_adjust_seekbars = {}
+        self.color_adjust_value_labels = {}
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -110,6 +136,7 @@ class ShaderLabSession(object):
         self.texture_callbacks = _TextureCallbacks(self)
         self.dismiss_callback = _DialogDismiss(self)
         self.click_callbacks = []
+        self.seek_callbacks = []
         self.log("Session created; renderer_id=" + str(self.renderer_id))
 
     def log(self, message):
@@ -310,15 +337,13 @@ class ShaderLabSession(object):
                 raise RuntimeError("Color Adjust output Render Target allocation failed")
             self.log("Color Adjust output target allocated: texture_id=" + str(
                 self.color_adjust_target_id))
-        presets = {
-            "neutral": (0.0, 1.0, 1.0),
-            "brightness": (0.18, 1.0, 1.0),
-            "contrast": (0.0, 1.55, 1.0),
-            "saturation": (0.0, 1.0, 1.65),
-        }
-        values = presets.get(self.color_adjust_preset)
-        if values is None:
-            raise RuntimeError("Unknown Color Adjust preset: " + str(self.color_adjust_preset))
+        with self.lock:
+            values = (
+                float(self.color_adjust_values["brightness"]),
+                float(self.color_adjust_values["contrast"]),
+                float(self.color_adjust_values["saturation"]),
+            )
+            preset = self.color_adjust_preset
         Array = _J("java.lang.reflect.Array")
         pass_types = Array.newInstance(Integer.TYPE, 1)
         pass_parameters = Array.newInstance(Float.TYPE, 4)
@@ -331,7 +356,7 @@ class ShaderLabSession(object):
         if not executed:
             raise RuntimeError("Color Adjust failed: " + self._read_last_error())
         self.log("Color Adjust completed: preset=%s brightness=%.2f contrast=%.2f saturation=%.2f source=%d output=%d" %
-                 (self.color_adjust_preset, values[0], values[1], values[2],
+                 (preset, values[0], values[1], values[2],
                   self.texture_id, self.color_adjust_target_id))
 
     def _draw_effect(self):
@@ -429,17 +454,97 @@ class ShaderLabSession(object):
             self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
 
+    def _schedule_color_adjust_render_locked(self):
+        self.color_adjust_revision += 1
+        if not self.color_adjust_render_pending:
+            self.color_adjust_render_pending = True
+            self.ops.put((self._render_color_adjust_latest, ()))
+
+    def _render_color_adjust_latest(self):
+        # Coalesce rapid SeekBar callbacks: at most one queued Color Adjust
+        # render exists, and the worker catches up to the latest parameter set.
+        while True:
+            with self.lock:
+                if self.closed or self.effect != "color_adjust":
+                    self.color_adjust_render_pending = False
+                    return
+                revision = self.color_adjust_revision
+            try:
+                self._render()
+            except Exception:
+                with self.lock:
+                    self.color_adjust_render_pending = False
+                raise
+            with self.lock:
+                if self.closed or self.effect != "color_adjust" or revision == self.color_adjust_revision:
+                    self.color_adjust_render_pending = False
+                    return
+
+    def set_color_adjust_parameter(self, name, value):
+        limits = {
+            "brightness": (-1.0, 1.0),
+            "contrast": (0.0, 2.0),
+            "saturation": (0.0, 2.0),
+        }
+        bounds = limits.get(name)
+        if bounds is None:
+            return
+        value = max(bounds[0], min(bounds[1], float(value)))
+        with self.lock:
+            if self.closed:
+                return
+            self.color_adjust_values[name] = value
+            self.color_adjust_preset = "custom"
+            self.effect = "color_adjust"
+            self._schedule_color_adjust_render_locked()
+        self.set_status(
+            "Color Adjust · яркость %.2f · контраст %.2f · насыщенность %.2f" % (
+                self.color_adjust_values["brightness"],
+                self.color_adjust_values["contrast"],
+                self.color_adjust_values["saturation"]))
+
     def select_color_adjust_preset(self, preset):
-        if preset not in ("neutral", "brightness", "contrast", "saturation"):
+        presets = {
+            "neutral": (0.0, 1.0, 1.0),
+            "brightness": (0.18, 1.0, 1.0),
+            "contrast": (0.0, 1.55, 1.0),
+            "saturation": (0.0, 1.0, 1.65),
+        }
+        values = presets.get(preset)
+        if values is None:
             return
         with self.lock:
             if self.closed:
                 return
             self.color_adjust_preset = preset
+            self.color_adjust_values = {
+                "brightness": values[0],
+                "contrast": values[1],
+                "saturation": values[2],
+            }
             self.effect = "color_adjust"
+            self._schedule_color_adjust_render_locked()
+
+        progress_values = {
+            "brightness": int(round(values[0] * 100.0 + 100.0)),
+            "contrast": int(round(values[1] * 100.0)),
+            "saturation": int(round(values[2] * 100.0)),
+        }
+        def update_controls():
+            for name, progress in progress_values.items():
+                seek_bar = self.color_adjust_seekbars.get(name)
+                if seek_bar is not None:
+                    seek_bar.setProgress(progress)
+                label = self.color_adjust_value_labels.get(name)
+                if label is not None:
+                    shown = values[0] if name == "brightness" else values[1] if name == "contrast" else values[2]
+                    label.setText(String(("%+.2f" if name == "brightness" else "%.2f") % shown))
+        try:
+            run_on_ui_thread(update_controls)
+        except Exception:
+            pass
         self.log("Color Adjust preset selected: " + preset)
         self.set_status("Color Adjust · " + preset)
-        self.enqueue(self._render)
 
     def select_effect(self, effect):
         if effect not in self.EFFECTS:
@@ -733,6 +838,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             LinearLayout = _J("android.widget.LinearLayout")
             Button = _J("android.widget.Button")
             TextView = _J("android.widget.TextView")
+            SeekBar = _J("android.widget.SeekBar")
             TextureView = _J("android.view.TextureView")
             LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
 
@@ -787,10 +893,62 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 session.click_callbacks.append(callback)
                 button.setOnClickListener(callback)
                 color_adjust_controls.addView(button, LayoutParams(0, -2, 1.0))
-            add_color_preset_button("Color Adjust", "neutral")
+            add_color_preset_button("Нейтрально", "neutral")
             add_color_preset_button("Яркость +", "brightness")
             add_color_preset_button("Контраст", "contrast")
             add_color_preset_button("Цветность", "saturation")
+
+            color_adjust_heading = TextView(activity)
+            color_adjust_heading.setText(String("Color Adjust · ручная настройка"))
+            color_adjust_heading.setTextSize(13)
+            color_adjust_heading.setPadding(0, 8, 0, 2)
+            controls.addView(color_adjust_heading, LayoutParams(-1, -2))
+
+            density = float(activity.getResources().getDisplayMetrics().density)
+            def dp(value):
+                return int(value * density + 0.5)
+
+            def add_color_adjust_slider(name, title, initial_progress):
+                row = LinearLayout(activity)
+                row.setOrientation(LinearLayout.HORIZONTAL)
+                row.setPadding(0, dp(1), 0, dp(1))
+
+                title_view = TextView(activity)
+                title_view.setText(String(title))
+                title_view.setTextSize(12)
+                title_view.setGravity(16)
+                row.addView(title_view, LayoutParams(dp(92), dp(40)))
+
+                seek_bar = SeekBar(activity)
+                seek_bar.setMax(200)
+                seek_bar.setProgress(initial_progress)
+                row.addView(seek_bar, LayoutParams(0, dp(40), 1.0))
+
+                value_view = TextView(activity)
+                value_view.setTextSize(12)
+                value_view.setGravity(17)
+                initial_value = ((initial_progress - 100) / 100.0
+                                 if name == "brightness" else initial_progress / 100.0)
+                value_view.setText(String(("%+.2f" if name == "brightness" else "%.2f") % initial_value))
+                row.addView(value_view, LayoutParams(dp(48), dp(40)))
+
+                def on_progress(progress, selected=name, value_label=value_view):
+                    value = ((progress - 100) / 100.0
+                             if selected == "brightness" else progress / 100.0)
+                    value_label.setText(String(("%+.2f" if selected == "brightness" else "%.2f") % value))
+                    session.set_color_adjust_parameter(selected, value)
+
+                callback = _SeekBarChange(on_progress)
+                session.seek_callbacks.append(callback)
+                seek_bar.setOnSeekBarChangeListener(callback)
+                session.color_adjust_seekbars[name] = seek_bar
+                session.color_adjust_value_labels[name] = value_view
+                controls.addView(row, LayoutParams(-1, -2))
+
+            add_color_adjust_slider("brightness", "Яркость", 100)
+            add_color_adjust_slider("contrast", "Контраст", 100)
+            add_color_adjust_slider("saturation", "Насыщенность", 100)
+
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
@@ -825,7 +983,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain и Color Adjust с четырьмя пресетами. Требуется ChatWallEngine с Effects API Color Adjust.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain, четыре пресета и ручные слайдеры яркости, контраста и насыщенности. Требуется ChatWallEngine с Effects API Color Adjust.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
