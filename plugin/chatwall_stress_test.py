@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.5-lazy-effects-reference-build1"
-__build_marker__ = "20261211-stress-lazy-effects-reference-001"
+__version__ = "0.6.6-multiconsumer-integration-build1"
+__build_marker__ = "20261211-stress-multiconsumer-integration-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -165,6 +165,8 @@ class StressTestSession(object):
         self.surface_texture_stress_active = False
         self.effects_stress_queued = False
         self.effects_stress_active = False
+        self.multiconsumer_stress_queued = False
+        self.multiconsumer_stress_active = False
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -762,6 +764,9 @@ class StressTestSession(object):
 
     def request_effects_stress(self):
         with self.lock:
+            if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
+                self.log("INTEGRATION", "request_effects_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
+                return
             if self.closed:
                 self.log("EFFECTS", "Effects Stress request ignored: run is closing.")
                 return
@@ -917,8 +922,71 @@ class StressTestSession(object):
         if primary_error is not None:
             raise primary_error
 
+    def request_multiconsumer_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("INTEGRATION", "Multi-consumer request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("INTEGRATION", "Multi-consumer Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if (self.multiconsumer_stress_queued or self.multiconsumer_stress_active
+                    or self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("INTEGRATION", "Multi-consumer Stress ignored: another suite is queued/running.")
+                return
+            self.multiconsumer_stress_queued = True
+            self.ops.put((self._run_multiconsumer_stress, ()))
+
+    def _run_multiconsumer_stress(self):
+        with self.lock:
+            self.multiconsumer_stress_queued = False
+            if self.closed:
+                return
+            self.multiconsumer_stress_active = True
+        if "Multi-consumer Integration Stress" not in self.suites_run:
+            self.suites_run.append("Multi-consumer Integration Stress")
+        self.log("STAGE", "Multi-consumer Integration Stress started: existing consumer coexistence; bounded Texture + Effects workload.")
+        self.log("INTEGRATION", "Keep ChatLiveWallpapers enabled with an active wallpaper. Keep Shader Lab active too if available. Do not unload or reload any plugin during this run.")
+        self.report("MANUAL", "Precondition: ChatLiveWallpapers must remain active with a wallpaper assigned; Shader Lab is optional.")
+        self.set_status("Multi-consumer · проверка совместной работы плагинов")
+        primary_error = None
+        try:
+            if not self.plugin.engine_is_current(self.runtime):
+                raise RuntimeError("Engine Runtime API instance changed before integration workload.")
+            self.report("PASS", "StressTest resolved the currently active ChatWallEngine Runtime API instance.")
+            self._run_texture_stress()
+            if self.closed:
+                raise RuntimeError("Multi-consumer Stress cancelled after Texture workload.")
+            if not self.plugin.engine_is_current(self.runtime):
+                raise RuntimeError("Engine Runtime API instance changed after Texture workload.")
+            self._run_effects_stress()
+            if self.closed:
+                raise RuntimeError("Multi-consumer Stress cancelled after Effects workload.")
+            if not self.plugin.engine_is_current(self.runtime):
+                raise RuntimeError("Engine Runtime API instance changed after Effects workload.")
+            self.report("PASS", "StressTest-owned renderer/session remained usable through the bounded Texture + Effects workload; Engine API identity remained stable.")
+            self.report("MANUAL", "After closing this diagnostic window, confirm ChatLiveWallpapers wallpaper playback and any active Shader Lab preview continue normally. External renderer handles are not exposed by the public API and were not introspected.")
+            self.set_status("Multi-consumer workload завершён · нужна ручная проверка внешних плагинов")
+            self.log("STAGE", "Multi-consumer Integration Stress workload completed; external consumer continuity remains a manual device assertion.")
+        except Exception as error:
+            primary_error = error
+            self.report("FAIL", "Multi-consumer Integration Stress failed: " + str(error))
+            self.set_status("Multi-consumer Stress: ошибка — " + str(error))
+        finally:
+            with self.lock:
+                self.multiconsumer_stress_active = False
+        if primary_error is not None:
+            raise primary_error
+
     def request_texture_stress(self):
         with self.lock:
+            if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
+                self.log("INTEGRATION", "request_texture_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
+                return
             if self.closed:
                 self.log("TEXTURE", "Texture Stress request ignored: run is closing.")
                 return
@@ -939,6 +1007,9 @@ class StressTestSession(object):
 
     def request_lifecycle_stress(self):
         with self.lock:
+            if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
+                self.log("INTEGRATION", "request_lifecycle_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
+                return
             if self.closed:
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: run is closing.")
                 return
@@ -1018,6 +1089,9 @@ class StressTestSession(object):
 
     def request_surface_texture_recreation_stress(self):
         with self.lock:
+            if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
+                self.log("INTEGRATION", "request_surface_texture_recreation_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
+                return
             if self.closed:
                 self.log("LIFECYCLE", "SurfaceTexture Recreation request ignored: run is closing.")
                 return
@@ -1943,6 +2017,13 @@ class ChatWallStressTestPlugin(BasePlugin):
             session.click_callbacks.append(effects_callback)
             effects_stress.setOnClickListener(effects_callback)
             effects_controls.addView(effects_stress, LayoutParams(0, -2, 1.0))
+            multiconsumer_stress = Button(activity)
+            multiconsumer_stress.setText(String("Multi-plugin"))
+            multiconsumer_stress.setAllCaps(False)
+            multiconsumer_callback = _ButtonClick(session.request_multiconsumer_stress)
+            session.click_callbacks.append(multiconsumer_callback)
+            multiconsumer_stress.setOnClickListener(multiconsumer_callback)
+            effects_controls.addView(multiconsumer_stress, LayoutParams(0, -2, 1.0))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
