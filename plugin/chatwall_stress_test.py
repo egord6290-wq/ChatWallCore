@@ -173,6 +173,8 @@ class StressTestSession(object):
         self.multiconsumer_stress_active = False
         self.soak_stress_queued = False
         self.soak_stress_active = False
+        self.soak_started_at = 0.0
+        self.soak_failures = 0
         self.soak_latency_samples = []
         self.soak_heap_samples = []
         self.soak_texture_created = 0
@@ -284,6 +286,10 @@ class StressTestSession(object):
 
     def _future(self, name, *args):
         started = time.time()
+        if self.soak_stress_active:
+            remaining = _SOAK_MAX_DURATION_SECONDS - (started - self.soak_started_at)
+            if remaining <= _FUTURE_TIMEOUT_SECONDS:
+                raise RuntimeError("Soak hard deadline reached; refusing to start another Engine Future.")
         future = self._invoke(name, *args)
         if future is None:
             raise RuntimeError("Engine returned no Future for " + name)
@@ -1079,6 +1085,8 @@ class StressTestSession(object):
             if self.closed:
                 return
             self.soak_stress_active = True
+            self.soak_started_at = time.time()
+            self.soak_failures = 0
         if "Combined Soak Stress" not in self.suites_run:
             self.suites_run.append("Combined Soak Stress")
         self.soak_latency_samples = []
@@ -1164,9 +1172,9 @@ class StressTestSession(object):
                 self.soak_texture_created, self.soak_texture_deleted,
                 self.soak_render_targets_created, self.soak_render_targets_deleted,
             ))
-            self.report("PASS", "Soak workload totals: uploads=%d texture_draws=%d effects_chains=%d effects_passes=%d API_Futures=%d." % (
+            self.report("PASS", "Soak workload totals: uploads=%d texture_draws=%d effects_chains=%d effects_passes=%d API_Futures=%d failures=%d." % (
                 self.soak_texture_uploads, self.soak_texture_draws,
-                self.soak_effect_chains, self.soak_effect_passes, summary["count"],
+                self.soak_effect_chains, self.soak_effect_passes, summary["count"], self.soak_failures,
             ))
             self.report("PASS", "Engine API/Future wall-time ms (not pure GPU time): min=%.2f avg=%.2f p95=%.2f max=%.2f." % (
                 summary["min"], summary["avg"], summary["p95"], summary["max"],
@@ -1189,7 +1197,8 @@ class StressTestSession(object):
             self.log("STAGE", "Combined Soak Stress completed; all transient test-owned handles were released.")
         except Exception as error:
             primary_error = error
-            self.report("FAIL", "Combined Soak Stress failed: " + str(error))
+            self.soak_failures += 1
+            self.report("FAIL", "Combined Soak Stress failed (failures=%d): %s" % (self.soak_failures, str(error)))
             self.set_status("Soak Stress: ошибка — " + str(error))
         finally:
             with self.lock:
