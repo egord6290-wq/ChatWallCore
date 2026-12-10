@@ -1058,7 +1058,9 @@ bool wlc_graphics_internal_register_custom_shader(
         setLastError("Custom shader registration requires an idle owning render session");
         return false;
     }
-    if (!customShaderBackend(session) != nullptr\n            && customShaderBackend(session)->registerCustomShader(descriptor, output)) {
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    if (customBackend == nullptr
+            || !customBackend->registerCustomShader(descriptor, output)) {
         setLastError("Custom shader descriptor registration failed");
         return false;
     }
@@ -1073,8 +1075,9 @@ bool wlc_graphics_internal_has_custom_shader(
     RenderSession* session = findSessionLocked(id);
     if (session == nullptr || session->renderer == nullptr
             || session->ownerThread != std::this_thread::get_id()) return false;
-    const WlcCustomShaderDescriptor* descriptor =
-            customShaderBackend(session) == nullptr ? nullptr\n            : customShaderBackend(session)->findCustomShader(shaderId);
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    const WlcCustomShaderDescriptor* descriptor = customBackend == nullptr
+            ? nullptr : customBackend->findCustomShader(shaderId);
     return descriptor != nullptr && descriptor->revision == revision;
 }
 
@@ -1090,7 +1093,8 @@ bool wlc_graphics_internal_unregister_custom_shader(
         setLastError("Custom shader release requires an idle owning render session");
         return false;
     }
-    if (!customShaderBackend(session) != nullptr\n            && customShaderBackend(session)->unregisterCustomShader(shaderId)) {
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    if (customBackend == nullptr || !customBackend->unregisterCustomShader(shaderId)) {
         setLastError("Custom shader descriptor release failed");
         return false;
     }
@@ -1121,8 +1125,9 @@ bool wlc_graphics_internal_execute_custom_shader(
         setLastError("Custom shader execution requires no active frame or nested render target");
         return false;
     }
-    const WlcCustomShaderDescriptor* descriptor =
-            session->renderer->findCustomShader(shaderId);
+    WlcCustomShaderBackend* customBackend = customShaderBackend(session);
+    const WlcCustomShaderDescriptor* descriptor = customBackend == nullptr
+            ? nullptr : customBackend->findCustomShader(shaderId);
     if (descriptor == nullptr || descriptor->revision != revision
             || (hasSnapshot && valueCount == 0 && !descriptor->parameters.empty())
             || (!hasSnapshot && (values != nullptr || valueCount != 0))) {
