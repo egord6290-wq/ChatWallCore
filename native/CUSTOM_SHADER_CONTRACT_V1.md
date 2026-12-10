@@ -124,9 +124,9 @@ V1 supports these consumer-controlled parameter types:
 
 Uniform arrays, matrices, consumer samplers, and opaque GL types are not part of v1. The Engine-owned `uTexture` sampler is bound internally and is not a consumer parameter.
 
-Each parameter declaration contains a name, type, default value, and optional bounds. Defaults must pass the same validation as runtime values. Unknown names, duplicate names, type mismatches, missing required values, NaN, infinity, and out-of-range values are rejected before the pass begins.
+Each parameter declaration contains a name, type, default value, and optional bounds. Defaults must pass the same validation as runtime values. Every v1 parameter has a default, so an execution may omit a parameter and use that default; v1 does not define required-at-every-draw parameters. Unknown names, duplicate names, type mismatches, NaN, infinity, and out-of-range values are rejected before the pass begins.
 
-A call uses an immutable parameter snapshot. The Engine applies all values for that draw/pass; it does not depend on values left in GL state by a previous shader or consumer. Unspecified optional parameters use their declared defaults. No partial parameter update may be observed halfway through a draw.
+A call uses an immutable parameter snapshot. The Engine applies all values for that draw/pass; it does not depend on values left in GL state by a previous shader or consumer. Unspecified parameters use their declared defaults. No partial parameter update may be observed halfway through a draw.
 
 **Required implementation gate:** the current Shader Manager validates declared names and locations, but its descriptor metadata alone does not prove that the linked GLSL uniform has the declared GLSL type. Before custom shaders are exposed, the GLES backend must reflect each active uniform's actual GL type and array size after link and compare it with the descriptor. A mismatch must fail validation before the program enters the cache. Host stubs must cover matching and mismatching reflected types for both supported profiles.
 
