@@ -10,10 +10,11 @@ on:
       - 'tools/test_chatwall_stress_soak.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
-    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1 ]
+    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
+      - 'tools/test_chatwall_stress_soak.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   workflow_dispatch:
 
