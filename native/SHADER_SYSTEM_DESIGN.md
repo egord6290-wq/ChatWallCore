@@ -1,6 +1,6 @@
 # Shader System Architecture
 
-Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab device validation on Redmi Note 14 4G / Android 16. Multi-pass Effects Layer is the next architecture and implementation stage.
+Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab runtime/frame-presentation validation on Redmi Note 14 4G / Android 16; pixel-level visual confirmation is not recorded. Multi-pass Effects Layer is the next architecture and implementation stage.
 
 ## Goals
 
