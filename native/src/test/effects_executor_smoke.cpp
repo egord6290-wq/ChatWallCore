@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
