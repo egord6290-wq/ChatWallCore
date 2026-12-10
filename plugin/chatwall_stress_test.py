@@ -180,6 +180,16 @@ class StressTestSession(object):
                 self.plugin.log_exception("Worker operation failed", error, self.run_id)
                 self.report("FAIL", "worker: " + str(error))
                 self.set_status("Ошибка: " + str(error))
+                with self.lock:
+                    if not self.closed:
+                        self.closed = True
+                        while True:
+                            try:
+                                self.ops.get_nowait()
+                            except queue.Empty:
+                                break
+                        self.ops.put((self._finalize_failure, ()))
+                        self.ops.put(None)
 
     def _invoke(self, name, *args):
         method = self.api.get(name)
@@ -343,6 +353,11 @@ class StressTestSession(object):
         self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
         self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
         self.set_status("Успех · Engine API и GLES кадр подтверждены")
+        self.plugin.finish_report(self)
+
+    def _finalize_failure(self):
+        self.log("LIFECYCLE", "Failure finalizer started; releasing run-owned resources.")
+        self._shutdown_worker()
         self.plugin.finish_report(self)
 
     def _delete_texture_worker(self):
