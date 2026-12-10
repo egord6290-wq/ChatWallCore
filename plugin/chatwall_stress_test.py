@@ -1,0 +1,789 @@
+# -*- coding: utf-8 -*-
+"""ChatWallStressTest — standalone on-device Engine API and GLES smoke tester."""
+import datetime
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+import uuid
+
+from android_utils import run_on_ui_thread
+from base_plugin import BasePlugin
+from android.content import ClipData
+from java import dynamic_proxy, jclass
+from java.lang import Float, Integer, Long, String
+from org.telegram.messenger import ApplicationLoader
+from ui.settings import Divider, Header, Text
+
+
+__id__ = "chatwall_stress_test"
+__name__ = "ChatWall Stress Test"
+__description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
+__author__ = "@DeathSpank17"
+__version__ = "0.1.0-runtime-build1"
+__build_marker__ = "20261210-stress-runtime-001"
+__min_version__ = "13.2.2"
+__category__ = "libraries"
+__icon__ = "ChatWallCorePlugins/0"
+
+
+_LOG_LIMIT = 2000
+_REQUIRED_API = (
+    "create_renderer",
+    "attach_surface",
+    "create_texture",
+    "upload_bitmap",
+    "frame_begin",
+    "draw_texture_tint",
+    "frame_end",
+    "delete_texture",
+    "detach_surface",
+    "destroy_renderer",
+    "last_error",
+)
+
+
+_JC = {}
+
+
+def _J(name):
+    value = _JC.get(name)
+    if value is None:
+        value = jclass(name)
+        _JC[name] = value
+    return value
+
+
+_TextureListener = _J("android.view.TextureView$SurfaceTextureListener")
+_ClickListener = _J("android.view.View$OnClickListener")
+_DismissListener = _J("android.content.DialogInterface$OnDismissListener")
+
+
+class _TextureCallbacks(dynamic_proxy(_TextureListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        self.session.on_surface_available(surface_texture, width, height)
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        self.session.on_surface_size_changed(width, height)
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        return self.session.on_surface_destroyed()
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
+
+
+class _ButtonClick(dynamic_proxy(_ClickListener)):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def onClick(self, view):
+        self.callback()
+
+
+class _DialogDismiss(dynamic_proxy(_DismissListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onDismiss(self, dialog):
+        self.session.close()
+
+
+class StressTestSession(object):
+    """Owns one diagnostic Surface, renderer, texture, worker and run report."""
+
+    def __init__(self, plugin, runtime, dialog):
+        self.plugin = plugin
+        self.runtime = runtime
+        self.api = runtime["native_api"]
+        self.dialog = dialog
+        self.run_id = uuid.uuid4().hex[:10]
+        self.renderer_id = 0
+        self.session_id = 0
+        self.texture_id = 0
+        self.surface = None
+        self.bitmap = None
+        self.texture_view = None
+        self.status_view = None
+        self.closed = False
+        self.ready = False
+        self.lock = threading.RLock()
+        self.ops = queue.Queue()
+        self.click_callbacks = []
+        self.texture_callbacks = _TextureCallbacks(self)
+        self.dismiss_callback = _DialogDismiss(self)
+        self.report_lines = []
+        self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.worker = threading.Thread(
+            target=self._worker_loop,
+            name="ChatWallStress-" + self.run_id,
+            daemon=True,
+        )
+        self.worker.start()
+        self.log("RUN", "Создан диагностический прогон; run_id=" + self.run_id)
+        self.log("ENGINE", "Engine plugin=" + str(runtime.get("plugin_version", "unknown"))
+                 + "; Native Core=" + str(runtime.get("version", "unknown"))
+                 + "; API=" + str(runtime.get("api_version", "unknown")))
+
+    def log(self, stage, message):
+        self.plugin.log_event(self.run_id, stage, message)
+
+    def report(self, status, message):
+        line = "%s | %s | %s" % (
+            datetime.datetime.now().strftime("%H:%M:%S"),
+            str(status),
+            str(message),
+        )
+        self.report_lines.append(line)
+        self.log("RESULT", line)
+
+    def set_status(self, message):
+        value = str(message)
+
+        def update():
+            try:
+                if self.status_view is not None:
+                    self.status_view.setText(String(value))
+            except Exception:
+                pass
+
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def enqueue(self, function, *args):
+        with self.lock:
+            if not self.closed:
+                self.ops.put((function, args))
+            else:
+                self.log("QUEUE", "Операция пропущена: прогон уже закрывается.")
+
+    def _worker_loop(self):
+        while True:
+            item = self.ops.get()
+            if item is None:
+                return
+            function, args = item
+            try:
+                function(*args)
+            except Exception as error:
+                self.log("ERROR", str(error))
+                self.plugin.log_exception("Worker operation failed", error, self.run_id)
+                self.report("FAIL", "worker: " + str(error))
+                self.set_status("Ошибка: " + str(error))
+
+    def _invoke(self, name, *args):
+        method = self.api.get(name)
+        if method is None:
+            raise RuntimeError("ChatWallEngine API method is missing: " + name)
+        return method.invoke(None, *args)
+
+    def _future(self, name, *args):
+        started = time.time()
+        future = self._invoke(name, *args)
+        if future is None:
+            raise RuntimeError("Engine returned no Future for " + name)
+        result = future.get()
+        elapsed = (time.time() - started) * 1000.0
+        self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
+        return result
+
+    def _native_error(self):
+        try:
+            value = str(self._invoke("last_error"))
+            return value if value else "<native last_error empty>"
+        except Exception as error:
+            return "last_error unavailable: " + str(error)
+
+    def _make_test_bitmap(self):
+        Bitmap = _J("android.graphics.Bitmap")
+        Config = _J("android.graphics.Bitmap$Config")
+        Canvas = _J("android.graphics.Canvas")
+        Paint = _J("android.graphics.Paint")
+        bitmap = Bitmap.createBitmap(128, 128, Config.ARGB_8888)
+        canvas = Canvas(bitmap)
+        paint = Paint()
+
+        # Asymmetric calibration image: orientation and color changes are visible.
+        colors = (
+            (0xFFFF3030, 0, 0xFF30FF30, 0),
+            (0, 0xFF3030FF, 0, 0xFFFFFF30),
+            (0xFF30FFFF, 0, 0xFFFF30FF, 0),
+            (0, 0xFFFFFFFF, 0, 0xFF202020),
+        )
+        for y in range(4):
+            for x in range(4):
+                paint.setColor(int(colors[y][x]))
+                canvas.drawRect(
+                    float(x * 32), float(y * 32),
+                    float((x + 1) * 32), float((y + 1) * 32), paint,
+                )
+        paint.setColor(0xFFFFFFFF)
+        canvas.drawRect(4.0, 4.0, 20.0, 20.0, paint)
+        paint.setColor(0xFF000000)
+        canvas.drawRect(108.0, 108.0, 124.0, 124.0, paint)
+        return bitmap
+
+    def on_surface_available(self, surface_texture, width, height):
+        self.log("SURFACE", "Surface available: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._attach_and_smoke, surface_texture, int(width), int(height))
+
+    def on_surface_size_changed(self, width, height):
+        self.log("SURFACE", "Surface size changed: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._run_frame)
+
+    def on_surface_destroyed(self):
+        self.log("LIFECYCLE", "TextureView Surface destroyed callback")
+        completed = threading.Event()
+        with self.lock:
+            closing = self.closed
+            if not closing:
+                self.ops.put((self._detach_surface_worker, (completed,)))
+        if not closing:
+            if not completed.wait(5.0):
+                self.log("WARN", "Surface detach did not finish within 5 seconds.")
+        return True
+
+    def _attach_and_smoke(self, surface_texture, width, height):
+        if self.closed:
+            return
+        Surface = _J("android.view.Surface")
+        surface = Surface(surface_texture)
+        self.log("STAGE", "01/05 Create renderer")
+        try:
+            renderer = int(self._invoke("create_renderer"))
+            if renderer <= 0:
+                raise RuntimeError("Engine returned invalid renderer handle")
+            self.renderer_id = renderer
+            self.report("PASS", "create_renderer -> " + str(renderer))
+
+            self.log("STAGE", "02/05 Attach diagnostic Surface")
+            attached = int(self._future(
+                "attach_surface", Integer(self.renderer_id), surface
+            ))
+            if attached <= 0:
+                raise RuntimeError("EGL Surface attach failed: " + self._native_error())
+            self.surface = surface
+            self.session_id = attached
+            self.report("PASS", "attach_surface -> session " + str(attached))
+
+            self.log("STAGE", "03/05 Allocate and upload calibration texture")
+            texture = int(self._future("create_texture", Integer(self.renderer_id)))
+            if texture <= 0:
+                raise RuntimeError("GPU texture allocation failed: " + self._native_error())
+            self.texture_id = texture
+            self.bitmap = self._make_test_bitmap()
+            uploaded = bool(self._future(
+                "upload_bitmap", Integer(self.renderer_id),
+                Long(self.texture_id), self.bitmap,
+            ))
+            if not uploaded:
+                raise RuntimeError("Bitmap upload failed: " + self._native_error())
+            self.report("PASS", "upload_bitmap -> texture %d, 128x128" % texture)
+
+            self.ready = True
+            self.set_status("Engine подключён · Surface готов · запускаю кадр")
+            self._run_frame()
+        except Exception:
+            self.report("FAIL", "Surface smoke failed")
+            try:
+                self._detach_surface_worker()
+            except Exception as cleanup_error:
+                self.log("CLEANUP_ERROR", "Attach rollback: " + str(cleanup_error))
+            if self.surface is None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+            raise
+
+    def _run_frame(self):
+        if self.closed or not self.ready or self.session_id <= 0 or self.texture_id <= 0:
+            self.log("FRAME", "Frame skipped: renderer/session/texture is not ready.")
+            return
+        renderer = Integer(self.renderer_id)
+        self.log("STAGE", "04/05 Frame begin -> textured draw -> frame end")
+        begun = bool(self._future(
+            "frame_begin", renderer,
+            Float(0.035), Float(0.045), Float(0.065), Float(1.0),
+        ))
+        if not begun:
+            raise RuntimeError("frame_begin failed: " + self._native_error())
+
+        drawn = False
+        draw_error = None
+        try:
+            drawn = bool(self._future(
+                "draw_texture_tint",
+                renderer, Long(self.texture_id),
+                Float(0.0), Float(0.0), Float(1.0), Float(1.0),
+                Float(0.0), Float(1.0),
+                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+            ))
+            if not drawn:
+                # frame_end may clear the native error slot; snapshot it first.
+                draw_error = self._native_error()
+        finally:
+            presented = bool(self._future("frame_end", renderer))
+
+        if not drawn:
+            raise RuntimeError("draw_texture_tint failed: " + str(draw_error))
+        if not presented:
+            raise RuntimeError("frame_end/presentation failed: " + self._native_error())
+
+        self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
+        self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
+        self.set_status("Успех · Engine API и GLES кадр подтверждены")
+        self.plugin.finish_report(self)
+
+    def _delete_texture_worker(self):
+        texture = self.texture_id
+        self.texture_id = 0
+        if self.session_id > 0 and texture > 0:
+            try:
+                deleted = bool(self._future(
+                    "delete_texture", Integer(self.renderer_id), Long(texture)
+                ))
+                if not deleted:
+                    raise RuntimeError(self._native_error())
+                self.log("CLEANUP", "Texture released: " + str(texture))
+            except Exception as error:
+                self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
+
+    def _detach_surface_worker(self, completed=None):
+        try:
+            self.ready = False
+            self._delete_texture_worker()
+            if self.session_id > 0 and self.renderer_id > 0:
+                try:
+                    detached = bool(self._future(
+                        "detach_surface", Integer(self.renderer_id)
+                    ))
+                    if not detached:
+                        self.log("CLEANUP_ERROR", "detach_surface returned false: " + self._native_error())
+                    else:
+                        self.log("CLEANUP", "Engine Surface detached.")
+                except Exception as error:
+                    self.log("CLEANUP_ERROR", "Surface detach failed: " + str(error))
+                finally:
+                    self.session_id = 0
+            if self.surface is not None:
+                try:
+                    self.surface.release()
+                except Exception as error:
+                    self.log("CLEANUP_WARN", "Surface release: " + str(error))
+                self.surface = None
+        finally:
+            if completed is not None:
+                completed.set()
+
+    def _shutdown_worker(self):
+        self.log("LIFECYCLE", "Shutdown worker started.")
+        self._detach_surface_worker()
+        if self.renderer_id > 0:
+            renderer = self.renderer_id
+            self.renderer_id = 0
+            try:
+                self._invoke("destroy_renderer", Integer(renderer))
+                self.log("CLEANUP", "Renderer destroyed: " + str(renderer))
+            except Exception as error:
+                self.log("CLEANUP_ERROR", "Renderer destroy failed: " + str(error))
+        if self.bitmap is not None:
+            try:
+                self.bitmap.recycle()
+            except Exception as error:
+                self.log("CLEANUP_WARN", "Bitmap recycle: " + str(error))
+            self.bitmap = None
+        self.log("LIFECYCLE", "Shutdown worker completed.")
+
+    def close(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.log("LIFECYCLE", "Close requested; queueing resource cleanup.")
+            self.ops.put((self._shutdown_worker, ()))
+            self.ops.put(None)
+
+
+class ChatWallStressTestPlugin(BasePlugin):
+    def __init__(self):
+        super().__init__()
+        self.ctx = None
+        self.session = None
+        self._log_lock = threading.RLock()
+        self._log_lines = []
+        self._log_view = None
+        self._log_scroll = None
+        self._logs_dialog = None
+        self._logs_listeners = []
+        self._last_report = ""
+        self._last_run_id = None
+
+    def log(self, message):
+        line = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3] + " " + str(message)
+        try:
+            super().log(line)
+        except Exception:
+            pass
+        try:
+            with self._log_lock:
+                self._log_lines.append(line)
+                if len(self._log_lines) > _LOG_LIMIT:
+                    self._log_lines = self._log_lines[-_LOG_LIMIT:]
+            self._refresh_log_view()
+        except Exception:
+            pass
+
+    def log_event(self, run_id, stage, message):
+        self.log("[run:%s] [%s] %s" % (run_id, stage, str(message)))
+
+    def log_exception(self, message, error, run_id=None):
+        prefix = "[run:%s] " % run_id if run_id else ""
+        self.log(prefix + "ERROR: " + str(message) + ": " + str(error))
+        details = traceback.format_exc()
+        if details and details.strip() != "NoneType: None":
+            for line in details.rstrip().splitlines():
+                self.log(prefix + "TRACE: " + line)
+
+    def finish_report(self, session):
+        lines = [
+            "ChatWallStressTest report",
+            "Plugin version: " + str(__version__),
+            "Build marker: " + str(__build_marker__),
+            "Run ID: " + str(session.run_id),
+            "Started: " + str(session.started_at),
+            "Finished: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Engine plugin: " + str(session.runtime.get("plugin_version", "unknown")),
+            "Native Core: " + str(session.runtime.get("version", "unknown")),
+            "Engine API: " + str(session.runtime.get("api_version", "unknown")),
+            "",
+        ] + list(session.report_lines)
+        report = "\n".join(lines)
+        with self._log_lock:
+            self._last_report = report
+            self._last_run_id = session.run_id
+        self.log_event(session.run_id, "REPORT", "Smoke report finalized.")
+        self._refresh_log_view()
+
+    def _refresh_log_view(self):
+        if self._log_view is None:
+            return
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+
+        def update():
+            try:
+                if self._log_view is not None:
+                    self._log_view.setText(String(content))
+                    if self._log_scroll is not None:
+                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+            except Exception:
+                pass
+
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def _copy_text(self, context, label, content):
+        try:
+            if not content:
+                content = "ChatWallStressTest: пока нечего копировать."
+            clipboard = context.getSystemService(String("clipboard"))
+            clipboard.setPrimaryClip(ClipData.newPlainText(String(label), String(content)))
+            self.log("LOGS: copied %d characters to clipboard (%s)." % (len(content), label))
+        except Exception as error:
+            self.log_exception("Clipboard copy failed", error)
+
+    def _copy_logs(self, context):
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+        self._copy_text(context, "ChatWallStressTest logs", content)
+
+    def _copy_report(self, context):
+        with self._log_lock:
+            content = self._last_report
+        self._copy_text(context, "ChatWallStressTest report", content)
+
+    def _save_logs(self):
+        try:
+            directory = os.path.join(
+                str(self.ctx.getFilesDir().getAbsolutePath()),
+                "chatwall_stress_test", "logs",
+            )
+            os.makedirs(directory, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            with self._log_lock:
+                content = "\n".join(self._log_lines)
+            path = os.path.join(directory, "ChatWallStressTest-%s-%s.log" % (stamp, __build_marker__))
+            with open(path, "w", encoding="utf-8") as output:
+                output.write(content)
+                output.write("\n")
+            self.log("LOGS: saved " + path + " (" + str(os.path.getsize(path)) + " bytes)")
+            return path
+        except Exception as error:
+            self.log_exception("Log file export failed", error)
+            return None
+
+    def _show_logs_dialog(self, context):
+        try:
+            if self._logs_dialog is not None and self._logs_dialog.isShowing():
+                return
+        except Exception:
+            pass
+        Dialog = _J("android.app.Dialog")
+        LinearLayout = _J("android.widget.LinearLayout")
+        Button = _J("android.widget.Button")
+        ScrollView = _J("android.widget.ScrollView")
+        TextView = _J("android.widget.TextView")
+        LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+
+        dialog = Dialog(context)
+        dialog.setTitle(String("ChatWall Stress Test — логи"))
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        heading = TextView(context)
+        heading.setText(String("Технический журнал · последние %d строк" % _LOG_LIMIT))
+        heading.setTextSize(16)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LayoutParams(-1, -2))
+
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LayoutParams(-1, 0, 1.0))
+
+        buttons = LinearLayout(context)
+        buttons.setOrientation(LinearLayout.HORIZONTAL)
+        copy_button = Button(context)
+        copy_button.setText(String("Копировать"))
+        copy_button.setAllCaps(False)
+        save_button = Button(context)
+        save_button.setText(String("Сохранить .log"))
+        save_button.setAllCaps(False)
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(save_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(close_button, LayoutParams(0, -2, 1.0))
+        root.addView(buttons, LayoutParams(-1, -2))
+
+        plugin = self
+
+        class CopyClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                plugin._copy_logs(context)
+
+        class SaveClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                path = plugin._save_logs()
+                if path:
+                    plugin.log("LOGS: file saved to app-private storage: " + path)
+
+        class CloseClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                dialog.dismiss()
+
+        listeners = [CopyClick(), SaveClick(), CloseClick()]
+        copy_button.setOnClickListener(listeners[0])
+        save_button.setOnClickListener(listeners[1])
+        close_button.setOnClickListener(listeners[2])
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+
+        self._logs_dialog = dialog
+        self._logs_listeners = listeners
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("LOGS: viewer opened.")
+
+    def _activity(self):
+        from client_utils import get_last_fragment
+        fragment = get_last_fragment()
+        activity = fragment.getParentActivity() if fragment is not None else None
+        source = "active fragment"
+        if activity is None:
+            activity = _J("org.telegram.ui.LaunchActivity").instance
+            source = "LaunchActivity.instance"
+        if activity is None:
+            raise RuntimeError("Нет активной Activity ExteraGram для показа окна")
+        if activity.isFinishing():
+            raise RuntimeError("Activity ExteraGram уже завершает работу")
+        try:
+            if activity.isDestroyed():
+                raise RuntimeError("Activity ExteraGram уже уничтожена")
+        except Exception:
+            pass
+        self.log("UI: resolved Activity from " + source)
+        return activity
+
+    def _runtime_api(self):
+        module = sys.modules.get("chatwall_engine")
+        engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        getter = getattr(engine, "get_runtime_api", None) if engine is not None else None
+        runtime = getter() if callable(getter) else None
+        if not isinstance(runtime, dict):
+            raise RuntimeError("ChatWallEngine не загружен или Native Core не готов.")
+        api_version = int(runtime.get("api_version", 0))
+        if api_version != 1:
+            raise RuntimeError("Неподдерживаемая версия Engine API: " + str(api_version))
+        api = runtime.get("native_api")
+        if not isinstance(api, dict):
+            raise RuntimeError("ChatWallEngine native_api недоступен.")
+        missing = [name for name in _REQUIRED_API if name not in api]
+        if missing:
+            raise RuntimeError("Engine API неполон; отсутствуют: " + ", ".join(missing))
+        runtime = dict(runtime)
+        runtime["plugin_version"] = getattr(module, "__version__", "unknown")
+        self.log("ENGINE: handshake OK; plugin=%s native=%s api=%s" % (
+            runtime["plugin_version"], runtime.get("version", "unknown"), api_version
+        ))
+        return runtime
+
+    def open_test(self):
+        current = self.session
+        if current is not None:
+            try:
+                if current.dialog.isShowing():
+                    return
+            except Exception:
+                pass
+            current.close()
+            self.session = None
+
+        session = None
+        activity = None
+        try:
+            activity = self._activity()
+            runtime = self._runtime_api()
+            Dialog = _J("android.app.Dialog")
+            LinearLayout = _J("android.widget.LinearLayout")
+            Button = _J("android.widget.Button")
+            TextView = _J("android.widget.TextView")
+            TextureView = _J("android.view.TextureView")
+            LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+
+            dialog = Dialog(activity)
+            dialog.setTitle(String("ChatWall Stress Test"))
+            root = LinearLayout(activity)
+            root.setOrientation(LinearLayout.VERTICAL)
+            root.setPadding(16, 12, 16, 12)
+
+            session = StressTestSession(self, runtime, dialog)
+            session.status_view = TextView(activity)
+            session.status_view.setTextSize(12)
+            session.status_view.setText(String("Ожидание диагностической Surface…"))
+
+            controls = LinearLayout(activity)
+            controls.setOrientation(LinearLayout.HORIZONTAL)
+            rerun = Button(activity)
+            rerun.setText(String("Повторить Smoke"))
+            rerun.setAllCaps(False)
+            callback = _ButtonClick(lambda: session.enqueue(session._run_frame))
+            session.click_callbacks.append(callback)
+            rerun.setOnClickListener(callback)
+            controls.addView(rerun, LayoutParams(-1, -2))
+
+            texture_view = TextureView(activity)
+            texture_view.setOpaque(True)
+            texture_view.setSurfaceTextureListener(session.texture_callbacks)
+            session.texture_view = texture_view
+
+            root.addView(controls, LayoutParams(-1, -2))
+            root.addView(texture_view, LayoutParams(-1, 0, 1.0))
+            root.addView(session.status_view, LayoutParams(-1, -2))
+            dialog.setContentView(root)
+            dialog.setOnDismissListener(session.dismiss_callback)
+            session.dialog = dialog
+            self.session = session
+            dialog.show()
+            self.log_event(session.run_id, "UI", "Diagnostic window opened.")
+        except Exception as error:
+            if session is not None:
+                session.close()
+            self.log_exception("Stress Test open failed", error)
+            try:
+                from android.widget import Toast
+                Toast.makeText(
+                    activity if activity is not None else self.ctx,
+                    String(str(error)), Toast.LENGTH_LONG,
+                ).show()
+            except Exception:
+                pass
+
+    def _open_logs_from_settings(self):
+        try:
+            self._show_logs_dialog(self._activity())
+        except Exception as error:
+            self.log_exception("Could not open log viewer", error)
+
+    def on_plugin_load(self):
+        self.ctx = ApplicationLoader.applicationContext
+        self.log("ChatWallStressTest loaded; version=%s build=%s" % (
+            __version__, __build_marker__,
+        ))
+
+    def on_plugin_unload(self):
+        self.log("Plugin unload requested.")
+        session = self.session
+        self.session = None
+        if session is not None:
+            try:
+                run_on_ui_thread(session.dialog.dismiss)
+            except Exception:
+                pass
+            session.close()
+        self.log("ChatWallStressTest unloaded.")
+
+    def create_settings(self):
+        return [
+            Header(text="ChatWall Stress Test"),
+            Text(
+                text="Запустить Engine API / GLES Smoke",
+                subtext="Изолированная Surface: renderer → EGL attach → texture upload → draw → present → cleanup. Требуется ChatWallEngine.",
+                on_click=lambda *args: run_on_ui_thread(self.open_test),
+            ),
+            Divider(),
+            Text(
+                text="Просмотр технических логов",
+                icon="msg_info",
+                on_click=lambda *args: self._open_logs_from_settings(),
+            ),
+            Text(
+                text="Скопировать все логи",
+                icon="msg_copy",
+                on_click=lambda *args: self._copy_logs(ApplicationLoader.applicationContext),
+            ),
+            Text(
+                text="Скопировать последний отчёт",
+                icon="msg_copy",
+                on_click=lambda *args: self._copy_report(ApplicationLoader.applicationContext),
+            ),
+            Text(
+                text="Сохранить логи в .log",
+                icon="msg_gallery",
+                on_click=lambda *args: self._save_logs(),
+            ),
+            Divider(),
+            Text(
+                text="Версия %s · сборка %s" % (__version__, __build_marker__),
+            ),
+        ]
