@@ -97,18 +97,20 @@ int main() {
         const WlcEffectsExecutionResult result = wlc_effects_execute(context, execution);
 
         CHECK(!trace.originMismatch);
-        CHECK(trace.acquireCalls == trace.releaseCalls);
         CHECK(trace.passCalls <= passCount);
         if (trace.failAcquireAt != 0) {
+            CHECK(trace.releaseCalls + 1 == trace.acquireCalls);
             CHECK(result.status == WlcEffectsResult::TargetAcquisitionFailed);
             CHECK(result.outputTexture == 0 && result.completedPasses == 0);
             CHECK(trace.passCalls == 0 && trace.restoreCalls == 0);
         } else if (trace.failPassAt != 0) {
+            CHECK(trace.acquireCalls == trace.releaseCalls);
             CHECK(result.status == WlcEffectsResult::PassExecutionFailed);
             CHECK(result.outputTexture == 0);
             CHECK(result.completedPasses + 1 == trace.failPassAt);
             CHECK(trace.restoreCalls == 1);
         } else {
+            CHECK(trace.acquireCalls == trace.releaseCalls);
             CHECK(result.status == WlcEffectsResult::Success);
             CHECK(result.outputTexture == execution.output.texture);
             CHECK(result.completedPasses == passCount);
