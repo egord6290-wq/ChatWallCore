@@ -50,7 +50,7 @@ ChatWallEngine remains the reusable plugin and owns the native renderer implemen
 
 ChatLiveWallpapers remains a consumer and is not used as a Shader System test harness.
 
-A separate **Shader Lab** plugin will be created after the foundation is in place. It will consume ChatWallEngine through its public API and contain only its own UI, demo scenes, and test controls. It must not embed another copy of Engine DEX or native libraries, and it must not depend on ChatLiveWallpapers.
+A separate **Shader Lab** plugin will consume ChatWallEngine through its public runtime API and contain only its own UI, demo scenes, and test controls. The runtime API exposes only validated high-level renderer operations (including tint and channel interpretation); it does not expose raw GL program names, uniform locations, or renderer-session internals. Shader Lab must not embed another copy of Engine DEX or native libraries, and must not depend on ChatLiveWallpapers.
 
 ## Core concepts
 
@@ -146,8 +146,8 @@ Validate GLES 3.0 and GLES 2.0 fallback where available, compile/link diagnostic
 1. **Architecture and contracts** — this document; settle ownership, descriptors, cache identity, uniform validation, profiles, and lifecycle.
 2. **Shader Manager foundation** — implement bounded per-session program records/cache and strict failure cleanup on top of existing GLES utilities; add host stub tests.
 3. **Pipeline integration** — the standard textured-quad program is resolved, cached, bound, and released through the per-session Shader Manager. Its GLES2 and GLES3 sources preserve the existing shader semantics; the compositor/full-screen draw adapters keep their current geometry and uniform submission paths. Gaussian blur remains on its existing implementation for a later isolated migration.
-4. **Engine API surface** — expose only opaque, validated shader operations needed by external Engine clients; add JNI/DEX wrappers additively and preserve existing APIs.
-5. **Shader Lab** — create a separate minimal plugin consuming Engine API, with simple visual effects and diagnostics. No dependency on ChatLiveWallpapers.
+4. **Engine API surface** — expose existing validated texture-shader operations through the Engine runtime API additively. Keep raw GL handles, program names, and uniform locations private; no JNI/C ABI expansion is needed for operations already present in the DEX bridge.
+5. **Shader Lab** — create a separate minimal plugin consuming the Engine runtime API, with tint/channel effects and lifecycle diagnostics. No dependency on ChatLiveWallpapers.
 6. **Broader shader library** — add additional built-in shader programs and effect composition only after the manager and test client are stable.
 
 Each stage is independently testable. No stage may remove existing rendering behavior, diagnostics, media paths, or public API compatibility.

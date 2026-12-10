@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.39.0-gles-context-loss-build1"
+__version__ = "0.40.0-shader-api-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -204,6 +204,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
                 "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
+                "delete_texture": core.getDeclaredMethod("nativeDeleteTexture", Integer.TYPE, Long.TYPE),
                 "create_textures": core.getDeclaredMethod("nativeCreateTextures", Integer.TYPE, Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),
                 "bitmap_upload_stats": core.getDeclaredMethod("nativeGetBitmapUploadStats"),
@@ -212,6 +213,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
                 "draw_texture_tint": core.getDeclaredMethod("nativeDrawTextureRegionTint", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
+                "draw_channels": core.getDeclaredMethod("nativeDrawTextureRegionChannels", Integer.TYPE, Long.TYPE, Long.TYPE, Integer.TYPE, Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
                 "detach_surface": core.getDeclaredMethod("nativeDetachSurface", Integer.TYPE),
                 "destroy_renderer": core.getDeclaredMethod("nativeDestroyRenderer", Integer.TYPE),
