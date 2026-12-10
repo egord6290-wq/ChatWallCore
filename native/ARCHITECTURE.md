@@ -263,6 +263,10 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - The smoke validates adapter orchestration and failure contracts, not actual driver uploads, texture contents, sampling output, GPU synchronization, or performance. Android NDK CI separately compiles the module for all supported ABIs.
 
 
+### GLES renderer session pipeline lifecycle host coverage
+- `gles_renderer_session_pipeline_lifecycle_smoke` compiles the production `WlcGlesRendererSession` with the production textured-quad pipeline adapter, full-screen draw adapter, draw utility, and shader builder. It verifies renderer initialization and GLES 3/2 capability detection, lazy session-owned pipeline creation, repeated draw reuse, preview upload/draw through the same default texture, transient binding cleanup, shutdown deletion of program/VBO/default texture, idempotent shutdown, rejection of operations after shutdown, and clean reinitialization. Unrelated texture-resource, blur, render-target, frame, and compositor services are isolated behind deterministic host stubs.
+- The smoke validates backend ownership and lifecycle orchestration with GLES stubs, not real driver behavior, rendered pixels, EGL context-loss handling on device, GPU synchronization, or performance. Device validation remains separate.
+
 ### GLES textured-quad pipeline adapter
 - `gles_texture_pipeline_adapter_smoke` compiles the production pipeline adapter and shader-program builder against isolated host GLES stubs. It covers shader creation/compile/link failures, required attribute/uniform lookup, VBO/default-texture allocation rollback, GL-error cleanup, successful handle/location publication, idempotent ensure, partial-state recovery, and idempotent destruction. Every failed initialization now uses the full pipeline destroy/reset path so stale attribute and uniform locations cannot survive after the GL program is deleted.
 - The smoke validates resource ownership and adapter failure sequencing, not real GPU shader compilation, driver-specific uniform optimization, rendered pixels, or performance. GLES 2.0/3.0 shader behavior remains subject to Android device validation.
