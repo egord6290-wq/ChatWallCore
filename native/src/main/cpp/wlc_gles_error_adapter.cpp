@@ -24,14 +24,35 @@ bool wlc_gles_error_check(
                   static_cast<unsigned int>(error));
     context.setError(context.userData, message);
     context.logError(context.userData, message);
+    if (error == static_cast<GLenum>(0x0507)) {
+        if (context.markContextLost != nullptr) context.markContextLost(context.userData);
+        return false;
+    }
 
-    while (glGetError() != GL_NO_ERROR) {
-        // Drain all remaining flags so they cannot contaminate the next check.
+    for (;;) {
+        const GLenum queuedError = glGetError();
+        if (queuedError == GL_NO_ERROR) break;
+        if (queuedError == static_cast<GLenum>(0x0507)) {
+            const char* lostMessage = "OpenGL ES error queue reported GL_CONTEXT_LOST";
+            context.setError(context.userData, lostMessage);
+            context.logError(context.userData, lostMessage);
+            if (context.markContextLost != nullptr) context.markContextLost(context.userData);
+            break;
+        }
     }
     return false;
 }
 
-void wlc_gles_error_clear() {
-    while (glGetError() != GL_NO_ERROR) {
+bool wlc_gles_error_clear(const WlcGlesErrorContext& context) {
+    for (;;) {
+        const GLenum error = glGetError();
+        if (error == GL_NO_ERROR) return true;
+        if (error == static_cast<GLenum>(0x0507)) {
+            const char* message = "OpenGL ES error queue reported GL_CONTEXT_LOST";
+            if (context.setError != nullptr) context.setError(context.userData, message);
+            if (context.logError != nullptr) context.logError(context.userData, message);
+            if (context.markContextLost != nullptr) context.markContextLost(context.userData);
+            return false;
+        }
     }
 }

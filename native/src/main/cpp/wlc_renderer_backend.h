@@ -12,6 +12,8 @@ struct WlcRendererBackendContext {
     void* userData = nullptr;
     void (*setError)(void* userData, const char* message) = nullptr;
     void (*logMessage)(void* userData, const char* message) = nullptr;
+    // Renderer-specific terminal failure signal; no graphics API constants cross this boundary.
+    void (*markContextLost)(void* userData) = nullptr;
 };
 
 struct WlcRendererTarget {

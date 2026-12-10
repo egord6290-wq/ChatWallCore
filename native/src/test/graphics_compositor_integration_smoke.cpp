@@ -18,6 +18,9 @@ struct Trace {
     bool failRestoreTarget = false;
     bool failDraw = false;
     bool failSwap = false;
+    bool loseContextOnBeginFrame = false;
+    void (*markContextLost)(void*) = nullptr;
+    void* backendContextUserData = nullptr;
     uint64_t nextHandle = 1;
     uint32_t beginFrameCalls = 0;
     uint32_t preparePresentCalls = 0;
@@ -56,7 +59,13 @@ class FakeRendererBackend final : public WlcRendererBackend {
 public:
     explicit FakeRendererBackend(Trace* trace) : trace_(trace) {}
 
-    bool initialize(const WlcRendererBackendContext&) override { return true; }
+    bool initialize(const WlcRendererBackendContext& context) override {
+        if (trace_) {
+            trace_->markContextLost = context.markContextLost;
+            trace_->backendContextUserData = context.userData;
+        }
+        return true;
+    }
     void shutdown() noexcept override { if (trace_) ++trace_->shutdownCalls; }
     bool supportsPixelFormat(WlcPixelFormat) const noexcept override { return true; }
 
@@ -110,6 +119,13 @@ public:
     bool beginFrame(int32_t, int32_t, float, float, float, float) override {
         if (!trace_) return false;
         ++trace_->beginFrameCalls;
+        if (trace_->loseContextOnBeginFrame) {
+            trace_->loseContextOnBeginFrame = false;
+            if (trace_->markContextLost != nullptr) {
+                trace_->markContextLost(trace_->backendContextUserData);
+            }
+            return false;
+        }
         return !trace_->failBeginFrame;
     }
     void preparePresent() noexcept override { if (trace_) ++trace_->preparePresentCalls; }
@@ -294,6 +310,20 @@ int main() {
     WLC_CHECK(wlc_graphics_internal_detach_platform(session));
     WLC_CHECK(trace.shutdownCalls == 1);
     WLC_CHECK(trace.platformDestroyCalls == 1);
+    WLC_CHECK(wlc_graphics_active_session_count() == 0);
+
+    // A renderer-reported GL_CONTEXT_LOST terminalizes the neutral Core session.
+    Trace lostTrace;
+    const WlcSessionId lostSession = attach(&lostTrace);
+    WLC_CHECK(lostSession != 0);
+    lostTrace.loseContextOnBeginFrame = true;
+    WLC_CHECK(!wlc_graphics_frame_begin(lostSession, 0, 0, 0, 1));
+    WLC_CHECK(wlc_graphics_internal_session_state(lostSession)
+            == WLC_GRAPHICS_SESSION_CONTEXT_LOST);
+    WLC_CHECK(!wlc_graphics_frame_begin(lostSession, 0, 0, 0, 1));
+    WLC_CHECK(wlc_graphics_internal_detach_platform(lostSession));
+    WLC_CHECK(lostTrace.shutdownCalls == 0);
+    WLC_CHECK(lostTrace.platformDestroyCalls == 1);
     WLC_CHECK(wlc_graphics_active_session_count() == 0);
     gTrace = nullptr;
     return 0;

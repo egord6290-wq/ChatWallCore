@@ -70,8 +70,9 @@ public:
 private:
     static void setErrorCallback(void* userData, const char* message);
     static void logMessageCallback(void* userData, const char* message);
+    static void markContextLostCallback(void* userData);
     static bool checkErrorCallback(void* userData, const char* operation);
-    static void clearErrorsCallback(void* userData);
+    static bool clearErrorsCallback(void* userData);
     static bool compositorPrepareCallback(void* userData,
                                           WlcGlesCompositorContext* context);
 

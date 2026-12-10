@@ -204,8 +204,17 @@ void rendererBackendLogMessage(void*, const char* message) {
     logError("%s", message == nullptr ? "" : message);
 }
 
+void rendererBackendMarkContextLost(void* userData) {
+    auto* session = static_cast<RenderSession*>(userData);
+    if (session == nullptr || session->state != WLC_GRAPHICS_SESSION_READY) return;
+    session->state = WLC_GRAPHICS_SESSION_CONTEXT_LOST;
+    setLastError("OpenGL ES reported GL_CONTEXT_LOST; session is terminal until detach");
+    logError("OpenGL ES reported GL_CONTEXT_LOST; session is terminal until detach");
+}
+
 WlcRendererBackendContext rendererBackendContext(RenderSession* session) {
-    return {session, rendererBackendSetError, rendererBackendLogMessage};
+    return {session, rendererBackendSetError, rendererBackendLogMessage,
+            rendererBackendMarkContextLost};
 }
 
 bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
