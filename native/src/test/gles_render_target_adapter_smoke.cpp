@@ -58,6 +58,8 @@ struct Trace {
     std::vector<GLuint> framebufferBindHistory;
 };
 
+Trace* gTrace = nullptr;
+
 void setError(void* userData, const char* message) {
     auto* trace = static_cast<Trace*>(userData);
     if (trace) trace->lastError = message ? message : "";
@@ -154,8 +156,6 @@ void wlc_gles_clear(GLbitfield mask) {
     ++gTrace->clearCalls;
     gTrace->clearMask = mask;
 }
-
-Trace* gTrace = nullptr;
 
 int main() {
     Trace trace;
