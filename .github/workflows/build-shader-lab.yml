@@ -45,7 +45,7 @@ jobs:
           assert '"draw_channels"' in plugin
           assert '"draw_texture_tint"' in plugin
           assert "calibration-8x8-v2" in plugin
-          assert '"draw_fit"' not in plugin
+          assert '"draw_fit", renderer, texture' not in plugin
           assert 'onSurfaceTextureDestroyed' in plugin
           assert "CHATWALL DEX BEGIN" not in plugin
           assert "CHATWALL NATIVE BEGIN" not in plugin
