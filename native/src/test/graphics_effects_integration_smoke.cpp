@@ -24,6 +24,7 @@ struct Trace {
     uint64_t nextHandle = 1;
     std::vector<std::string> passIds;
     std::vector<uint64_t> inputs;
+    std::vector<bool> inputOrigins;
     std::vector<uint64_t> outputs;
     std::vector<uint64_t> auxiliary;
 };
@@ -113,6 +114,7 @@ public:
         };
         WlcEffectsExecution execution{};
         execution.sourceTexture = sourceTexture;
+        execution.sourceIsRenderTarget = sourceIsRenderTarget;
         execution.width = width;
         execution.height = height;
         execution.passes = passes;
@@ -141,13 +143,14 @@ private:
         call->releaseTarget(call->targetUserData, target);
     }
     static bool execute(void* data, const WlcEffectsPass& pass, uint64_t input,
-                        const WlcEffectsTarget& output,
+                        bool inputIsRenderTarget, const WlcEffectsTarget& output,
                         const WlcEffectsTarget* auxiliary, uint32_t auxiliaryCount) {
         auto* call = static_cast<Invocation*>(data);
         Trace& trace = *call->renderer->trace_;
         ++trace.passCalls;
         trace.passIds.emplace_back(pass.id);
         trace.inputs.push_back(input);
+        trace.inputOrigins.push_back(inputIsRenderTarget);
         trace.outputs.push_back(output.texture);
         if (pass.auxiliaryTargetCount > auxiliaryCount
                 || (pass.auxiliaryTargetCount != 0 && auxiliary == nullptr)) return false;
