@@ -11,6 +11,8 @@ struct WlcGlesTexturePipeline {
     uint64_t shaderHandle = 0;
     GLuint shaderProgram = 0;
     GLuint vertexBuffer = 0;
+    // Uses GL-native bottom-left UVs when copying between Render Targets.
+    GLuint renderTargetVertexBuffer = 0;
     GLuint defaultTexture = 0;
 
     GLint positionAttribute = -1;
