@@ -2,6 +2,7 @@
 
 // Isolated host-only GLES declarations for the Gaussian blur adapter smoke.
 typedef unsigned int GLenum;
+typedef unsigned char GLubyte;
 typedef unsigned int GLbitfield;
 typedef unsigned int GLuint;
 typedef int GLint;
@@ -11,6 +12,7 @@ typedef int GLintptr;
 typedef unsigned char GLboolean;
 typedef float GLfloat;
 
+#define GL_VERSION 0x1F02
 #define GL_FALSE 0
 #define GL_TRUE 1
 #define GL_ARRAY_BUFFER 0x8892
@@ -51,3 +53,5 @@ void glDisableVertexAttribArray(GLuint index);
 void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void* pointer);
 void glDrawArrays(GLenum mode, GLint first, GLsizei count);
 
+
+const GLubyte* glGetString(GLenum name);
