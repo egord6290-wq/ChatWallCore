@@ -184,6 +184,7 @@ int main() {
 
     // Invalid batch arguments are rejected without issuing GL commands.
     gl.calls.clear();
+    gl.createCount = 0;
     state.error.clear();
     GLuint invalidBatch[2] = {77, 88};
     assert(!wlc_gles_texture_resource_create_batch(
@@ -258,6 +259,7 @@ int main() {
             context, 0, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(state.error == "invalid sampling" && gl.calls.empty());
 
+    gl.samplingValid = true;
     state.checkResult = false;
     state.error.clear();
     assert(!wlc_gles_texture_resource_apply_sampling(
