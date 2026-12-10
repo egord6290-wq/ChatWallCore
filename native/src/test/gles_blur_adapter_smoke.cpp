@@ -57,6 +57,7 @@ struct Trace {
     std::vector<GLuint> attachedTextures;
     std::vector<GLuint> sampledTextures;
     std::vector<GLuint> drawFramebuffers;
+    std::string shaderSourceText;
     std::string lastError;
     std::string lastLog;
     std::string missingLocation;
@@ -85,7 +86,13 @@ void logMessage(void* userData, const char* message) {
 GLuint glCreateShader(GLenum) {
     return gTrace ? gTrace->nextShader++ : 0;
 }
-void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+void glShaderSource(GLuint, GLsizei count, const GLchar* const* sources, const GLint*) {
+    if (gTrace && sources != nullptr) {
+        for (GLsizei i = 0; i < count; ++i) {
+            if (sources[i] != nullptr) gTrace->shaderSourceText += sources[i];
+        }
+    }
+}
 void glCompileShader(GLuint) {
     if (gTrace) ++gTrace->shaderCompileCalls;
 }
@@ -291,6 +298,20 @@ int main() {
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
 
+    manager.shutdown(true);
+
+    // The same built-in descriptor must select its explicit GLES 3.0 source variant.
+    CHECK(manager.initialize(WlcGlesShaderProfile::GLES3, 2));
+    trace.shaderSourceText.clear();
+    WlcGlesBlurState es3Scratch{};
+    CHECK(wlc_gles_blur_scratch_create(context, &es3Scratch, 64, 32));
+    CHECK(wlc_gles_blur_execute(context, &es3Scratch, 42, 8, 64, 32, 4,
+            800, 600, nullptr));
+    CHECK(es3Scratch.shaderHandle != 0);
+    CHECK(trace.shaderSourceText.find("#version 300 es") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("texture(") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("texture2D(") == std::string::npos);
+    wlc_gles_blur_destroy(context, &es3Scratch);
     manager.shutdown(true);
     gTrace = nullptr;
     return 0;
