@@ -1,6 +1,6 @@
 # Shader System Architecture
 
-Status: proposed architecture, implementation not started.
+Status: architecture implemented; Shader Manager foundation and first GLES texture-pipeline integration are in progress/under validation.
 
 ## Goals
 
@@ -12,7 +12,7 @@ The system must support built-in rendering pipelines and future independent Engi
 
 - Do not modify ChatLiveWallpapers to exercise or validate the Shader System.
 - Do not add shader-specific GLES types, handles, or commands to renderer-neutral Graphics Core.
-- Do not replace the existing texture, compositor, render-target, or Gaussian-blur pipelines during the foundation stage.
+- Migrate existing renderer pipelines incrementally. The standard textured-quad pipeline is the first manager-backed integration; Gaussian blur remains unchanged until its own migration.
 - Do not introduce a public C ABI or JNI change until the internal ownership and lifecycle contracts are implemented and covered.
 - Do not add Vulkan now. It remains a long-term option only if a concrete product or technical need appears.
 - Do not remove or combine the Quick EGL diagnostic and Extended GPU Regression.
@@ -145,7 +145,7 @@ Validate GLES 3.0 and GLES 2.0 fallback where available, compile/link diagnostic
 
 1. **Architecture and contracts** — this document; settle ownership, descriptors, cache identity, uniform validation, profiles, and lifecycle.
 2. **Shader Manager foundation** — implement bounded per-session program records/cache and strict failure cleanup on top of existing GLES utilities; add host stub tests.
-3. **Pipeline integration** — migrate one existing internal pipeline at a time (starting with the simplest compatible pipeline), preserving its draw behavior and the Gaussian-blur implementation.
+3. **Pipeline integration** — the standard textured-quad program is resolved, cached, bound, and released through the per-session Shader Manager. Its GLES2 and GLES3 sources preserve the existing shader semantics; the compositor/full-screen draw adapters keep their current geometry and uniform submission paths. Gaussian blur remains on its existing implementation for a later isolated migration.
 4. **Engine API surface** — expose only opaque, validated shader operations needed by external Engine clients; add JNI/DEX wrappers additively and preserve existing APIs.
 5. **Shader Lab** — create a separate minimal plugin consuming Engine API, with simple visual effects and diagnostics. No dependency on ChatLiveWallpapers.
 6. **Broader shader library** — add additional built-in shader programs and effect composition only after the manager and test client are stable.
@@ -156,7 +156,7 @@ Each stage is independently testable. No stage may remove existing rendering beh
 
 - Ownership is per GLES renderer session and context-local.
 - Graphics Core remains free of GLES/GLSL dependencies.
-- Existing texture and blur pipelines continue to use their current behavior until migrated.
+- The standard texture pipeline is manager-backed without changing its draw semantics; Gaussian blur retains its previous implementation and behavior.
 - GLES 3.0 and GLES 2.0 fallback are both represented in the descriptor/profile model.
 - Context loss invalidates handles without issuing GL deletion calls on a lost context.
 - Host tests cover deterministic manager policy and failure cleanup before Shader Lab is used.
