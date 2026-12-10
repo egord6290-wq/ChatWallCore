@@ -80,7 +80,7 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -94,6 +94,7 @@ class ShaderLabSession(object):
         self.texture_id = 0
         self.blur_texture_id = 0
         self.blur_ready = False
+        self.effects_output_target_id = 0
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -271,9 +272,42 @@ class ShaderLabSession(object):
         self.log("Gaussian blur completed: texture_id=%d radius=16 (two separable iterations)" %
                  self.blur_texture_id)
 
+    def _prepare_effects_chain(self):
+        if self.effects_output_target_id <= 0:
+            self.effects_output_target_id = int(self._future(
+                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+            if self.effects_output_target_id <= 0:
+                raise RuntimeError("Effects output Render Target allocation failed")
+            self.log("Effects output target allocated: texture_id=" + str(
+                self.effects_output_target_id))
+        Array = _J("java.lang.reflect.Array")
+        pass_types = Array.newInstance(Integer.TYPE, 3)
+        pass_parameters = Array.newInstance(Float.TYPE, 12)
+        types = (0, 1, 2)
+        parameters = (0.0, 0.0, 0.0, 0.0,
+                      0.62, 0.84, 1.0, 1.0,
+                      16.0, 0.0, 0.0, 0.0)
+        for index, value in enumerate(types):
+            Array.setInt(pass_types, index, int(value))
+        for index, value in enumerate(parameters):
+            Array.setFloat(pass_parameters, index, float(value))
+        executed = bool(self._future(
+            "execute_effects", Integer(self.renderer_id), Long(self.texture_id),
+            Long(self.effects_output_target_id), pass_types, pass_parameters))
+        if not executed:
+            raise RuntimeError("Effects chain failed: " + self._read_last_error())
+        self.log("Effects chain completed: normal -> tint -> gaussian_blur; "
+                 "source_texture_id=%d output_texture_id=%d radius=16" %
+                 (self.texture_id, self.effects_output_target_id))
+
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
-        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
+        if self.effect == "gaussian_blur":
+            active_texture = self.blur_texture_id
+        elif self.effect == "effects_chain":
+            active_texture = self.effects_output_target_id
+        else:
+            active_texture = self.texture_id
         texture = Long(active_texture)
         zero = Float(0.0)
         one = Float(1.0)
@@ -325,6 +359,8 @@ class ShaderLabSession(object):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur" and not self.blur_ready:
             self._prepare_blur_effect()
+        if self.effect == "effects_chain":
+            self._prepare_effects_chain()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
@@ -343,7 +379,12 @@ class ShaderLabSession(object):
             raise RuntimeError("Shader draw failed: " + str(draw_error))
         if not presented:
             raise RuntimeError("Frame presentation failed: " + self._read_last_error())
-        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
+        if self.effect == "gaussian_blur":
+            active_texture = self.blur_texture_id
+        elif self.effect == "effects_chain":
+            active_texture = self.effects_output_target_id
+        else:
+            active_texture = self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
             self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
@@ -361,7 +402,8 @@ class ShaderLabSession(object):
 
     def _delete_texture_worker(self):
         for label, texture_id in (("source", self.texture_id),
-                                  ("blur", self.blur_texture_id)):
+                                  ("blur", self.blur_texture_id),
+                                  ("effects_output", self.effects_output_target_id)):
             if self.session_id > 0 and texture_id > 0:
                 try:
                     self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
@@ -370,6 +412,7 @@ class ShaderLabSession(object):
         self.texture_id = 0
         self.blur_texture_id = 0
         self.blur_ready = False
+        self.effects_output_target_id = 0
 
     def _detach_surface_worker(self, completed=None):
         try:
@@ -606,9 +649,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
         if int(runtime.get("api_version", 0)) != 1:
             raise RuntimeError("Неподдерживаемая версия Engine API")
         api = runtime.get("native_api")
-        required = ("create_renderer", "attach_surface", "create_texture", "upload_bitmap",
-                    "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels", "blur_texture",
-                    "frame_end", "delete_texture", "detach_surface", "destroy_renderer")
+        required = ("create_renderer", "attach_surface", "create_texture", "create_render_target",
+                    "upload_bitmap", "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
+                    "blur_texture", "execute_effects", "frame_end", "delete_texture",
+                    "detach_surface", "destroy_renderer")
         if not isinstance(api, dict):
             raise RuntimeError("Engine native API недоступен")
         missing = [name for name in required if name not in api]
@@ -650,6 +694,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             primary_controls.setOrientation(LinearLayout.HORIZONTAL)
             secondary_controls = LinearLayout(activity)
             secondary_controls.setOrientation(LinearLayout.HORIZONTAL)
+            chain_controls = LinearLayout(activity)
+            chain_controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -673,8 +719,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "R → Alpha", "red_alpha")
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
+            add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
+            controls.addView(chain_controls, LayoutParams(-1, -2))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
@@ -705,7 +753,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, grayscale и red-to-alpha. Требуется ChatWallEngine.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur и цепочка Normal → Tint → Blur. Требуется ChatWallEngine 0.42.0+.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
