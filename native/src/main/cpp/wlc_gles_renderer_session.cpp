@@ -60,6 +60,9 @@ void WlcGlesRendererSession::shutdown() noexcept {
         wlc_gles_texture_pipeline_destroy(&texturePipeline_);
         shaderManager_.shutdown(true);
     }
+    // CPU shader descriptors remain available across context loss, but a
+    // destroyed renderer session releases its complete descriptor registry.
+    customShaderRegistry_.clear();
     context_ = {};
     supportsEs3_ = false;
     contextLost_ = false;

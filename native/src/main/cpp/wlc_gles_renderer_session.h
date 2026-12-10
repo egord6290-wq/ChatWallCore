@@ -10,6 +10,7 @@
 #include "wlc_gles_texture_pipeline_adapter.h"
 #include "wlc_gles_texture_resource_adapter.h"
 #include "wlc_gles_shader_manager.h"
+#include "wlc_custom_shader_registry.h"
 
 #include <cstdint>
 
@@ -85,6 +86,7 @@ public:
 
     // Internal renderer-side access for shader-backed pipeline adapters.
     WlcGlesShaderManager& shaderManager() noexcept { return shaderManager_; }
+    WlcCustomShaderRegistry& customShaderRegistry() noexcept { return customShaderRegistry_; }
     const WlcGlesShaderManager& shaderManager() const noexcept { return shaderManager_; }
 
 private:
@@ -109,6 +111,7 @@ private:
     bool supportsEs3_ = false;
     bool contextLost_ = false;
     WlcGlesShaderManager shaderManager_;
+    WlcCustomShaderRegistry customShaderRegistry_;
     WlcGlesTexturePipeline texturePipeline_{};
     WlcGlesBlurState blur_{};
 };

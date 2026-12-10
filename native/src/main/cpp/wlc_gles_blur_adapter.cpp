@@ -88,7 +88,7 @@ const WlcGlesShaderDesc& blurShaderDescriptor() {
         {"uTexelSize", WlcGlesUniformType::Vec2, true},
         {"uDirection", WlcGlesUniformType::Vec2, true},
         {"uRadius", WlcGlesUniformType::Float, true},
-        {"uWeights", WlcGlesUniformType::FloatArray, true}
+        {"uWeights", WlcGlesUniformType::FloatArray, true, 7}
     };
     static const WlcGlesShaderDesc descriptor = {
         "builtin.gaussian-blur.separable-13tap", 1,

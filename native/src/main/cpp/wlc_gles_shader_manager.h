@@ -29,6 +29,7 @@ struct WlcGlesShaderUniformDesc {
     const char* name = nullptr;
     WlcGlesUniformType type = WlcGlesUniformType::Float;
     bool required = true;
+    uint32_t arraySize = 1;
 };
 
 struct WlcGlesShaderDesc {
@@ -105,6 +106,7 @@ private:
         WlcGlesUniformType type = WlcGlesUniformType::Float;
         GLint location = -1;
         bool required = true;
+        GLint arraySize = 1;
     };
     struct ProgramRecord {
         WlcGlesShaderHandle handle = 0;

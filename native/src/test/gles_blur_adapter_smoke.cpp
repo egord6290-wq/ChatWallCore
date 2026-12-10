@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -116,7 +117,15 @@ void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
 void glLinkProgram(GLuint) {}
 void glGetProgramiv(GLuint, GLenum pname, GLint* params) {
     if (!gTrace || !params) return;
-    *params = (pname == GL_LINK_STATUS && !gTrace->failProgramLink) ? GL_TRUE : GL_FALSE;
+    if (pname == GL_LINK_STATUS) {
+        *params = gTrace->failProgramLink ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_ACTIVE_UNIFORMS) {
+        *params = 5;
+    } else if (pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        *params = 16;
+    } else {
+        *params = 0;
+    }
 }
 void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
     if (output) std::strcpy(output, "synthetic program link failure");

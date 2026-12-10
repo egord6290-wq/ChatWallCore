@@ -10,6 +10,12 @@
 #endif
 #include <cassert>
 #include <cstring>
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace {
 GLuint nextObject = 1;
@@ -26,6 +32,13 @@ bool compileFails = false;
 bool linkFails = false;
 bool missingUniform = false;
 bool contextLost = false;
+std::string mismatchedUniform;
+GLenum mismatchedType = 0;
+GLint mismatchedArraySize = 0;
+struct FakeUniform { std::string name; GLint size = 1; GLenum type = 0; };
+std::unordered_map<GLuint, std::string> shaderSources;
+std::unordered_map<GLuint, std::vector<GLuint>> attachedShaders;
+std::unordered_map<GLuint, std::vector<FakeUniform>> programUniforms;
 char lastError[256] = {};
 
 void setError(void*, const char* message) {
@@ -37,8 +50,22 @@ void logMessage(void*, const char*) {}
 }
 
 extern "C" {
-GLuint glCreateShader(GLenum) { ++createCalls; return nextObject++; }
-void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+GLuint glCreateShader(GLenum) {
+    ++createCalls;
+    const GLuint shader = nextObject++;
+    shaderSources[shader] = {};
+    return shader;
+}
+void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* sources,
+                    const GLint* lengths) {
+    if (sources == nullptr) return;
+    for (GLsizei i = 0; i < count; ++i) {
+        if (sources[i] == nullptr) continue;
+        shaderSources[shader] += lengths != nullptr && lengths[i] >= 0
+                ? std::string(sources[i], static_cast<size_t>(lengths[i]))
+                : std::string(sources[i]);
+    }
+}
 void glCompileShader(GLuint) {}
 void glGetShaderiv(GLuint, GLenum pname, GLint* value) {
     *value = pname == GL_COMPILE_STATUS && !compileFails ? GL_TRUE : GL_FALSE;
@@ -47,12 +74,92 @@ void glGetShaderInfoLog(GLuint, GLsizei, GLsizei*, GLchar* log) {
     std::strcpy(log, "compile failed");
 }
 void glDeleteShader(GLuint) {}
-GLuint glCreateProgram(void) { ++createCalls; return nextObject++; }
-void glAttachShader(GLuint, GLuint) {}
+GLuint glCreateProgram(void) {
+    ++createCalls;
+    const GLuint program = nextObject++;
+    attachedShaders[program] = {};
+    programUniforms[program] = {};
+    return program;
+}
+void glAttachShader(GLuint program, GLuint shader) {
+    attachedShaders[program].push_back(shader);
+}
 void glBindAttribLocation(GLuint, GLuint, const GLchar*) { ++bindAttributeCalls; }
-void glLinkProgram(GLuint) {}
-void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
-    *value = pname == GL_LINK_STATUS && !linkFails ? GL_TRUE : GL_FALSE;
+void glLinkProgram(GLuint program) {
+    std::vector<FakeUniform>& uniforms = programUniforms[program];
+    uniforms.clear();
+    for (GLuint shader : attachedShaders[program]) {
+        const std::string& source = shaderSources[shader];
+        size_t position = 0;
+        while ((position = source.find("uniform", position)) != std::string::npos) {
+            const size_t endWord = position + 7;
+            if (endWord < source.size()
+                    && (std::isalnum(static_cast<unsigned char>(source[endWord]))
+                        || source[endWord] == '_')) {
+                position = endWord;
+                continue;
+            }
+            size_t typeStart = source.find_first_not_of(" \t\r\n", endWord);
+            if (typeStart == std::string::npos) break;
+            size_t typeEnd = source.find_first_of(" \t\r\n", typeStart);
+            if (typeEnd == std::string::npos) break;
+            const std::string typeName = source.substr(typeStart, typeEnd - typeStart);
+            size_t nameStart = source.find_first_not_of(" \t\r\n", typeEnd);
+            if (nameStart == std::string::npos) break;
+            size_t nameEnd = source.find_first_of(";[ \t\r\n", nameStart);
+            if (nameEnd == std::string::npos) break;
+            FakeUniform uniform;
+            uniform.name = source.substr(nameStart, nameEnd - nameStart);
+            if (typeName == "float") uniform.type = GL_FLOAT;
+            else if (typeName == "int") uniform.type = GL_INT;
+            else if (typeName == "vec2") uniform.type = GL_FLOAT_VEC2;
+            else if (typeName == "vec4") uniform.type = GL_FLOAT_VEC4;
+            else if (typeName == "sampler2D") uniform.type = GL_SAMPLER_2D;
+            else { position = nameEnd + 1; continue; }
+            if (nameEnd < source.size() && source[nameEnd] == '[') {
+                const size_t close = source.find(']', nameEnd + 1);
+                if (close != std::string::npos) {
+                    uniform.size = std::atoi(source.substr(nameEnd + 1,
+                            close - nameEnd - 1).c_str());
+                    uniform.name += "[0]";
+                }
+            }
+            uniforms.push_back(uniform);
+            position = nameEnd + 1;
+        }
+    }
+}
+void glGetProgramiv(GLuint program, GLenum pname, GLint* value) {
+    if (pname == GL_LINK_STATUS) {
+        *value = linkFails ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_ACTIVE_UNIFORMS) {
+        *value = static_cast<GLint>(programUniforms[program].size());
+    } else if (pname == GL_ACTIVE_UNIFORM_MAX_LENGTH) {
+        GLint maximum = 0;
+        for (const FakeUniform& uniform : programUniforms[program]) {
+            maximum = std::max(maximum, static_cast<GLint>(uniform.name.size() + 1));
+        }
+        *value = maximum;
+    } else {
+        *value = 0;
+    }
+}
+void glGetActiveUniform(GLuint program, GLuint index, GLsizei bufferSize,
+                        GLsizei* length, GLint* size, GLenum* type, GLchar* name) {
+    const auto& uniforms = programUniforms[program];
+    if (index >= uniforms.size() || bufferSize <= 0 || name == nullptr) return;
+    const FakeUniform& uniform = uniforms[index];
+    const size_t copied = std::min(static_cast<size_t>(bufferSize - 1), uniform.name.size());
+    std::memcpy(name, uniform.name.data(), copied);
+    name[copied] = '\0';
+    if (length) *length = static_cast<GLsizei>(copied);
+    if (size) *size = uniform.size;
+    if (type) *type = uniform.type;
+    if (uniform.name.compare(0, mismatchedUniform.size(), mismatchedUniform) == 0
+            && !mismatchedUniform.empty()) {
+        if (mismatchedType != 0 && type) *type = mismatchedType;
+        if (mismatchedArraySize != 0 && size) *size = mismatchedArraySize;
+    }
 }
 void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* log) {
     std::strcpy(log, "link failed");
@@ -115,6 +222,22 @@ int main() {
     WlcGlesShaderHandle cached = 0;
     assert(manager.resolve(desc, &cached));
     assert(cached == first && createCalls == built);
+
+    // Linked reflection rejects a descriptor whose declared type is wrong.
+    WlcGlesShaderDesc wrongTypeDesc = desc;
+    wrongTypeDesc.id = "wrong-type";
+    mismatchedUniform = "uAmount";
+    mismatchedType = GL_FLOAT_VEC4;
+    WlcGlesShaderHandle wrongType = 55;
+    const unsigned int deletesBeforeTypeMismatch = deleteProgramCalls;
+    const size_t cachedBeforeTypeMismatch = manager.size();
+    assert(!manager.resolve(wrongTypeDesc, &wrongType));
+    assert(wrongType == 0 && deleteProgramCalls == deletesBeforeTypeMismatch + 1);
+    assert(manager.size() == cachedBeforeTypeMismatch);
+    assert(std::strstr(lastError, "type or array size") != nullptr);
+    mismatchedUniform.clear();
+    mismatchedType = 0;
+
     assert(manager.bind(first));
     GLuint resolvedProgram = 0;
     GLint resolvedAttribute = -1;
@@ -168,8 +291,10 @@ int main() {
     lostDesc.id = "loss-during-resolution";
     WlcGlesShaderHandle lostHandle = 0;
     const unsigned int deletesBeforeDetectedLoss = deleteProgramCalls;
+    const unsigned int createsBeforeDetectedLoss = createCalls;
     assert(!manager.resolve(lostDesc, &lostHandle));
     assert(lostHandle == 0 && deleteProgramCalls == deletesBeforeDetectedLoss);
+    assert(createCalls == createsBeforeDetectedLoss);
     contextLost = false;
 
     WlcGlesShaderHandle rebuilt = 0;
@@ -179,6 +304,38 @@ int main() {
     manager.shutdown(false);
     assert(manager.size() == 0);
 
+    // Float-array reflection validates the linked array length and bounds updates.
+    WlcGlesShaderManager arrayManager(context, 1);
+    assert(arrayManager.initialize(WlcGlesShaderProfile::GLES2, 22));
+    static const char* arrayFragment =
+            "precision mediump float; uniform float uWeights[7];"
+            "void main(){ gl_FragColor=vec4(uWeights[0]); }";
+    const WlcGlesShaderUniformDesc wrongArrayUniform[] = {
+        {"uWeights", WlcGlesUniformType::FloatArray, true, 6}
+    };
+    const WlcGlesShaderDesc wrongArrayDesc{
+        "array-wrong-size", 1, vertex, arrayFragment, nullptr, nullptr,
+        attributes, 1, wrongArrayUniform, 1
+    };
+    WlcGlesShaderHandle wrongArray = 0;
+    assert(!arrayManager.resolve(wrongArrayDesc, &wrongArray));
+    assert(wrongArray == 0 && arrayManager.size() == 0);
+    const WlcGlesShaderUniformDesc arrayUniform[] = {
+        {"uWeights", WlcGlesUniformType::FloatArray, true, 7}
+    };
+    const WlcGlesShaderDesc arrayDesc{
+        "array-valid", 1, vertex, arrayFragment, nullptr, nullptr,
+        attributes, 1, arrayUniform, 1
+    };
+    WlcGlesShaderHandle arrayHandle = 0;
+    assert(arrayManager.resolve(arrayDesc, &arrayHandle));
+    assert(arrayManager.bind(arrayHandle));
+    const GLfloat weights[7] = {0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.4f};
+    assert(arrayManager.setFloatArray(arrayHandle, "uWeights", 7, weights));
+    assert(!arrayManager.setFloatArray(arrayHandle, "uWeights", 8, weights));
+    arrayManager.unbind();
+    arrayManager.shutdown(true);
+
     assert(manager.initialize(WlcGlesShaderProfile::GLES3, 3));
     WlcGlesShaderDesc es3Desc = desc;
     es3Desc.id = "es3-only";
@@ -186,6 +343,13 @@ int main() {
     es3Desc.gles2FragmentSource = nullptr;
     es3Desc.gles3VertexSource = "in vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}";
     es3Desc.gles3FragmentSource = "precision mediump float; uniform float uAmount; out vec4 color; void main(){color=vec4(uAmount);}";
+    mismatchedUniform = "uAmount";
+    mismatchedType = GL_FLOAT_VEC2;
+    WlcGlesShaderHandle es3Mismatch = 0;
+    assert(!manager.resolve(es3Desc, &es3Mismatch));
+    assert(es3Mismatch == 0);
+    mismatchedUniform.clear();
+    mismatchedType = 0;
     WlcGlesShaderHandle es3Handle = 0;
     assert(manager.resolve(es3Desc, &es3Handle));
     assert(es3Handle != 0);
