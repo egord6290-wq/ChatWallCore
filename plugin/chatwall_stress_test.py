@@ -469,17 +469,25 @@ class StressTestSession(object):
     def _effects_reference_grid(self, pass_types, parameters):
         if self.bitmap is None:
             raise RuntimeError("CPU Effects reference requires the uploaded calibration Bitmap.")
+        expected_parameter_count = len(pass_types) * 4
+        if len(parameters) != expected_parameter_count:
+            raise RuntimeError(
+                "CPU reference expected exactly four floats per pass: passes=%d parameters=%d."
+                % (len(pass_types), len(parameters))
+            )
         image = self._reference_bitmap_pixels(self.bitmap)
-        parameter_index = 0
-        for pass_type in pass_types:
+        for pass_index, pass_type in enumerate(pass_types):
             pass_type = int(pass_type)
+            parameter_offset = pass_index * 4
+            pass_parameters = tuple(
+                float(value) for value in parameters[parameter_offset:parameter_offset + 4]
+            )
             if pass_type == 0:
+                # Normal has a four-float reserved block, even though it does
+                # not currently consume any values semantically.
                 image = [[tuple(pixel) for pixel in row] for row in image]
             elif pass_type == 1:
-                if parameter_index + 4 > len(parameters):
-                    raise RuntimeError("CPU reference: incomplete Tint parameters.")
-                tint = tuple(float(value) for value in parameters[parameter_index:parameter_index + 4])
-                parameter_index += 4
+                tint = pass_parameters
                 tinted = []
                 for row in image:
                     tinted_row = []
@@ -491,17 +499,14 @@ class StressTestSession(object):
                     tinted.append(tinted_row)
                 image = tinted
             elif pass_type == 2:
-                if parameter_index >= len(parameters):
-                    raise RuntimeError("CPU reference: missing Gaussian Blur radius.")
-                radius = int(float(parameters[parameter_index]))
-                parameter_index += 1
+                # Gaussian Blur currently reads radius from the first value;
+                # the remaining three floats are reserved by the API contract.
+                radius = int(pass_parameters[0])
                 if radius < 1 or radius > 24:
                     raise RuntimeError("CPU reference: Gaussian Blur radius is outside Engine limits.")
                 image = self._reference_blur(image, radius)
             else:
                 raise RuntimeError("CPU reference: unsupported Effects pass type %d." % pass_type)
-        if parameter_index != len(parameters):
-            raise RuntimeError("CPU reference did not consume the complete parameter array.")
 
         view = self.texture_view
         view_width = int(view.getWidth()) if view is not None else int(self.bitmap.getWidth())
