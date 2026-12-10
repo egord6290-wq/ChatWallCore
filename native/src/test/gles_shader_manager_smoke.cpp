@@ -70,6 +70,19 @@ int main() {
     WlcGlesShaderManager manager(context, 2);
     assert(manager.initialize(WlcGlesShaderProfile::GLES2, 1));
 
+    compileFails = true;
+    WlcGlesShaderHandle compileFailure = 99;
+    assert(!manager.resolve(WlcGlesShaderDesc{"compile-fail", 1, "v", "f"}, &compileFailure));
+    assert(compileFailure == 0);
+    compileFails = false;
+
+    linkFails = true;
+    WlcGlesShaderHandle linkFailure = 99;
+    const unsigned int linkDeletes = deleteProgramCalls;
+    assert(!manager.resolve(WlcGlesShaderDesc{"link-fail", 1, "v", "f"}, &linkFailure));
+    assert(linkFailure == 0 && deleteProgramCalls == linkDeletes + 1);
+    linkFails = false;
+
     static const char* vertex = "attribute vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}";
     static const char* fragment = "precision mediump float; uniform float uAmount; void main(){gl_FragColor=vec4(uAmount);}";
     const WlcGlesShaderAttributeDesc attributes[] = {{"aPosition", 0, true}};
@@ -119,11 +132,32 @@ int main() {
     assert(deleteProgramCalls == deletesBeforeLoss);
     assert(!manager.bind(second));
     assert(manager.initialize(WlcGlesShaderProfile::GLES2, 2));
+    contextLost = true;
+    WlcGlesShaderDesc lostDesc = desc;
+    lostDesc.id = "loss-during-resolution";
+    WlcGlesShaderHandle lostHandle = 0;
+    const unsigned int deletesBeforeDetectedLoss = deleteProgramCalls;
+    assert(!manager.resolve(lostDesc, &lostHandle));
+    assert(lostHandle == 0 && deleteProgramCalls == deletesBeforeDetectedLoss);
+    contextLost = false;
+
     WlcGlesShaderHandle rebuilt = 0;
     assert(manager.resolve(desc, &rebuilt));
     assert(rebuilt != first);
 
     manager.shutdown(false);
     assert(manager.size() == 0);
+
+    assert(manager.initialize(WlcGlesShaderProfile::GLES3, 3));
+    WlcGlesShaderDesc es3Desc = desc;
+    es3Desc.id = "es3-only";
+    es3Desc.gles2VertexSource = nullptr;
+    es3Desc.gles2FragmentSource = nullptr;
+    es3Desc.gles3VertexSource = "in vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}";
+    es3Desc.gles3FragmentSource = "precision mediump float; uniform float uAmount; out vec4 color; void main(){color=vec4(uAmount);}";
+    WlcGlesShaderHandle es3Handle = 0;
+    assert(manager.resolve(es3Desc, &es3Handle));
+    assert(es3Handle != 0);
+    manager.shutdown(true);
     return 0;
 }
