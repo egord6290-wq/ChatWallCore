@@ -1102,7 +1102,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
             color_adjust_controls = LinearLayout(activity)
             color_adjust_controls.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_controls = LinearLayout(activity)
-            custom_shader_controls.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_controls.setOrientation(LinearLayout.VERTICAL)
+            custom_shader_actions_primary = LinearLayout(activity)
+            custom_shader_actions_primary.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_secondary = LinearLayout(activity)
+            custom_shader_actions_secondary.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -1200,14 +1204,15 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_heading.setPadding(0, 8, 0, 2)
             controls.addView(custom_shader_heading, LayoutParams(-1, -2))
 
-            def add_custom_button(label, callback_fn):
+            def add_custom_button(parent, label, callback_fn):
                 button = Button(activity)
                 button.setText(String(label))
+                button.setTextSize(12)
                 button.setAllCaps(False)
                 callback = _ButtonClick(callback_fn)
                 session.click_callbacks.append(callback)
                 button.setOnClickListener(callback)
-                custom_shader_controls.addView(button, LayoutParams(0, -2, 1.0))
+                parent.addView(button, LayoutParams(0, -2, 1.0))
 
             def open_custom_editor():
                 editor = Dialog(activity)
@@ -1268,10 +1273,12 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 session.custom_editor_dialog = editor
                 editor.show()
 
-            add_custom_button("Редактор GLSL", open_custom_editor)
-            add_custom_button("Запустить", lambda: session.select_effect("custom_shader"))
-            add_custom_button("Проверить", session.check_custom_shader)
-            add_custom_button("Снять регистрацию", session.unregister_custom_shader)
+            add_custom_button(custom_shader_actions_primary, "Редактор GLSL", open_custom_editor)
+            add_custom_button(custom_shader_actions_primary, "Запустить", lambda: session.select_effect("custom_shader"))
+            add_custom_button(custom_shader_actions_secondary, "Проверить", session.check_custom_shader)
+            add_custom_button(custom_shader_actions_secondary, "Снять регистрацию", session.unregister_custom_shader)
+            custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
