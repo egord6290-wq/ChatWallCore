@@ -73,7 +73,11 @@ bool wlc_gles_texture_draw_fullscreen(
 
     // Always release transient bindings, including when vertex-layout setup fails.
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_program_use(0);
+    if (pipeline.shaderManager != nullptr && pipeline.shaderHandle != 0) {
+        pipeline.shaderManager->unbind();
+    } else {
+        wlc_gles_program_use(0);
+    }
 
     if (!drawn) {
         setError(context, "Invalid GLES vertex layout");
