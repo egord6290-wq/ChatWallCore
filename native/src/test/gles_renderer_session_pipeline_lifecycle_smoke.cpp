@@ -130,7 +130,7 @@ void wlc_gles_blur_scratch_destroy(WlcGlesBlurState* state) {
 }
 bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext&, WlcGlesBlurState*,
         uint32_t, uint32_t) { return false; }
-void wlc_gles_blur_destroy(WlcGlesBlurState* state) {
+void wlc_gles_blur_destroy(const WlcGlesBlurContext&, WlcGlesBlurState* state) {
     ++g->blurDestroyCalls;
     if (state) *state = {};
 }
