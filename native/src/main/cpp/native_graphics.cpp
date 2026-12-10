@@ -13,7 +13,7 @@
 #include "wlc_gles_compositor_adapter.h"
 #include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_blur_adapter.h"
-#include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_renderer_session.h"
 #include "wlc_gles_texture_draw_adapter.h"
 #include "wlc_compositor_mask_policy.h"
 
@@ -49,8 +49,7 @@ struct RenderSession {
     uint32_t textureHeight = 0;
     uint64_t textureAllocations = 0;
     uint64_t textureUpdates = 0;
-    WlcGlesTexturePipeline texturePipeline;
-    WlcGlesBlurState blur;
+    WlcGlesRendererSession renderer;
     uint64_t blurScratchBytes = 0;
     bool frameActive = false;
     ResourceManager resources;
@@ -151,7 +150,7 @@ void destroySession(RenderSession* session) {
         }
         session->resources.renderTargetPool.clear();
         session->resources.renderTargetPoolBytes = 0;
-        wlc_gles_blur_destroy(&session->blur);
+        session->renderer.destroy();
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
             if (entry.second.backendTexture != 0) {
@@ -160,7 +159,6 @@ void destroySession(RenderSession* session) {
         }
         session->resources.textures.clear();
         session->resources.textureBytes = 0;
-        wlc_gles_texture_pipeline_destroy(&session->texturePipeline);
     }
 
     if (session->platform.destroy != nullptr) {
@@ -278,8 +276,7 @@ WlcGlesFrameContext frameContext(RenderSession* session) {
 }
 
 bool ensureTexturePipeline(RenderSession* session) {
-    return wlc_gles_texture_pipeline_ensure(
-            texturePipelineContext(session), &session->texturePipeline);
+    return session->renderer.ensureTexturePipeline(texturePipelineContext(session));
 }
 
 bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
@@ -301,7 +298,7 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
     const bool sameStorage = session->textureWidth == width
             && session->textureHeight == height;
     if (!wlc_gles_texture_resource_upload(textureResourceContext(session),
-            session->texturePipeline.defaultTexture, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            session->renderer.defaultTexture(), static_cast<GLsizei>(width), static_cast<GLsizei>(height),
             GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, pixels, sameStorage,
             "RGBA texture update failed", "RGBA texture allocation failed", nullptr)) {
         return false;
@@ -314,9 +311,9 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
         ++session->textureAllocations;
     }
 
-    if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
-            session->texturePipeline, session->texturePipeline.defaultTexture,
-            windowWidth, windowHeight, "Textured quad draw failed")) {
+    if (!session->renderer.drawFullscreen(textureDrawContext(session),
+            session->renderer.defaultTexture(), windowWidth, windowHeight,
+            "Textured quad draw failed")) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
@@ -330,9 +327,8 @@ bool drawTextureOnSession(RenderSession* session, GLuint texture) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
-    if (!wlc_gles_texture_draw_fullscreen(textureDrawContext(session),
-            session->texturePipeline, texture, width, height,
-            "Independent texture draw failed")) {
+    if (!session->renderer.drawFullscreen(textureDrawContext(session),
+            texture, width, height, "Independent texture draw failed")) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
@@ -929,16 +925,15 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur scratch target exceeds the 64 MiB limit");
         return false;
     }
-    if (session->blur.width != width || session->blur.height != height) {
-        wlc_gles_blur_scratch_destroy(&session->blur);
+    if (session->renderer.blurWidth() != width || session->renderer.blurHeight() != height) {
+        session->renderer.destroyBlurScratch();
         session->resources.release_active_bytes(session->blurScratchBytes);
         session->blurScratchBytes = 0;
         if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
             setLastError("Session GPU texture budget exceeded by Gaussian blur scratch target");
             return false;
         }
-        if (!wlc_gles_blur_scratch_create(blurContext(session), &session->blur,
-                width, height)) {
+        if (!session->renderer.createBlurScratch(blurContext(session), width, height)) {
             return false;
         }
         session->blurScratchBytes = bytes;
@@ -948,8 +943,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
     const double scratchMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - scratchStart).count();
     WlcGlesBlurTimings blurTimings{};
-    if (!wlc_gles_blur_execute(blurContext(session), &session->blur,
-            static_cast<GLuint>(it->second.backendTexture), session->texturePipeline.vertexBuffer, width, height, radius,
+    if (!session->renderer.executeBlur(blurContext(session),
+            static_cast<GLuint>(it->second.backendTexture), width, height, radius,
             platformWidth(session), platformHeight(session), &blurTimings)) {
         return false;
     }
@@ -1032,22 +1027,7 @@ bool compositorAdapterPrepare(void* opaque, WlcGlesCompositorContext* context) {
         return false;
     }
     if (!ensureTexturePipeline(session)) return false;
-    context->shaderProgram = session->texturePipeline.shaderProgram;
-    context->vertexBuffer = session->texturePipeline.vertexBuffer;
-    context->positionAttribute = session->texturePipeline.positionAttribute;
-    context->texCoordAttribute = session->texturePipeline.texCoordAttribute;
-    context->samplerUniform = session->texturePipeline.samplerUniform;
-    context->alphaUniform = session->texturePipeline.alphaUniform;
-    context->tintUniform = session->texturePipeline.tintUniform;
-    context->maskSamplerUniform = session->texturePipeline.maskSamplerUniform;
-    context->maskEnabledUniform = session->texturePipeline.maskEnabledUniform;
-    context->maskModeUniform = session->texturePipeline.maskModeUniform;
-    context->mask2SamplerUniform = session->texturePipeline.mask2SamplerUniform;
-    context->mask2EnabledUniform = session->texturePipeline.mask2EnabledUniform;
-    context->mask2ModeUniform = session->texturePipeline.mask2ModeUniform;
-    context->maskCombineUniform = session->texturePipeline.maskCombineUniform;
-    context->channelModeUniform = session->texturePipeline.channelModeUniform;
-    context->blendModeUniform = session->texturePipeline.blendModeUniform;
+    session->renderer.populateCompositorContext(context);
     return true;
 }
 
