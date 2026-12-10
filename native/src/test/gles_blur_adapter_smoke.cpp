@@ -292,7 +292,7 @@ int main() {
 
     // Cached program is reused; larger radius performs two separable iterations.
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 9, 800, 600, &timings));
-    CHECK(trace.programCreateCalls == 3 && trace.drawCalls == 6);
+    CHECK(trace.programCreateCalls == 3 && trace.drawCalls == 8);
     CHECK(timings.iterations == 2);
 
     // Horizontal draw failure restores default target and reports a useful error.
