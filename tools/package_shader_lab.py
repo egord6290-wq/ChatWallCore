@@ -7,10 +7,13 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.1.8-shader-lab-build9"',
+    '__version__ = "0.1.9-shader-lab-build10"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
+    '"blur_texture"',
+    '"Gaussian Blur"',
+    '"gaussian_blur"',
     "pattern=calibration-8x8-v2",
     '"Alpha Preview"',
     "Integer(4)",
