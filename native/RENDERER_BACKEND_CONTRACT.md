@@ -61,7 +61,7 @@ The current native_graphics_android.cpp queries GL_VERSION only to determine ES3
 
 ## Current dependency inventory
 
-The following concrete GLES ownership is still present in native_graphics.cpp and must move behind the renderer interface:
+The following concrete GLES responsibilities are still orchestrated by native_graphics.cpp or the session owner and must move behind the renderer interface:
 
 - `WlcGlesRendererSession` owns `WlcGlesTexturePipeline` (shader program, vertex buffer, default texture, and shader locations) and `WlcGlesBlurState` (cached shader/scratch objects). `RenderSession` no longer stores either concrete structure directly.
 - GLES error queue clearing and error-context callbacks.
