@@ -255,6 +255,7 @@ int main() {
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 2);
 
     // Context loss invalidates the manager without deleting GL programs.
+    trace.glVersion = "OpenGL ES 3.2 host-stub";
     CHECK(renderer.initialize(context));
     WlcGlesShaderHandle cachedBeforeLoss = 0;
     CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedBeforeLoss));
