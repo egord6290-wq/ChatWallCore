@@ -30,7 +30,7 @@ REQUIRED = (
     'SurfaceTexture Recreation Stress',
     'def on_surface_updated(self, generation):',
     'def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):',
-    'def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):'),
+    'def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):',
     'VISUAL PASS:',
     'VISUAL FAIL:',
     'Surface detach/reattach',
