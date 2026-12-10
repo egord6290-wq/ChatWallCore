@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.43.0-color-adjust-runtime-api-build1"
+__version__ = "0.44.0-custom-shader-runtime-api-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -213,6 +213,10 @@ class ChatWallEnginePlugin(BasePlugin):
                 "upload_texture": core.getDeclaredMethod("nativeUploadTexture", Integer.TYPE, Long.TYPE, _J("java.nio.ByteBuffer"), Integer.TYPE, Integer.TYPE),
                 "blur_texture": core.getDeclaredMethod("nativeBlurTexture", Integer.TYPE, Long.TYPE, Integer.TYPE),
                 "execute_effects": core.getDeclaredMethod("nativeExecuteEffects", Integer.TYPE, Long.TYPE, Long.TYPE, _J("[I"), _J("[F")),
+                "register_custom_shader": core.getDeclaredMethod("nativeRegisterCustomShader", Integer.TYPE, String, Integer.TYPE, String, String, _J("[Ljava.lang.String;"), _J("[I"), _J("[F"), _J("[F"), _J("[F"), _J("[I"), _J("[I"), _J("[I"), _J("[I")),
+                "has_custom_shader": core.getDeclaredMethod("nativeHasCustomShader", Integer.TYPE, Long.TYPE, Integer.TYPE),
+                "unregister_custom_shader": core.getDeclaredMethod("nativeUnregisterCustomShader", Integer.TYPE, Long.TYPE),
+                "execute_custom_shader": core.getDeclaredMethod("nativeExecuteCustomShader", Integer.TYPE, Long.TYPE, Long.TYPE, Long.TYPE, Integer.TYPE, _J("[I"), _J("[F"), _J("[I")),
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
                 "draw_texture_tint": core.getDeclaredMethod("nativeDrawTextureRegionTint", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
