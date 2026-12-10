@@ -5,17 +5,16 @@ bool WlcGlesRendererSession::ensureTexturePipeline(
     return wlc_gles_texture_pipeline_ensure(context, &texturePipeline_);
 }
 
-void WlcGlesRendererSession::destroy() noexcept {
+void WlcGlesRendererSession::destroyBlur() noexcept {
     wlc_gles_blur_destroy(&blur_);
+}
+
+void WlcGlesRendererSession::destroyTexturePipeline() noexcept {
     wlc_gles_texture_pipeline_destroy(&texturePipeline_);
 }
 
 GLuint WlcGlesRendererSession::defaultTexture() const noexcept {
     return texturePipeline_.defaultTexture;
-}
-
-GLuint WlcGlesRendererSession::vertexBuffer() const noexcept {
-    return texturePipeline_.vertexBuffer;
 }
 
 bool WlcGlesRendererSession::drawFullscreen(
