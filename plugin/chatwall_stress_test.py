@@ -251,7 +251,6 @@ class StressTestSession(object):
                             except queue.Empty:
                                 break
                         self.ops.put((self._finalize_failure, ()))
-                        self.ops.put(None)
 
     def _invoke(self, name, *args):
         # Teardown and frame-end remain best-effort callable through the captured
@@ -1511,7 +1510,12 @@ class StressTestSession(object):
         else:
             self.report("PASS", "cleanup completed; run-owned objects released")
         self.log("LIFECYCLE", "Shutdown worker completed.")
-        self.plugin.finish_report(self)
+        try:
+            self.plugin.finish_report(self)
+        finally:
+            # Keep the worker alive until shutdown is complete so a late
+            # TextureView destruction callback can still enqueue its cleanup.
+            self.ops.put(None)
 
     def close(self):
         with self.lock:
@@ -1520,7 +1524,6 @@ class StressTestSession(object):
             self.closed = True
             self.log("LIFECYCLE", "Close requested; queueing resource cleanup.")
             self.ops.put((self._shutdown_worker, ()))
-            self.ops.put(None)
 
 
 class ChatWallStressTestPlugin(BasePlugin):
