@@ -31,6 +31,7 @@ void setError(void* data, const char*) {
     ++static_cast<Trace*>(data)->errors;
 }
 void logMessage(void*, const char*) {}
+void markContextLost(void*) {}
 }
 
 const GLubyte* glGetString(GLenum name) {
@@ -157,7 +158,7 @@ int main() {
     Trace trace;
     g = &trace;
     WlcGlesRendererSession renderer;
-    const WlcRendererBackendContext context{&trace, setError, logMessage};
+    const WlcRendererBackendContext context{&trace, setError, logMessage, markContextLost};
 
     // The renderer detects its own GLES capability only after a valid context is supplied.
     CHECK(!renderer.initialize({&trace, nullptr, logMessage}));

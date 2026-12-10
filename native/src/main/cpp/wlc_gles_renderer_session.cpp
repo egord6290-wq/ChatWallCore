@@ -12,7 +12,8 @@
 
 bool WlcGlesRendererSession::initialize(
         const WlcRendererBackendContext& context) {
-    if (initialized_ || context.setError == nullptr || context.logMessage == nullptr) {
+    if (initialized_ || context.setError == nullptr || context.logMessage == nullptr
+            || context.markContextLost == nullptr) {
         return false;
     }
     context_ = context;
