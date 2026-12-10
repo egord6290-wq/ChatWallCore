@@ -1,0 +1,66 @@
+name: Build ChatWallCore DEX
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android DEX tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "build-tools;35.0.0"
+          test -x "$ANDROID_HOME/build-tools/35.0.0/d8"
+      - name: Compile Java
+        run: gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke
+      - name: Convert JAR to DEX
+        shell: bash
+        run: |
+          set -euo pipefail
+          D8="$ANDROID_HOME/build-tools/35.0.0/d8"
+          mkdir -p build/dex
+          JAR="$(find build/libs -maxdepth 1 -type f -name 'ChatWallCore-*.jar' -print -quit)"
+          test -n "$JAR"
+          echo "Converting $JAR"
+          "$D8" --min-api 23 --output build/dex "$JAR"
+          test -s build/dex/classes.dex
+      - name: Upload DEX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallCore-dex
+          path: build/dex/classes.dex
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish base64 DEX for plugin embedding
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p generated
+          base64 -w 0 build/dex/classes.dex > generated/ChatWallCore.dex.b64
+          printf '\n' >> generated/ChatWallCore.dex.b64
+      - name: Commit generated DEX
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "build: publish ChatWallCore DEX"
+          file_pattern: generated/ChatWallCore.dex.b64
