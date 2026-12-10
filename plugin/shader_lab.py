@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.0-effects-chain-build1"
+__version__ = "0.2.1-color-adjust-build1"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -80,7 +80,7 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -95,6 +95,8 @@ class ShaderLabSession(object):
         self.blur_texture_id = 0
         self.blur_ready = False
         self.effects_output_target_id = 0
+        self.color_adjust_target_id = 0
+        self.color_adjust_preset = "neutral"
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -300,12 +302,46 @@ class ShaderLabSession(object):
                  "source_texture_id=%d output_texture_id=%d radius=16" %
                  (self.texture_id, self.effects_output_target_id))
 
+    def _prepare_color_adjust(self):
+        if self.color_adjust_target_id <= 0:
+            self.color_adjust_target_id = int(self._future(
+                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+            if self.color_adjust_target_id <= 0:
+                raise RuntimeError("Color Adjust output Render Target allocation failed")
+            self.log("Color Adjust output target allocated: texture_id=" + str(
+                self.color_adjust_target_id))
+        presets = {
+            "neutral": (0.0, 1.0, 1.0),
+            "brightness": (0.18, 1.0, 1.0),
+            "contrast": (0.0, 1.55, 1.0),
+            "saturation": (0.0, 1.0, 1.65),
+        }
+        values = presets.get(self.color_adjust_preset)
+        if values is None:
+            raise RuntimeError("Unknown Color Adjust preset: " + str(self.color_adjust_preset))
+        Array = _J("java.lang.reflect.Array")
+        pass_types = Array.newInstance(Integer.TYPE, 1)
+        pass_parameters = Array.newInstance(Float.TYPE, 4)
+        Array.setInt(pass_types, 0, 3)
+        for index, value in enumerate((values[0], values[1], values[2], 0.0)):
+            Array.setFloat(pass_parameters, index, float(value))
+        executed = bool(self._future(
+            "execute_effects", Integer(self.renderer_id), Long(self.texture_id),
+            Long(self.color_adjust_target_id), pass_types, pass_parameters))
+        if not executed:
+            raise RuntimeError("Color Adjust failed: " + self._read_last_error())
+        self.log("Color Adjust completed: preset=%s brightness=%.2f contrast=%.2f saturation=%.2f source=%d output=%d" %
+                 (self.color_adjust_preset, values[0], values[1], values[2],
+                  self.texture_id, self.color_adjust_target_id))
+
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur":
             active_texture = self.blur_texture_id
         elif self.effect == "effects_chain":
             active_texture = self.effects_output_target_id
+        elif self.effect == "color_adjust":
+            active_texture = self.color_adjust_target_id
         else:
             active_texture = self.texture_id
         texture = Long(active_texture)
@@ -361,6 +397,8 @@ class ShaderLabSession(object):
             self._prepare_blur_effect()
         if self.effect == "effects_chain":
             self._prepare_effects_chain()
+        if self.effect == "color_adjust":
+            self._prepare_color_adjust()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
@@ -383,11 +421,25 @@ class ShaderLabSession(object):
             active_texture = self.blur_texture_id
         elif self.effect == "effects_chain":
             active_texture = self.effects_output_target_id
+        elif self.effect == "color_adjust":
+            active_texture = self.color_adjust_target_id
         else:
             active_texture = self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
             self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
+
+    def select_color_adjust_preset(self, preset):
+        if preset not in ("neutral", "brightness", "contrast", "saturation"):
+            return
+        with self.lock:
+            if self.closed:
+                return
+            self.color_adjust_preset = preset
+            self.effect = "color_adjust"
+        self.log("Color Adjust preset selected: " + preset)
+        self.set_status("Color Adjust · " + preset)
+        self.enqueue(self._render)
 
     def select_effect(self, effect):
         if effect not in self.EFFECTS:
@@ -403,7 +455,8 @@ class ShaderLabSession(object):
     def _delete_texture_worker(self):
         for label, texture_id in (("source", self.texture_id),
                                   ("blur", self.blur_texture_id),
-                                  ("effects_output", self.effects_output_target_id)):
+                                  ("effects_output", self.effects_output_target_id),
+                                  ("color_adjust_output", self.color_adjust_target_id)):
             if self.session_id > 0 and texture_id > 0:
                 try:
                     self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
@@ -413,6 +466,7 @@ class ShaderLabSession(object):
         self.blur_texture_id = 0
         self.blur_ready = False
         self.effects_output_target_id = 0
+        self.color_adjust_target_id = 0
 
     def _detach_surface_worker(self, completed=None):
         try:
@@ -696,6 +750,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             secondary_controls.setOrientation(LinearLayout.HORIZONTAL)
             chain_controls = LinearLayout(activity)
             chain_controls.setOrientation(LinearLayout.HORIZONTAL)
+            color_adjust_controls = LinearLayout(activity)
+            color_adjust_controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -720,9 +776,25 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
+            def add_color_preset_button(label, preset):
+                button = Button(activity)
+                button.setText(String(label))
+                button.setAllCaps(False)
+                def on_preset_click(selected=preset):
+                    self.log("UI click: Color Adjust preset=" + selected)
+                    session.select_color_adjust_preset(selected)
+                callback = _ButtonClick(on_preset_click)
+                session.click_callbacks.append(callback)
+                button.setOnClickListener(callback)
+                color_adjust_controls.addView(button, LayoutParams(0, -2, 1.0))
+            add_color_preset_button("Color Adjust", "neutral")
+            add_color_preset_button("Яркость +", "brightness")
+            add_color_preset_button("Контраст", "contrast")
+            add_color_preset_button("Цветность", "saturation")
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
+            controls.addView(color_adjust_controls, LayoutParams(-1, -2))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
@@ -753,7 +825,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur и цепочка Normal → Tint → Blur. Требуется ChatWallEngine 0.42.0+.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain и Color Adjust с четырьмя пресетами. Требуется ChatWallEngine с Effects API Color Adjust.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
