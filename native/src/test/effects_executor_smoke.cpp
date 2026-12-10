@@ -23,6 +23,7 @@ struct Trace {
     std::vector<uint64_t> outputs;
     std::vector<uint64_t> framebuffers;
     std::vector<const char*> passIds;
+    std::vector<uint64_t> auxiliaryTextures;
 };
 
 bool acquire(void* data, uint32_t width, uint32_t height, WlcEffectsTarget* out) {
@@ -49,6 +50,9 @@ bool execute(void* data, const WlcEffectsPass& pass, uint64_t input,
     t.passIds.push_back(pass.id);
     if (pass.auxiliaryTargetCount > auxiliaryTargetCount
             || (pass.auxiliaryTargetCount != 0 && auxiliaryTargets == nullptr)) return false;
+    if (pass.auxiliaryTargetCount != 0) {
+        t.auxiliaryTextures.push_back(auxiliaryTargets[0].texture);
+    }
     return t.failPassAt != t.passCalls;
 }
 bool restore(void* data, uint64_t framebuffer, int32_t width, int32_t height) {
@@ -96,6 +100,10 @@ int main() {
     CHECK(success.inputs[2] == success.outputs[1]);
     CHECK(success.outputs[0] != success.outputs[1]);
     CHECK(success.outputs[2] == 2);
+    CHECK(success.auxiliaryTextures.size() == 1);
+    CHECK(success.auxiliaryTextures[0] != success.outputs[0]
+            && success.auxiliaryTextures[0] != success.outputs[1]
+            && success.auxiliaryTextures[0] != success.outputs[2]);
 
     // One pass needs no scratch allocation.
     Trace one{};
@@ -104,15 +112,15 @@ int main() {
     CHECK(one.acquireCalls == 0 && one.releaseCalls == 0);
     CHECK(one.passCalls == 1 && one.restoreCalls == 1);
 
-    // Resource admission is transactional: no pass begins if the second
-    // intermediate cannot be acquired; the first is released.
+    // Resource admission is transactional: no pass begins if the auxiliary
+    // blur target cannot be acquired; both chain intermediates are released.
     Trace admission{};
-    admission.failAcquireAt = 2;
+    admission.failAcquireAt = 3;
     result = wlc_effects_execute(makeContext(&admission), makeExecution(passes, 3));
     CHECK(result.status == WlcEffectsResult::TargetAcquisitionFailed);
     CHECK(result.outputTexture == 0 && result.completedPasses == 0);
     CHECK(admission.passCalls == 0 && admission.restoreCalls == 0);
-    CHECK(admission.releaseCalls == 1);
+    CHECK(admission.releaseCalls == 2);
 
     // A malformed but successfully acquired target is rejected and released
     // before any draw begins.
