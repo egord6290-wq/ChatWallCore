@@ -129,6 +129,7 @@ int main() {
     WLC_CHECK(backend.restoreRenderTarget(0, 1080, 2400));
 
     WlcRendererBlurTimings blurTimings{};
+    WLC_CHECK(backend.prepareBlur());
     WLC_CHECK(backend.prepareBlurScratch(128, 128));
     WLC_CHECK(backend.blurTexture(handles[0], 128, 128, 4,
             1080, 2400, &blurTimings));
