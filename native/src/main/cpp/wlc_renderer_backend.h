@@ -51,6 +51,7 @@ public:
     virtual bool setTextureSampling(WlcBackendTextureHandle texture,
                                     const WlcTextureSampling& sampling) = 0;
     virtual bool drawTexture(WlcBackendTextureHandle texture,
+                             const WlcTextureSampling& sampling,
                              int32_t viewportWidth, int32_t viewportHeight) = 0;
 
     virtual bool createRenderTarget(uint32_t width, uint32_t height,
@@ -69,6 +70,7 @@ public:
     virtual void preparePresent() noexcept = 0;
     virtual void finishPresent() noexcept = 0;
 
+    virtual bool prepareBlurScratch(uint32_t width, uint32_t height) = 0;
     virtual bool blurTexture(WlcBackendTextureHandle source,
                              uint32_t width, uint32_t height, int32_t radius,
                              int32_t viewportWidth, int32_t viewportHeight,
