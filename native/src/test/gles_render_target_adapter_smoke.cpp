@@ -168,6 +168,8 @@ int main() {
     CHECK(!wlc_gles_render_target_create({&trace, setError, nullptr}, 64, 32, &output));
     CHECK(!wlc_gles_render_target_create(context, 0, 32, &output));
     CHECK(!wlc_gles_render_target_create(context, 64, 0, &output));
+    CHECK(!wlc_gles_render_target_create(context,
+            std::numeric_limits<uint32_t>::max(), 32, &output));
     CHECK(!wlc_gles_render_target_create(context, 64, 32, nullptr));
     CHECK(output.textureId == 777 && output.framebufferId == 888);
     CHECK(trace.textureCreates == 0 && trace.framebufferCreates == 0);
@@ -220,6 +222,8 @@ int main() {
     const int32_t bindsBeforeBegin = trace.framebufferBinds;
     CHECK(!wlc_gles_render_target_begin(context, 0, 96, 48, 0, 0, 0, 1));
     CHECK(!wlc_gles_render_target_begin(context, output.framebufferId, 0, 48, 0, 0, 0, 1));
+    CHECK(!wlc_gles_render_target_begin(context, output.framebufferId,
+            std::numeric_limits<uint32_t>::max(), 48, 0, 0, 0, 1));
     CHECK(wlc_gles_render_target_begin(context, output.framebufferId,
             96, 48, 0.1f, 0.2f, 0.3f, 0.4f));
     CHECK(trace.framebufferBinds == bindsBeforeBegin + 1);
