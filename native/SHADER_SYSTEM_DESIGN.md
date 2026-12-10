@@ -309,3 +309,20 @@ The Effects pass contract now supports at most one auxiliary target per pass, ad
 - Host smoke validates auxiliary target reservation/rollback and that the destination-preserving adapter draws to the supplied scratch and output framebuffers without attaching or writing to the source texture.
 
 This makes a chain such as `normal → tint → gaussian_blur → output` structurally possible while preserving Resource Manager ownership and the shared GPU budget. Runtime API exposure and Shader Lab controls remain separate stages.
+
+
+## Validated Engine Runtime Effects API
+
+The bounded built-in chain is now reachable from the standalone ChatWallEngine runtime API without exposing shader source, GL program handles, framebuffer handles, JNI entry points, or the renderer's internal Shader Manager.
+
+- Runtime API version remains 1; the new method is additive.
+- ChatWallCore DEX 0.26.0 exposes `nativeExecuteEffects(rendererId, sourceTexture, outputTarget, passTypes, parameters)`.
+- ChatWallEngine runtime API exposes `execute_effects`, `create_render_target`, and `draw_texture` through the existing `native_api` map.
+- `passTypes` contains 1–8 integer built-ins: 0 = normal, 1 = tint, 2 = Gaussian Blur.
+- `parameters` contains exactly four finite floats per pass. Normal consumes none; tint consumes RGBA in [0,1]; Gaussian Blur consumes the first value as an integer radius in [1,24].
+- The caller creates a same-size RGBA8 output Render Target. Source and output must be distinct. Execution is serialized on the renderer's owning thread and is rejected while a frame or nested render target is active.
+- Resource Manager admits every chain and auxiliary target before the first draw, reuses exact-size pooled targets, and charges active and pooled bytes to the existing 128 MiB session budget (with the existing 32 MiB / four-entry pool cap).
+- A successful execution updates the caller-owned output target's update counter. The chain does not present or swap the window; the caller can draw the output target explicitly.
+- The private JNI bridge is additive. The public Graphics Core C ABI remains unchanged, and the Consumer plugin does not acquire a graphics dependency.
+
+No arbitrary GLSL source or custom program injection is part of this API. Additional built-ins and higher-level presets remain separate, versioned additions.
