@@ -189,7 +189,7 @@ A full on-device EGL regression sequence was completed against ChatWallEngine GL
 
 ### Validation scope
 
-This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI builds all Android ABIs. The ResourceManager smoke target remains compile-only; the compositor blend-policy matrix is additionally compiled and executed as a host runtime smoke test.
+This device run validates the ResourceManager integration and the exercised GLES paths on the tested Android device/runtime. It does not establish performance characteristics across all GPUs, drivers, Android versions, or devices. Native CI builds all Android ABIs. The standalone ResourceManager smoke remains a helper-level compile target. `graphics_resource_manager_integration_smoke` compiles the actual Graphics Core and exercises its public texture/render-target APIs through a fake renderer. It verifies transactional batch-create failure, upload failure without metadata mutation, same-storage updates versus reallocation, format changes, deletion failure rollback, the 16-handle registry behavior, the shared 128 MiB active-plus-pooled budget, exact-size pool reuse, the four-entry pool cap, and teardown of active and pooled resources. The smoke runs in Native CI without Android, EGL, or GPU access. The compositor blend-policy matrix is also compiled and executed as a host runtime smoke test.
 
 ## Compositor geometry and mask policy boundary
 
