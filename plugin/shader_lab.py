@@ -10,7 +10,7 @@ from android_utils import run_on_ui_thread
 from base_plugin import BasePlugin
 from android.content import ClipData
 from java import dynamic_proxy, jclass
-from java.lang import Float, Integer, Long, String
+from java.lang import Float, Long, String
 from org.telegram.messenger import ApplicationLoader
 from ui.settings import Divider, Header, Text
 
@@ -168,11 +168,15 @@ class ShaderLabSession(object):
         for y in range(8):
             for x in range(8):
                 color = colors[(x + y * 3) % len(colors)]
-                if color > 0x7FFFFFFF:
-                    color -= 0x100000000
-                # Force the Android int overload; Python int otherwise binds
-                # to the long/ColorSpace overload on recent Android runtimes.
-                paint.setColor(Integer(int(color)))
+                # Avoid overloaded Paint.setColor(int/long): Chaquopy may
+                # resolve a Python/Java boxed integer ambiguously. setARGB has
+                # one stable four-int signature across Android API levels.
+                paint.setARGB(
+                    (color >> 24) & 0xFF,
+                    (color >> 16) & 0xFF,
+                    (color >> 8) & 0xFF,
+                    color & 0xFF,
+                )
                 canvas.drawRect(float(x * 32), float(y * 32),
                                 float((x + 1) * 32), float((y + 1) * 32), paint)
         return bitmap

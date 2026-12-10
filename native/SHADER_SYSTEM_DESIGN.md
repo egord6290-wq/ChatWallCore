@@ -195,3 +195,8 @@ Device acceptance remains separate from host packaging: verify Engine discovery,
 
 - The checkerboard generator wraps each ARGB color as `java.lang.Integer` before calling `Paint.setColor`, forcing Android's `setColor(int)` overload. Passing a Python integer directly can bind to the packed-long Color overload on newer Android versions, which interprets the value as a ColorSpace-tagged long and throws `IllegalArgumentException: Invalid ID`.
 - Worker failures continue to surface in the dialog status and timestamped log with traceback.
+
+
+## Shader Lab build 0.1.4 — unambiguous Paint color API
+
+- Replaced overloaded `Paint.setColor(int/long)` with the single-signature `Paint.setARGB(a, r, g, b)` call. Chaquopy could not resolve the boxed `Integer` argument to either overload on the Android 16 device. The ARGB components are extracted explicitly from each 32-bit test color.
