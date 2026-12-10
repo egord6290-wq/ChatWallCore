@@ -7,6 +7,7 @@
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_render_target_adapter.h"
+#include "wlc_color_adjust_contract.h"
 
 #include <limits>
 
@@ -16,6 +17,48 @@
 #include <cmath>
 
 namespace {
+
+const WlcGlesShaderDesc& colorAdjustShaderDescriptor() {
+    static const char* vertexEs2 =
+        "attribute vec2 aPosition; attribute vec2 aTexCoord; varying vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const char* fragmentEs2 =
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n"
+        "varying vec2 vTexCoord; uniform sampler2D uTexture;"
+        "uniform float uBrightness; uniform float uContrast; uniform float uSaturation;"
+        "void main(){ vec4 c=texture2D(uTexture,vTexCoord);"
+        "float l=dot(c.rgb,vec3(0.299,0.587,0.114));"
+        "vec3 rgb=mix(vec3(l),c.rgb,uSaturation);"
+        "rgb=(rgb-vec3(0.5))*uContrast+vec3(0.5+uBrightness);"
+        "gl_FragColor=vec4(clamp(rgb,0.0,1.0),c.a); }";
+    static const char* vertexEs3 =
+        "#version 300 es\nin vec2 aPosition; in vec2 aTexCoord; out vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
+    static const char* fragmentEs3 =
+        "#version 300 es\nprecision highp float; in vec2 vTexCoord; out vec4 fragColor;"
+        "uniform sampler2D uTexture; uniform float uBrightness;"
+        "uniform float uContrast; uniform float uSaturation;"
+        "void main(){ vec4 c=texture(uTexture,vTexCoord);"
+        "float l=dot(c.rgb,vec3(0.299,0.587,0.114));"
+        "vec3 rgb=mix(vec3(l),c.rgb,uSaturation);"
+        "rgb=(rgb-vec3(0.5))*uContrast+vec3(0.5+uBrightness);"
+        "fragColor=vec4(clamp(rgb,0.0,1.0),c.a); }";
+    static const WlcGlesShaderAttributeDesc attributes[] = {
+        {"aPosition", 0, true}, {"aTexCoord", 1, true}
+    };
+    static const WlcGlesShaderUniformDesc uniforms[] = {
+        {"uTexture", WlcGlesUniformType::Int, true},
+        {"uBrightness", WlcGlesUniformType::Float, true},
+        {"uContrast", WlcGlesUniformType::Float, true},
+        {"uSaturation", WlcGlesUniformType::Float, true}
+    };
+    static const WlcGlesShaderDesc descriptor = {
+        "builtin.color-adjust", 1, vertexEs2, fragmentEs2, vertexEs3, fragmentEs3,
+        attributes, 2, uniforms, 4
+    };
+    return descriptor;
+}
+
 
 void setError(const WlcGlesEffectsContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
@@ -62,6 +105,56 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
     const bool isNormal = pass.id != nullptr && std::strcmp(pass.id, "normal") == 0;
     const bool isTint = pass.id != nullptr && std::strcmp(pass.id, "tint") == 0;
     const bool isBlur = pass.id != nullptr && std::strcmp(pass.id, "gaussian_blur") == 0;
+    const bool isColorAdjust = pass.id != nullptr
+            && std::strcmp(pass.id, "color_adjust") == 0;
+    if (isColorAdjust) {
+        if (!wlc_color_adjust_pass_valid(pass) || auxiliaryTargetCount != 0
+                || output.texture > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
+                || output.framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())) {
+            setError(*context, "Invalid Color Adjust Effects pass");
+            return false;
+        }
+        WlcGlesShaderHandle handle = 0;
+        if (!context->shaderManager->resolve(colorAdjustShaderDescriptor(), &handle)) return false;
+        GLint position = -1, texCoord = -1;
+        const bool interfaceValid =
+                context->shaderManager->getAttributeLocation(handle, "aPosition", &position)
+                && context->shaderManager->getAttributeLocation(handle, "aTexCoord", &texCoord);
+        const WlcGlesRenderTargetContext targetContext{
+            context->userData, context->setError, context->checkError};
+        if (!interfaceValid || position < 0 || texCoord < 0
+                || !wlc_gles_render_target_begin(targetContext,
+                    static_cast<GLuint>(output.framebuffer), output.width, output.height,
+                    0.0f, 0.0f, 0.0f, 0.0f)
+                || !context->shaderManager->bind(handle)) return false;
+        wlc_gles_viewport(0, 0, static_cast<GLsizei>(output.width),
+                          static_cast<GLsizei>(output.height));
+        wlc_gles_disable(GL_BLEND);
+        wlc_gles_active_texture(GL_TEXTURE0);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(inputTexture));
+        wlc_gles_buffer_bind(GL_ARRAY_BUFFER, inputIsRenderTarget
+                ? pipeline.renderTargetVertexBuffer : pipeline.vertexBuffer);
+        const bool uniformsSet =
+                context->shaderManager->setInt(handle, "uTexture", 0)
+                && context->shaderManager->setFloat(handle, "uBrightness", pass.parameters[0])
+                && context->shaderManager->setFloat(handle, "uContrast", pass.parameters[1])
+                && context->shaderManager->setFloat(handle, "uSaturation", pass.parameters[2]);
+        const WlcGlesVertexAttribute attributes[] = {
+            {static_cast<GLuint>(position), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), 0},
+            {static_cast<GLuint>(texCoord), 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
+        };
+        const bool drawn = uniformsSet && wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4,
+                attributes, sizeof(attributes) / sizeof(attributes[0]));
+        wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+        wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
+        context->shaderManager->unbind();
+        if (!drawn) {
+            setError(*context, "GLES Color Adjust pass draw failed");
+            return false;
+        }
+        return context->checkError != nullptr
+                && context->checkError(context->userData, "GLES Color Adjust pass failed");
+    }
     if (isBlur) {
         if (context->blurState == nullptr || pass.parameterCount != 1
                 || pass.parameters == nullptr || !std::isfinite(pass.parameters[0])
@@ -183,6 +276,15 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
             || context.shaderManager->contextIsLost()) {
         setError(context, "Invalid or lost GLES Effects execution context");
         return invalid;
+    }
+    for (uint32_t i = 0; i < execution.passCount; ++i) {
+        const WlcEffectsPass& pass = execution.passes[i];
+        if (pass.id != nullptr && std::strcmp(pass.id, "color_adjust") == 0
+                && !wlc_color_adjust_pass_valid(pass)) {
+            setError(context, "Color Adjust pass parameters are outside the validated contract");
+            invalid.status = WlcEffectsResult::InvalidPass;
+            return invalid;
+        }
     }
     WlcGlesEffectsContext callbackContext = context;
     WlcEffectsExecutorContext executor{
