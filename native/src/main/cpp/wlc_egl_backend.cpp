@@ -9,7 +9,7 @@ namespace {
 constexpr EGLint kEglEs3Bit = 0x0040;
 
 uint32_t classifyEglFailure(EGLint error) {
-    if (error == 0x300E /* EGL_CONTEXT_LOST */ || error == EGL_BAD_CONTEXT) {
+    if (error == 0x300E /* EGL_CONTEXT_LOST */) {
         return WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST;
     }
     if (error == EGL_BAD_SURFACE || error == 0x300B /* EGL_BAD_NATIVE_WINDOW */) {
