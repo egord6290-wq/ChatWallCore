@@ -72,11 +72,12 @@ def main() -> None:
 
     soak_run = methods["_run_lifecycle_soak"]
     soak_source = ast.get_source_segment(source, soak_run)
+    deadline_source = ast.get_source_segment(source, methods["_check_lifecycle_soak_deadline"])
+    assert "self.plugin.engine_is_current(self.runtime)" in deadline_source
     for token in (
         "range(1, _LIFECYCLE_SOAK_ROUNDS + 1)",
         "self._check_lifecycle_soak_deadline",
         "time.sleep(_LIFECYCLE_SOAK_INTERVAL_SECONDS)",
-        "self.plugin.engine_is_current(self.runtime)",
         "self._detach_surface_worker()",
         'self._invoke("destroy_renderer", Integer(previous_renderer))',
         'self._invoke("create_renderer")',
