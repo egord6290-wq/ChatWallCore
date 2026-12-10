@@ -358,6 +358,16 @@ bool drawTextureOnSession(RenderSession* session, WlcBackendTextureHandle textur
     }
     return true;
 }
+uint32_t pixelFormatBytesPerPixel(WlcPixelFormat format) {
+    switch (format) {
+        case WLC_PIXEL_FORMAT_RGBA8: return 4;
+        case WLC_PIXEL_FORMAT_RGB8: return 3;
+        case WLC_PIXEL_FORMAT_R8: return 1;
+        case WLC_PIXEL_FORMAT_RG8: return 2;
+        default: return 0;
+    }
+}
+
 bool validChannel(float value) {
     return std::isfinite(value) && value >= 0.0f && value <= 1.0f;
 }
@@ -843,13 +853,13 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("Unsupported texture pixel format; expected RGBA8(0), RGB8(1), R8(2) or RG8(3)");
         return false;
     }
-    WlcGlesTextureFormat resolvedFormat{};
-    if (!wlc_gles_texture_format_resolve(static_cast<int32_t>(format), &resolvedFormat)) {
+    const uint32_t bytesPerPixel = pixelFormatBytesPerPixel(format);
+    if (bytesPerPixel == 0) {
         setLastError("Unsupported texture pixel format; expected RGBA8(0), RGB8(1), R8(2) or RG8(3)");
         return false;
     }
     const uint64_t bytes = static_cast<uint64_t>(width)
-            * static_cast<uint64_t>(height) * resolvedFormat.bytesPerPixel;
+            * static_cast<uint64_t>(height) * bytesPerPixel;
     if (!pixels || !width || !height || width > 8192 || height > 8192 || bytes > kMaxTextureBytes) {
         setLastError("Invalid independent texture dimensions or pixel-format byte size");
         return false;
@@ -864,7 +874,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         setLastError("Render-target storage cannot be replaced by a pixel upload");
         return false;
     }
-    if ((format == WLC_PIXEL_FORMAT_R8 || format == WLC_PIXEL_FORMAT_RG8) && !session->supportsEs3) {
+    if (!session->renderer.supportsPixelFormat(format)) {
         setLastError("R8/RG8 texture formats require an OpenGL ES 3 context");
         return false;
     }
@@ -877,12 +887,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
         return false;
     }
     double gpuUploadMs = 0.0;
-    if (!wlc_gles_texture_resource_upload(textureResourceContext(session),
-            static_cast<GLuint>(texture.backendTexture), static_cast<GLsizei>(width), static_cast<GLsizei>(height),
-            resolvedFormat.internalFormat, resolvedFormat.externalFormat,
-            resolvedFormat.type, pixels, sameStorage,
-            "Independent texture update failed", "Independent texture allocation failed",
-            &gpuUploadMs)) {
+    if (!session->renderer.uploadTexture(texture.backendTexture, pixels,
+            width, height, format, sameStorage, &gpuUploadMs)) {
         return false;
     }
     if (sameStorage) {
