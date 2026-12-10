@@ -926,8 +926,8 @@ extern "C" bool wlc_graphics_internal_execute_effects(
         return false;
     }
 
-    static const char* const passIds[] = {"normal", "tint", "gaussian_blur"};
-    static const uint32_t parameterCounts[] = {0, 4, 1};
+    static const char* const passIds[] = {"normal", "tint", "gaussian_blur", "color_adjust"};
+    static const uint32_t parameterCounts[] = {0, 4, 1, 3};
     WlcEffectsPass passes[WLC_EFFECTS_MAX_PASSES]{};
     float values[WLC_EFFECTS_MAX_PASSES][4]{};
     for (uint32_t i = 0; i < passCount; ++i) {
@@ -957,6 +957,13 @@ extern "C" bool wlc_graphics_internal_execute_effects(
             if (values[i][0] < 1.0f || values[i][0] > 24.0f
                     || std::floor(values[i][0]) != values[i][0]) {
                 setLastError("Gaussian Blur radius must be an integer from 1 to 24");
+                return false;
+            }
+        } else if (type == 3) {
+            if (values[i][0] < -1.0f || values[i][0] > 1.0f
+                    || values[i][1] < 0.0f || values[i][1] > 2.0f
+                    || values[i][2] < 0.0f || values[i][2] > 2.0f) {
+                setLastError("Color Adjust requires brightness [-1,1], contrast [0,2], saturation [0,2]");
                 return false;
             }
         }
