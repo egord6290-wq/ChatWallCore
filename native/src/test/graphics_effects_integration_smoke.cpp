@@ -107,12 +107,7 @@ public:
             WlcBackendFramebufferHandle parentFramebuffer,
             int32_t parentViewportWidth, int32_t parentViewportHeight) override {
         ++trace_->effectsCalls;
-        struct Invocation {
-            FakeRendererBackend* renderer;
-            void* targetUserData;
-            bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*);
-            void (*releaseTarget)(void*, const WlcEffectsTarget&);
-        } invocation{this, targetUserData, acquireTarget, releaseTarget};
+        Invocation invocation{this, targetUserData, acquireTarget, releaseTarget};
         WlcEffectsExecutorContext context{
             &invocation, acquire, release, execute, restore
         };
@@ -130,6 +125,12 @@ public:
     }
 
 private:
+    struct Invocation {
+        FakeRendererBackend* renderer;
+        void* targetUserData;
+        bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*);
+        void (*releaseTarget)(void*, const WlcEffectsTarget&);
+    };
     static bool acquire(void* data, uint32_t width, uint32_t height,
                         WlcEffectsTarget* output) {
         auto* call = static_cast<Invocation*>(data);
@@ -161,7 +162,6 @@ private:
         return framebuffer == 0 && width == 800 && height == 600;
     }
 
-    struct Invocation;
     Trace* trace_;
 };
 
