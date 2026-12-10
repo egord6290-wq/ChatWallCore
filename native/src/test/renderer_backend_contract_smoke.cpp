@@ -82,8 +82,7 @@ public:
 
 int main() {
     FakeRendererBackend backend;
-    WlcRendererBackendContext context{};
-    assert(backend.initialize(context, true));
+    assert(backend.initialize(WlcRendererBackendContext{}, true));
     assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
     assert(!backend.supportsPixelFormat(static_cast<WlcPixelFormat>(99)));
