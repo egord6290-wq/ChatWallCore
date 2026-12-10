@@ -141,6 +141,8 @@ class StressTestSession(object):
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
+        self.surface_recreation_old_generation = None
+        self.surface_recreation_destroyed_event = None
         self.activity = None
         self.texture_parent = None
         self.texture_layout_params = None
@@ -538,12 +540,15 @@ class StressTestSession(object):
 
     def _replace_texture_view_worker(self, previous_surface_texture, cycle):
         available = threading.Event()
+        destroyed = threading.Event()
         ui_error = []
         with self.lock:
             self.surface_recreation_waiting = True
             self.surface_recreation_event = available
             self.surface_recreation_dimensions = None
+            self.surface_recreation_destroyed_event = destroyed
             old_view = self.texture_view
+            self.surface_recreation_old_generation = self.view_generation
             self.view_generation += 1
             generation = self.view_generation
 
@@ -577,11 +582,22 @@ class StressTestSession(object):
             with self.lock:
                 self.surface_recreation_waiting = False
                 self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
             raise RuntimeError("TextureView replacement failed: " + ui_error[0])
+        if not destroyed.wait(8.0):
+            with self.lock:
+                self.surface_recreation_waiting = False
+                self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
+            raise RuntimeError("Old TextureView did not report SurfaceTexture destruction within 8 seconds.")
         with self.lock:
             new_surface_texture = self.surface_texture
             dimensions = self.surface_recreation_dimensions
             self.surface_recreation_event = None
+            self.surface_recreation_destroyed_event = None
+            self.surface_recreation_old_generation = None
         if new_surface_texture is None or dimensions is None:
             raise RuntimeError("TextureView recreation callback completed without a SurfaceTexture.")
         try:
@@ -644,7 +660,13 @@ class StressTestSession(object):
     def on_surface_destroyed(self, generation):
         with self.lock:
             if int(generation) != self.view_generation:
-                self.log("LIFECYCLE", "Ignoring stale TextureView destroy callback; generation=%d current=%d" % (int(generation), self.view_generation))
+                if int(generation) == self.surface_recreation_old_generation:
+                    self.log("LIFECYCLE", "Old TextureView SurfaceTexture destruction confirmed; generation=%d" % int(generation))
+                    destroyed_event = self.surface_recreation_destroyed_event
+                    if destroyed_event is not None:
+                        destroyed_event.set()
+                else:
+                    self.log("LIFECYCLE", "Ignoring stale TextureView destroy callback; generation=%d current=%d" % (int(generation), self.view_generation))
                 return True
             self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
             self.surface_texture = None
