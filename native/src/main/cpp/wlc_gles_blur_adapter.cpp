@@ -422,6 +422,13 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
     for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
 
     if (!context.shaderManager->bind(state->shaderHandle)) return false;
+    const auto cleanup = [&]() {
+        if (!context.shaderManager->contextIsLost()) {
+            wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+            wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
+            context.shaderManager->unbind();
+        }
+    };
     const WlcGlesVertexAttribute attributes[] = {
         {static_cast<GLuint>(state->positionAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 0},
@@ -438,7 +445,7 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
             && context.shaderManager->setFloatArray(state->shaderHandle,
                     "uWeights", 7, weights);
     if (!uniformsSet) {
-        if (!context.shaderManager->contextIsLost()) context.shaderManager->unbind();
+        cleanup();
         return false;
     }
 
@@ -446,7 +453,7 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
         context.userData, context.setError, context.checkError};
     if (!wlc_gles_render_target_begin(targetContext, scratchFramebuffer,
             width, height, 0.0f, 0.0f, 0.0f, 0.0f)) {
-        if (!context.shaderManager->contextIsLost()) context.shaderManager->unbind();
+        cleanup();
         return false;
     }
     wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
@@ -459,17 +466,13 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
             || !wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
                     sizeof(attributes) / sizeof(attributes[0]))
             || !checkError(context, "Gaussian blur horizontal destination pass failed")) {
-        if (!context.shaderManager->contextIsLost()) {
-            wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-            wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-            context.shaderManager->unbind();
-        }
+        cleanup();
         return false;
     }
 
     if (!wlc_gles_render_target_begin(targetContext, outputFramebuffer,
             width, height, 0.0f, 0.0f, 0.0f, 0.0f)) {
-        if (!context.shaderManager->contextIsLost()) context.shaderManager->unbind();
+        cleanup();
         return false;
     }
     wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
@@ -483,11 +486,7 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
                     sizeof(attributes) / sizeof(attributes[0]));
     const bool verticalSucceeded = verticalDrawn
             && checkError(context, "Gaussian blur vertical destination pass failed");
-    if (!context.shaderManager->contextIsLost()) {
-        wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-        wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-        context.shaderManager->unbind();
-    }
+    cleanup();
     if (!verticalSucceeded) {
         setError(context, "Gaussian blur destination pass failed");
         return false;
