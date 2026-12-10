@@ -2,7 +2,13 @@
 
 #include <GLES2/gl2.h>
 
+#include <cstdint>
+
+class WlcGlesShaderManager;
+
 struct WlcGlesTexturePipeline {
+    WlcGlesShaderManager* shaderManager = nullptr;
+    uint64_t shaderHandle = 0;
     GLuint shaderProgram = 0;
     GLuint vertexBuffer = 0;
     GLuint defaultTexture = 0;
@@ -28,10 +34,11 @@ struct WlcGlesTexturePipelineContext {
     void (*setError)(void* userData, const char* message) = nullptr;
     void (*logMessage)(void* userData, const char* message) = nullptr;
     bool (*checkError)(void* userData, const char* operation) = nullptr;
+    WlcGlesShaderManager* shaderManager = nullptr;
 };
 
 // Creates the session's standard textured-quad program and its fixed vertex
-// buffer/default texture. The caller retains ownership of the returned objects.
+// buffer/default texture. The renderer's Shader Manager owns the program when supplied.
 bool wlc_gles_texture_pipeline_ensure(
         const WlcGlesTexturePipelineContext& context,
         WlcGlesTexturePipeline* pipeline);
