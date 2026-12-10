@@ -7,6 +7,7 @@
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_render_target_adapter.h"
+#include "wlc_color_adjust_contract.h"
 
 #include <limits>
 
@@ -58,17 +59,6 @@ const WlcGlesShaderDesc& colorAdjustShaderDescriptor() {
     return descriptor;
 }
 
-bool validColorAdjustPass(const WlcEffectsPass& pass) {
-    return pass.id != nullptr && std::strcmp(pass.id, "color_adjust") == 0
-            && pass.revision == 1 && pass.parameterCount == 3
-            && pass.parameters != nullptr
-            && std::isfinite(pass.parameters[0]) && pass.parameters[0] >= -1.0f
-            && pass.parameters[0] <= 1.0f
-            && std::isfinite(pass.parameters[1]) && pass.parameters[1] >= 0.0f
-            && pass.parameters[1] <= 2.0f
-            && std::isfinite(pass.parameters[2]) && pass.parameters[2] >= 0.0f
-            && pass.parameters[2] <= 2.0f && pass.auxiliaryTargetCount == 0;
-}
 
 void setError(const WlcGlesEffectsContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
@@ -118,7 +108,7 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
     const bool isColorAdjust = pass.id != nullptr
             && std::strcmp(pass.id, "color_adjust") == 0;
     if (isColorAdjust) {
-        if (!validColorAdjustPass(pass) || auxiliaryTargetCount != 0
+        if (!wlc_color_adjust_pass_valid(pass) || auxiliaryTargetCount != 0
                 || output.texture > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
                 || output.framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())) {
             setError(*context, "Invalid Color Adjust Effects pass");
