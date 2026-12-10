@@ -55,9 +55,9 @@ Backend operations assume the platform has established the required execution co
 
 ### Android/EGL Platform
 
-The platform layer remains independent from renderer implementation details. It owns Android/EGL objects and lifecycle, supplies surface dimensions and presentation, and reports the context version selected by its ES3-to-ES2 fallback. It must not own renderer programs, buffers, textures, framebuffers, scene state, or renderer policy.
+The platform layer remains independent from renderer implementation details. It owns Android/EGL objects and lifecycle, supplies surface dimensions and presentation, and establishes the execution context before renderer initialization and each backend operation. It must not own renderer programs, buffers, textures, framebuffers, scene state, or renderer policy.
 
-The current native_graphics_android.cpp queries GL_VERSION only to determine ES3 support. That capability must move to the EGL/platform capability result so that the platform adapter does not need GLES headers merely to report the context version.
+The platform attach contract does not carry GLES-specific capability flags. Once the platform has made its context current, the selected renderer backend detects the capabilities of that context itself. The Android composition root therefore does not include GLES headers or inspect GL_VERSION.
 
 ## Current dependency inventory
 
