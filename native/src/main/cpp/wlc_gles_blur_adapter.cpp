@@ -410,8 +410,12 @@ bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
         return false;
     }
 
-    const float sigma = std::max(0.65f, static_cast<float>(radius) / 3.0f);
-    const float sampleStep = std::max(0.75f, static_cast<float>(radius) / 6.0f);
+    const int32_t iterations = radius > 8 ? 2 : 1;
+    const float iterationScale = std::sqrt(static_cast<float>(iterations));
+    const float sigma = std::max(0.65f, static_cast<float>(radius)
+            / (3.0f * iterationScale));
+    const float sampleStep = std::max(0.75f, static_cast<float>(radius)
+            / (6.0f * iterationScale));
     GLfloat weights[7]{};
     float weightSum = 0.0f;
     for (int i = 0; i <= 6; ++i) {
