@@ -112,6 +112,11 @@ The first version must use conservative, explicit limits. It must not allocate u
 - StressTest plugin unload while a run is active.
 - Engine unavailable/replaced between runs.
 - Context recreation only when the host/device naturally provides a supported lifecycle event; do not mislabel ordinary Surface recreation as proven EGL context loss.
+- Keep the short Lifecycle Stress (three Surface rebinds plus three renderer recreations) as a quick diagnostic.
+- Add a separate bounded Lifecycle Soak profile: 12 rounds, each containing one same-renderer Surface rebind and one renderer destroy/recreate cycle, with a one-second cooldown and a 180-second work deadline.
+- Verify every reattach with a calibration upload, presented frame, and TextureView pixel check. Record completed rebinds, renderer recreations, visual checks, elapsed time, and Engine API/Future wall-time distribution.
+- Preserve the existing SurfaceTexture Recreation Stress as a separate TextureView/SurfaceTexture replacement test; Lifecycle Soak does not replace that suite.
+- Lifecycle Soak does not force EGL context loss and cannot prove Engine-global/native/GPU leak freedom because those counters are not exposed through the public Runtime API.
 
 ### 5. Plugin integration
 

@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.8-lifecycle-renderer-build1"
-__build_marker__ = "20261211-stress-lifecycle-renderer-001"
+__version__ = "0.6.9-lifecycle-soak-build1"
+__build_marker__ = "20261211-stress-lifecycle-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -35,6 +35,10 @@ _FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
 _LIFECYCLE_RENDERER_CYCLES = 3
+_LIFECYCLE_SOAK_ROUNDS = 12
+_LIFECYCLE_SOAK_INTERVAL_SECONDS = 1.0
+_LIFECYCLE_SOAK_MAX_DURATION_SECONDS = 180
+_LIFECYCLE_SOAK_MAX_LATENCY_SAMPLES = 512
 _EFFECTS_STRESS_CYCLES = 2
 _SOAK_ROUNDS = 4
 _SOAK_INTERVAL_SECONDS = 2.0
@@ -166,6 +170,10 @@ class StressTestSession(object):
         self.texture_stress_active = False
         self.lifecycle_stress_queued = False
         self.lifecycle_stress_active = False
+        self.lifecycle_soak_queued = False
+        self.lifecycle_soak_active = False
+        self.lifecycle_soak_started_at = 0.0
+        self.lifecycle_soak_latency_samples = []
         self.surface_texture_stress_queued = False
         self.surface_texture_stress_active = False
         self.effects_stress_queued = False
@@ -292,6 +300,10 @@ class StressTestSession(object):
             remaining = _SOAK_MAX_DURATION_SECONDS - (started - self.soak_started_at)
             if remaining <= _FUTURE_TIMEOUT_SECONDS:
                 raise RuntimeError("Soak work deadline reached; refusing new work while preserving cleanup operations.")
+        if self.lifecycle_soak_active and name not in cleanup_methods:
+            remaining = _LIFECYCLE_SOAK_MAX_DURATION_SECONDS - (started - self.lifecycle_soak_started_at)
+            if remaining <= _FUTURE_TIMEOUT_SECONDS:
+                raise RuntimeError("Lifecycle Soak work deadline reached; refusing new work while preserving cleanup operations.")
         future = self._invoke(name, *args)
         if future is None:
             raise RuntimeError("Engine returned no Future for " + name)
@@ -308,6 +320,8 @@ class StressTestSession(object):
             raise
         elapsed = (time.time() - started) * 1000.0
         self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
+        if self.lifecycle_soak_active and len(self.lifecycle_soak_latency_samples) < _LIFECYCLE_SOAK_MAX_LATENCY_SAMPLES:
+            self.lifecycle_soak_latency_samples.append(float(elapsed))
         if self.soak_stress_active and len(self.soak_latency_samples) < _SOAK_MAX_LATENCY_SAMPLES:
             self.soak_latency_samples.append((str(name), float(elapsed)))
         return result
@@ -790,7 +804,7 @@ class StressTestSession(object):
 
     def request_effects_stress(self):
         with self.lock:
-            if self.soak_stress_queued or self.soak_stress_active:
+            if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_effects_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
@@ -814,7 +828,7 @@ class StressTestSession(object):
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
                     or self.effects_stress_queued or self.effects_stress_active
-                    or self.soak_stress_queued or self.soak_stress_active):
+                    or self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active):
                 self.log("EFFECTS", "Effects Stress ignored: another stress suite is queued/running.")
                 return
             self.effects_stress_queued = True
@@ -969,7 +983,7 @@ class StressTestSession(object):
                 self.log("INTEGRATION", "Multi-consumer Stress unavailable: complete the initial Smoke first.")
                 self.set_status("Сначала дождись завершения Smoke")
                 return
-            if (self.soak_stress_queued or self.soak_stress_active
+            if (self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active
                     or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
                     or self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
@@ -1070,7 +1084,7 @@ class StressTestSession(object):
                 self.log("SOAK", "Soak Stress unavailable; Engine API methods missing: " + ", ".join(missing))
                 self.set_status("Effects API недоступен: " + ", ".join(missing))
                 return
-            if (self.soak_stress_queued or self.soak_stress_active
+            if (self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active
                     or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
                     or self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
@@ -1210,7 +1224,7 @@ class StressTestSession(object):
 
     def request_texture_stress(self):
         with self.lock:
-            if self.soak_stress_queued or self.soak_stress_active:
+            if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_texture_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
@@ -1229,7 +1243,7 @@ class StressTestSession(object):
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
                     or self.effects_stress_queued or self.effects_stress_active
-                    or self.soak_stress_queued or self.soak_stress_active):
+                    or self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active):
                 self.log("TEXTURE", "Texture Stress request ignored: another stress suite is active.")
                 return
             self.texture_stress_queued = True
@@ -1237,7 +1251,7 @@ class StressTestSession(object):
 
     def request_lifecycle_stress(self):
         with self.lock:
-            if self.soak_stress_queued or self.soak_stress_active:
+            if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_lifecycle_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
@@ -1256,7 +1270,7 @@ class StressTestSession(object):
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
                     or self.effects_stress_queued or self.effects_stress_active
-                    or self.soak_stress_queued or self.soak_stress_active):
+                    or self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active):
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None:
@@ -1377,9 +1391,167 @@ class StressTestSession(object):
             with self.lock:
                 self.lifecycle_stress_active = False
 
+    def _check_lifecycle_soak_deadline(self, stage):
+        if self.closed:
+            raise RuntimeError("Lifecycle Soak cancelled by window close before " + str(stage) + ".")
+        elapsed = time.time() - self.lifecycle_soak_started_at
+        remaining = _LIFECYCLE_SOAK_MAX_DURATION_SECONDS - elapsed
+        if remaining <= _FUTURE_TIMEOUT_SECONDS:
+            raise RuntimeError("Lifecycle Soak work deadline reached before %s; cleanup remains enabled." % str(stage))
+        if not self.plugin.engine_is_current(self.runtime):
+            raise RuntimeError("Lifecycle Soak stopped: active Engine Runtime API instance changed.")
+        with self.lock:
+            if self.surface_texture is None:
+                raise RuntimeError("Lifecycle Soak interrupted: diagnostic SurfaceTexture was destroyed.")
+
+    def request_lifecycle_soak(self):
+        with self.lock:
+            if self.closed:
+                self.log("LIFECYCLE", "Lifecycle Soak request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("LIFECYCLE", "Lifecycle Soak unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if (self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.lifecycle_soak_queued or self.lifecycle_soak_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
+                self.log("LIFECYCLE", "Lifecycle Soak ignored: another stress suite is queued/running.")
+                return
+            if self.surface_texture is None:
+                self.log("LIFECYCLE", "Lifecycle Soak unavailable: TextureView SurfaceTexture is absent.")
+                self.set_status("SurfaceTexture недоступна")
+                return
+            self.lifecycle_soak_queued = True
+            self.ops.put((self._run_lifecycle_soak, ()))
+
+    def _run_lifecycle_soak(self):
+        with self.lock:
+            self.lifecycle_soak_queued = False
+            if self.closed:
+                return
+            self.lifecycle_soak_active = True
+            self.lifecycle_soak_started_at = time.time()
+            self.lifecycle_soak_latency_samples = []
+            surface_texture = self.surface_texture
+        if "Lifecycle Soak" not in self.suites_run:
+            self.suites_run.append("Lifecycle Soak")
+        if surface_texture is None:
+            self.lifecycle_soak_active = False
+            raise RuntimeError("Lifecycle Soak cancelled: SurfaceTexture is unavailable.")
+
+        completed_rebinds = 0
+        completed_renderer_restarts = 0
+        visual_checks = 0
+        self.log(
+            "STAGE",
+            "Lifecycle Soak started: rounds=%d; surface_rebinds/round=1; renderer_recreations/round=1; max_duration=%ds"
+            % (_LIFECYCLE_SOAK_ROUNDS, _LIFECYCLE_SOAK_MAX_DURATION_SECONDS),
+        )
+        self.set_status("Lifecycle Soak · 12 раундов")
+        try:
+            for round_index in range(1, _LIFECYCLE_SOAK_ROUNDS + 1):
+                self._check_lifecycle_soak_deadline("round %d" % round_index)
+                with self.lock:
+                    surface_texture = self.surface_texture
+                if surface_texture is None:
+                    raise RuntimeError("Lifecycle Soak SurfaceTexture disappeared at round %d." % round_index)
+
+                # Phase A: detach and reattach the same diagnostic Surface while
+                # retaining the renderer. This is not TextureView replacement.
+                retained_renderer = self.renderer_id
+                if retained_renderer <= 0 or self.session_id <= 0:
+                    raise RuntimeError("Lifecycle Soak lost renderer/session before Surface rebind round %d." % round_index)
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Lifecycle Soak Surface detach invariant failed at round %d." % round_index)
+                if self.renderer_id != retained_renderer:
+                    raise RuntimeError("Lifecycle Soak unexpectedly replaced renderer during Surface rebind round %d." % round_index)
+                self._check_lifecycle_soak_deadline("Surface reattach round %d" % round_index)
+                self._attach_and_smoke(
+                    surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()),
+                    "lifecycle-soak-rebind-%d" % round_index,
+                    visual_cycle=round_index * 2 - 1,
+                    visual_label="lifecycle soak rebind",
+                )
+                if self.renderer_id != retained_renderer or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Lifecycle Soak Surface rebind invariant failed at round %d." % round_index)
+                completed_rebinds += 1
+                visual_checks += 1
+
+                # Phase B: detach, destroy the renderer, create a fresh renderer,
+                # and verify a new session plus a presented calibration frame.
+                self._check_lifecycle_soak_deadline("renderer recreation round %d" % round_index)
+                previous_renderer = self.renderer_id
+                if previous_renderer <= 0 or self.session_id <= 0:
+                    raise RuntimeError("Lifecycle Soak has no active renderer before recreation round %d." % round_index)
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Lifecycle Soak renderer detach invariant failed at round %d." % round_index)
+                self._invoke("destroy_renderer", Integer(previous_renderer))
+                self.renderer_id = 0
+                self.report("PASS", "Lifecycle Soak round %d: renderer %d destroyed after confirmed Surface detach." % (
+                    round_index, previous_renderer,
+                ))
+                self._check_lifecycle_soak_deadline("create renderer round %d" % round_index)
+                recreated_renderer = int(self._invoke("create_renderer"))
+                if recreated_renderer <= 0:
+                    raise RuntimeError("Engine returned invalid renderer handle during Lifecycle Soak round %d." % round_index)
+                self.renderer_id = recreated_renderer
+                self._attach_and_smoke(
+                    surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()),
+                    "lifecycle-soak-renderer-%d" % round_index,
+                    visual_cycle=round_index * 2,
+                    visual_label="lifecycle soak renderer recreation",
+                )
+                if self.renderer_id <= 0 or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Lifecycle Soak renderer recreation invariant failed at round %d." % round_index)
+                completed_renderer_restarts += 1
+                visual_checks += 1
+
+                self.report("PASS", "Lifecycle Soak checkpoint %d/%d: surface_rebinds=%d renderer_recreations=%d renderer=%d session=%d texture=%d" % (
+                    round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
+                    completed_renderer_restarts, self.renderer_id, self.session_id, self.texture_id,
+                ))
+                if round_index < _LIFECYCLE_SOAK_ROUNDS:
+                    if self.closed:
+                        raise RuntimeError("Lifecycle Soak cancelled during inter-round cooldown.")
+                    time.sleep(_LIFECYCLE_SOAK_INTERVAL_SECONDS)
+
+            elapsed = time.time() - self.lifecycle_soak_started_at
+            samples = sorted(self.lifecycle_soak_latency_samples)
+            if samples:
+                p95_index = max(0, int(math.ceil(len(samples) * 0.95)) - 1)
+                self.report("INFO", "Lifecycle Soak Engine API/Future wall-time ms: samples=%d min=%.2f avg=%.2f p95=%.2f max=%.2f" % (
+                    len(samples), samples[0], sum(samples) / float(len(samples)),
+                    samples[p95_index], samples[-1],
+                ))
+            else:
+                self.report("INFO", "Lifecycle Soak Engine API/Future wall-time: unavailable")
+            self.report("PASS", "Lifecycle Soak completed: rounds=%d/%d surface_rebinds=%d renderer_recreations=%d visual_checks=%d elapsed=%.2fs" % (
+                round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
+                completed_renderer_restarts, visual_checks, elapsed,
+            ))
+            self.report("INFO", "EGL context-loss recovery is not exercised by this suite; Engine-global/native/GPU resource counters are unavailable through the public Runtime API.")
+            self.set_status("Lifecycle Soak завершён · 12 раундов")
+            self.log("STAGE", "Lifecycle Soak completed; diagnostic Surface remains attached until close.")
+        except Exception as error:
+            self.report("FAIL", "Lifecycle Soak failed: " + str(error))
+            self.set_status("Lifecycle Soak: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.lifecycle_soak_active = False
+
     def request_surface_texture_recreation_stress(self):
         with self.lock:
-            if self.soak_stress_queued or self.soak_stress_active:
+            if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_surface_texture_recreation_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
@@ -1396,7 +1568,7 @@ class StressTestSession(object):
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
                     or self.effects_stress_queued or self.effects_stress_active
-                    or self.soak_stress_queued or self.soak_stress_active):
+                    or self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active):
                 self.log("LIFECYCLE", "SurfaceTexture Recreation ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None or self.texture_view is None:
@@ -1712,7 +1884,7 @@ class StressTestSession(object):
         if not presented:
             raise RuntimeError("frame_end/presentation failed: " + self._native_error())
 
-        if str(source).startswith("lifecycle-rebind-"):
+        if str(source).startswith("lifecycle-"):
             self.report("PASS", "API PASS: frame_begin + draw_texture_tint + frame_end; source=" + str(source))
         else:
             self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
@@ -2310,6 +2482,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
             controls.addView(surface_recreate, LayoutParams(0, -2, 1.0))
 
+            lifecycle_soak_controls = LinearLayout(activity)
+            lifecycle_soak_controls.setOrientation(LinearLayout.HORIZONTAL)
+            lifecycle_soak = Button(activity)
+            lifecycle_soak.setText(String("Lifecycle Soak · 12 раундов / 180с лимит"))
+            lifecycle_soak.setAllCaps(False)
+            lifecycle_soak_callback = _ButtonClick(session.request_lifecycle_soak)
+            session.click_callbacks.append(lifecycle_soak_callback)
+            lifecycle_soak.setOnClickListener(lifecycle_soak_callback)
+            lifecycle_soak_controls.addView(lifecycle_soak, LayoutParams(-1, -2))
+
             effects_controls = LinearLayout(activity)
             effects_controls.setOrientation(LinearLayout.HORIZONTAL)
             effects_stress = Button(activity)
@@ -2346,6 +2528,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             session.texture_layout_params = LayoutParams(-1, 0, 1.0)
 
             root.addView(controls, LayoutParams(-1, -2))
+            root.addView(lifecycle_soak_controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
             root.addView(soak_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)
