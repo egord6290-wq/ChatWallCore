@@ -241,14 +241,14 @@ int main() {
     trace.missingLocation = "uDirection";
     CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
     CHECK(trace.programDeletes == 1);
-    CHECK(scratch.program == 0 && scratch.directionUniform == -1);
+    CHECK(scratch.shaderHandle == 0 && scratch.directionUniform == -1);
     CHECK(trace.lastError.find("interface is incomplete") != std::string::npos);
     trace.missingLocation.clear();
 
     // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
     WlcGlesBlurTimings timings{};
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
-    CHECK(scratch.program != 0 && trace.programCreateCalls == 3);
+    CHECK(scratch.shaderHandle != 0 && trace.programCreateCalls == 3);
     CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
     CHECK(trace.drawCalls == 2 && timings.iterations == 1);
     CHECK(trace.drawFramebuffers.size() == 2);
@@ -283,7 +283,7 @@ int main() {
     // Program and scratch resources are released exactly once.
     const int32_t programDeletesBeforeDestroy = trace.programDeletes;
     wlc_gles_blur_destroy(context, &scratch);
-    CHECK(scratch.program == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
+    CHECK(scratch.shaderHandle == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
     wlc_gles_blur_destroy(context, &scratch);
