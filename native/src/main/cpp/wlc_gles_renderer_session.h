@@ -16,6 +16,7 @@
 // pipeline and blur state and translates neutral backend handles at this edge.
 class WlcGlesRendererSession final : public WlcRendererBackend {
 public:
+    WlcGlesRendererSession() noexcept;
     bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
@@ -93,7 +94,7 @@ private:
     bool initialized_ = false;
     bool supportsEs3_ = false;
     bool contextLost_ = false;
-    WlcGlesShaderManager shaderManager_{};
+    WlcGlesShaderManager shaderManager_;
     WlcGlesTexturePipeline texturePipeline_{};
     WlcGlesBlurState blur_{};
 };
