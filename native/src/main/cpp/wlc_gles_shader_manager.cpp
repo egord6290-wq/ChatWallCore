@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <utility>
@@ -26,7 +27,7 @@ void WlcGlesShaderManager::setError(const char* message) const noexcept {
 bool WlcGlesShaderManager::initialize(
         WlcGlesShaderProfile profile, uint64_t contextGeneration) noexcept {
     if (capacity_ == 0 || context_.checkError == nullptr
-            || contextGeneration == 0
+            || context_.isContextLost == nullptr || contextGeneration == 0
             || (profile != WlcGlesShaderProfile::GLES2
                 && profile != WlcGlesShaderProfile::GLES3)) {
         setError("Invalid GLES Shader Manager initialization contract");
@@ -106,7 +107,7 @@ bool WlcGlesShaderManager::resolve(
         }
         for (uint32_t j = 0; j < i; ++j) {
             if (desc.attributes[i].location == desc.attributes[j].location
-                    || std::string(desc.attributes[i].name) == desc.attributes[j].name) {
+                    || std::strcmp(desc.attributes[i].name, desc.attributes[j].name) == 0) {
                 setError("Shader descriptor contains duplicate attribute bindings");
                 return false;
             }
@@ -118,7 +119,7 @@ bool WlcGlesShaderManager::resolve(
             return false;
         }
         for (uint32_t j = 0; j < i; ++j) {
-            if (std::string(desc.uniforms[i].name) == desc.uniforms[j].name) {
+            if (std::strcmp(desc.uniforms[i].name, desc.uniforms[j].name) == 0) {
                 setError("Shader descriptor contains duplicate uniform names");
                 return false;
             }
@@ -337,12 +338,11 @@ void WlcGlesShaderManager::destroyRecord(
 }
 
 bool WlcGlesShaderManager::release(WlcGlesShaderHandle handle) noexcept {
-    ProgramRecord* record = find(handle);
-    if (!validateHandle(record)) return false;
+    auto record = std::find_if(records_.begin(), records_.end(),
+            [handle](const ProgramRecord& item) { return item.handle == handle; });
+    if (record == records_.end() || !validateHandle(&*record)) return false;
     destroyRecord(*record, true);
-    records_.erase(std::remove_if(records_.begin(), records_.end(),
-            [handle](const ProgramRecord& item) { return item.handle == handle; }),
-            records_.end());
+    records_.erase(record);
     return true;
 }
 
