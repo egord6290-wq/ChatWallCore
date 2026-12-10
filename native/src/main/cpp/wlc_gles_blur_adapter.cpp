@@ -199,9 +199,7 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
         }
         state->shaderManager = context.shaderManager;
         state->shaderHandle = handle;
-        const bool bindingsValid = context.shaderManager->getProgramObject(
-                handle, &state->program)
-            && context.shaderManager->getAttributeLocation(
+        const bool bindingsValid = context.shaderManager->getAttributeLocation(
                 handle, "aPosition", &state->positionAttribute)
             && context.shaderManager->getAttributeLocation(
                 handle, "aTexCoord", &state->texCoordAttribute)
