@@ -179,6 +179,7 @@ GLint wlc_gles_program_uniform_location(GLuint, const char* name) {
 void wlc_gles_uniform_1i(GLint, GLint) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_1f(GLint, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
+void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_1fv(GLint, GLsizei count, const GLfloat*) {
     if (gTrace && count == 7) ++gTrace->uniformCalls;
 }
