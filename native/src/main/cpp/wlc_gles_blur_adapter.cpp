@@ -255,7 +255,10 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
          1.0f,  1.0f, 1.0f, 0.0f
     };
     wlc_gles_disable(GL_BLEND);
-    if (!context.shaderManager->bind(state->shaderHandle)) {\n        restoreDefaultTarget(context, viewportWidth, viewportHeight);\n        return false;\n    }
+    if (!context.shaderManager->bind(state->shaderHandle)) {
+        restoreDefaultTarget(context, viewportWidth, viewportHeight);
+        return false;
+    }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, vertexBuffer);
     wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
     const WlcGlesVertexAttribute attributes[] = {
