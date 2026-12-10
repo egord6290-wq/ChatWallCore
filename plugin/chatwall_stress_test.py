@@ -23,14 +23,15 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.2-effects-reference-params-fix-build1"
-__build_marker__ = "20261211-stress-effects-params-fix-001"
+__version__ = "0.6.3-surface-lifecycle-unblock-build1"
+__build_marker__ = "20261211-stress-surface-lifecycle-unblock-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
 
 
 _LOG_LIMIT = 2000
+_FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
 _EFFECTS_STRESS_CYCLES = 2
@@ -98,7 +99,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
         self.session.on_surface_size_changed(width, height, self.generation)
 
     def onSurfaceTextureDestroyed(self, surface_texture):
-        return self.session.on_surface_destroyed(self.generation)
+        return self.session.on_surface_destroyed(surface_texture, self.generation)
 
     def onSurfaceTextureUpdated(self, surface_texture):
         self.session.on_surface_updated(self.generation)
@@ -136,6 +137,8 @@ class StressTestSession(object):
         self.texture_id = 0
         self.surface = None
         self.surface_texture = None
+        self.pending_surface_textures = []
+        self.surface_cleanup_queued = False
         self.bitmap = None
         self.texture_view = None
         self.status_view = None
@@ -266,7 +269,17 @@ class StressTestSession(object):
         future = self._invoke(name, *args)
         if future is None:
             raise RuntimeError("Engine returned no Future for " + name)
-        result = future.get()
+        TimeUnit = _J("java.util.concurrent.TimeUnit")
+        try:
+            result = future.get(int(_FUTURE_TIMEOUT_SECONDS), TimeUnit.SECONDS)
+        except Exception as error:
+            detail = str(error)
+            if "TimeoutException" in detail or "timed out" in detail.lower():
+                self.log("WARN", "%s Future exceeded %d-second safety timeout." % (name, _FUTURE_TIMEOUT_SECONDS))
+                raise RuntimeError("Engine Future %s exceeded %d seconds; operation may still be completing." % (
+                    name, _FUTURE_TIMEOUT_SECONDS,
+                ))
+            raise
         elapsed = (time.time() - started) * 1000.0
         self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
         return result
@@ -396,6 +409,8 @@ class StressTestSession(object):
         bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
         image = []
         for y in range(height):
+            if y % 4 == 0:
+                time.sleep(0)
             row = []
             for x in range(width):
                 value = int(Array.getInt(pixels, y * width + x))
@@ -427,6 +442,8 @@ class StressTestSession(object):
         def convolve(image, horizontal):
             output = []
             for y in range(height):
+                if y % 2 == 0:
+                    time.sleep(0)
                 row = []
                 for x in range(width):
                     red = green = blue = alpha = 0.0
@@ -774,8 +791,12 @@ class StressTestSession(object):
             self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
             expected_grids = {}
             for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
+                reference_started = time.time()
+                self.log("REFERENCE", "CPU oracle started for %s; cooperative row yields enabled." % str(profile_name))
                 expected_grids[profile_name] = self._effects_reference_grid(pass_types, parameters)
-                self.log("REFERENCE", "CPU oracle generated for %s: 4x4 samples from uploaded Bitmap and Engine pass parameters." % str(profile_name))
+                self.log("REFERENCE", "CPU oracle generated for %s in %.2f ms: 4x4 samples from uploaded Bitmap and Engine pass parameters." % (
+                    str(profile_name), (time.time() - reference_started) * 1000.0,
+                ))
             for cycle in range(1, _EFFECTS_STRESS_CYCLES + 1):
                 if self.closed:
                     raise RuntimeError("Effects Stress cancelled by window close")
@@ -1004,6 +1025,14 @@ class StressTestSession(object):
                 self.surface_recreation_destroyed_event = None
                 self.surface_recreation_old_generation = None
             raise RuntimeError("Old TextureView did not report SurfaceTexture destruction within 8 seconds.")
+        # The Engine Surface was detached before replacing the TextureView.
+        # The callback returned False, so release the retained SurfaceTexture here.
+        try:
+            previous_surface_texture.release()
+            self.log("CLEANUP", "Previous SurfaceTexture released after confirmed Engine detach.")
+        except Exception as release_error:
+            self.log("CLEANUP_ERROR", "Previous SurfaceTexture release failed: " + str(release_error))
+            raise
         with self.lock:
             new_surface_texture = self.surface_texture
             dimensions = self.surface_recreation_dimensions
@@ -1069,7 +1098,8 @@ class StressTestSession(object):
             with self.lock:
                 self.surface_texture_stress_active = False
 
-    def on_surface_destroyed(self, generation):
+    def on_surface_destroyed(self, surface_texture, generation):
+        queue_cleanup = False
         with self.lock:
             if int(generation) != self.view_generation:
                 if int(generation) == self.surface_recreation_old_generation:
@@ -1077,19 +1107,41 @@ class StressTestSession(object):
                     destroyed_event = self.surface_recreation_destroyed_event
                     if destroyed_event is not None:
                         destroyed_event.set()
-                else:
-                    self.log("LIFECYCLE", "Ignoring stale TextureView destroy callback; generation=%d current=%d" % (int(generation), self.view_generation))
-                return True
-            self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
-            self.surface_texture = None
-            closing = self.closed
-            needs_detach = self.session_id > 0 or self.surface is not None or self.texture_id > 0
-            completed = threading.Event()
-            if not closing and needs_detach:
-                self.ops.put((self._detach_surface_worker, (completed,)))
-        if not closing and needs_detach and not completed.wait(5.0):
-            self.log("WARN", "Surface detach did not finish within 5 seconds.")
-        return True
+                    # Recreation worker detached the Engine before replacing this view.
+                    # Returning False transfers release responsibility to this plugin.
+                    return False
+                self.log("LIFECYCLE", "Stale TextureView SurfaceTexture destruction; generation=%d current=%d" % (
+                    int(generation), self.view_generation,
+                ))
+            else:
+                self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
+                self.surface_texture = None
+            if surface_texture is not None:
+                self.pending_surface_textures.append(surface_texture)
+            # This callback runs on Android's UI thread. Never wait here.
+            if self.closed and self.shutdown_complete and surface_texture is not None:
+                self.pending_surface_textures.remove(surface_texture)
+                threading.Thread(
+                    target=self._release_surface_texture,
+                    args=(surface_texture,),
+                    name="ChatWallSurfaceRelease-" + self.run_id,
+                    daemon=True,
+                ).start()
+            elif not self.surface_recreation_waiting and not self.surface_cleanup_queued:
+                self.surface_cleanup_queued = True
+                self.ops.put((self._detach_surface_worker, ()))
+                queue_cleanup = True
+        if queue_cleanup:
+            self.log("LIFECYCLE", "Surface cleanup queued asynchronously; UI callback returned without waiting.")
+        return False
+
+    def _release_surface_texture(self, surface_texture):
+        try:
+            surface_texture.release()
+            self.log("CLEANUP", "Retained SurfaceTexture released after Engine detach.")
+        except Exception as error:
+            self.cleanup_errors.append("SurfaceTexture release: " + str(error))
+            self.log("CLEANUP_ERROR", "SurfaceTexture release failed: " + str(error))
 
     def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None, visual_label="lifecycle"):
         if self.closed:
@@ -1391,6 +1443,7 @@ class StressTestSession(object):
                 self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
 
     def _detach_surface_worker(self, completed=None):
+        detached_safely = self.session_id <= 0
         try:
             self.ready = False
             self._delete_texture_worker()
@@ -1404,18 +1457,32 @@ class StressTestSession(object):
                         self.cleanup_errors.append(detail)
                         self.log("CLEANUP_ERROR", detail)
                     else:
+                        detached_safely = True
+                        self.session_id = 0
                         self.log("CLEANUP", "Engine Surface detached.")
                 except Exception as error:
                     self.cleanup_errors.append("Surface detach: " + str(error))
                     self.log("CLEANUP_ERROR", "Surface detach failed: " + str(error))
-                finally:
-                    self.session_id = 0
-            if self.surface is not None:
-                try:
-                    self.surface.release()
-                except Exception as error:
-                    self.log("CLEANUP_WARN", "Surface release: " + str(error))
-                self.surface = None
+            if detached_safely:
+                if self.surface is not None:
+                    try:
+                        self.surface.release()
+                    except Exception as error:
+                        self.log("CLEANUP_WARN", "Surface release: " + str(error))
+                    self.surface = None
+                while True:
+                    with self.lock:
+                        pending = self.pending_surface_textures
+                        self.pending_surface_textures = []
+                        if not pending:
+                            self.surface_cleanup_queued = False
+                            break
+                    for retained_surface_texture in pending:
+                        self._release_surface_texture(retained_surface_texture)
+            else:
+                self.log("WARN", "SurfaceTexture release deferred because Engine detach was not confirmed.")
+                with self.lock:
+                    self.surface_cleanup_queued = False
         finally:
             if completed is not None:
                 completed.set()
