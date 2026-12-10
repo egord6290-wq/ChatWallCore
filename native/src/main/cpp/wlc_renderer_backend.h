@@ -1,0 +1,78 @@
+#pragma once
+
+#include "wlc_compositor_command_executor.h"
+#include "wlc_graphics.h"
+#include "wlc_graphics_resource_types.h"
+
+#include <cstdint>
+
+// Renderer-neutral error and diagnostic callbacks. The platform context must
+// already be current whenever a backend operation is invoked.
+struct WlcRendererBackendContext {
+    void* userData = nullptr;
+    void (*setError)(void* userData, const char* message) = nullptr;
+    void (*logMessage)(void* userData, const char* message) = nullptr;
+    bool (*checkError)(void* userData, const char* operation) = nullptr;
+    void (*clearErrors)(void* userData) = nullptr;
+};
+
+struct WlcRendererTarget {
+    WlcBackendTextureHandle texture = 0;
+    WlcBackendFramebufferHandle framebuffer = 0;
+};
+
+struct WlcRendererBlurTimings {
+    double programMs = 0.0;
+    double passesMs = 0.0;
+    int32_t iterations = 0;
+};
+
+// One session-owned renderer. All methods run on the owning render thread;
+// the platform layer is responsible for making its execution context current.
+// Handles are opaque and must never be interpreted by Graphics Core.
+class WlcRendererBackend {
+public:
+    virtual ~WlcRendererBackend() = default;
+
+    virtual bool initialize(const WlcRendererBackendContext& context,
+                            bool platformSupportsEs3) = 0;
+    virtual void shutdown() noexcept = 0;
+    virtual bool supportsPixelFormat(WlcPixelFormat format) const noexcept = 0;
+
+    // Batch creation is transactional: on failure every output handle is zero.
+    virtual bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
+                                const WlcTextureSampling& sampling) = 0;
+    virtual void destroyTextures(const WlcBackendTextureHandle* handles,
+                                 uint32_t count) noexcept = 0;
+    virtual bool uploadTexture(WlcBackendTextureHandle texture,
+                               const uint8_t* pixels, uint32_t width,
+                               uint32_t height, WlcPixelFormat format,
+                               bool reuseStorage, double* uploadMs) = 0;
+    virtual bool setTextureSampling(WlcBackendTextureHandle texture,
+                                    const WlcTextureSampling& sampling) = 0;
+    virtual bool drawTexture(WlcBackendTextureHandle texture,
+                             int32_t viewportWidth, int32_t viewportHeight) = 0;
+
+    virtual bool createRenderTarget(uint32_t width, uint32_t height,
+                                    WlcRendererTarget* output) = 0;
+    virtual void destroyRenderTarget(const WlcRendererTarget& target) noexcept = 0;
+    virtual bool beginRenderTarget(WlcBackendFramebufferHandle framebuffer,
+                                   uint32_t width, uint32_t height,
+                                   float red, float green, float blue, float alpha) = 0;
+    virtual bool restoreRenderTarget(WlcBackendFramebufferHandle framebuffer,
+                                     int32_t width, int32_t height) = 0;
+
+    virtual bool clearSurface(int32_t width, int32_t height,
+                              float red, float green, float blue, float alpha) = 0;
+    virtual bool beginFrame(int32_t width, int32_t height,
+                            float red, float green, float blue, float alpha) = 0;
+    virtual void preparePresent() noexcept = 0;
+    virtual void finishPresent() noexcept = 0;
+
+    virtual bool blurTexture(WlcBackendTextureHandle source,
+                             uint32_t width, uint32_t height, int32_t radius,
+                             int32_t viewportWidth, int32_t viewportHeight,
+                             WlcRendererBlurTimings* timings) = 0;
+    virtual bool drawCompositorPacket(const WlcCompositorDrawPacket& packet,
+                                      const WlcCompositorDrawResources& resources) = 0;
+};
