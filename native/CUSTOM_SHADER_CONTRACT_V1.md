@@ -128,9 +128,13 @@ Each parameter declaration contains a name, type, default value, and optional bo
 
 A call uses an immutable parameter snapshot. The Engine applies all values for that draw/pass; it does not depend on values left in GL state by a previous shader or consumer. Unspecified parameters use their declared defaults. No partial parameter update may be observed halfway through a draw.
 
-**Internal foundation implemented:** the GLES Shader Manager now enumerates linked active uniforms, normalizes array base names, and compares actual GL types and array sizes with declared metadata before publishing a program into the cache. The session-owned CPU descriptor registry also retains deep copies of both fragment-profile sources and typed parameter metadata across EGL context loss, clearing them only at session shutdown.
+**Internal foundation implemented:** the GLES Shader Manager enumerates linked active uniforms, normalizes array base names, and compares actual GL types and array sizes with declared metadata before publishing a program into the cache. The strict interface mode additionally rejects every linked active uniform not present in the shader descriptor. The Engine sampler has a distinct `Sampler2D` metadata type; generic integer uniforms remain separate. The session-owned CPU descriptor registry retains deep copies of both fragment-profile sources and typed parameter metadata across EGL context loss, clearing them only at session shutdown.
 
-**Remaining custom-source gate:** before exposing the custom-shader API, the custom descriptor path must enforce the reserved Engine interface and reject undeclared active uniforms/samplers, map each `uParam_<name>` declaration to its typed metadata, and connect registry IDs to the existing Effects/render-target execution path. The current internal reflection hardens declared uniforms for all Shader Manager clients; it does not by itself establish the complete custom-source policy.
+**Custom-source validation implemented:** registration tokenizes both GLSL profile variants while ignoring comments and preprocessor lines, then requires exactly one `uniform sampler2D uTexture` declaration and exactly one correctly typed `uParam_<name>` declaration for every descriptor parameter. Arrays, uniform blocks, comma declarations, unknown/reserved uniform names, duplicate declarations, missing parameters, extra samplers, and type mismatches are rejected before the descriptor is copied into the registry. A typed binding builder produces the Engine-owned sampler binding and the parameter-to-`uParam_*` mapping with stable descriptor indices; the registry retains this mapping so draw-time execution does not re-tokenize GLSL or rebuild the name map.
+
+**Internal custom-pass execution implemented:** the GLES Effects adapter resolves a registered descriptor through the session Shader Manager in strict-interface mode, uses the Engine-owned full-screen vertex shader and source sampler, applies typed `uParam_*` values (or descriptor defaults), and draws into the caller-provided Effects Render Target. The generic Effects chain carries only a session-scoped opaque descriptor ID and a const per-pass typed snapshot; it does not expose GLES handles. Every pass is preflighted for descriptor ID/revision, parameter count/type/range, and zero auxiliary targets before the executor acquires intermediates or starts drawing. A bounded two-pass host integration smoke verifies GLES3 and GLES2 profile selection, cache reuse, all four parameter types, immutable distinct snapshots, default application, target ping-pong/release, and rejection of out-of-range values before GPU work.
+
+**Remaining custom-shader gates:** add the additive Engine Runtime API operations that copy caller values into immutable render-thread snapshots, then extend the isolated Shader Lab consumer for GLES3 and GLES2 device validation. The current internal path does not expose arbitrary GLSL through JNI or the public Runtime API.
 
 ## 7. Color, alpha, and coordinate semantics
 
@@ -211,7 +215,7 @@ Host tests prove descriptor policy and lifecycle sequencing, not real GPU driver
 
 1. Land this contract as a documentation-only Draft PR.
 2. Implement renderer-side CPU descriptor registry and actual uniform reflection/type validation, with host coverage. Do not expose the public API yet.
-3. Add a narrow internal GLES custom-pass path that reuses the existing Effects/render-target machinery.
+3. **Complete:** add a narrow internal GLES custom-pass path that reuses the existing Effects/render-target machinery.
 4. Add additive Engine Runtime API operations using opaque session-scoped IDs and copied parameter snapshots. Keep JNI/C ABI changes minimal and additive.
 5. Extend the isolated Shader Lab plugin with custom shader registration, parameter controls, and lifecycle tests.
 6. Only after device validation, consider allowing custom passes inside linear Effects chains. Do not introduce a general graph in v1.

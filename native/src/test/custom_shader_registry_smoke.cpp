@@ -4,9 +4,11 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -16,11 +18,17 @@ WlcCustomShaderDescriptor makeDescriptor() {
     descriptor.revision = 1;
     descriptor.gles2FragmentSource =
             "precision mediump float; varying vec2 vTexCoord; uniform sampler2D uTexture;"
-            "void main(){ gl_FragColor=vec4(1.0)-texture2D(uTexture,vTexCoord); }";
+            "uniform float uParam_brightness; uniform vec2 uParam_offset;"
+            "uniform vec4 uParam_tint; uniform int uParam_mode;"
+            "void main(){ gl_FragColor=vec4(1.0)-texture2D(uTexture,vTexCoord)"
+            "+vec4(uParam_brightness+uParam_offset.x+uParam_tint.x+float(uParam_mode)*0.0); }";
     descriptor.gles3FragmentSource =
             "#version 300 es\nprecision mediump float; in vec2 vTexCoord;"
-            "uniform sampler2D uTexture; out vec4 color;"
-            "void main(){ color=vec4(1.0)-texture(uTexture,vTexCoord); }";
+            "uniform sampler2D uTexture; uniform float uParam_brightness;"
+            "uniform vec2 uParam_offset; uniform vec4 uParam_tint; uniform int uParam_mode;"
+            "out vec4 color;"
+            "void main(){ color=vec4(1.0)-texture(uTexture,vTexCoord)"
+            "+vec4(uParam_brightness+uParam_offset.x+uParam_tint.x+float(uParam_mode)*0.0); }";
 
     WlcCustomShaderParameter brightness;
     brightness.name = "brightness";
@@ -68,6 +76,62 @@ int main() {
     WlcCustomShaderId id = 99;
     assert(registry.registerDescriptor(descriptor, &id));
     assert(id != 0 && registry.size() == 1);
+    const auto* registeredBindings = registry.findUniformBindings(id);
+    assert(registeredBindings != nullptr && registeredBindings->size() == 5);
+    assert((*registeredBindings)[1].uniformName == "uParam_brightness");
+
+    std::vector<WlcCustomShaderUniformBinding> bindings;
+    assert(WlcCustomShaderRegistry::buildUniformBindings(makeDescriptor(), &bindings));
+    assert(bindings.size() == 5);
+    assert(bindings[0].uniformName == "uTexture");
+    assert(bindings[0].kind == WlcCustomShaderUniformKind::TextureSampler2D);
+    assert(bindings[1].uniformName == "uParam_brightness");
+    assert(bindings[1].kind == WlcCustomShaderUniformKind::ParameterFloat
+            && bindings[1].parameterIndex == 0);
+    assert(bindings[2].uniformName == "uParam_offset");
+    assert(bindings[2].kind == WlcCustomShaderUniformKind::ParameterVec2
+            && bindings[2].parameterIndex == 1);
+    assert(bindings[3].uniformName == "uParam_tint");
+    assert(bindings[3].kind == WlcCustomShaderUniformKind::ParameterVec4
+            && bindings[3].parameterIndex == 2);
+    assert(bindings[4].uniformName == "uParam_mode");
+    assert(bindings[4].kind == WlcCustomShaderUniformKind::ParameterInt
+            && bindings[4].parameterIndex == 3);
+
+    WlcCustomShaderParameterValue values[4]{};
+    values[0].type = WlcCustomShaderParameterType::Float;
+    values[0].values[0] = 0.5f;
+    values[1].type = WlcCustomShaderParameterType::Vec2;
+    values[1].values[0] = 0.25f;
+    values[1].values[1] = -0.25f;
+    values[2].type = WlcCustomShaderParameterType::Vec4;
+    values[2].values[0] = 1.0f;
+    values[2].values[1] = 0.5f;
+    values[2].values[2] = 0.25f;
+    values[2].values[3] = 1.0f;
+    values[3].type = WlcCustomShaderParameterType::Int;
+    values[3].intValue = 3;
+    assert(WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), values, 4));
+    assert(!WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), values, 3));
+    WlcCustomShaderParameterValue invalidValues[4];
+    std::copy(values, values + 4, invalidValues);
+    invalidValues[0].values[0] = 1.5f;
+    assert(!WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), invalidValues, 4));
+    std::copy(values, values + 4, invalidValues);
+    invalidValues[1].type = WlcCustomShaderParameterType::Float;
+    assert(!WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), invalidValues, 4));
+    std::copy(values, values + 4, invalidValues);
+    invalidValues[2].values[3] = std::numeric_limits<float>::infinity();
+    assert(!WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), invalidValues, 4));
+    std::copy(values, values + 4, invalidValues);
+    invalidValues[3].intValue = 9;
+    assert(!WlcCustomShaderRegistry::validateParameterValues(
+            makeDescriptor(), invalidValues, 4));
 
     // Registration owns immutable CPU copies, not references into caller memory.
     descriptor.gles2FragmentSource.clear();
@@ -108,6 +172,25 @@ int main() {
     assert(!registry.registerDescriptor(invalid, &rejected));
     invalid = identical;
     invalid.revision = 0;
+    assert(!registry.registerDescriptor(invalid, &rejected));
+    invalid = identical;
+    invalid.gles2FragmentSource += " uniform sampler2D uExtra;";
+    assert(!registry.registerDescriptor(invalid, &rejected));
+    invalid = identical;
+    const std::string wrongParameterType = "uniform float uParam_brightness;";
+    const size_t wrongTypeAt = invalid.gles2FragmentSource.find(wrongParameterType);
+    assert(wrongTypeAt != std::string::npos);
+    invalid.gles2FragmentSource.replace(wrongTypeAt, wrongParameterType.size(),
+            "uniform vec2 uParam_brightness;");
+    assert(!registry.registerDescriptor(invalid, &rejected));
+    invalid = identical;
+    invalid.gles3FragmentSource += " uniform float vTexCoord;";
+    assert(!registry.registerDescriptor(invalid, &rejected));
+    invalid = identical;
+    const size_t arrayAt = invalid.gles2FragmentSource.find(wrongParameterType);
+    assert(arrayAt != std::string::npos);
+    invalid.gles2FragmentSource.replace(arrayAt, wrongParameterType.size(),
+            "uniform float uParam_brightness[2];");
     assert(!registry.registerDescriptor(invalid, &rejected));
     invalid = identical;
     invalid.gles2FragmentSource.clear();

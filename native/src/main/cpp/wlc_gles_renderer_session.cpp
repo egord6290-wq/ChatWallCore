@@ -420,7 +420,7 @@ WlcEffectsExecutionResult WlcGlesRendererSession::executeEffects(
 
     const WlcGlesEffectsContext effectsContext{
         this, setErrorCallback, checkErrorCallback, &shaderManager_, &texturePipeline_,
-        &blur_, targetUserData, acquireTarget, releaseTarget
+        &blur_, targetUserData, acquireTarget, releaseTarget, &customShaderRegistry_
     };
     return wlc_gles_effects_execute(effectsContext, execution);
 }

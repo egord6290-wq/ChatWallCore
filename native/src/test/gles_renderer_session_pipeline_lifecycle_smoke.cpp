@@ -277,9 +277,13 @@ int main() {
     WlcCustomShaderDescriptor retainedDescriptor;
     retainedDescriptor.id = "custom.session.retained";
     retainedDescriptor.revision = 1;
-    retainedDescriptor.gles2FragmentSource = "precision mediump float; void main(){gl_FragColor=vec4(1.0);}";
+    retainedDescriptor.gles2FragmentSource =
+            "precision mediump float; varying vec2 vTexCoord; uniform sampler2D uTexture;"
+            "void main(){gl_FragColor=texture2D(uTexture,vTexCoord);}";
     retainedDescriptor.gles3FragmentSource =
-            "#version 300 es\nprecision mediump float; out vec4 color; void main(){color=vec4(1.0);}";
+            "#version 300 es\nprecision mediump float; in vec2 vTexCoord;"
+            "uniform sampler2D uTexture; out vec4 color;"
+            "void main(){color=texture(uTexture,vTexCoord);}";
     WlcCustomShaderId retainedId = 0;
     CHECK(renderer.customShaderRegistry().registerDescriptor(retainedDescriptor, &retainedId));
     CHECK(retainedId != 0 && renderer.customShaderRegistry().size() == 1);

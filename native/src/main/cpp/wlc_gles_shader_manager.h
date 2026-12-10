@@ -13,6 +13,7 @@ enum class WlcGlesShaderProfile : uint8_t {
 
 enum class WlcGlesUniformType : uint8_t {
     Int,
+    Sampler2D,
     Float,
     Vec2,
     Vec4,
@@ -43,6 +44,8 @@ struct WlcGlesShaderDesc {
     uint32_t attributeCount = 0;
     const WlcGlesShaderUniformDesc* uniforms = nullptr;
     uint32_t uniformCount = 0;
+    // When enabled, every linked active uniform must appear in this descriptor.
+    bool strictUniformInterface = false;
 };
 
 using WlcGlesShaderHandle = uint64_t;

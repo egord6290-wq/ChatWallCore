@@ -39,6 +39,26 @@ struct WlcCustomShaderDescriptor {
     std::vector<WlcCustomShaderParameter> parameters;
 };
 
+enum class WlcCustomShaderUniformKind : uint8_t {
+    TextureSampler2D,
+    ParameterFloat,
+    ParameterInt,
+    ParameterVec2,
+    ParameterVec4,
+};
+
+struct WlcCustomShaderUniformBinding {
+    std::string uniformName;
+    WlcCustomShaderUniformKind kind = WlcCustomShaderUniformKind::TextureSampler2D;
+    uint32_t parameterIndex = 0;
+};
+
+struct WlcCustomShaderParameterValue {
+    WlcCustomShaderParameterType type = WlcCustomShaderParameterType::Float;
+    float values[4]{};
+    int32_t intValue = 0;
+};
+
 using WlcCustomShaderId = uint64_t;
 
 // CPU-only descriptor storage owned by one GLES renderer session. It deliberately
@@ -52,7 +72,18 @@ public:
 
     bool registerDescriptor(const WlcCustomShaderDescriptor& descriptor,
                             WlcCustomShaderId* output) noexcept;
+    // Produces the fixed Engine sampler plus typed uParam_<name> bindings.
+    // Registration guarantees that both GLSL profiles declare this exact interface.
+    static bool buildUniformBindings(
+            const WlcCustomShaderDescriptor& descriptor,
+            std::vector<WlcCustomShaderUniformBinding>* output) noexcept;
+    static bool validateParameterValues(
+            const WlcCustomShaderDescriptor& descriptor,
+            const WlcCustomShaderParameterValue* values,
+            uint32_t valueCount) noexcept;
     const WlcCustomShaderDescriptor* find(WlcCustomShaderId id) const noexcept;
+    const std::vector<WlcCustomShaderUniformBinding>* findUniformBindings(
+            WlcCustomShaderId id) const noexcept;
     bool unregisterDescriptor(WlcCustomShaderId id) noexcept;
     void clear() noexcept;
     size_t size() const noexcept;
@@ -61,6 +92,7 @@ private:
     struct Record {
         WlcCustomShaderId id = 0;
         WlcCustomShaderDescriptor descriptor;
+        std::vector<WlcCustomShaderUniformBinding> uniformBindings;
     };
 
     static bool validate(const WlcCustomShaderDescriptor& descriptor) noexcept;

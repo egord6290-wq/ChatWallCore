@@ -75,6 +75,132 @@ bool equalParameter(const WlcCustomShaderParameter& a,
     return true;
 }
 
+bool isIdentifierStart(unsigned char c) noexcept {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+bool isIdentifierPart(unsigned char c) noexcept {
+    return isIdentifierStart(c) || (c >= '0' && c <= '9');
+}
+
+bool tokenizeShader(const std::string& source,
+                    std::vector<std::string>* tokens) noexcept {
+    if (tokens == nullptr) return false;
+    tokens->clear();
+    try {
+        size_t i = 0;
+        bool lineHasToken = false;
+        while (i < source.size()) {
+            const unsigned char c = static_cast<unsigned char>(source[i]);
+            if (c == '\n' || c == '\r') {
+                lineHasToken = false;
+                ++i;
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\f' || c == '\v') {
+                ++i;
+                continue;
+            }
+            if (!lineHasToken && c == '#') {
+                while (i < source.size() && source[i] != '\n' && source[i] != '\r') ++i;
+                continue;
+            }
+            if (c == '/' && i + 1 < source.size() && source[i + 1] == '/') {
+                while (i < source.size() && source[i] != '\n' && source[i] != '\r') ++i;
+                continue;
+            }
+            if (c == '/' && i + 1 < source.size() && source[i + 1] == '*') {
+                i += 2;
+                bool closed = false;
+                while (i + 1 < source.size()) {
+                    if (source[i] == '*' && source[i + 1] == '/') {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    if (source[i] == '\n' || source[i] == '\r') lineHasToken = false;
+                    ++i;
+                }
+                if (!closed) return false;
+                continue;
+            }
+            lineHasToken = true;
+            if (isIdentifierStart(c)) {
+                const size_t start = i++;
+                while (i < source.size()
+                        && isIdentifierPart(static_cast<unsigned char>(source[i]))) ++i;
+                tokens->emplace_back(source.substr(start, i - start));
+            } else {
+                tokens->emplace_back(1, static_cast<char>(c));
+                ++i;
+            }
+        }
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+bool parameterTypeMatches(const std::string& glslType,
+                          WlcCustomShaderParameterType type) noexcept {
+    switch (type) {
+        case WlcCustomShaderParameterType::Float: return glslType == "float";
+        case WlcCustomShaderParameterType::Int: return glslType == "int";
+        case WlcCustomShaderParameterType::Vec2: return glslType == "vec2";
+        case WlcCustomShaderParameterType::Vec4: return glslType == "vec4";
+    }
+    return false;
+}
+
+bool validateShaderUniformInterface(
+        const std::string& source,
+        const std::vector<WlcCustomShaderParameter>& parameters) noexcept {
+    std::vector<std::string> tokens;
+    if (!tokenizeShader(source, &tokens)) return false;
+    try {
+        std::vector<bool> parameterSeen(parameters.size(), false);
+        bool textureSeen = false;
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] != "uniform") continue;
+            size_t cursor = i + 1;
+            if (cursor < tokens.size()
+                    && (tokens[cursor] == "lowp" || tokens[cursor] == "mediump"
+                        || tokens[cursor] == "highp")) ++cursor;
+            if (cursor + 2 >= tokens.size()) return false;
+            const std::string& type = tokens[cursor++];
+            const std::string& name = tokens[cursor++];
+            if (tokens[cursor] != ";") return false; // no arrays, blocks or comma lists
+            if (name == "uTexture") {
+                if (textureSeen || type != "sampler2D") return false;
+                textureSeen = true;
+            } else {
+                static const std::string prefix = "uParam_";
+                if (name.compare(0, prefix.size(), prefix) != 0
+                        || name.size() == prefix.size()) return false;
+                const std::string parameterName = name.substr(prefix.size());
+                size_t parameterIndex = parameters.size();
+                for (size_t p = 0; p < parameters.size(); ++p) {
+                    if (parameters[p].name == parameterName) {
+                        parameterIndex = p;
+                        break;
+                    }
+                }
+                if (parameterIndex == parameters.size() || parameterSeen[parameterIndex]
+                        || !parameterTypeMatches(type, parameters[parameterIndex].type)) {
+                    return false;
+                }
+                parameterSeen[parameterIndex] = true;
+            }
+            i = cursor;
+        }
+        if (!textureSeen) return false;
+        for (bool seen : parameterSeen) if (!seen) return false;
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 bool WlcCustomShaderRegistry::validate(
@@ -126,6 +252,82 @@ bool WlcCustomShaderRegistry::validate(
             if (parameter.hasMaximum && value > maximum) return false;
         }
     }
+    if (!validateShaderUniformInterface(descriptor.gles2FragmentSource, descriptor.parameters)
+            || !validateShaderUniformInterface(descriptor.gles3FragmentSource, descriptor.parameters)) {
+        return false;
+    }
+    return true;
+}
+
+bool WlcCustomShaderRegistry::buildUniformBindings(
+        const WlcCustomShaderDescriptor& descriptor,
+        std::vector<WlcCustomShaderUniformBinding>* output) noexcept {
+    if (output == nullptr) return false;
+    output->clear();
+    if (!validate(descriptor)) return false;
+    try {
+        output->reserve(descriptor.parameters.size() + 1);
+        output->push_back({"uTexture", WlcCustomShaderUniformKind::TextureSampler2D, 0});
+        for (uint32_t i = 0; i < descriptor.parameters.size(); ++i) {
+            const WlcCustomShaderParameter& parameter = descriptor.parameters[i];
+            WlcCustomShaderUniformKind kind = WlcCustomShaderUniformKind::ParameterFloat;
+            switch (parameter.type) {
+                case WlcCustomShaderParameterType::Float:
+                    kind = WlcCustomShaderUniformKind::ParameterFloat;
+                    break;
+                case WlcCustomShaderParameterType::Int:
+                    kind = WlcCustomShaderUniformKind::ParameterInt;
+                    break;
+                case WlcCustomShaderParameterType::Vec2:
+                    kind = WlcCustomShaderUniformKind::ParameterVec2;
+                    break;
+                case WlcCustomShaderParameterType::Vec4:
+                    kind = WlcCustomShaderUniformKind::ParameterVec4;
+                    break;
+            }
+            output->push_back({"uParam_" + parameter.name, kind, i});
+        }
+    } catch (...) {
+        output->clear();
+        return false;
+    }
+    return true;
+}
+
+bool WlcCustomShaderRegistry::validateParameterValues(
+        const WlcCustomShaderDescriptor& descriptor,
+        const WlcCustomShaderParameterValue* values,
+        uint32_t valueCount) noexcept {
+    // Descriptors reaching this path are immutable registry-owned copies that
+    // were fully validated at registration. Do not tokenize GLSL on each draw.
+    if (descriptor.parameters.size() > kMaxParameterCount) return false;
+    // An empty snapshot means "use every declared default".
+    if (valueCount == 0 && values == nullptr) return true;
+    if (valueCount != descriptor.parameters.size() || values == nullptr) return false;
+    for (uint32_t i = 0; i < valueCount; ++i) {
+        const WlcCustomShaderParameter& parameter = descriptor.parameters[i];
+        const WlcCustomShaderParameterValue& value = values[i];
+        if (value.type != parameter.type) return false;
+        if (parameter.type == WlcCustomShaderParameterType::Int) {
+            if ((parameter.hasIntMinimum && value.intValue < parameter.intMinimum)
+                    || (parameter.hasIntMaximum && value.intValue > parameter.intMaximum)) {
+                return false;
+            }
+            continue;
+        }
+        const uint32_t count = componentCount(parameter.type);
+        if (count == UINT32_MAX) return false;
+        for (uint32_t component = 0; component < count; ++component) {
+            const float componentValue = value.values[component];
+            if (!std::isfinite(componentValue)
+                    || (parameter.hasMinimum
+                        && componentValue < parameter.minimumValues[component])
+                    || (parameter.hasMaximum
+                        && componentValue > parameter.maximumValues[component])) {
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -160,10 +362,13 @@ bool WlcCustomShaderRegistry::registerDescriptor(
             || nextId_ == 0
             || nextId_ == std::numeric_limits<WlcCustomShaderId>::max()) return false;
 
+    std::vector<WlcCustomShaderUniformBinding> uniformBindings;
+    if (!buildUniformBindings(descriptor, &uniformBindings)) return false;
     try {
         Record record;
         record.id = nextId_;
         record.descriptor = descriptor;
+        record.uniformBindings = std::move(uniformBindings);
         records_.push_back(std::move(record));
     } catch (...) {
         return false;
@@ -177,6 +382,15 @@ const WlcCustomShaderDescriptor* WlcCustomShaderRegistry::find(
     if (id == 0) return nullptr;
     for (const Record& record : records_) {
         if (record.id == id) return &record.descriptor;
+    }
+    return nullptr;
+}
+
+const std::vector<WlcCustomShaderUniformBinding>*
+WlcCustomShaderRegistry::findUniformBindings(WlcCustomShaderId id) const noexcept {
+    if (id == 0) return nullptr;
+    for (const Record& record : records_) {
+        if (record.id == id) return &record.uniformBindings;
     }
     return nullptr;
 }

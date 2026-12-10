@@ -32,7 +32,11 @@ bool validPass(const WlcEffectsPass& pass) {
     if (pass.id == nullptr || pass.id[0] == '\0' || pass.revision == 0
             || pass.parameterCount > WLC_EFFECTS_MAX_PARAMETERS
             || (pass.parameterCount != 0 && pass.parameters == nullptr)
-            || pass.auxiliaryTargetCount > WLC_EFFECTS_MAX_AUXILIARY_TARGETS) {
+            || pass.auxiliaryTargetCount > WLC_EFFECTS_MAX_AUXILIARY_TARGETS
+            || pass.customParameterCount > WLC_EFFECTS_MAX_PARAMETERS
+            || (pass.customParameterCount != 0 && pass.customParameterValues == nullptr)
+            || (pass.customShaderId == 0
+                && (pass.customParameterCount != 0 || pass.customParameterValues != nullptr))) {
         return false;
     }
     for (uint32_t i = 0; i < pass.parameterCount; ++i) {

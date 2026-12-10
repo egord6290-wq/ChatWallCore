@@ -1,5 +1,7 @@
 #pragma once
 
+#include "wlc_custom_shader_registry.h"
+
 #include <cstdint>
 
 constexpr uint32_t WLC_EFFECTS_MAX_PASSES = 8;
@@ -19,6 +21,11 @@ struct WlcEffectsPass {
     const float* parameters = nullptr;
     uint32_t parameterCount = 0;
     uint32_t auxiliaryTargetCount = 0;
+
+    // Internal GLES custom-shader execution payload. Zero ID preserves built-ins.
+    WlcCustomShaderId customShaderId = 0;
+    const WlcCustomShaderParameterValue* customParameterValues = nullptr;
+    uint32_t customParameterCount = 0;
 };
 
 struct WlcEffectsExecutorContext {
