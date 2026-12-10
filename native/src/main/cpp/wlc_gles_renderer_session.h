@@ -22,6 +22,11 @@ public:
     bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
+    bool registerCustomShader(const WlcCustomShaderDescriptor& descriptor,
+                              WlcCustomShaderId* output) override;
+    bool unregisterCustomShader(WlcCustomShaderId id) override;
+    const WlcCustomShaderDescriptor* findCustomShader(
+            WlcCustomShaderId id) const noexcept override;
 
     bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
                         const WlcTextureSampling& sampling) override;

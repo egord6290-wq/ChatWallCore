@@ -779,6 +779,43 @@ public final class ChatWallCore {
                 sourceTexture, outputTarget, passTypes, parameters);
     }
 
+    /** Registers a trusted custom GLSL descriptor in this renderer session. */
+    public static synchronized Future<Long> nativeRegisterCustomShader(int id,
+            String shaderId, int revision, String gles2Source, String gles3Source,
+            String[] parameterNames, int[] parameterTypes, float[] defaults,
+            float[] minimums, float[] maximums, int[] integerDefaults,
+            int[] integerMinimums, int[] integerMaximums, int[] parameterFlags) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.registerCustomShader(
+                shaderId, revision, gles2Source, gles3Source, parameterNames,
+                parameterTypes, defaults, minimums, maximums, integerDefaults,
+                integerMinimums, integerMaximums, parameterFlags);
+    }
+
+    /** Looks up a session-scoped custom shader ID and exact descriptor revision. */
+    public static synchronized Future<Boolean> nativeHasCustomShader(
+            int id, long shaderId, int revision) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.hasCustomShader(shaderId, revision);
+    }
+
+    /** Unregisters a custom shader and releases cached GLES programs. */
+    public static synchronized Future<Boolean> nativeUnregisterCustomShader(
+            int id, long shaderId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.unregisterCustomShader(shaderId);
+    }
+
+    /** Executes one custom fragment pass into a caller-owned Render Target. */
+    public static synchronized Future<Boolean> nativeExecuteCustomShader(int id,
+            long sourceTexture, long outputTarget, long shaderId, int revision,
+            int[] parameterTypes, float[] floatValues, int[] integerValues) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.executeCustomShader(
+                sourceTexture, outputTarget, shaderId, revision,
+                parameterTypes, floatValues, integerValues);
+    }
+
     public static synchronized Future<Boolean> nativeDeleteTexture(int id, long textureId) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.deleteTexture(textureId);

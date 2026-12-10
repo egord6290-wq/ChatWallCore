@@ -44,6 +44,20 @@ public:
     virtual void shutdown() noexcept = 0;
     virtual bool supportsPixelFormat(WlcPixelFormat format) const noexcept = 0;
 
+    // Optional trusted custom-fragment-shader capability. Unsupported renderer
+    // backends fail closed without changing their existing rendering contract.
+    virtual bool registerCustomShader(const WlcCustomShaderDescriptor& descriptor,
+                                      WlcCustomShaderId* output) {
+        (void)descriptor; if (output != nullptr) *output = 0; return false;
+    }
+    virtual bool unregisterCustomShader(WlcCustomShaderId id) {
+        (void)id; return false;
+    }
+    virtual const WlcCustomShaderDescriptor* findCustomShader(
+            WlcCustomShaderId id) const noexcept {
+        (void)id; return nullptr;
+    }
+
     // Batch creation is transactional: on failure every output handle is zero.
     virtual bool createTextures(uint32_t count, WlcBackendTextureHandle* output,
                                 const WlcTextureSampling& sampling) = 0;

@@ -1,6 +1,6 @@
 # Shader System Architecture
 
-Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab runtime/frame-presentation validation on Redmi Note 14 4G / Android 16; pixel-level visual confirmation is not recorded. The linear Effects Executor foundation is implemented with host coverage; GLES pass integration and Shader Lab chain controls remain subsequent stages.
+Status: Shader Manager, texture pipeline, Gaussian Blur, linear Effects execution, custom shader registry/reflection, and the internal GLES custom-pass path are integrated. Built-in Color Adjust and the existing Shader Lab modes are device-validated on Redmi Note 14 4G / Android 16. The additive custom-shader Runtime API now supports descriptor registration/lookup/release and copied typed snapshots for single-pass execution. Custom GLSL still requires isolated Shader Lab validation on real GLES3 and GLES2 contexts.
 
 ## Goals
 
@@ -105,7 +105,7 @@ The first internal custom-shader foundation is deliberately CPU-only:
 - Both source variants are token-checked at registration: exactly one Engine-owned `uniform sampler2D uTexture` and one correctly typed `uParam_<name>` per parameter are required.
 - Arrays, uniform blocks, comma declarations, unknown/reserved uniform names, duplicate declarations, missing parameters, extra samplers, and mismatched parameter types are rejected.
 - The CPU binding builder maps the Engine sampler and each `uParam_<name>` to a typed binding with its stable parameter index.
-- The registry does not compile or execute source and is not exposed through JNI or the public Runtime API yet.
+- The registry remains CPU-only and never compiles or executes source itself. The additive trusted-consumer Runtime API reaches it through the render-thread bridge; actual compilation and execution remain in the GLES adapter.
 
 ### Linked uniform reflection
 
@@ -118,7 +118,7 @@ After a program links, the GLES Shader Manager enumerates active uniforms with `
 - Strict custom-interface mode rejects every linked active uniform that is not explicitly declared in the Shader Manager descriptor; duplicate reflected names are rejected as malformed reflection.
 - Reflection failures are checked through the renderer's existing context/error callback before further GL work.
 
-This foundation hardens all current Shader Manager clients, including the textured-quad and Gaussian Blur programs. The strict mode and typed binding map are ready for the next custom-pass integration stage; arbitrary GLSL is not yet compiled or executed.
+This foundation hardens all current Shader Manager clients, including the textured-quad and Gaussian Blur programs. Strict reflection and the cached typed binding map are now used by the internal custom-pass adapter to compile and execute registered source variants.
 
 ## Shader profiles and compatibility
 
@@ -356,7 +356,7 @@ No arbitrary GLSL source or custom program injection is part of this API. Additi
 
 ## Internal custom GLSL Effects pass execution
 
-The next Shader System stage connects the session-owned custom descriptor registry, strict GLES Shader Manager interface validation, and the existing linear Effects executor. This remains an internal native renderer capability; no public Runtime API, JNI, C ABI, Consumer Plugin, or Shader Lab changes are included.
+The native implementation connects the session-owned custom descriptor registry, strict GLES Shader Manager interface validation, and the existing linear Effects executor. The GLES pass remains an Engine-owned renderer operation; the consumer-facing bridge is described in the following section.
 
 - `WlcEffectsPass` carries a session-scoped opaque custom descriptor ID and a const typed parameter snapshot. Existing built-in pass fields and their meanings remain unchanged.
 - `WlcGlesRendererSession` injects its own CPU-only registry into the GLES Effects adapter. The adapter rejects stale IDs, ID/revision mismatches, built-in/custom payload mixing, and auxiliary-target requests for custom shaders.
@@ -366,4 +366,17 @@ The next Shader System stage connects the session-owned custom descriptor regist
 - The custom path uses the same Bitmap-versus-Render-Target UV selection as built-in Effects passes. It does not create, retain, or expose GLES objects outside the renderer session.
 - A dedicated GLES host integration smoke covers GLES3 and GLES2 source selection, reflected sampler and all typed uniforms, program cache reuse across repeated passes, distinct per-pass snapshots, default values, two-pass ping-pong, target release/restoration, and invalid-range rejection before GPU work.
 
-Host stubs prove command sequencing and contract enforcement, not driver compilation or rendered pixel correctness. The next stages are additive Runtime API snapshot copying and isolated Shader Lab device validation on GLES3 and GLES2-capable contexts.
+Host stubs prove command sequencing and contract enforcement, not driver compilation or rendered pixel correctness.
+
+## Custom-shader Runtime API v1
+
+The additive Runtime API exposes a narrow trusted-consumer surface through NativeGraphics.Renderer and the ChatWallCore static bridge:
+
+- registerCustomShader accepts stable descriptor ID/revision, GLES2 and GLES3 fragment sources, and parallel parameter metadata arrays. Parameter types are Float, Int, Vec2, and Vec4; each descriptor is limited to 16 parameters. Bounds are represented by per-parameter flags and component-wise arrays.
+- Registration executes on the renderer's single render thread. The JNI adapter checks source byte lengths and exact array dimensions before constructing the descriptor. The session-owned registry deep-copies both sources and metadata; no Java array or caller buffer is retained.
+- hasCustomShader checks the opaque session-scoped ID and exact revision. unregisterCustomShader releases every cached Shader Manager program for that descriptor revision before removing its registry record.
+- executeCustomShader writes one custom pass into a caller-owned same-size RGBA8 Render Target. Null snapshot arrays select descriptor defaults. Otherwise, Java clones the supplied type/float/int arrays before queueing; JNI copies them into bounded stack storage, and the GLES Effects adapter validates the complete snapshot before any intermediate-target acquisition or draw.
+- The Runtime API does not expose GLES program handles, uniform locations, raw registry IDs outside the opaque session token, or any consumer-owned GL resources. It does not yet expose custom shaders as members of a public multi-pass chain.
+- These operations are additive to Runtime API v1. The public Graphics Core C ABI is unchanged; only the private Engine JNI bridge is extended.
+
+Java host smoke coverage validates descriptor/snapshot array shapes, limits, ID syntax, duplicate names, and non-finite values. Native CI compiles the new bridge for all supported ABIs and runs the custom GLES integration smoke. No real-device validation of arbitrary custom GLSL is claimed yet; the next stage is the isolated Shader Lab consumer, followed by GLES3 and GLES2 device checks.

@@ -82,6 +82,29 @@ bool WlcGlesRendererSession::supportsPixelFormat(WlcPixelFormat format) const no
     }
 }
 
+bool WlcGlesRendererSession::registerCustomShader(
+        const WlcCustomShaderDescriptor& descriptor, WlcCustomShaderId* output) {
+    if (!initialized_ || output == nullptr) {
+        if (output != nullptr) *output = 0;
+        return false;
+    }
+    return customShaderRegistry_.registerDescriptor(descriptor, output);
+}
+
+bool WlcGlesRendererSession::unregisterCustomShader(WlcCustomShaderId id) {
+    const WlcCustomShaderDescriptor* descriptor = customShaderRegistry_.find(id);
+    if (!initialized_ || descriptor == nullptr) return false;
+    if (!shaderManager_.releaseDescriptor(descriptor->id.c_str(), descriptor->revision)) {
+        return false;
+    }
+    return customShaderRegistry_.unregisterDescriptor(id);
+}
+
+const WlcCustomShaderDescriptor* WlcGlesRendererSession::findCustomShader(
+        WlcCustomShaderId id) const noexcept {
+    return initialized_ ? customShaderRegistry_.find(id) : nullptr;
+}
+
 void WlcGlesRendererSession::setErrorCallback(void* userData, const char* message) {
     auto* self = static_cast<WlcGlesRendererSession*>(userData);
     if (self != nullptr && self->context_.setError != nullptr) {

@@ -68,5 +68,21 @@ bool wlc_graphics_internal_execute_effects(WlcSessionId session_id,
 
 #ifdef __cplusplus
 }
+#include "wlc_custom_shader_registry.h"
+
+// C++-only trusted-consumer bridge. Inputs are copied into the session-owned
+// descriptor registry or a render-thread-local immutable parameter snapshot.
+bool wlc_graphics_internal_register_custom_shader(
+        WlcSessionId session_id, const WlcCustomShaderDescriptor& descriptor,
+        WlcCustomShaderId* output);
+bool wlc_graphics_internal_has_custom_shader(
+        WlcSessionId session_id, WlcCustomShaderId shader_id, uint32_t revision);
+bool wlc_graphics_internal_unregister_custom_shader(
+        WlcSessionId session_id, WlcCustomShaderId shader_id);
+bool wlc_graphics_internal_execute_custom_shader(
+        WlcSessionId session_id, WlcTextureId source_texture_id,
+        WlcTextureId output_target_id, WlcCustomShaderId shader_id,
+        uint32_t revision, const WlcCustomShaderParameterValue* values,
+        uint32_t value_count);
 #endif
 #endif
