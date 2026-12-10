@@ -5,7 +5,10 @@
 #include <stddef.h>
 
 #ifdef __cplusplus
-struct WlcGlesShaderAttributeDesc;
+extern "C" {
+#endif
+typedef struct WlcGlesShaderAttributeDesc WlcGlesShaderAttributeDesc;
+#ifdef __cplusplus
 extern "C" {
 #endif
 
