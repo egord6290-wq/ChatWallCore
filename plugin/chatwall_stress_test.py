@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.6-multiconsumer-integration-build1"
-__build_marker__ = "20261211-stress-multiconsumer-integration-001"
+__version__ = "0.6.7-combined-soak-build1"
+__build_marker__ = "20261211-stress-combined-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -35,6 +35,10 @@ _FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
 _EFFECTS_STRESS_CYCLES = 2
+_SOAK_ROUNDS = 4
+_SOAK_INTERVAL_SECONDS = 2.0
+_SOAK_MAX_DURATION_SECONDS = 180
+_SOAK_MAX_LATENCY_SAMPLES = 2048
 _EFFECTS_STRESS_PROFILES = (
     ("normal-1", (0,), (0.0, 0.0, 0.0, 0.0), "reference"),
     ("tint-1", (1,), (0.72, 0.88, 1.0, 1.0), "reference"),
@@ -167,6 +171,18 @@ class StressTestSession(object):
         self.effects_stress_active = False
         self.multiconsumer_stress_queued = False
         self.multiconsumer_stress_active = False
+        self.soak_stress_queued = False
+        self.soak_stress_active = False
+        self.soak_latency_samples = []
+        self.soak_heap_samples = []
+        self.soak_texture_created = 0
+        self.soak_texture_uploads = 0
+        self.soak_texture_draws = 0
+        self.soak_texture_deleted = 0
+        self.soak_render_targets_created = 0
+        self.soak_render_targets_deleted = 0
+        self.soak_effect_chains = 0
+        self.soak_effect_passes = 0
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -284,6 +300,8 @@ class StressTestSession(object):
             raise
         elapsed = (time.time() - started) * 1000.0
         self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
+        if self.soak_stress_active and len(self.soak_latency_samples) < _SOAK_MAX_LATENCY_SAMPLES:
+            self.soak_latency_samples.append((str(name), float(elapsed)))
         return result
 
     def _native_error(self):
@@ -764,6 +782,9 @@ class StressTestSession(object):
 
     def request_effects_stress(self):
         with self.lock:
+            if self.soak_stress_queued or self.soak_stress_active:
+                self.log("SOAK", "request_effects_stress: request ignored while Combined Soak Stress is queued/running.")
+                return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
                 self.log("INTEGRATION", "request_effects_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
                 return
@@ -784,7 +805,8 @@ class StressTestSession(object):
             if (self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
-                    or self.effects_stress_queued or self.effects_stress_active):
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
                 self.log("EFFECTS", "Effects Stress ignored: another stress suite is queued/running.")
                 return
             self.effects_stress_queued = True
@@ -857,6 +879,8 @@ class StressTestSession(object):
             ))
             if output_target <= 0:
                 raise RuntimeError("Effects output Render Target creation failed: " + self._native_error())
+            if self.soak_stress_active:
+                self.soak_render_targets_created += 1
             self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
             # Build each independent CPU oracle only when its profile is first
             # reached. The cached 4x4 grid is reused by the second stress cycle.
@@ -888,8 +912,12 @@ class StressTestSession(object):
                             str(profile_name), len(pass_types), self._native_error(),
                         ))
                     passes_completed += len(pass_types)
+                    if self.soak_stress_active:
+                        self.soak_effect_passes += len(pass_types)
                     self._present_effect_target(output_target, cycle, profile_name, expected_grid)
                     chains_completed += 1
+                    if self.soak_stress_active:
+                        self.soak_effect_chains += 1
                     self.report("PASS", "Effects chain %s completed; cycle=%d/%d passes=%d output_target=%d" % (
                         str(profile_name), cycle, _EFFECTS_STRESS_CYCLES,
                         len(pass_types), output_target,
@@ -912,6 +940,8 @@ class StressTestSession(object):
                         raise RuntimeError("delete_texture returned false for Effects output target %d: %s" % (
                             output_target, self._native_error(),
                         ))
+                    if self.soak_stress_active:
+                        self.soak_render_targets_deleted += 1
                     self.report("PASS", "Effects output Render Target deleted -> handle %d" % output_target)
                 except Exception as cleanup_error:
                     self.report("FAIL", "Effects Render Target cleanup failed: " + str(cleanup_error))
@@ -931,7 +961,8 @@ class StressTestSession(object):
                 self.log("INTEGRATION", "Multi-consumer Stress unavailable: complete the initial Smoke first.")
                 self.set_status("Сначала дождись завершения Smoke")
                 return
-            if (self.multiconsumer_stress_queued or self.multiconsumer_stress_active
+            if (self.soak_stress_queued or self.soak_stress_active
+                    or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
                     or self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
@@ -982,8 +1013,195 @@ class StressTestSession(object):
         if primary_error is not None:
             raise primary_error
 
+
+    def _soak_heap_sample(self):
+        try:
+            Runtime = _J("java.lang.Runtime")
+            runtime = Runtime.getRuntime()
+            total = int(runtime.totalMemory())
+            free = int(runtime.freeMemory())
+            maximum = int(runtime.maxMemory())
+            sample = {
+                "used": max(0, total - free),
+                "total": total,
+                "max": maximum,
+            }
+            self.soak_heap_samples.append(sample)
+            return sample
+        except Exception as error:
+            self.log("METRIC", "Java heap sample unavailable: " + str(error))
+            return None
+
+    def _soak_latency_summary(self):
+        values = [sample[1] for sample in self.soak_latency_samples]
+        if not values:
+            return None
+        ordered = sorted(values)
+        p95_index = max(0, int(math.ceil(len(ordered) * 0.95)) - 1)
+        return {
+            "count": len(ordered),
+            "min": ordered[0],
+            "avg": sum(ordered) / float(len(ordered)),
+            "p95": ordered[p95_index],
+            "max": ordered[-1],
+        }
+
+    def request_soak_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("SOAK", "Soak Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0 or self.texture_id <= 0:
+                self.log("SOAK", "Soak Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            required = ("create_render_target", "execute_effects", "frame_begin",
+                        "draw_texture_tint", "frame_end", "delete_texture")
+            missing = [name for name in required if name not in self.api]
+            if missing:
+                self.log("SOAK", "Soak Stress unavailable; Engine API methods missing: " + ", ".join(missing))
+                self.set_status("Effects API недоступен: " + ", ".join(missing))
+                return
+            if (self.soak_stress_queued or self.soak_stress_active
+                    or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
+                    or self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("SOAK", "Soak Stress ignored: another stress suite is queued/running.")
+                return
+            self.soak_stress_queued = True
+            self.ops.put((self._run_soak_stress, ()))
+
+    def _run_soak_stress(self):
+        with self.lock:
+            self.soak_stress_queued = False
+            if self.closed:
+                return
+            self.soak_stress_active = True
+        if "Combined Soak Stress" not in self.suites_run:
+            self.suites_run.append("Combined Soak Stress")
+        self.soak_latency_samples = []
+        self.soak_heap_samples = []
+        self.soak_texture_created = 0
+        self.soak_texture_uploads = 0
+        self.soak_texture_draws = 0
+        self.soak_texture_deleted = 0
+        self.soak_render_targets_created = 0
+        self.soak_render_targets_deleted = 0
+        self.soak_effect_chains = 0
+        self.soak_effect_passes = 0
+        started = time.time()
+        baseline = (self.renderer_id, self.session_id, self.texture_id)
+        primary_error = None
+        self.log("STAGE", "Combined Soak Stress started: rounds=%d interval=%.1fs hard_limit=%ds." % (
+            _SOAK_ROUNDS, _SOAK_INTERVAL_SECONDS, _SOAK_MAX_DURATION_SECONDS,
+        ))
+        self.report("MANUAL", "Soak duration is bounded by %d rounds and a %d-second hard limit; close the window to cancel." % (
+            _SOAK_ROUNDS, _SOAK_MAX_DURATION_SECONDS,
+        ))
+        self.report("MANUAL", "Memory metrics are Java heap only. Native/GPU memory and Engine-global resource counters are not exposed by the current public Runtime API.")
+        self.set_status("Soak Stress · 4 ограниченных раунда")
+        first_heap = self._soak_heap_sample()
+        try:
+            if not self.plugin.engine_is_current(self.runtime):
+                raise RuntimeError("Engine Runtime API instance changed before Soak Stress.")
+            self.report("PASS", "Soak baseline captured: renderer=%d session=%d persistent_texture=%d." % baseline)
+            for round_index in range(1, _SOAK_ROUNDS + 1):
+                if self.closed:
+                    raise RuntimeError("Soak Stress cancelled by diagnostic window close.")
+                elapsed = time.time() - started
+                if elapsed >= _SOAK_MAX_DURATION_SECONDS:
+                    raise RuntimeError("Soak Stress reached its %d-second hard duration limit." % _SOAK_MAX_DURATION_SECONDS)
+                if not self.plugin.engine_is_current(self.runtime):
+                    raise RuntimeError("Engine Runtime API instance changed before soak round %d." % round_index)
+                self.set_status("Soak Stress · раунд %d/%d" % (round_index, _SOAK_ROUNDS))
+                self.report("PASS", "Soak round %d/%d started; elapsed=%.1fs." % (
+                    round_index, _SOAK_ROUNDS, elapsed,
+                ))
+                self._run_texture_stress()
+                if self.closed:
+                    raise RuntimeError("Soak Stress cancelled after Texture workload in round %d." % round_index)
+                self._run_effects_stress()
+                if self.closed:
+                    raise RuntimeError("Soak Stress cancelled after Effects workload in round %d." % round_index)
+                self._run_frame("soak-checkpoint-%d" % round_index)
+                current = (self.renderer_id, self.session_id, self.texture_id)
+                if current != baseline:
+                    raise RuntimeError("Persistent renderer/session/texture identity changed in soak round %d: %s != %s." % (
+                        round_index, str(current), str(baseline),
+                    ))
+                if not self.plugin.engine_is_current(self.runtime):
+                    raise RuntimeError("Engine Runtime API instance changed after soak round %d." % round_index)
+                heap = self._soak_heap_sample()
+                heap_text = "unavailable"
+                if heap is not None:
+                    heap_text = "%.2f MiB used" % (heap["used"] / 1048576.0)
+                self.report("PASS", "Soak round %d/%d completed; persistent handles stable; Java heap=%s." % (
+                    round_index, _SOAK_ROUNDS, heap_text,
+                ))
+                if round_index < _SOAK_ROUNDS:
+                    if self.closed:
+                        raise RuntimeError("Soak Stress cancelled before inter-round cooldown.")
+                    time.sleep(_SOAK_INTERVAL_SECONDS)
+            duration = time.time() - started
+            if duration > _SOAK_MAX_DURATION_SECONDS:
+                raise RuntimeError("Soak Stress exceeded the hard duration limit (%.1fs)." % duration)
+            if self.soak_texture_created != self.soak_texture_deleted:
+                raise RuntimeError("Soak texture ownership ledger did not return to zero: created=%d deleted=%d." % (
+                    self.soak_texture_created, self.soak_texture_deleted,
+                ))
+            if self.soak_render_targets_created != self.soak_render_targets_deleted:
+                raise RuntimeError("Soak Render Target ownership ledger did not return to zero: created=%d deleted=%d." % (
+                    self.soak_render_targets_created, self.soak_render_targets_deleted,
+                ))
+            if (self.renderer_id, self.session_id, self.texture_id) != baseline:
+                raise RuntimeError("Persistent diagnostic handles changed before Soak completion.")
+            summary = self._soak_latency_summary()
+            if summary is None:
+                raise RuntimeError("Soak Stress collected no Engine Future latency samples.")
+            self.report("PASS", "Soak transient-resource baseline PASS: textures=%d/%d created/deleted; Render Targets=%d/%d created/deleted." % (
+                self.soak_texture_created, self.soak_texture_deleted,
+                self.soak_render_targets_created, self.soak_render_targets_deleted,
+            ))
+            self.report("PASS", "Soak workload totals: uploads=%d texture_draws=%d effects_chains=%d effects_passes=%d API_Futures=%d." % (
+                self.soak_texture_uploads, self.soak_texture_draws,
+                self.soak_effect_chains, self.soak_effect_passes, summary["count"],
+            ))
+            self.report("PASS", "Engine API/Future wall-time ms (not pure GPU time): min=%.2f avg=%.2f p95=%.2f max=%.2f." % (
+                summary["min"], summary["avg"], summary["p95"], summary["max"],
+            ))
+            if first_heap is not None and self.soak_heap_samples:
+                last_heap = self.soak_heap_samples[-1]
+                peak_used = max(sample["used"] for sample in self.soak_heap_samples)
+                self.report("PASS", "Java heap observations MiB: start=%.2f peak=%.2f end=%.2f delta=%.2f; max_heap=%.2f." % (
+                    first_heap["used"] / 1048576.0,
+                    peak_used / 1048576.0,
+                    last_heap["used"] / 1048576.0,
+                    (last_heap["used"] - first_heap["used"]) / 1048576.0,
+                    last_heap["max"] / 1048576.0,
+                ))
+            else:
+                self.report("MANUAL", "Java heap observations unavailable on this runtime.")
+            self.report("MANUAL", "Engine-global/native/GPU resource baseline is unavailable; the PASS above covers only StressTest-owned transient handle accounting.")
+            self.report("PASS", "Combined Soak Stress completed in %.1fs; persistent renderer/session/texture identity remained stable." % duration)
+            self.set_status("Soak Stress завершён · ресурсный учёт и стабильность PASS")
+            self.log("STAGE", "Combined Soak Stress completed; all transient test-owned handles were released.")
+        except Exception as error:
+            primary_error = error
+            self.report("FAIL", "Combined Soak Stress failed: " + str(error))
+            self.set_status("Soak Stress: ошибка — " + str(error))
+        finally:
+            with self.lock:
+                self.soak_stress_active = False
+        if primary_error is not None:
+            raise primary_error
+
     def request_texture_stress(self):
         with self.lock:
+            if self.soak_stress_queued or self.soak_stress_active:
+                self.log("SOAK", "request_texture_stress: request ignored while Combined Soak Stress is queued/running.")
+                return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
                 self.log("INTEGRATION", "request_texture_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
                 return
@@ -999,7 +1217,8 @@ class StressTestSession(object):
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
-                    or self.effects_stress_queued or self.effects_stress_active):
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
                 self.log("TEXTURE", "Texture Stress request ignored: another stress suite is active.")
                 return
             self.texture_stress_queued = True
@@ -1007,6 +1226,9 @@ class StressTestSession(object):
 
     def request_lifecycle_stress(self):
         with self.lock:
+            if self.soak_stress_queued or self.soak_stress_active:
+                self.log("SOAK", "request_lifecycle_stress: request ignored while Combined Soak Stress is queued/running.")
+                return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
                 self.log("INTEGRATION", "request_lifecycle_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
                 return
@@ -1022,7 +1244,8 @@ class StressTestSession(object):
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
-                    or self.effects_stress_queued or self.effects_stress_active):
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None:
@@ -1089,6 +1312,9 @@ class StressTestSession(object):
 
     def request_surface_texture_recreation_stress(self):
         with self.lock:
+            if self.soak_stress_queued or self.soak_stress_active:
+                self.log("SOAK", "request_surface_texture_recreation_stress: request ignored while Combined Soak Stress is queued/running.")
+                return
             if self.multiconsumer_stress_queued or self.multiconsumer_stress_active:
                 self.log("INTEGRATION", "request_surface_texture_recreation_stress: request ignored while Multi-consumer Integration Stress is queued/running.")
                 return
@@ -1102,7 +1328,8 @@ class StressTestSession(object):
             if (self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
                     or self.surface_texture_stress_queued or self.surface_texture_stress_active
-                    or self.effects_stress_queued or self.effects_stress_active):
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
                 self.log("LIFECYCLE", "SurfaceTexture Recreation ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None or self.texture_view is None:
@@ -2025,6 +2252,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             multiconsumer_stress.setOnClickListener(multiconsumer_callback)
             effects_controls.addView(multiconsumer_stress, LayoutParams(0, -2, 1.0))
 
+            soak_controls = LinearLayout(activity)
+            soak_controls.setOrientation(LinearLayout.HORIZONTAL)
+            soak_stress = Button(activity)
+            soak_stress.setText(String("Soak Stress · 4 раунда"))
+            soak_stress.setAllCaps(False)
+            soak_callback = _ButtonClick(session.request_soak_stress)
+            session.click_callbacks.append(soak_callback)
+            soak_stress.setOnClickListener(soak_callback)
+            soak_controls.addView(soak_stress, LayoutParams(-1, -2))
+
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
@@ -2035,6 +2272,7 @@ class ChatWallStressTestPlugin(BasePlugin):
 
             root.addView(controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
+            root.addView(soak_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
