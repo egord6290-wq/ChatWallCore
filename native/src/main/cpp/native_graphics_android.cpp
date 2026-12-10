@@ -1,6 +1,7 @@
 #include "wlc_graphics_android.h"
 #include "wlc_graphics_internal.h"
 #include "wlc_egl_backend.h"
+#include "wlc_gles_renderer_factory.h"
 
 #include <GLES2/gl2.h>
 #include <android/log.h>
@@ -87,7 +88,8 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
         lastPlatformError,
         destroyPlatform
     };
-    return wlc_graphics_internal_attach_platform(&platform, supportsEs3);
+    return wlc_graphics_internal_attach_platform(
+            &platform, supportsEs3, wlc_gles_renderer_create);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
