@@ -6,6 +6,9 @@
 #include "wlc_gles_framebuffer.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_render_target_adapter.h"
+
+#include <limits>
 
 #include <cstring>
 #include "wlc_gles_shader_manager.h"
@@ -116,14 +119,10 @@ bool restoreParent(void* userData, uint64_t framebuffer,
             || context->shaderManager->contextIsLost()
             || framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
             || width <= 0 || height <= 0) return false;
-    wlc_gles_framebuffer_bind(static_cast<GLuint>(framebuffer));
-    wlc_gles_viewport(0, 0, width, height);
-    wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
-    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    context->shaderManager->unbind();
-    return context->checkError != nullptr
-            && context->checkError(context->userData, "GLES Effects parent restore failed");
+    const WlcGlesRenderTargetContext targetContext{
+        context->userData, context->setError, context->checkError};
+    return wlc_gles_render_target_restore(targetContext,
+            static_cast<GLuint>(framebuffer), width, height);
 }
 
 }  // namespace
