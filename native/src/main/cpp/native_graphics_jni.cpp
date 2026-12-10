@@ -25,6 +25,13 @@ Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount(
     return static_cast<jint>(wlc_graphics_active_session_count());
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetSessionState(
+        JNIEnv* /* env */, jclass /* clazz */, jlong sessionId) {
+    return static_cast<jint>(wlc_graphics_internal_session_state(
+            static_cast<WlcSessionId>(sessionId)));
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetLastError(
         JNIEnv* env, jclass /* clazz */) {

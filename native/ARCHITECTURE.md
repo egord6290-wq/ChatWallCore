@@ -321,6 +321,14 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - Public C API and JNI symbols remain exported from the final Android facade. The internal platform/factory bridge remains private; no public ABI or JNI signature is changed.
 
 
+## EGL session-loss and recovery contract
+
+- The private platform boundary reports a neutral failure classification separately from its platform-specific numeric error: ordinary failure, Surface loss, or context loss. EGL constants remain inside the Android/EGL adapter.
+- A session that observes Surface/context loss enters a terminal state. Core operations reject it until the owner detaches it; detach remains valid so ownership and session accounting can be completed.
+- GPU cleanup is attempted only while the platform context can be made current. After a classified loss, the GLES backend is destroyed without issuing GL commands, then the EGL objects and acquired native-window reference are released.
+- The Java renderer bridge serializes state queries and session recreation on its render executor. The Consumer may recreate only against a still-valid Android Surface. Every GPU handle from the previous context is discarded and rebuilt from the retained CPU Bitmap cache; CPU asset caching and media pipelines are unchanged.
+- Host EGL integration coverage distinguishes context loss from Surface loss, verifies terminal operation rejection, and checks that teardown releases EGL/window ownership without calling renderer GPU shutdown after loss. Real-device recovery still requires Android Surface/driver validation.
+
 ## Graphics Core integration coverage
 
 The host CMake test suite links the same `wlc_graphics_core` static target that the Android facade consumes. Session lifecycle, ResourceManager integration, compositor packet/frame integration, and blur/resource-budget integration tests therefore exercise the compiled Core archive rather than recompiling a parallel source list in the CI shell. These tests use a fake renderer and fake platform callbacks; they validate Core orchestration and contracts, not actual GPU driver behavior. GLES adapter tests remain separate and continue to compile the concrete adapter units against their focused test doubles.

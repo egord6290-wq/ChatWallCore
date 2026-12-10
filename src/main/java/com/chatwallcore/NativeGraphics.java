@@ -27,6 +27,10 @@ public final class NativeGraphics {
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
     private static volatile String LAST_BITMAP_UPLOAD_STATS = "bitmap_stages=unavailable";
+    public static final int SESSION_READY = 0;
+    public static final int SESSION_SURFACE_LOST = 1;
+    public static final int SESSION_CONTEXT_LOST = 2;
+    public static final int SESSION_UNKNOWN = 3;
 
     public static String getLastBitmapUploadStats() { return LAST_BITMAP_UPLOAD_STATS; }
 
@@ -1037,6 +1041,36 @@ public final class NativeGraphics {
             return renderRgba(pixels, width, height);
         }
 
+        /** Returns the native lifecycle state without leaving the renderer queue. */
+        public synchronized Future<Integer> getSessionState() {
+            return executor.submit(new Callable<Integer>() {
+                @Override public Integer call() {
+                    return Integer.valueOf(sessionId == 0L
+                            ? SESSION_UNKNOWN : NativeGraphics.nativeGetSessionState(sessionId));
+                }
+            });
+        }
+
+        /**
+         * Recreates a lost EGL session against the still-valid Android Surface.
+         * All old GPU handles become invalid; callers must recreate and re-upload them.
+         */
+        public synchronized Future<Long> recoverSurface(final Object surface) {
+            return executor.submit(new Callable<Long>() {
+                @Override public Long call() {
+                    if (closed || surface == null || sessionId == 0L) return Long.valueOf(0L);
+                    int state = NativeGraphics.nativeGetSessionState(sessionId);
+                    if (state != SESSION_SURFACE_LOST && state != SESSION_CONTEXT_LOST) {
+                        return Long.valueOf(0L);
+                    }
+                    if (!NativeGraphics.detachSurface(sessionId)) return Long.valueOf(0L);
+                    sessionId = 0L;
+                    sessionId = NativeGraphics.attachSurface(surface);
+                    return Long.valueOf(sessionId);
+                }
+            });
+        }
+
         public synchronized Future<Boolean> detachSurface() {
             return executor.submit(new Callable<Boolean>() {
                 @Override
@@ -1083,6 +1117,7 @@ public final class NativeGraphics {
     private static native String nativeGetVersion();
     private static native String nativeGetLastError();
     private static native int nativeGetActiveSessionCount();
+    private static native int nativeGetSessionState(long sessionId);
     private static native long nativeAttachSurface(Object surface);
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
