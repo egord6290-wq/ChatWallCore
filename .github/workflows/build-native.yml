@@ -53,6 +53,8 @@ jobs:
           /tmp/wlc_graphics_compositor_integration_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -Inative/include -Inative/src/main/cpp native/src/main/cpp/native_graphics.cpp native/src/main/cpp/wlc_resource_manager.cpp native/src/main/cpp/wlc_compositor_policy.cpp native/src/main/cpp/wlc_compositor_geometry.cpp native/src/main/cpp/wlc_compositor_mask_policy.cpp native/src/main/cpp/wlc_compositor_draw_packet.cpp native/src/main/cpp/wlc_compositor_command_executor.cpp native/src/test/graphics_blur_integration_smoke.cpp -o /tmp/wlc_graphics_blur_integration_smoke
           /tmp/wlc_graphics_blur_integration_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_blur_adapter.cpp native/src/main/cpp/wlc_gles_shader.cpp native/src/test/gles_blur_adapter_smoke.cpp -o /tmp/wlc_gles_blur_adapter_smoke
+          /tmp/wlc_gles_blur_adapter_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_shader_validation_smoke.cpp -o /tmp/wlc_gles_shader_validation_smoke
           /tmp/wlc_gles_shader_validation_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_pass_state_smoke.cpp -o /tmp/wlc_gles_pass_state_smoke
