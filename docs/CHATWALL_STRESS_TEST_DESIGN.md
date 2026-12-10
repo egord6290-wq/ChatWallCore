@@ -103,9 +103,12 @@ The first version must use conservative, explicit limits. It must not allocate u
 
 ### 4. Surface and session lifecycle
 
-- Attach, render, detach, and reattach.
+- Attach, render, detach, and reattach while retaining the same renderer.
+- Repeatedly destroy and recreate the StressTest-owned renderer after a confirmed Surface detach, then attach a fresh session and present a verification frame.
+- Keep Surface rebind and renderer recreation as separately counted phases; neither implies EGL context-loss recovery.
 - Surface size change.
 - Test UI close while idle and while work is queued.
+- Manually reopen the diagnostic UI for a fresh run and verify a new Engine handshake and independent run report; closing/reopening the dialog itself is a device-level lifecycle assertion, not an automated self-close loop.
 - StressTest plugin unload while a run is active.
 - Engine unavailable/replaced between runs.
 - Context recreation only when the host/device naturally provides a supported lifecycle event; do not mislabel ordinary Surface recreation as proven EGL context loss.

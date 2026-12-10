@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.7-combined-soak-build1"
-__build_marker__ = "20261211-stress-combined-soak-001"
+__version__ = "0.6.8-lifecycle-renderer-build1"
+__build_marker__ = "20261211-stress-lifecycle-renderer-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -34,6 +34,7 @@ _LOG_LIMIT = 2000
 _FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
+_LIFECYCLE_RENDERER_CYCLES = 3
 _EFFECTS_STRESS_CYCLES = 2
 _SOAK_ROUNDS = 4
 _SOAK_INTERVAL_SECONDS = 2.0
@@ -1277,23 +1278,32 @@ class StressTestSession(object):
         if surface_texture is None:
             self.lifecycle_stress_active = False
             raise RuntimeError("Lifecycle Stress cancelled: SurfaceTexture is unavailable.")
-        renderer = self.renderer_id
-        completed = 0
-        self.log("STAGE", "Lifecycle Stress started: cycles=%d; mode=Surface detach/reattach; renderer reuse" % _LIFECYCLE_STRESS_CYCLES)
-        self.set_status("Lifecycle Stress · повторное подключение Surface")
+        completed_rebinds = 0
+        completed_renderer_restarts = 0
+        self.log(
+            "STAGE",
+            "Lifecycle Stress started: surface_rebind_cycles=%d; renderer_recreate_cycles=%d"
+            % (_LIFECYCLE_STRESS_CYCLES, _LIFECYCLE_RENDERER_CYCLES),
+        )
+        self.set_status("Lifecycle Stress · Surface и Renderer")
         try:
+            # Phase 1: retain the renderer while repeatedly detaching and reattaching
+            # the diagnostic Surface. This remains distinct from TextureView replacement.
             for cycle in range(1, _LIFECYCLE_STRESS_CYCLES + 1):
                 with self.lock:
                     if self.closed or self.surface_texture is None:
                         raise RuntimeError("Lifecycle Stress interrupted: TextureView SurfaceTexture was destroyed.")
-                previous_session = self.session_id
-                self.log("LIFECYCLE", "Cycle %d/%d: detaching session %d" % (
-                    cycle, _LIFECYCLE_STRESS_CYCLES, previous_session,
+                    surface_texture = self.surface_texture
+                renderer = self.renderer_id
+                if renderer <= 0 or self.session_id <= 0:
+                    raise RuntimeError("Lifecycle Stress lost its renderer/session before Surface rebind cycle %d." % cycle)
+                self.log("LIFECYCLE", "Surface rebind cycle %d/%d: detaching session %d" % (
+                    cycle, _LIFECYCLE_STRESS_CYCLES, self.session_id,
                 ))
                 self._detach_surface_worker()
                 if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
-                    raise RuntimeError("Lifecycle Stress detach invariant failed after cycle %d." % cycle)
-                self.report("PASS", "cycle %d Surface detached; renderer %d retained" % (cycle, renderer))
+                    raise RuntimeError("Lifecycle Stress detach invariant failed after Surface cycle %d." % cycle)
+                self.report("PASS", "Surface cycle %d detached; renderer %d retained" % (cycle, renderer))
                 with self.lock:
                     if self.closed or self.surface_texture is None:
                         raise RuntimeError("Lifecycle Stress interrupted before Surface reattach.")
@@ -1304,14 +1314,61 @@ class StressTestSession(object):
                     visual_cycle=cycle,
                 )
                 if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
-                    raise RuntimeError("Lifecycle Stress reattach invariant failed after cycle %d." % cycle)
-                completed += 1
-                self.report("PASS", "cycle %d/%d reattached Surface and rendered frame; renderer=%d session=%d" % (
+                    raise RuntimeError("Lifecycle Stress reattach invariant failed after Surface cycle %d." % cycle)
+                completed_rebinds += 1
+                self.report("PASS", "Surface cycle %d/%d reattached and rendered; renderer=%d session=%d" % (
                     cycle, _LIFECYCLE_STRESS_CYCLES, self.renderer_id, self.session_id,
                 ))
-            self.report("PASS", "Lifecycle Stress completed: rebind_cycles=%d renderer_recreated=0" % completed)
+
+            # Phase 2: fully destroy and recreate the run-owned renderer while
+            # keeping the diagnostic TextureView/SurfaceTexture alive.
+            for cycle in range(1, _LIFECYCLE_RENDERER_CYCLES + 1):
+                with self.lock:
+                    if self.closed or self.surface_texture is None:
+                        raise RuntimeError("Lifecycle Stress interrupted before renderer recreation.")
+                    surface_texture = self.surface_texture
+                previous_renderer = self.renderer_id
+                if previous_renderer <= 0 or self.session_id <= 0:
+                    raise RuntimeError("Lifecycle Stress has no attached renderer before recreation cycle %d." % cycle)
+                self.log("LIFECYCLE", "Renderer recreation cycle %d/%d: detach session %d; destroy renderer %d." % (
+                    cycle, _LIFECYCLE_RENDERER_CYCLES, self.session_id, previous_renderer,
+                ))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Renderer recreation detach invariant failed at cycle %d." % cycle)
+                self._invoke("destroy_renderer", Integer(previous_renderer))
+                self.renderer_id = 0
+                self.report("PASS", "renderer %d destroyed after confirmed Surface detach" % previous_renderer)
+
+                if self.closed or not self.plugin.engine_is_current(self.runtime):
+                    raise RuntimeError("Lifecycle Stress stopped: active Engine instance changed before renderer recreation.")
+                recreated_renderer = int(self._invoke("create_renderer"))
+                if recreated_renderer <= 0:
+                    raise RuntimeError("Engine returned invalid renderer handle during recreation cycle %d." % cycle)
+                self.renderer_id = recreated_renderer
+                self.report("PASS", "renderer recreated: old=%d new=%d" % (
+                    previous_renderer, recreated_renderer,
+                ))
+                self._attach_and_smoke(
+                    surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()), "lifecycle-renderer-recreate-%d" % cycle,
+                    visual_cycle=cycle + _LIFECYCLE_STRESS_CYCLES,
+                    visual_label="renderer recreation",
+                )
+                if self.renderer_id <= 0 or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Renderer recreation attach invariant failed at cycle %d." % cycle)
+                completed_renderer_restarts += 1
+                self.report("PASS", "renderer recreation cycle %d/%d attached and rendered; renderer=%d session=%d" % (
+                    cycle, _LIFECYCLE_RENDERER_CYCLES, self.renderer_id, self.session_id,
+                ))
+
+            self.report(
+                "PASS",
+                "Lifecycle Stress completed: surface_rebinds=%d renderer_recreations=%d"
+                % (completed_rebinds, completed_renderer_restarts),
+            )
             self.log("STAGE", "Lifecycle Stress completed; diagnostic Surface remains attached until close.")
-            self.set_status("Lifecycle Stress завершён · Renderer сохранён")
+            self.set_status("Lifecycle Stress завершён · Surface и Renderer проверены")
         except Exception as error:
             self.report("FAIL", "Lifecycle Stress failed: " + str(error))
             self.set_status("Lifecycle Stress: ошибка — " + str(error))

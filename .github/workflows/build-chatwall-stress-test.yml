@@ -2,12 +2,13 @@ name: Build ChatWall Stress Test
 
 on:
   push:
-    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1 ]
+    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
       - 'tools/test_chatwall_stress_reference.py'
       - 'tools/test_chatwall_stress_soak.py'
+      - 'tools/test_chatwall_stress_lifecycle.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
     branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1 ]
@@ -15,6 +16,7 @@ on:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
       - 'tools/test_chatwall_stress_soak.py'
+      - 'tools/test_chatwall_stress_lifecycle.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   workflow_dispatch:
 
@@ -34,19 +36,21 @@ jobs:
         run: python3 tools/test_chatwall_stress_reference.py --source plugin/chatwall_stress_test.py
       - name: Verify bounded combined soak guards
         run: python3 tools/test_chatwall_stress_soak.py --source plugin/chatwall_stress_test.py
+      - name: Verify renderer and Surface lifecycle guards
+        run: python3 tools/test_chatwall_stress_lifecycle.py --source plugin/chatwall_stress_test.py
       - name: Package standalone Stress Test plugin
         run: |
           set -euo pipefail
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin
-          python3 -m py_compile build/plugin/ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin
+            --output build/plugin/ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin
           python3 - <<'PY'
           from pathlib import Path
-          plugin = Path("build/plugin/ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin").read_text(encoding="utf-8")
+          plugin = Path("build/plugin/ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-combined-soak-001"' in plugin
+          assert '__build_marker__ = "20261211-stress-lifecycle-renderer-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def request_soak_stress(self):' in plugin
           assert 'def _run_soak_stress(self):' in plugin
@@ -82,8 +86,11 @@ jobs:
           assert "new_view.setSurfaceTextureListener(callbacks)" in plugin
           assert "SurfaceTexture Recreation Stress" in plugin
           assert "Old TextureView SurfaceTexture destruction confirmed" in plugin
-          assert "Surface detach/reattach" in plugin
-          assert "renderer_recreated=0" in plugin
+          assert "Surface rebind cycle" in plugin
+          assert "renderer recreation cycle" in plugin
+          assert '_LIFECYCLE_RENDERER_CYCLES = 3' in plugin
+          assert 'completed_renderer_restarts' in plugin
+          assert 'renderer recreation cycle' in plugin
           assert "def request_texture_stress(self):" in plugin
           assert "def _run_texture_stress(self):" in plugin
           assert "report_finalized" in plugin
@@ -95,12 +102,12 @@ jobs:
           assert "GLES20." not in plugin and "GLES30." not in plugin
           print("Stress Test package is standalone and retains its full logging/cleanup surface.")
           PY
-          (cd build/plugin && sha256sum ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin > ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin > ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001
+          name: ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001
           path: |
-            build/plugin/ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin
-            build/plugin/ChatWallStressTest-0.6.7-combined-soak-build1-20261211-stress-combined-soak-001.plugin.sha256
+            build/plugin/ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin
+            build/plugin/ChatWallStressTest-0.6.8-lifecycle-renderer-build1-20261211-stress-lifecycle-renderer-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
