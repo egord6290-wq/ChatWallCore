@@ -52,6 +52,7 @@ public:
     void preparePresent() noexcept override;
     void finishPresent() noexcept override;
 
+    bool prepareBlur() override;
     void releaseBlurResources() noexcept override;
     bool prepareBlurScratch(uint32_t width, uint32_t height) override;
     bool blurTexture(WlcBackendTextureHandle source, uint32_t width,
