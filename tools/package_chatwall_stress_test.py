@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.6.4-effects-reference-kernel-optimized-build1"',
-    '__build_marker__ = "20261211-stress-effects-reference-kernel-001"',
+    '__version__ = "0.6.5-lazy-effects-reference-build1"',
+    '__build_marker__ = "20261211-stress-lazy-effects-reference-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -40,6 +40,9 @@ REQUIRED = (
     'def _arm_visual_reference_verification(self, expected_grid, cycle, visual_label):',
     'visual_mode == "reference"',
     'reference_matches=%d/16',
+    'expected_grids.get(profile_name)',
+    'if expected_grid is None:',
+    'lazy preparation',
     'def _run_effects_stress(self):',
     'mixed-chain-8',
     'max_passes=8',
