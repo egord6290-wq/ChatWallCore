@@ -24,8 +24,12 @@ bool WlcGlesCompositorAdapter::checkError(const char* operation) const {
 
 bool WlcGlesCompositorAdapter::begin() {
     if (context_.setError == nullptr || context_.checkError == nullptr
-            || context_.prepare == nullptr
-            || !context_.prepare(context_.userData, &context_)) {
+            || context_.prepare == nullptr) {
+        setError("Compositor adapter has an incomplete begin contract");
+        return false;
+    }
+    if (!context_.prepare(context_.userData, &context_)) {
+        setError("Compositor renderer preparation failed without a completed draw");
         return false;
     }
     const int32_t locations[] = {
@@ -53,7 +57,10 @@ bool WlcGlesCompositorAdapter::begin() {
 
 bool WlcGlesCompositorAdapter::bindTexture(
         uint32_t unit, const WlcCompositorTextureBinding& texture) {
-    if (unit > 2 || texture.object == 0) return false;
+    if (unit > 2 || texture.object == 0) {
+        setError("Compositor texture binding rejected: invalid texture unit or zero object");
+        return false;
+    }
     wlc_gles_active_texture(static_cast<GLenum>(GL_TEXTURE0 + unit));
     wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(texture.object));
     const bool sampled = wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, texture.sampling);
@@ -120,7 +127,10 @@ bool WlcGlesCompositorAdapter::applyBlend(
 }
 
 bool WlcGlesCompositorAdapter::uploadGeometry(const float vertices[16]) {
-    if (vertices == nullptr || context_.vertexBuffer == 0) return false;
+    if (vertices == nullptr || context_.vertexBuffer == 0) {
+        setError("Compositor geometry upload rejected: missing vertices or vertex buffer");
+        return false;
+    }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, static_cast<GLuint>(context_.vertexBuffer));
     wlc_gles_buffer_update(GL_ARRAY_BUFFER, 0, sizeof(float) * 16, vertices);
     if (!checkError("Compositor vertex upload failed")) {
