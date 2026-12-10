@@ -20,6 +20,7 @@ struct Trace {
     bool failRestore = false;
     uint64_t nextHandle = 10;
     std::vector<uint64_t> inputs;
+    std::vector<bool> inputOrigins;
     std::vector<uint64_t> outputs;
     std::vector<uint64_t> framebuffers;
     std::vector<const char*> passIds;
@@ -40,11 +41,12 @@ void release(void* data, const WlcEffectsTarget&) {
     ++static_cast<Trace*>(data)->releaseCalls;
 }
 bool execute(void* data, const WlcEffectsPass& pass, uint64_t input,
-             const WlcEffectsTarget& output,
+             bool inputIsRenderTarget, const WlcEffectsTarget& output,
              const WlcEffectsTarget* auxiliaryTargets, uint32_t auxiliaryTargetCount) {
     auto& t = *static_cast<Trace*>(data);
     ++t.passCalls;
     t.inputs.push_back(input);
+    t.inputOrigins.push_back(inputIsRenderTarget);
     t.outputs.push_back(output.texture);
     t.framebuffers.push_back(output.framebuffer);
     t.passIds.push_back(pass.id);
@@ -96,6 +98,8 @@ int main() {
     CHECK(success.acquireCalls == 3 && success.releaseCalls == 3);
     CHECK(success.passCalls == 3 && success.restoreCalls == 1);
     CHECK(success.inputs[0] == 1);
+    CHECK(!success.inputOrigins[0] && success.inputOrigins[1]
+            && success.inputOrigins[2]);
     CHECK(success.inputs[1] == success.outputs[0]);
     CHECK(success.inputs[2] == success.outputs[1]);
     CHECK(success.outputs[0] != success.outputs[1]);
@@ -111,6 +115,16 @@ int main() {
     CHECK(result.status == WlcEffectsResult::Success);
     CHECK(one.acquireCalls == 0 && one.releaseCalls == 0);
     CHECK(one.passCalls == 1 && one.restoreCalls == 1);
+    CHECK(!one.inputOrigins[0]);
+
+    Trace renderTargetSource{};
+    auto renderTargetExecution = makeExecution(passes, 2);
+    renderTargetExecution.sourceIsRenderTarget = true;
+    result = wlc_effects_execute(makeContext(&renderTargetSource), renderTargetExecution);
+    CHECK(result.status == WlcEffectsResult::Success);
+    CHECK(renderTargetSource.inputOrigins.size() == 2
+            && renderTargetSource.inputOrigins[0]
+            && renderTargetSource.inputOrigins[1]);
 
     // Resource admission is transactional: no pass begins if the auxiliary
     // blur target cannot be acquired; both chain intermediates are released.
