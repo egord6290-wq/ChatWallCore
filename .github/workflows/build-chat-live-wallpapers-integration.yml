@@ -106,7 +106,7 @@ jobs:
           for abi in arm64-v8a armeabi-v7a x86_64; do
             source="build/native-download/ChatWallNative-$abi/libwlc_graphics.so"
             test -s "$source"
-            strings "$source" | grep -Fx '0.34.0' >/dev/null
+            strings "$source" | grep -Fx '0.35.0' >/dev/null
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
           done
@@ -121,7 +121,7 @@ jobs:
             --native-zip build/chatwall-native-libs.zip \
             --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
-          grep -q '0.40.0-shader-api-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.40.1-alpha-channel-build1' build/plugin/ChatWallEngine.plugin
           python3 - <<'PY'
           from pathlib import Path
           source = Path("plugin/chatwall_engine.py").read_text(encoding="utf-8")
@@ -163,7 +163,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.40.0-shader-api-build1
+          name: ChatWallEngine-0.40.1-alpha-channel-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
