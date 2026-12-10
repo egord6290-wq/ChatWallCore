@@ -49,6 +49,7 @@ public:
     void preparePresent() noexcept override;
     void finishPresent() noexcept override;
 
+    void releaseBlurResources() noexcept override;
     bool prepareBlurScratch(uint32_t width, uint32_t height) override;
     bool blurTexture(WlcBackendTextureHandle source, uint32_t width,
                      uint32_t height, int32_t radius, int32_t viewportWidth,
@@ -60,21 +61,10 @@ public:
     // Legacy preview uses the backend-owned default texture; its public upload
     // path is migrated separately from independent ResourceManager textures.
     bool ensureTexturePipeline(const WlcGlesTexturePipelineContext& context);
-    void destroyBlur() noexcept;
-    void destroyTexturePipeline() noexcept;
     GLuint defaultTexture() const noexcept;
     bool drawFullscreen(const WlcGlesTextureDrawContext& context,
                         GLuint texture, int32_t viewportWidth,
                         int32_t viewportHeight, const char* drawError);
-    uint32_t blurWidth() const noexcept;
-    uint32_t blurHeight() const noexcept;
-    void destroyBlurScratch() noexcept;
-    bool createBlurScratch(const WlcGlesBlurContext& context,
-                           uint32_t width, uint32_t height);
-    bool executeBlur(const WlcGlesBlurContext& context, GLuint sourceTexture,
-                     uint32_t width, uint32_t height, int32_t radius,
-                     int32_t viewportWidth, int32_t viewportHeight,
-                     WlcGlesBlurTimings* timings);
     void populateCompositorContext(WlcGlesCompositorContext* context) const noexcept;
 
 private:
