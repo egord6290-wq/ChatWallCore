@@ -191,6 +191,8 @@ void wlc_gles_uniform_1fv(GLint, GLsizei count, const GLfloat*) {
     if (gTrace && count == 7) ++gTrace->uniformCalls;
 }
 void wlc_gles_disable(GLenum) {}
+void wlc_gles_clear_color(GLfloat, GLfloat, GLfloat, GLfloat) {}
+void wlc_gles_clear(GLbitfield) {}
 void wlc_gles_viewport(GLint, GLint, GLsizei width, GLsizei height) {
     if (!gTrace) return;
     ++gTrace->viewportCalls;
@@ -269,6 +271,24 @@ int main() {
     CHECK(timings.programMs >= 0.0 && timings.passesMs >= 0.0);
     CHECK(trace.boundFramebuffer == 0 && trace.lastViewportWidth == 800
             && trace.lastViewportHeight == 600);
+
+    // The Effects pass writes horizontal output to a caller-owned auxiliary
+    // target and vertical output to the caller-owned destination. The source
+    // is sampled but never attached or modified.
+    const size_t attachedBeforeDestinationPass = trace.attachedTextures.size();
+    const int32_t drawsBeforeDestinationPass = trace.drawCalls;
+    CHECK(wlc_gles_blur_execute_to_target(context, &scratch, 41, 7,
+            64, 32, 6, 51, 61, 52, 62));
+    CHECK(trace.drawCalls == drawsBeforeDestinationPass + 2);
+    CHECK(trace.drawFramebuffers[trace.drawFramebuffers.size() - 2] == 61
+            && trace.drawFramebuffers.back() == 62);
+    CHECK(trace.sampledTextures[trace.sampledTextures.size() - 2] == 41
+            && trace.sampledTextures.back() == 51);
+    CHECK(trace.attachedTextures.size() == attachedBeforeDestinationPass);
+    CHECK(trace.boundFramebuffer == 62);
+    CHECK(!wlc_gles_blur_execute_to_target(context, &scratch, 41, 7,
+            64, 32, 6, 41, 61, 52, 62));
+    CHECK(trace.drawCalls == drawsBeforeDestinationPass + 2);
 
     // Cached program is reused; larger radius performs two separable iterations.
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 9, 800, 600, &timings));
