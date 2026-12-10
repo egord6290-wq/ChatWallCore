@@ -258,6 +258,19 @@ bool WlcGlesRendererSession::drawTexture(
             viewportWidth, viewportHeight, "Independent texture draw failed");
 }
 
+bool WlcGlesRendererSession::drawRenderTargetTexture(
+        WlcBackendTextureHandle texture, const WlcTextureSampling& sampling,
+        int32_t viewportWidth, int32_t viewportHeight) {
+    if (!initialized_ || texture == 0
+            || texture > static_cast<WlcBackendTextureHandle>(
+                    std::numeric_limits<GLuint>::max())) return false;
+    if (!ensureTexturePipeline(texturePipelineContext())) return false;
+    if (!setTextureSampling(texture, sampling)) return false;
+    return wlc_gles_texture_draw_fullscreen(textureDrawContext(), texturePipeline_,
+            static_cast<GLuint>(texture), viewportWidth, viewportHeight,
+            "Render-target texture draw failed", true);
+}
+
 bool WlcGlesRendererSession::uploadPreviewRgba(
         const uint8_t* pixels, uint32_t width, uint32_t height, bool reuseStorage) {
     if (!initialized_ || pixels == nullptr || width == 0 || height == 0
@@ -374,7 +387,7 @@ bool WlcGlesRendererSession::blurTexture(
 
 WlcEffectsExecutionResult WlcGlesRendererSession::executeEffects(
         uint64_t sourceTexture, uint32_t width, uint32_t height,
-        const WlcEffectsPass* passes, uint32_t passCount,
+        bool sourceIsRenderTarget, const WlcEffectsPass* passes, uint32_t passCount,
         void* targetUserData,
         bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
         void (*releaseTarget)(void*, const WlcEffectsTarget&),
@@ -392,6 +405,7 @@ WlcEffectsExecutionResult WlcGlesRendererSession::executeEffects(
 
     WlcEffectsExecution execution{};
     execution.sourceTexture = sourceTexture;
+    execution.sourceIsRenderTarget = sourceIsRenderTarget;
     execution.width = width;
     execution.height = height;
     execution.passes = passes;
