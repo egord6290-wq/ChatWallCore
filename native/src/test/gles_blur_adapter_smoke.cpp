@@ -9,6 +9,7 @@
 #include "wlc_gles_texture.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -101,7 +102,7 @@ void wlc_gles_texture_bind(GLenum, GLuint texture) {
     if (!gTrace) return;
     ++gTrace->textureBinds;
     gTrace->boundTexture = texture;
-    if (gTrace->boundFramebuffer != 0) gTrace->sampledTextures.push_back(texture);
+    if (gTrace->boundFramebuffer != 0 && texture != 0) gTrace->sampledTextures.push_back(texture);
 }
 void wlc_gles_texture_allocate(GLint, GLsizei, GLsizei, GLenum, GLenum, const void*) {
     if (gTrace) ++gTrace->scratchAllocations;
