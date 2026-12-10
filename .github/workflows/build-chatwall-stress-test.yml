@@ -27,6 +27,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify CPU Gaussian reference pixel equivalence
+        run: python3 tools/test_chatwall_stress_reference.py --source plugin/chatwall_stress_test.py
       - name: Package standalone Stress Test plugin
         run: |
           set -euo pipefail
