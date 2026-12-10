@@ -26,6 +26,7 @@ public final class NativeGraphics {
     public static final int EFFECT_PASS_NORMAL = 0;
     public static final int EFFECT_PASS_TINT = 1;
     public static final int EFFECT_PASS_GAUSSIAN_BLUR = 2;
+    public static final int EFFECT_PASS_COLOR_ADJUST = 3;
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
@@ -998,8 +999,8 @@ public final class NativeGraphics {
 
         /**
          * Queues a bounded built-in Effects chain. passTypes contains 0=normal,
-         * 1=tint, 2=gaussian blur; parameters contains four floats per pass.
-         * Tint consumes RGBA; Gaussian Blur consumes the first value as radius.
+         * 1=tint, 2=gaussian blur, 3=color adjust; parameters contains four floats per pass.
+         * Color Adjust consumes brightness, contrast, saturation; the fourth slot is reserved.
          */
         public synchronized Future<Boolean> executeEffects(final long sourceTexture,
                 final long outputTarget, int[] passTypes, float[] parameters) {
@@ -1159,6 +1160,13 @@ public final class NativeGraphics {
                 float radius = parameters[offset];
                 if (radius < 1.0f || radius > 24.0f
                         || radius != (float) Math.floor(radius)) return false;
+            } else if (type == EFFECT_PASS_COLOR_ADJUST) {
+                float brightness = parameters[offset];
+                float contrast = parameters[offset + 1];
+                float saturation = parameters[offset + 2];
+                if (brightness < -1.0f || brightness > 1.0f
+                        || contrast < 0.0f || contrast > 2.0f
+                        || saturation < 0.0f || saturation > 2.0f) return false;
             } else if (type != EFFECT_PASS_NORMAL) {
                 return false;
             }
