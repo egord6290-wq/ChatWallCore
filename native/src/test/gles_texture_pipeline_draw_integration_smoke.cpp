@@ -159,7 +159,7 @@ int main() {
     CHECK(trace.sizes[0] == 2 && trace.sizes[1] == 2);
     CHECK(trace.lastType == GL_FLOAT && trace.lastStride == 4 * static_cast<GLsizei>(sizeof(GLfloat)));
     CHECK(trace.offsets[0] == 0 && trace.offsets[1] == 2 * sizeof(GLfloat));
-    CHECK(trace.uniform1iCalls == 1 && trace.uniform1fCalls == 3
+    CHECK(trace.uniform1iCalls == 1 && trace.uniform1fCalls == 4
             && trace.uniform4fCalls == 1);
     CHECK(trace.calls.front() == "viewport");
     CHECK(trace.calls[1] == "program:" + std::to_string(pipeline.shaderProgram));
