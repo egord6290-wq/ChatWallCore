@@ -220,3 +220,11 @@ The isolated Shader Lab exposes two distinct checks for red-derived alpha:
 - `Alpha Preview` uses channel mode 4: source red is displayed as opaque grayscale so the mask can be inspected independently of blending.
 
 These are separate render modes and must not be conflated. The Lab remains a standalone consumer of the validated Engine runtime API.
+
+
+## Shader Lab build 0.1.8 — preserve native draw diagnostics
+
+- Snapshot the native `last_error` immediately when a draw operation returns false, before calling `frame_end`.
+- The native frame-end entry point clears the shared last-error slot at operation start; reading it after presentation erased the actual compositor failure and produced an empty `Shader draw failed:` message.
+- Keep frame finalization in the existing `finally` path. Report the captured draw error after frame cleanup, and use an explicit placeholder only when the native error slot is genuinely empty.
+- Package validation checks that the diagnostic snapshot occurs before frame-end and that the isolated plugin version marker matches this build.
