@@ -770,7 +770,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
                 || parentTexture == session->resources.textures.end()) {
             setLastError("Parent render target disappeared from the active stack"); return false;
         }
-        restoreFramebuffer = parentFbo->second;
+        restoreFramebuffer = static_cast<GLuint>(parentFbo->second);
         restoreWidth = static_cast<int32_t>(parentTexture->second.width);
         restoreHeight = static_cast<int32_t>(parentTexture->second.height);
     }
