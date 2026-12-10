@@ -1,7 +1,6 @@
 #pragma once
 
 #include "wlc_effects_executor.h"
-#include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
 
 #include <cstdint>
@@ -12,6 +11,10 @@ struct WlcGlesEffectsContext {
     bool (*checkError)(void* userData, const char* operation) = nullptr;
     WlcGlesShaderManager* shaderManager = nullptr;
     WlcGlesTexturePipeline* texturePipeline = nullptr;
+    void* targetUserData = nullptr;
+    bool (*acquireTarget)(void* userData, uint32_t width, uint32_t height,
+                          WlcEffectsTarget* output) = nullptr;
+    void (*releaseTarget)(void* userData, const WlcEffectsTarget& target) = nullptr;
 };
 
 // Executes the bounded linear Effects chain using the session's standard
