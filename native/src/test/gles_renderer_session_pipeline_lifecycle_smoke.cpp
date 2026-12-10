@@ -25,13 +25,14 @@ struct Trace {
     GLuint previewTexture = 0;
     uint32_t uploadWidth = 0, uploadHeight = 0;
     int32_t errors = 0;
+    bool forceContextLost = false;
 } *g = nullptr;
 
 void setError(void* data, const char*) {
     ++static_cast<Trace*>(data)->errors;
 }
 void logMessage(void*, const char*) {}
-void markContextLost(void*) {}
+void markContextLost(void* data) { static_cast<Trace*>(data)->forceContextLost = true; }
 }
 
 const GLubyte* glGetString(GLenum name) {
@@ -40,6 +41,17 @@ const GLubyte* glGetString(GLenum name) {
     return reinterpret_cast<const GLubyte*>(g->glVersion);
 }
 GLuint glCreateShader(GLenum) { return 1; }
+GLuint glCreateProgram() { ++g->programsCreated; return 100 + g->programsCreated; }
+void glAttachShader(GLuint, GLuint) {}
+void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
+void glLinkProgram(GLuint) {}
+void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
+    if (value) *value = pname == GL_LINK_STATUS ? GL_TRUE : GL_FALSE;
+}
+void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
+    if (output) output[0] = '\0';
+}
+void glDeleteProgram(GLuint) {}
 void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
 void glCompileShader(GLuint) {}
 void glGetShaderiv(GLuint, GLenum pname, GLint* value) {
@@ -83,12 +95,20 @@ void wlc_gles_program_use(GLuint program) { g->currentProgram = program; }
 void wlc_gles_program_delete(GLuint program) { if (program) ++g->programsDeleted; }
 void wlc_gles_uniform_1i(GLint, GLint) {}
 void wlc_gles_uniform_1f(GLint, GLfloat) {}
+void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) {}
+void wlc_gles_uniform_1fv(GLint, GLsizei, const GLfloat*) {}
 void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) {}
 void wlc_gles_viewport(GLint, GLint, GLsizei, GLsizei) {}
 void wlc_gles_active_texture(GLenum) {}
 void wlc_gles_disable(GLenum) {}
 
-bool wlc_gles_error_check(const WlcGlesErrorContext&, const char*) { return true; }
+bool wlc_gles_error_check(const WlcGlesErrorContext& context, const char*) {
+    if (g->forceContextLost) {
+        if (context.markContextLost) context.markContextLost(context.userData);
+        return false;
+    }
+    return true;
+}
 bool wlc_gles_error_clear(const WlcGlesErrorContext&) { return true; }
 bool wlc_gles_texture_format_resolve(int32_t format, WlcGlesTextureFormat* output) {
     if (!output || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) return false;
@@ -166,6 +186,27 @@ int main() {
     CHECK(renderer.initialize(context));
     CHECK(!renderer.initialize(context));
     CHECK(trace.glGetStringCalls == 1);
+    CHECK(renderer.shaderManager().contextGeneration() != 0);
+    CHECK(renderer.shaderManager().capacity() == WlcGlesShaderManager::kDefaultCapacity);
+
+    const WlcGlesShaderAttributeDesc shaderAttributes[] = {{"aPosition", 0, true}};
+    const WlcGlesShaderUniformDesc shaderUniforms[] = {{"uAmount", WlcGlesUniformType::Float, true}};
+    const WlcGlesShaderDesc shaderDesc{
+        "session-smoke", 1, nullptr, nullptr,
+        "#version 300 es\nin vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}",
+        "#version 300 es\nprecision mediump float; uniform float uAmount; out vec4 color; void main(){color=vec4(uAmount);}",
+        shaderAttributes, 1, shaderUniforms, 1
+    };
+    WlcGlesShaderHandle shaderHandle = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &shaderHandle));
+    CHECK(shaderHandle != 0 && renderer.shaderManager().size() == 1);
+    const int32_t shaderProgramsCreated = trace.programsCreated;
+    WlcGlesShaderHandle cachedShaderHandle = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedShaderHandle));
+    CHECK(cachedShaderHandle == shaderHandle && trace.programsCreated == shaderProgramsCreated);
+    CHECK(renderer.shaderManager().bind(shaderHandle));
+    CHECK(renderer.shaderManager().setFloat(shaderHandle, "uAmount", 0.25f));
+
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
@@ -197,7 +238,7 @@ int main() {
 
     // Shutdown releases all pipeline GL objects while the owning session is alive.
     renderer.shutdown();
-    CHECK(trace.programsDeleted == programsBeforeShutdown + 1);
+    CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
     CHECK(trace.buffersDeleted == buffersBeforeShutdown + 1);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 1);
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
@@ -220,9 +261,21 @@ int main() {
     CHECK(trace.programsCreated == 2 && trace.buffersCreated == 2
             && trace.texturesCreated == 2);
     renderer.shutdown();
-    CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
+    CHECK(trace.programsDeleted == programsBeforeShutdown + 3);
     CHECK(trace.buffersDeleted == buffersBeforeShutdown + 2);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 2);
+
+    // Context loss invalidates the manager without deleting GL programs.
+    CHECK(renderer.initialize(context));
+    const int32_t deletesBeforeLoss = trace.programsDeleted;
+    trace.forceContextLost = true;
+    WlcGlesShaderHandle lostHandle = 0;
+    CHECK(!renderer.shaderManager().resolve(shaderDesc, &lostHandle));
+    CHECK(lostHandle == 0 && renderer.shaderManager().size() == 0);
+    CHECK(trace.programsDeleted == deletesBeforeLoss);
+    renderer.shutdown();
+    CHECK(trace.programsDeleted == deletesBeforeLoss);
+    trace.forceContextLost = false;
 
     g = nullptr;
     return 0;
