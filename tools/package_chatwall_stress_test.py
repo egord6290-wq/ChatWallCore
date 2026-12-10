@@ -28,6 +28,8 @@ REQUIRED = (
     'def _replace_texture_view_worker(self, previous_surface_texture, cycle):',
     'def _run_surface_texture_recreation_stress(self):',
     'SurfaceTexture Recreation Stress',
+    'surface_recreation_destroyed_event',
+    'Old TextureView SurfaceTexture destruction confirmed',
     'def on_surface_updated(self, generation):',
     'def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):',
     'def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):',
