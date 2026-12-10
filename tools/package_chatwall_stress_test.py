@@ -31,7 +31,7 @@ REQUIRED = (
     'Multi-consumer Integration Stress',
     'self._run_texture_stress()',
     'self._run_effects_stress()',
-    'external renderer handles are not exposed by the public API',
+    'External renderer handles are not exposed by the public API',
     'def _effect_java_arrays(self, pass_types, parameters):',
     'def _present_effect_target(self, target_id, cycle, profile_name, expected_grid):',
     'def _effects_reference_grid(self, pass_types, parameters):',
