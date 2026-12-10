@@ -67,6 +67,9 @@ public:
     WlcEffectsExecutionResult executeEffects(
             uint64_t sourceTexture, uint32_t width, uint32_t height,
             const WlcEffectsPass* passes, uint32_t passCount,
+            void* targetUserData,
+            bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
+            void (*releaseTarget)(void*, const WlcEffectsTarget&),
             const WlcRendererTarget& output,
             WlcBackendFramebufferHandle parentFramebuffer,
             int32_t parentViewportWidth, int32_t parentViewportHeight);
