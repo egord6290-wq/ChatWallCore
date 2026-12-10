@@ -1689,6 +1689,8 @@ class StressTestSession(object):
                             raise RuntimeError("create_texture failed: " + self._native_error())
                         handles.append((texture, index))
                         created_total += 1
+                        if self.soak_stress_active:
+                            self.soak_texture_created += 1
                         self.report("PASS", "cycle %d texture %d created -> handle %d" % (
                             cycle, index + 1, texture,
                         ))
@@ -1717,6 +1719,8 @@ class StressTestSession(object):
                                     label, texture, upload_width, upload_height, self._native_error(),
                                 ))
                             uploads_total += 1
+                            if self.soak_stress_active:
+                                self.soak_texture_uploads += 1
                             self.report("PASS", "cycle %d texture %d %s accepted (%dx%d)" % (
                                 cycle, texture, label, upload_width, upload_height,
                             ))
@@ -1751,6 +1755,8 @@ class StressTestSession(object):
                                 )
                                 break
                             draws_total += 1
+                            if self.soak_stress_active:
+                                self.soak_texture_draws += 1
                     finally:
                         presented = bool(self._future("frame_end", Integer(self.renderer_id)))
                     if draw_error:
@@ -1771,6 +1777,8 @@ class StressTestSession(object):
                             if not deleted:
                                 raise RuntimeError(self._native_error())
                             deleted_total += 1
+                            if self.soak_stress_active:
+                                self.soak_texture_deleted += 1
                             self.report("PASS", "cycle %d texture %d deleted -> handle %d" % (
                                 cycle, index + 1, texture,
                             ))
