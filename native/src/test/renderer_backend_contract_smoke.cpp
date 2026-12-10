@@ -74,6 +74,7 @@ public:
     }
     void preparePresent() noexcept override {}
     void finishPresent() noexcept override {}
+    bool prepareBlur() override { return initialized; }
     void releaseBlurResources() noexcept override {}
     bool prepareBlurScratch(uint32_t width, uint32_t height) override {
         return initialized && width > 0 && height > 0;
