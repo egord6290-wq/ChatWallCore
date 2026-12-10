@@ -11,8 +11,6 @@
 
 namespace {
 
-constexpr uint64_t kMiB = 1024ULL * 1024ULL;
-
 struct Trace {
     bool failCreateTextures = false;
     bool failUpload = false;
@@ -29,6 +27,7 @@ struct Trace {
     uint32_t shutdownCalls = 0;
     uint32_t platformDestroyCalls = 0;
     bool lastUploadReusedStorage = false;
+    WlcBackendFramebufferHandle lastCreatedTargetFramebuffer = 0;
     WlcBackendFramebufferHandle lastBeginFramebuffer = 0;
     WlcBackendFramebufferHandle lastRestoreFramebuffer = 0;
     std::vector<bool> uploadReuseHistory;
@@ -96,6 +95,7 @@ public:
         if (trace_->failCreateRenderTarget) return false;
         output->texture = trace_->nextBackendHandle++;
         output->framebuffer = trace_->nextBackendHandle++;
+        trace_->lastCreatedTargetFramebuffer = output->framebuffer;
         return true;
     }
 
@@ -259,6 +259,7 @@ int main() {
     WLC_CHECK(wlc_graphics_frame_begin(textureSession, 0, 0, 0, 0));
     WLC_CHECK(wlc_graphics_render_target_begin(textureSession, reusedTarget, 0, 0, 0, 0));
     WLC_CHECK(textureTrace.lastBeginFramebuffer != 0);
+    WLC_CHECK(textureTrace.lastBeginFramebuffer == textureTrace.lastCreatedTargetFramebuffer);
     WLC_CHECK(wlc_graphics_render_target_end(textureSession));
     WLC_CHECK(textureTrace.lastRestoreFramebuffer == 0);
     WLC_CHECK(wlc_graphics_frame_end(textureSession));
