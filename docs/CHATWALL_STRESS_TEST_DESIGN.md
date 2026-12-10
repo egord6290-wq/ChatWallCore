@@ -125,7 +125,7 @@ A combined profile runs four bounded rounds of the existing Texture Stress (thre
 
 The first implementation can verify only its own transient resource ledger (created handles equal successfully deleted handles). The current public Runtime API does not expose Engine-global, native, or GPU resource counters; those measurements must be labelled unavailable, not inferred from the local ledger. Java heap observations are not GPU/native memory measurements. A future additive read-only Engine diagnostics API may strengthen the baseline check in its own reviewed PR.
 
-The four-round iteration ceiling, two-second cooldown, 180-second hard limit, and cancellation-on-window-close behavior must be explicit in code and visible in the UI. No hidden background stress continues after the dialog or plugin is closed.
+The four-round iteration ceiling, two-second cooldown, and 180-second workload-admission limit must be explicit in code and visible in the UI. Cleanup operations remain permitted after the work deadline so timeout handling can never prevent resource release. Cancellation-on-window-close must remain explicit. No hidden background stress continues after the dialog or plugin is closed.
 
 ## Metrics and reporting
 
