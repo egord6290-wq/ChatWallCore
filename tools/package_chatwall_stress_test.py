@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.6.5-lazy-effects-reference-build1"',
-    '__build_marker__ = "20261211-stress-lazy-effects-reference-001"',
+    '__version__ = "0.6.6-multiconsumer-integration-build1"',
+    '__build_marker__ = "20261211-stress-multiconsumer-integration-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -26,6 +26,12 @@ REQUIRED = (
     '"create_render_target"',
     '"execute_effects"',
     'def request_effects_stress(self):',
+    'def request_multiconsumer_stress(self):',
+    'def _run_multiconsumer_stress(self):',
+    'Multi-consumer Integration Stress',
+    'self._run_texture_stress()',
+    'self._run_effects_stress()',
+    'External renderer handles are not exposed by the public API',
     'def _effect_java_arrays(self, pass_types, parameters):',
     'def _present_effect_target(self, target_id, cycle, profile_name, expected_grid):',
     'def _effects_reference_grid(self, pass_types, parameters):',
