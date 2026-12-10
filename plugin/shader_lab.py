@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.5-shader-lab-build6"
+__version__ = "0.1.6-shader-lab-build7"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -161,24 +161,30 @@ class ShaderLabSession(object):
         bitmap = Bitmap.createBitmap(256, 256, Config.ARGB_8888)
         canvas = Canvas(bitmap)
         paint = Paint()
-        colors = [
-            0xFFE85D75, 0xFF3977C3, 0xFF35A88A, 0xFFF0B84B,
-            0xFF8A65C7, 0xFF35A9C8, 0xFFE58A43, 0xFFB9C85A,
-        ]
+
+        # Fixed asymmetric calibration pattern: every tile has its own color,
+        # with dark separators and orientation markers. Generated once per
+        # session and reused for every effect switch.
         for y in range(8):
             for x in range(8):
-                color = colors[(x + y * 3) % len(colors)]
-                # Avoid overloaded Paint.setColor(int/long): Chaquopy may
-                # resolve a Python/Java boxed integer ambiguously. setARGB has
-                # one stable four-int signature across Android API levels.
-                paint.setARGB(
-                    (color >> 24) & 0xFF,
-                    (color >> 16) & 0xFF,
-                    (color >> 8) & 0xFF,
-                    color & 0xFF,
-                )
+                red = 32 + ((x * 29 + y * 11) % 192)
+                green = 32 + ((x * 13 + y * 37) % 192)
+                blue = 32 + ((x * 47 + y * 7) % 192)
+                paint.setARGB(255, red, green, blue)
                 canvas.drawRect(float(x * 32), float(y * 32),
                                 float((x + 1) * 32), float((y + 1) * 32), paint)
+
+        paint.setARGB(255, 18, 18, 18)
+        for edge in range(9):
+            pos = float(edge * 32)
+            canvas.drawRect(pos - 1.0, 0.0, pos + 1.0, 256.0, paint)
+            canvas.drawRect(0.0, pos - 1.0, 256.0, pos + 1.0, paint)
+
+        # Orientation markers: white at top-left, black at bottom-right.
+        paint.setARGB(255, 255, 255, 255)
+        canvas.drawRect(5.0, 5.0, 17.0, 17.0, paint)
+        paint.setARGB(255, 0, 0, 0)
+        canvas.drawRect(239.0, 239.0, 251.0, 251.0, paint)
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
@@ -227,7 +233,7 @@ class ShaderLabSession(object):
                                          Long(self.texture_id), self.bitmap))
             if not uploaded:
                 raise RuntimeError("Test texture upload failed")
-            self.log("Test texture uploaded: texture_id=%d size=%dx%d" % (self.texture_id, width, height))
+            self.log("Test texture uploaded: texture_id=%d size=256x256 pattern=calibration-8x8-v2" % self.texture_id)
             self.set_status("GLES готов. Активный эффект: " + self.effect)
             self._render()
         except Exception:
@@ -262,15 +268,19 @@ class ShaderLabSession(object):
                 "draw_channels", renderer, texture, Long(0), Integer(2), Integer(0),
                 zero, zero, one, one, zero, one,
                 zero, zero, one, one))
+        # Use the same region-quad geometry as Tint and channel modes.
+        # White multipliers preserve the source pixels unchanged.
         return bool(self._future(
-            "draw_fit", renderer, texture,
-            zero, zero, one, one, zero, one, Integer(2)))
+            "draw_texture_tint", renderer, texture,
+            zero, zero, one, one, zero, one,
+            one, one, one, one))
 
     def _render(self):
         if self.closed or self.session_id <= 0 or self.texture_id <= 0:
             self.log("Render skipped: session/texture is not ready")
             return
-        self.log("Render begin; effect=" + self.effect)
+        self.log("Render begin; effect=%s; texture_id=%d; pattern=calibration-8x8-v2" % (
+            self.effect, self.texture_id))
         renderer = Integer(self.renderer_id)
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
@@ -285,7 +295,8 @@ class ShaderLabSession(object):
             presented = bool(self._future("frame_end", renderer))
         if not presented:
             raise RuntimeError("Frame presentation failed: " + str(self._invoke("last_error")))
-        self.log("Frame presented; effect=" + self.effect)
+        self.log("Frame presented; effect=%s; texture_id=%d" % (
+            self.effect, self.texture_id))
         self.set_status("GLES · " + self.effect + " · frame presented")
 
     def select_effect(self, effect):

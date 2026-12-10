@@ -200,3 +200,13 @@ Device acceptance remains separate from host packaging: verify Engine discovery,
 ## Shader Lab build 0.1.5 — restore Java Integer bridge import
 
 - Restored `java.lang.Integer` import used by Engine runtime API bridge calls (`renderer_id`, channel arguments, draw flags and teardown). This is separate from Bitmap color painting, which continues to use the unambiguous `Paint.setARGB(a, r, g, b)` API.
+
+
+## Shader Lab build 0.1.6 — fixed calibration texture and draw geometry
+
+- Replace the repeating palette with a deterministic asymmetric 8×8 calibration pattern: per-cell colors, dark cell boundaries, and opposite-corner orientation markers.
+- Generate the Bitmap once per Shader Lab session and upload it once per Surface attachment. Effect changes reuse the same texture ID; no effect switch recreates or uploads the source image.
+- Route the Normal mode through the same validated textured-region Tint draw operation as the Tint mode, using identity RGBA multipliers. This removes the separate fit-mode geometry from the baseline comparison.
+- All four modes retain the same normalized source region and renderer session. Channel modes continue to use the Engine channel operation.
+- Logs identify the calibration pattern and texture ID at upload, render start, and successful presentation. Host CI checks the fixed pattern marker and that Shader Lab no longer calls the distinct fit draw API.
+- Device acceptance: confirm all four modes retain the same grid boundaries, orientation markers, and framing. Color changes are expected; geometry changes are not.
