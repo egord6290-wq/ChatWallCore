@@ -163,7 +163,6 @@ void wlc_gles_blur_destroy(const WlcGlesBlurContext& context, WlcGlesBlurState* 
     }
     state->shaderManager = nullptr;
     state->shaderHandle = 0;
-    state->program = 0;
     state->positionAttribute = -1;
     state->texCoordAttribute = -1;
     state->samplerUniform = -1;
@@ -226,7 +225,6 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
             context.shaderManager->release(handle);
             state->shaderManager = nullptr;
             state->shaderHandle = 0;
-            state->program = 0;
             setError(context, "Gaussian blur shader manager interface is incomplete");
             restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
