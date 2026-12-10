@@ -95,14 +95,14 @@ The native library is split into four layers. The split is intentionally increme
 
 - `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: viewport setup, standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
 - The adapter borrows the `WlcGlesTexturePipeline` owned by `WlcGlesRendererSession` and the selected texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface.
-- The renderer backend supplies viewport dimensions and invokes this adapter for independent texture presentation. The legacy RGBA preview still uses the adapter through its remaining compatibility helper in the core.
+- The renderer backend supplies viewport dimensions and invokes this adapter for independent texture and legacy RGBA preview presentation. Graphics Core does not call the adapter.
 - The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
 
 ### GLES renderer session resource owner
 
 - `src/main/cpp/wlc_gles_renderer_session.h/.cpp` is the concrete GLES implementation of `WlcRendererBackend`. It owns the standard texture pipeline, blur resources, and backend callback adapters.
-- `RenderSession` stores the concrete backend owner while retaining only neutral blur-budget metadata and ResourceManager state. The public C API and ResourceManager never inspect the native GL object fields.
-- Independent texture creation/deletion/upload/sampling/draw, render-target lifecycle, frame lifecycle, blur execution, and compositor packet submission now enter through backend methods. The core still chooses the concrete GLES type at session construction and the legacy RGBA preview path still uses a compatibility helper; both are scheduled for the next decoupling step.
+- `RenderSession` owns the renderer through `std::unique_ptr<WlcRendererBackend>`; the platform composition root supplies the selected backend factory.
+- Independent texture operations, legacy RGBA preview upload/presentation, render-target lifecycle, frame lifecycle, blur execution, and compositor packet submission enter through backend methods. Concrete GLES types and GL object fields remain private to the backend.
 
 ### GLES frame and surface-presentation adapter
 
@@ -205,9 +205,9 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 ## Renderer backend separation is now an active architecture goal
 
-The renderer-neutral interface is now implemented by the concrete `WlcGlesRendererSession`. Independent texture resources, render targets, frame lifecycle, blur, and compositor packet execution are routed through that operation surface. The remaining coupling is localized: the core still constructs the GLES implementation directly, and the legacy RGBA preview path still uses GLES-specific compatibility helpers.
+The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
 
-The next step is to inject the backend through an abstract owner, move legacy preview upload/presentation behind neutral methods, and remove GLES headers/types from `native_graphics.cpp`. Vulkan remains out of scope until the GLES backend is isolated and existing behavior is protected by host and device regression.
+The next step is to separate Android/EGL platform capability and lifecycle from renderer selection, then add host fake-backend tests around core session/resource orchestration. Vulkan remains out of scope until the GLES backend is isolated and existing behavior is protected by host and device regression.
 
 The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/compositor/blur/render-target behavior, memory accounting and pooling, render-thread affinity, deterministic cleanup, diagnostics, legacy media paths, and the public C ABI/JNI.
 
