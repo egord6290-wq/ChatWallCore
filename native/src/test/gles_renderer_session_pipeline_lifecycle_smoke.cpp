@@ -256,11 +256,17 @@ int main() {
 
     // Context loss invalidates the manager without deleting GL programs.
     CHECK(renderer.initialize(context));
+    WlcGlesShaderHandle cachedBeforeLoss = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedBeforeLoss));
+    CHECK(cachedBeforeLoss != 0 && renderer.shaderManager().size() == 1);
     const int32_t deletesBeforeLoss = trace.programsDeleted;
     trace.forceContextLost = true;
+    WlcGlesShaderDesc secondShaderDesc = shaderDesc;
+    secondShaderDesc.id = "session-smoke-loss-trigger";
     WlcGlesShaderHandle lostHandle = 0;
-    CHECK(!renderer.shaderManager().resolve(shaderDesc, &lostHandle));
+    CHECK(!renderer.shaderManager().resolve(secondShaderDesc, &lostHandle));
     CHECK(lostHandle == 0 && renderer.shaderManager().size() == 0);
+    CHECK(!renderer.shaderManager().bind(cachedBeforeLoss));
     CHECK(trace.programsDeleted == deletesBeforeLoss);
     renderer.shutdown();
     CHECK(trace.programsDeleted == deletesBeforeLoss);
