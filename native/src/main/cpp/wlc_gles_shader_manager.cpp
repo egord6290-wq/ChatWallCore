@@ -253,6 +253,58 @@ bool WlcGlesShaderManager::bind(WlcGlesShaderHandle handle) noexcept {
     return true;
 }
 
+void WlcGlesShaderManager::unbind() noexcept {
+    if (contextIsLost()) {
+        boundHandle_ = 0;
+        return;
+    }
+    wlc_gles_program_use(0);
+    boundHandle_ = 0;
+}
+
+bool WlcGlesShaderManager::contextIsLost() const noexcept {
+    return context_.isContextLost != nullptr
+            && context_.isContextLost(context_.userData);
+}
+
+bool WlcGlesShaderManager::getProgramObject(
+        WlcGlesShaderHandle handle, GLuint* output) noexcept {
+    if (output != nullptr) *output = 0;
+    ProgramRecord* record = find(handle);
+    if (output == nullptr || !validateHandle(record)) return false;
+    *output = record->program;
+    return true;
+}
+
+bool WlcGlesShaderManager::getAttributeLocation(
+        WlcGlesShaderHandle handle, const char* name, GLint* output) noexcept {
+    if (output != nullptr) *output = -1;
+    ProgramRecord* record = find(handle);
+    if (output == nullptr || name == nullptr || !validateHandle(record)) return false;
+    for (const AttributeRecord& attribute : record->attributes) {
+        if (attribute.name == name) {
+            *output = attribute.location;
+            return true;
+        }
+    }
+    setError("Shader attribute is not declared by the resolved descriptor");
+    return false;
+}
+
+bool WlcGlesShaderManager::getUniformLocation(
+        WlcGlesShaderHandle handle, const char* name, GLint* output) noexcept {
+    if (output != nullptr) *output = -1;
+    ProgramRecord* record = find(handle);
+    if (output == nullptr || name == nullptr || !validateHandle(record)) return false;
+    const UniformRecord* uniform = findUniform(*record, name);
+    if (uniform == nullptr) {
+        setError("Shader uniform is not declared by the resolved descriptor");
+        return false;
+    }
+    *output = uniform->location;
+    return true;
+}
+
 bool WlcGlesShaderManager::setInt(
         WlcGlesShaderHandle handle, const char* name, GLint value) noexcept {
     ProgramRecord* record = find(handle);

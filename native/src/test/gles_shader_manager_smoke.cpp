@@ -1,4 +1,7 @@
 #include "wlc_gles_shader_manager.h"
+#include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_buffer.h"
+#include "wlc_gles_texture.h"
 
 #include <GLES2/gl2.h>
 
@@ -15,6 +18,10 @@ unsigned int createCalls = 0;
 unsigned int deleteProgramCalls = 0;
 unsigned int bindAttributeCalls = 0;
 unsigned int uniformCalls = 0;
+unsigned int bufferCreateCalls = 0;
+unsigned int bufferDeleteCalls = 0;
+unsigned int textureCreateCalls = 0;
+unsigned int textureDeleteCalls = 0;
 bool compileFails = false;
 bool linkFails = false;
 bool missingUniform = false;
@@ -26,6 +33,7 @@ void setError(void*, const char* message) {
 }
 bool checkError(void*, const char*) { return !contextLost; }
 bool isContextLost(void*) { return contextLost; }
+void logMessage(void*, const char*) {}
 }
 
 extern "C" {
@@ -63,6 +71,16 @@ void glUniform1f(GLint, GLfloat) { ++uniformCalls; }
 void glUniform2f(GLint, GLfloat, GLfloat) { ++uniformCalls; }
 void glUniform4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) { ++uniformCalls; }
 void glUniform1fv(GLint, GLsizei, const GLfloat*) { ++uniformCalls; }
+GLuint wlc_gles_buffer_create(GLenum, GLsizeiptr, const void*, GLenum) {
+    ++bufferCreateCalls;
+    return nextObject++;
+}
+void wlc_gles_buffer_delete(GLuint) { ++bufferDeleteCalls; }
+GLuint wlc_gles_texture_create(const WlcTextureSampling&) {
+    ++textureCreateCalls;
+    return nextObject++;
+}
+void wlc_gles_texture_delete(GLuint) { ++textureDeleteCalls; }
 }
 
 int main() {
@@ -98,9 +116,21 @@ int main() {
     assert(manager.resolve(desc, &cached));
     assert(cached == first && createCalls == built);
     assert(manager.bind(first));
+    GLuint resolvedProgram = 0;
+    GLint resolvedAttribute = -1;
+    GLint resolvedUniform = -1;
+    assert(manager.getProgramObject(first, &resolvedProgram) && resolvedProgram != 0);
+    assert(manager.getAttributeLocation(first, "aPosition", &resolvedAttribute));
+    assert(resolvedAttribute == 0);
+    assert(manager.getUniformLocation(first, "uAmount", &resolvedUniform));
+    assert(resolvedUniform == 7);
     assert(manager.setFloat(first, "uAmount", 0.5f));
     assert(uniformCalls == 1);
     assert(!manager.setInt(first, "uAmount", 1));
+    manager.unbind();
+    assert(currentProgram == 0);
+    assert(!manager.setFloat(first, "uAmount", 0.25f));
+    assert(manager.bind(first));
 
     WlcGlesShaderDesc secondDesc = desc;
     secondDesc.id = "second";
@@ -133,6 +163,7 @@ int main() {
     assert(!manager.bind(second));
     assert(manager.initialize(WlcGlesShaderProfile::GLES2, 2));
     contextLost = true;
+    assert(manager.contextIsLost());
     WlcGlesShaderDesc lostDesc = desc;
     lostDesc.id = "loss-during-resolution";
     WlcGlesShaderHandle lostHandle = 0;
@@ -159,5 +190,45 @@ int main() {
     assert(manager.resolve(es3Desc, &es3Handle));
     assert(es3Handle != 0);
     manager.shutdown(true);
+
+    // The production texture pipeline resolves and releases its program through
+    // the same per-session Shader Manager used by the renderer.
+    WlcGlesShaderManager pipelineManager(context, 4);
+    assert(pipelineManager.initialize(WlcGlesShaderProfile::GLES2, 4));
+    const WlcGlesTexturePipelineContext pipelineContext{
+        nullptr, setError, logMessage, checkError, &pipelineManager
+    };
+    WlcGlesTexturePipeline pipeline{};
+    const unsigned int programsBeforePipeline = createCalls;
+    assert(wlc_gles_texture_pipeline_ensure(pipelineContext, &pipeline));
+    assert(pipeline.shaderManager == &pipelineManager && pipeline.shaderHandle != 0);
+    assert(pipeline.shaderProgram != 0 && pipelineManager.size() == 1);
+    assert(pipeline.positionAttribute == 0 && pipeline.texCoordAttribute == 1);
+    assert(pipeline.samplerUniform >= 0 && pipeline.blendModeUniform >= 0);
+    assert(createCalls > programsBeforePipeline);
+    const unsigned int programsAfterResolve = createCalls;
+    assert(wlc_gles_texture_pipeline_ensure(pipelineContext, &pipeline));
+    assert(createCalls == programsAfterResolve);
+    assert(bufferCreateCalls == 1 && textureCreateCalls == 1);
+    const unsigned int programsDeletedBeforePipeline = deleteProgramCalls;
+    wlc_gles_texture_pipeline_destroy(&pipeline);
+    assert(pipeline.shaderHandle == 0 && pipeline.shaderManager == nullptr);
+    assert(pipelineManager.size() == 0);
+    assert(deleteProgramCalls == programsDeletedBeforePipeline + 1);
+    assert(bufferDeleteCalls == 1 && textureDeleteCalls == 1);
+    pipelineManager.shutdown(true);
+
+    // The same descriptor must select its explicit GLES 3.0 source profile.
+    assert(pipelineManager.initialize(WlcGlesShaderProfile::GLES3, 5));
+    WlcGlesTexturePipeline es3Pipeline{};
+    assert(wlc_gles_texture_pipeline_ensure(pipelineContext, &es3Pipeline));
+    assert(es3Pipeline.shaderHandle != 0 && pipelineManager.size() == 1);
+    assert(pipelineManager.bind(es3Pipeline.shaderHandle));
+    assert(currentProgram == es3Pipeline.shaderProgram);
+    pipelineManager.unbind();
+    assert(currentProgram == 0);
+    wlc_gles_texture_pipeline_destroy(&es3Pipeline);
+    assert(pipelineManager.size() == 0);
+    pipelineManager.shutdown(true);
     return 0;
 }

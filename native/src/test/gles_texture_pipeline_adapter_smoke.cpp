@@ -162,6 +162,12 @@ void wlc_gles_program_delete(GLuint program) {
         gTrace->deletedProgram = program;
     }
 }
+void wlc_gles_program_use(GLuint) {}
+void wlc_gles_uniform_1i(GLint, GLint) {}
+void wlc_gles_uniform_1f(GLint, GLfloat) {}
+void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) {}
+void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) {}
+void wlc_gles_uniform_1fv(GLint, GLsizei, const GLfloat*) {}
 
 int main() {
     Trace trace;

@@ -55,9 +55,9 @@ void WlcGlesRendererSession::shutdown() noexcept {
         blur_ = {};
         texturePipeline_ = {};
     } else {
-        shaderManager_.shutdown(true);
         releaseBlurResources();
         wlc_gles_texture_pipeline_destroy(&texturePipeline_);
+        shaderManager_.shutdown(true);
     }
     context_ = {};
     supportsEs3_ = false;
@@ -133,7 +133,7 @@ WlcGlesTextureResourceContext WlcGlesRendererSession::textureResourceContext() n
 }
 
 WlcGlesTexturePipelineContext WlcGlesRendererSession::texturePipelineContext() noexcept {
-    return {this, setErrorCallback, logMessageCallback, checkErrorCallback};
+    return {this, setErrorCallback, logMessageCallback, checkErrorCallback, &shaderManager_};
 }
 
 WlcGlesTextureDrawContext WlcGlesRendererSession::textureDrawContext() noexcept {
@@ -417,6 +417,8 @@ void WlcGlesRendererSession::populateCompositorContext(
         WlcGlesCompositorContext* context) const noexcept {
     if (context == nullptr) return;
     context->shaderProgram = texturePipeline_.shaderProgram;
+    context->shaderManager = texturePipeline_.shaderManager;
+    context->shaderHandle = texturePipeline_.shaderHandle;
     context->vertexBuffer = texturePipeline_.vertexBuffer;
     context->positionAttribute = texturePipeline_.positionAttribute;
     context->texCoordAttribute = texturePipeline_.texCoordAttribute;

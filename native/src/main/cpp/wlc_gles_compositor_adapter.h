@@ -4,6 +4,8 @@
 
 #include <cstdint>
 
+class WlcGlesShaderManager;
+
 struct WlcGlesCompositorContext {
     void* userData = nullptr;
     bool (*prepare)(void*, WlcGlesCompositorContext*) = nullptr;
@@ -25,6 +27,8 @@ struct WlcGlesCompositorContext {
     int32_t maskCombineUniform = -1;
     int32_t channelModeUniform = -1;
     int32_t blendModeUniform = -1;
+    WlcGlesShaderManager* shaderManager = nullptr;
+    uint64_t shaderHandle = 0;
 };
 
 class WlcGlesCompositorAdapter final : public WlcCompositorCommandSink {
