@@ -1,6 +1,7 @@
 #include "wlc_gles_renderer_session.h"
 
 #include "wlc_gles_texture_format_adapter.h"
+#include "wlc_gles_error_adapter.h"
 #include "wlc_compositor_command_executor.h"
 
 #include <algorithm>
@@ -9,8 +10,7 @@
 
 bool WlcGlesRendererSession::initialize(
         const WlcRendererBackendContext& context, bool platformSupportsEs3) {
-    if (initialized_ || context.setError == nullptr || context.checkError == nullptr
-            || context.logMessage == nullptr || context.clearErrors == nullptr) {
+    if (initialized_ || context.setError == nullptr || context.logMessage == nullptr) {
         return false;
     }
     context_ = context;
@@ -56,15 +56,17 @@ void WlcGlesRendererSession::logMessageCallback(void* userData, const char* mess
 
 bool WlcGlesRendererSession::checkErrorCallback(void* userData, const char* operation) {
     auto* self = static_cast<WlcGlesRendererSession*>(userData);
-    return self != nullptr && self->context_.checkError != nullptr
-            && self->context_.checkError(self->context_.userData, operation);
+    if (self == nullptr || self->context_.setError == nullptr
+            || self->context_.logMessage == nullptr) return false;
+    const WlcGlesErrorContext context{
+        self, setErrorCallback, logMessageCallback
+    };
+    return wlc_gles_error_check(context, operation);
 }
 
 void WlcGlesRendererSession::clearErrorsCallback(void* userData) {
-    auto* self = static_cast<WlcGlesRendererSession*>(userData);
-    if (self != nullptr && self->context_.clearErrors != nullptr) {
-        self->context_.clearErrors(self->context_.userData);
-    }
+    (void) userData;
+    wlc_gles_error_clear();
 }
 
 WlcGlesTextureResourceContext WlcGlesRendererSession::textureResourceContext() noexcept {
@@ -196,6 +198,29 @@ bool WlcGlesRendererSession::drawTexture(
             viewportWidth, viewportHeight, "Independent texture draw failed");
 }
 
+bool WlcGlesRendererSession::uploadPreviewRgba(
+        const uint8_t* pixels, uint32_t width, uint32_t height, bool reuseStorage) {
+    if (!initialized_ || pixels == nullptr || width == 0 || height == 0
+            || width > static_cast<uint32_t>(std::numeric_limits<GLsizei>::max())
+            || height > static_cast<uint32_t>(std::numeric_limits<GLsizei>::max())
+            || !ensureTexturePipeline(texturePipelineContext())) return false;
+    const GLuint texture = texturePipeline_.defaultTexture;
+    if (texture == 0) return false;
+    return wlc_gles_texture_resource_upload(textureResourceContext(), texture,
+            static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            GL_RGBA, GL_RGBA, GL_UNSIGNED_BYTE, pixels, reuseStorage,
+            "RGBA texture update failed", "RGBA texture allocation failed", nullptr);
+}
+
+bool WlcGlesRendererSession::drawPreview(
+        int32_t viewportWidth, int32_t viewportHeight) {
+    if (!initialized_ || viewportWidth <= 0 || viewportHeight <= 0
+            || !ensureTexturePipeline(texturePipelineContext())) return false;
+    const GLuint texture = texturePipeline_.defaultTexture;
+    return texture != 0 && drawFullscreen(textureDrawContext(), texture,
+            viewportWidth, viewportHeight, "Textured quad draw failed");
+}
+
 bool WlcGlesRendererSession::createRenderTarget(
         uint32_t width, uint32_t height, WlcRendererTarget* output) {
     if (output == nullptr) return false;
@@ -316,10 +341,6 @@ bool WlcGlesRendererSession::ensureTexturePipeline(
 
 void WlcGlesRendererSession::releaseBlurResources() noexcept {
     wlc_gles_blur_destroy(&blur_);
-}
-
-GLuint WlcGlesRendererSession::defaultTexture() const noexcept {
-    return texturePipeline_.defaultTexture;
 }
 
 bool WlcGlesRendererSession::drawFullscreen(
