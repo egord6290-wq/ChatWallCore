@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.2-shader-lab-build3"
+__version__ = "0.1.3-shader-lab-build4"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -170,7 +170,9 @@ class ShaderLabSession(object):
                 color = colors[(x + y * 3) % len(colors)]
                 if color > 0x7FFFFFFF:
                     color -= 0x100000000
-                paint.setColor(int(color))
+                # Force the Android int overload; Python int otherwise binds
+                # to the long/ColorSpace overload on recent Android runtimes.
+                paint.setColor(Integer(int(color)))
                 canvas.drawRect(float(x * 32), float(y * 32),
                                 float((x + 1) * 32), float((y + 1) * 32), paint)
         return bitmap

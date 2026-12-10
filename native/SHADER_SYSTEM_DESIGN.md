@@ -189,3 +189,9 @@ Device acceptance remains separate from host packaging: verify Engine discovery,
 - Construct the Shader Lab Dialog and all child views with the live Activity context, never `ApplicationLoader.applicationContext`.
 - Use the same Activity resolver for the in-plugin diagnostic log viewer. Keep application context only for non-window services such as clipboard access.
 - This fixes the `WindowManager.BadTokenException: token null` observed when showing the Shader Lab dialog.
+
+
+## Shader Lab build 0.1.3 — explicit ARGB int overload
+
+- The checkerboard generator wraps each ARGB color as `java.lang.Integer` before calling `Paint.setColor`, forcing Android's `setColor(int)` overload. Passing a Python integer directly can bind to the packed-long Color overload on newer Android versions, which interprets the value as a ColorSpace-tagged long and throws `IllegalArgumentException: Invalid ID`.
+- Worker failures continue to surface in the dialog status and timestamped log with traceback.
