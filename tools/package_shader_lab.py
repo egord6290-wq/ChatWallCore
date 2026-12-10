@@ -37,7 +37,7 @@ def main() -> None:
         raise SystemExit("Shader Lab must not embed Engine payloads: " + repr(forbidden))
     ast.parse(source, filename=str(args.source))
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(source, encoding="utf-8", newline="\\n")
+    args.output.write_text(source, encoding="utf-8", newline="\n")
     compile(source, str(args.output), "exec")
     print(f"Created {args.output} ({args.output.stat().st_size} bytes)")
 
