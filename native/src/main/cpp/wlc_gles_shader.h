@@ -5,6 +5,7 @@
 #include <stddef.h>
 
 #ifdef __cplusplus
+struct WlcGlesShaderAttributeDesc;
 extern "C" {
 #endif
 
@@ -17,6 +18,15 @@ GLuint wlc_gles_build_program(const char* vertex_source,
                               const char* fragment_source,
                               char* error_output,
                               size_t error_capacity);
+
+/* General descriptor-driven variant used by the per-session Shader Manager. */
+GLuint wlc_gles_build_program_with_attributes(
+        const char* vertex_source,
+        const char* fragment_source,
+        const WlcGlesShaderAttributeDesc* attributes,
+        unsigned int attribute_count,
+        char* error_output,
+        size_t error_capacity);
 
 #ifdef __cplusplus
 }
