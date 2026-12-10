@@ -104,6 +104,8 @@ void WlcGlesRendererSession::markContextLostCallback(void* userData) {
     auto* self = static_cast<WlcGlesRendererSession*>(userData);
     if (self != nullptr) {
         self->contextLost_ = true;
+        // Drop all session-local shader handles immediately, without touching GLES.
+        self->shaderManager_.invalidateContext(0);
         if (self->context_.markContextLost != nullptr) {
             self->context_.markContextLost(self->context_.userData);
         }
