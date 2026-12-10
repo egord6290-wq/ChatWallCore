@@ -39,7 +39,8 @@ void releaseIntermediate(void* userData, const WlcEffectsTarget& target) {
 }
 
 bool executePass(void* userData, const WlcEffectsPass& pass,
-                 uint64_t inputTexture, const WlcEffectsTarget& output,
+                 uint64_t inputTexture, bool inputIsRenderTarget,
+                 const WlcEffectsTarget& output,
                  const WlcEffectsTarget* auxiliaryTargets,
                  uint32_t auxiliaryTargetCount) {
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
@@ -86,7 +87,10 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
         };
         return wlc_gles_blur_execute_to_target(blurContext, context->blurState,
                 static_cast<GLuint>(inputTexture),
-                context->texturePipeline->renderTargetVertexBuffer, output.width, output.height,
+                inputIsRenderTarget
+                        ? context->texturePipeline->renderTargetVertexBuffer
+                        : context->texturePipeline->vertexBuffer,
+                output.width, output.height,
                 static_cast<int32_t>(pass.parameters[0]),
                 static_cast<GLuint>(auxiliaryTargets[0].texture),
                 static_cast<GLuint>(auxiliaryTargets[0].framebuffer),
@@ -113,7 +117,8 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
     wlc_gles_disable(GL_BLEND);
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(inputTexture));
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, pipeline.renderTargetVertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, inputIsRenderTarget
+            ? pipeline.renderTargetVertexBuffer : pipeline.vertexBuffer);
 
     const float tintR = isTint ? pass.parameters[0] : 1.0f;
     const float tintG = isTint ? pass.parameters[1] : 1.0f;
