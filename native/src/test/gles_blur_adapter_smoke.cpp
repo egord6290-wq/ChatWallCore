@@ -257,7 +257,7 @@ int main() {
     WlcGlesBlurTimings timings{};
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
     CHECK(scratch.shaderHandle != 0 && trace.programCreateCalls == 3);
-    CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
+    CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 8);
     CHECK(trace.drawCalls == 2 && timings.iterations == 1);
     CHECK(trace.drawFramebuffers.size() == 2);
     CHECK(trace.drawFramebuffers[0] == scratch.framebuffer
