@@ -39,7 +39,10 @@ bool platformMakeCurrent(void*) { return true; }
 bool platformSwapBuffers(void*) { return true; }
 int32_t platformWidth(void*) { return 640; }
 int32_t platformHeight(void*) { return 480; }
-uint32_t platformLastError(void*) { return 0; }
+uint32_t platformTakeError(void*, uint32_t* failureKind) {
+    if (failureKind != nullptr) *failureKind = WLC_GRAPHICS_PLATFORM_FAILURE_NONE;
+    return 0;
+}
 void platformDestroy(void*) {
     if (gTrace != nullptr) ++gTrace->platformDestroyCalls;
 }
@@ -143,7 +146,7 @@ WlcRendererBackend* rendererFactory() noexcept {
 
 WlcGraphicsPlatform makePlatform(Trace* trace) {
     return {trace, platformMakeCurrent, platformSwapBuffers, platformWidth,
-            platformHeight, platformLastError, platformDestroy};
+            platformHeight, platformTakeError, platformDestroy};
 }
 
 WlcSessionId attach(Trace* trace) {
