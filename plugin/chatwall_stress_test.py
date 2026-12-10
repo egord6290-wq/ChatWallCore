@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-lifecycle-build1"
-__build_marker__ = "20261211-stress-lifecycle-001"
+__version__ = "0.4.0-visual-verify-build1"
+__build_marker__ = "20261211-stress-visual-verify-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -79,7 +79,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
         return self.session.on_surface_destroyed()
 
     def onSurfaceTextureUpdated(self, surface_texture):
-        pass
+        self.session.on_surface_updated()
 
 
 class _ButtonClick(dynamic_proxy(_ClickListener)):
@@ -132,6 +132,11 @@ class StressTestSession(object):
         self.texture_stress_active = False
         self.lifecycle_stress_queued = False
         self.lifecycle_stress_active = False
+        self.visual_event = threading.Event()
+        self.visual_armed = False
+        self.visual_expected = None
+        self.visual_cycle = 0
+        self.visual_result = None
         self.suites_run = ["Engine API / GLES Smoke"]
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
@@ -280,6 +285,112 @@ class StressTestSession(object):
         self.log("SURFACE", "Surface size changed: %dx%d" % (int(width), int(height)))
         self.enqueue(self._run_frame, "surface-size-change")
 
+    @staticmethod
+    def _visual_pixel_key(pixel):
+        value = int(pixel)
+        return ((value >> 19) & 31, (value >> 11) & 31, (value >> 3) & 31)
+
+    @classmethod
+    def _visual_sample_grid(cls, bitmap):
+        width = int(bitmap.getWidth())
+        height = int(bitmap.getHeight())
+        if width < 4 or height < 4:
+            raise RuntimeError("Visual verification bitmap is smaller than 4x4.")
+        return [
+            [
+                cls._visual_pixel_key(bitmap.getPixel(
+                    min(width - 1, int((x + 0.5) * width / 4.0)),
+                    min(height - 1, int((y + 0.5) * height / 4.0)),
+                ))
+                for x in range(4)
+            ]
+            for y in range(4)
+        ]
+
+    def _arm_visual_verification(self, expected_bitmap, cycle):
+        expected = self._visual_sample_grid(expected_bitmap)
+        with self.lock:
+            self.visual_event.clear()
+            self.visual_expected = expected
+            self.visual_cycle = int(cycle)
+            self.visual_result = None
+            self.visual_armed = True
+        self.log("VISUAL", "Armed TextureView pixel verification for lifecycle cycle %d." % int(cycle))
+
+    def on_surface_updated(self):
+        with self.lock:
+            if not self.visual_armed:
+                return
+            self.visual_armed = False
+            event = self.visual_event
+            expected = self.visual_expected
+            cycle = self.visual_cycle
+        result = None
+        captured = None
+        try:
+            view = self.texture_view
+            if view is None:
+                raise RuntimeError("TextureView disappeared before visual capture.")
+            captured = view.getBitmap()
+            if captured is None:
+                raise RuntimeError("TextureView.getBitmap() returned null.")
+            observed = self._visual_sample_grid(captured)
+            matches = 0
+            for flip_y in (False, True):
+                for flip_x in (False, True):
+                    count = 0
+                    for y in range(4):
+                        for x in range(4):
+                            expected_y = 3 - y if flip_y else y
+                            expected_x = 3 - x if flip_x else x
+                            if observed[y][x] == expected[expected_y][expected_x]:
+                                count += 1
+                    matches = max(matches, count)
+            unique_colors = len(set(pixel for row in observed for pixel in row))
+            passed = matches >= 12 and unique_colors >= 6
+            result = {
+                "passed": passed,
+                "matches": matches,
+                "unique_colors": unique_colors,
+                "cycle": cycle,
+            }
+        except Exception as error:
+            result = {"passed": False, "error": str(error), "cycle": cycle}
+        finally:
+            if captured is not None:
+                try:
+                    captured.recycle()
+                except Exception:
+                    pass
+        with self.lock:
+            self.visual_result = result
+        event.set()
+        if result.get("passed"):
+            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d matches=%d/16 unique_colors=%d." % (
+                cycle, result["matches"], result["unique_colors"],
+            ))
+        else:
+            self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
+
+    def _wait_visual_verification(self, cycle, timeout_seconds=3.0):
+        if not self.visual_event.wait(float(timeout_seconds)):
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+            detail = "TextureView did not report a new frame within %.1f seconds." % float(timeout_seconds)
+            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
+            raise RuntimeError(detail)
+        with self.lock:
+            result = self.visual_result
+            self.visual_expected = None
+        if not result or not result.get("passed"):
+            detail = str(result) if result else "TextureView callback returned no verification result."
+            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
+            raise RuntimeError("Visual verification failed for lifecycle cycle %d: %s" % (int(cycle), detail))
+        self.report("PASS", "VISUAL PASS: lifecycle cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
+            int(cycle), result["matches"], result["unique_colors"],
+        ))
+
     def request_texture_stress(self):
         with self.lock:
             if self.closed:
@@ -356,6 +467,7 @@ class StressTestSession(object):
                 self._attach_and_smoke(
                     surface_texture, int(self.texture_view.getWidth()),
                     int(self.texture_view.getHeight()), "lifecycle-rebind-%d" % cycle,
+                    visual_cycle=cycle,
                 )
                 if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
                     raise RuntimeError("Lifecycle Stress reattach invariant failed after cycle %d." % cycle)
@@ -387,11 +499,12 @@ class StressTestSession(object):
                 self.log("WARN", "Surface detach did not finish within 5 seconds.")
         return True
 
-    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke"):
+    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None):
         if self.closed:
             return
         Surface = _J("android.view.Surface")
         surface = Surface(surface_texture)
+        replacement_bitmap = None
         try:
             if self.session_id > 0 or self.surface is not None:
                 self._detach_surface_worker()
@@ -421,20 +534,47 @@ class StressTestSession(object):
             if texture <= 0:
                 raise RuntimeError("GPU texture allocation failed: " + self._native_error())
             self.texture_id = texture
-            if self.bitmap is None:
-                self.bitmap = self._make_test_bitmap()
+            bitmap = self.bitmap
+            if visual_cycle is not None:
+                replacement_bitmap = self._make_test_bitmap(128, 128, int(visual_cycle))
+                bitmap = replacement_bitmap
+            elif bitmap is None:
+                bitmap = self._make_test_bitmap()
             uploaded = bool(self._future(
                 "upload_bitmap", Integer(self.renderer_id),
-                Long(self.texture_id), self.bitmap,
+                Long(self.texture_id), bitmap,
             ))
             if not uploaded:
                 raise RuntimeError("Bitmap upload failed: " + self._native_error())
+            if replacement_bitmap is not None:
+                previous_bitmap = self.bitmap
+                self.bitmap = replacement_bitmap
+                if previous_bitmap is not None:
+                    try:
+                        previous_bitmap.recycle()
+                    except Exception as recycle_error:
+                        self.log("CLEANUP_WARN", "Previous calibration Bitmap recycle: " + str(recycle_error))
+            elif self.bitmap is None:
+                self.bitmap = bitmap
             self.report("PASS", "upload_bitmap -> texture %d, 128x128" % texture)
 
             self.ready = True
             self.set_status("Engine подключён · Surface готов · запускаю кадр")
+            if visual_cycle is not None:
+                self._arm_visual_verification(self.bitmap, visual_cycle)
             self._run_frame(reason)
+            if visual_cycle is not None:
+                self._wait_visual_verification(visual_cycle)
         except Exception:
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+                self.visual_event.set()
+            if replacement_bitmap is not None and self.bitmap is not replacement_bitmap:
+                try:
+                    replacement_bitmap.recycle()
+                except Exception:
+                    pass
             self.report("FAIL", "Surface smoke failed")
             try:
                 self._detach_surface_worker()
