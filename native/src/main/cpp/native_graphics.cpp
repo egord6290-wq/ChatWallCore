@@ -46,6 +46,8 @@ struct RenderSession {
     uint64_t textureUpdates = 0;
     WlcGlesRendererSession renderer;
     uint64_t blurScratchBytes = 0;
+    uint32_t blurScratchWidth = 0;
+    uint32_t blurScratchHeight = 0;
     bool frameActive = false;
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
@@ -144,8 +146,10 @@ void destroySession(RenderSession* session) {
         }
         session->resources.renderTargetPool.clear();
         session->resources.renderTargetPoolBytes = 0;
-        session->renderer.destroyBlur();
+        session->renderer.releaseBlurResources();
         session->blurScratchBytes = 0;
+        session->blurScratchWidth = 0;
+        session->blurScratchHeight = 0;
         for (auto& entry : session->resources.textures) {
             if (entry.second.backendTexture != 0) {
                 session->renderer.destroyTextures(&entry.second.backendTexture, 1);
@@ -903,10 +907,11 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
         setLastError("Gaussian blur scratch target exceeds the 64 MiB limit");
         return false;
     }
-    if (session->renderer.blurWidth() != width || session->renderer.blurHeight() != height) {
-        session->renderer.destroyBlurScratch();
+    if (session->blurScratchWidth != width || session->blurScratchHeight != height) {
         session->resources.release_active_bytes(session->blurScratchBytes);
         session->blurScratchBytes = 0;
+        session->blurScratchWidth = 0;
+        session->blurScratchHeight = 0;
         if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
             setLastError("Session GPU texture budget exceeded by Gaussian blur scratch target");
             return false;
@@ -915,6 +920,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             return false;
         }
         session->blurScratchBytes = bytes;
+        session->blurScratchWidth = width;
+        session->blurScratchHeight = height;
         session->resources.add_active_bytes(bytes);
     }
 
