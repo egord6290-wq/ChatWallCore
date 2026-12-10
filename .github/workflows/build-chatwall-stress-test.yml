@@ -86,7 +86,8 @@ jobs:
           assert "new_view.setSurfaceTextureListener(callbacks)" in plugin
           assert "SurfaceTexture Recreation Stress" in plugin
           assert "Old TextureView SurfaceTexture destruction confirmed" in plugin
-          assert "Surface detach/reattach" in plugin
+          assert "Surface rebind cycle" in plugin
+          assert "renderer recreation cycle" in plugin
           assert '_LIFECYCLE_RENDERER_CYCLES = 3' in plugin
           assert 'completed_renderer_restarts' in plugin
           assert 'renderer recreation cycle' in plugin
