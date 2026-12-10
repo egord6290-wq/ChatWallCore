@@ -210,3 +210,13 @@ Device acceptance remains separate from host packaging: verify Engine discovery,
 - All four modes retain the same normalized source region and renderer session. Channel modes continue to use the Engine channel operation.
 - Logs identify the calibration pattern and texture ID at upload, render start, and successful presentation. Host CI checks the fixed pattern marker and that Shader Lab no longer calls the distinct fit draw API.
 - Device acceptance: confirm all four modes retain the same grid boundaries, orientation markers, and framing. Color changes are expected; geometry changes are not.
+
+
+## Shader Lab channel-alpha verification
+
+The isolated Shader Lab exposes two distinct checks for red-derived alpha:
+
+- `R → Alpha` uses channel mode 2: original RGB is retained and source red becomes output alpha.
+- `Alpha Preview` uses channel mode 4: source red is displayed as opaque grayscale so the mask can be inspected independently of blending.
+
+These are separate render modes and must not be conflated. The Lab remains a standalone consumer of the validated Engine runtime API.

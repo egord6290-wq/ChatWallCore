@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.6-shader-lab-build7"
+__version__ = "0.1.7-shader-lab-build8"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -80,7 +80,7 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -266,6 +266,11 @@ class ShaderLabSession(object):
         if self.effect == "red_alpha":
             return bool(self._future(
                 "draw_channels", renderer, texture, Long(0), Integer(2), Integer(0),
+                zero, zero, one, one, zero, one,
+                zero, zero, one, one))
+        if self.effect == "alpha_preview":
+            return bool(self._future(
+                "draw_channels", renderer, texture, Long(0), Integer(4), Integer(0),
                 zero, zero, one, one, zero, one,
                 zero, zero, one, one))
         # Use the same region-quad geometry as Tint and channel modes.
@@ -592,13 +597,17 @@ class ChatWallShaderLabPlugin(BasePlugin):
             root.setPadding(16, 12, 16, 12)
 
             controls = LinearLayout(activity)
-            controls.setOrientation(LinearLayout.HORIZONTAL)
+            controls.setOrientation(LinearLayout.VERTICAL)
+            primary_controls = LinearLayout(activity)
+            primary_controls.setOrientation(LinearLayout.HORIZONTAL)
+            secondary_controls = LinearLayout(activity)
+            secondary_controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
             session.status_view.setText(String("Ожидание GLES Surface…"))
 
-            def add_effect_button(label, effect):
+            def add_effect_button(parent, label, effect):
                 button = Button(activity)
                 button.setText(String(label))
                 button.setAllCaps(False)
@@ -608,12 +617,15 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 callback = _ButtonClick(on_effect_click)
                 session.click_callbacks.append(callback)
                 button.setOnClickListener(callback)
-                controls.addView(button, LayoutParams(0, -2, 1.0))
+                parent.addView(button, LayoutParams(0, -2, 1.0))
 
-            add_effect_button("Обычный", "normal")
-            add_effect_button("Тонировка", "tint")
-            add_effect_button("Ч/Б", "grayscale")
-            add_effect_button("R → Alpha", "red_alpha")
+            add_effect_button(primary_controls, "Обычный", "normal")
+            add_effect_button(primary_controls, "Тонировка", "tint")
+            add_effect_button(primary_controls, "Ч/Б", "grayscale")
+            add_effect_button(secondary_controls, "R → Alpha", "red_alpha")
+            add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
+            controls.addView(primary_controls, LayoutParams(-1, -2))
+            controls.addView(secondary_controls, LayoutParams(-1, -2))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
