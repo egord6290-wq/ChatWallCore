@@ -3,6 +3,7 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_program.h"
+#include "wlc_gles_shader_manager.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_shader_validation.h"
@@ -42,7 +43,11 @@ bool WlcGlesCompositorAdapter::begin() {
         setError("Compositor pipeline has incomplete shader bindings");
         return false;
     }
-    wlc_gles_program_use(static_cast<GLuint>(context_.shaderProgram));
+    if (context_.shaderManager != nullptr && context_.shaderHandle != 0) {
+        if (!context_.shaderManager->bind(context_.shaderHandle)) return false;
+    } else {
+        wlc_gles_program_use(static_cast<GLuint>(context_.shaderProgram));
+    }
     return checkError("Compositor program activation failed");
 }
 
