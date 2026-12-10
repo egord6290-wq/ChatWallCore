@@ -23,7 +23,7 @@ public:
         for (uint32_t i = 0; i < count; ++i) output[i] = nextHandle++;
         return true;
     }
-    void destroyTextures(const WlcBackendTextureHandle*, uint32_t) noexcept override {}
+    bool destroyTextures(const WlcBackendTextureHandle*, uint32_t) override { return initialized; }
     bool uploadTexture(WlcBackendTextureHandle texture, const uint8_t*, uint32_t,
                        uint32_t, WlcPixelFormat, bool, double*) override {
         return initialized && texture != 0;
@@ -43,7 +43,7 @@ public:
         output->framebuffer = nextHandle++;
         return true;
     }
-    void destroyRenderTarget(const WlcRendererTarget&) noexcept override {}
+    bool destroyRenderTarget(const WlcRendererTarget&) override { return initialized; }
     bool beginRenderTarget(WlcBackendFramebufferHandle framebuffer, uint32_t width,
                            uint32_t height, float, float, float, float) override {
         return initialized && framebuffer != 0 && width && height;
