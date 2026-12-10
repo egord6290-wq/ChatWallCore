@@ -196,17 +196,13 @@ This device run validates the ResourceManager integration and the exercised GLES
 - Failed packet construction leaves the caller's output unchanged.
 - `compositor_draw_packet_smoke` validates combined geometry/mask/blend/tint state, premultiplied shader mode selection, second-mask-only compatibility, and rejection of invalid input.
 
-## Renderer backend boundary remains deferred
+## Renderer backend separation is now an active architecture goal
 
-The compositor now has a backend-neutral draw packet and command executor, with a concrete GLES adapter. Resource metadata and GPU budget accounting are separated into the ResourceManager, while GLES resource destruction remains explicit and render-thread-bound in the concrete adapters.
+The compositor draw packet/executor and backend-neutral ResourceManager are the starting points for a complete renderer boundary. The current GLES utilities are implementation details, not the final ownership boundary: native_graphics.cpp still coordinates concrete GLES resources and adapters.
 
-Keep GLES as the only rendering backend until a second backend is justified. Do not introduce a renderer-independent or Vulkan abstraction merely to generalize the current implementation. Any future backend boundary must preserve:
+The target contract and migration inventory are defined in [Renderer Backend Contract](RENDERER_BACKEND_CONTRACT.md). The separation is being implemented incrementally on top of the validated GLES path. Vulkan is explicitly out of scope until the GLES backend is fully isolated and the existing behavior is protected by host and device regression.
 
-- GLES 3.0 with GLES 2.0 fallback for the current backend;
-- existing texture formats, sampling, masks, blending, atlas, blur, and render-target behavior;
-- render-target pooling and the shared GPU memory budget;
-- render-thread affinity and deterministic resource destruction;
-- the existing public C ABI and Android integration.
+The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/compositor/blur/render-target behavior, memory accounting and pooling, render-thread affinity, deterministic cleanup, diagnostics, legacy media paths, and the public C ABI/JNI.
 
 
 ## Compositor command executor boundary
