@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.30.0";
+constexpr char kVersion[] = "0.31.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -139,22 +139,23 @@ void destroySession(RenderSession* session) {
     if (platformMakeCurrent(session)) {
         for (auto& target : session->resources.renderTargets) {
             WlcGlesRenderTargetObjects objects{};
-            objects.framebufferId = target.second;
+            objects.framebufferId = static_cast<GLuint>(target.second);
             // Texture objects are released by the following texture-registry loop.
             wlc_gles_render_target_destroy(objects);
         }
         session->resources.renderTargets.clear();
         session->renderTargetStack.clear();
         for (auto& pooled : session->resources.renderTargetPool) {
-            wlc_gles_render_target_destroy({pooled.textureId, pooled.framebufferId});
+            wlc_gles_render_target_destroy({static_cast<GLuint>(pooled.textureHandle),
+                    static_cast<GLuint>(pooled.framebufferHandle)});
         }
         session->resources.renderTargetPool.clear();
         session->resources.renderTargetPoolBytes = 0;
         wlc_gles_blur_destroy(&session->blur);
         session->blurScratchBytes = 0;
         for (auto& entry : session->resources.textures) {
-            if (entry.second.glId != 0) {
-                wlc_gles_texture_resource_delete(entry.second.glId);
+            if (entry.second.backendTexture != 0) {
+                wlc_gles_texture_resource_delete(static_cast<GLuint>(entry.second.backendTexture));
             }
         }
         session->resources.textures.clear();
@@ -563,7 +564,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
     const auto batchStart = std::chrono::steady_clock::now();
     GLuint glIds[kMaxSessionTextures] = {};
     if (!wlc_gles_texture_resource_create_batch(textureResourceContext(session),
-            count, glIds, GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE,
+            count, glIds, WlcTextureSampling{},
             "Independent texture batch initialization failed")) {
         return false;
     }
@@ -573,7 +574,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_create_batch(
         for (uint32_t i = 0; i < count; ++i) {
             const WlcTextureId handle = session->resources.nextTextureId + i;
             TextureResource resource;
-            resource.glId = glIds[i];
+            resource.backendTexture = glIds[i];
             const auto result = session->resources.textures.emplace(handle, resource);
             if (!result.second) {
                 setLastError("Duplicate texture handle during batch registration");
@@ -633,12 +634,12 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         return 0;
     }
 
-    GLuint textureId = 0;
-    GLuint framebufferId = 0;
+    WlcBackendTextureHandle textureId = 0;
+    WlcBackendFramebufferHandle framebufferId = 0;
     RenderTargetPoolEntry pooledEntry{};
     if (session->resources.take_pooled_render_target(width, height, &pooledEntry)) {
-        textureId = pooledEntry.textureId;
-        framebufferId = pooledEntry.framebufferId;
+        textureId = pooledEntry.textureHandle;
+        framebufferId = pooledEntry.framebufferHandle;
     } else {
         if (!session->resources.can_fit(bytes, kMaxSessionTextureBytes)) {
             setLastError("Session GPU texture budget exceeded (128 MiB including pooled render targets)");
@@ -655,11 +656,12 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
 
     const WlcTextureId handle = session->resources.nextTextureId++;
     if (!handle || !session->resources.nextTextureId) {
-        wlc_gles_render_target_destroy({textureId, framebufferId});
+        wlc_gles_render_target_destroy({static_cast<GLuint>(textureId),
+                static_cast<GLuint>(framebufferId)});
         setLastError("Texture handle space exhausted"); return 0;
     }
     TextureResource resource;
-    resource.glId = textureId; resource.width = width; resource.height = height;
+    resource.backendTexture = textureId; resource.width = width; resource.height = height;
     resource.allocations = 1; resource.bytes = bytes;
     resource.format = WLC_PIXEL_FORMAT_RGBA8; resource.isRenderTarget = true;
     try {
@@ -667,7 +669,8 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         session->resources.renderTargets.emplace(handle, framebufferId);
     } catch (const std::bad_alloc&) {
         session->resources.textures.erase(handle); session->resources.renderTargets.erase(handle);
-        wlc_gles_render_target_destroy({textureId, framebufferId});
+        wlc_gles_render_target_destroy({static_cast<GLuint>(textureId),
+                static_cast<GLuint>(framebufferId)});
         setLastError("Unable to register render target"); return 0;
     }
     session->resources.add_active_bytes(bytes);
@@ -703,7 +706,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
     }
     try { session->renderTargetStack.push_back(targetId); }
     catch (const std::bad_alloc&) { setLastError("Unable to grow render-target nesting stack"); return false; }
-    if (!wlc_gles_render_target_begin(renderTargetContext(session), target->second,
+    if (!wlc_gles_render_target_begin(renderTargetContext(session),
+            static_cast<GLuint>(target->second),
             texture->second.width, texture->second.height, red, green, blue, alpha)) {
         // Keep the failed target on the stack unless the previous framebuffer is
         // confirmed restored. This prevents subsequent draws from silently
@@ -721,7 +725,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
                 setLastError("Parent render target disappeared while rolling back failed begin");
                 return false;
             }
-            restoreFramebuffer = parentFbo->second;
+            restoreFramebuffer = static_cast<GLuint>(parentFbo->second);
             restoreWidth = static_cast<int32_t>(parentTexture->second.width);
             restoreHeight = static_cast<int32_t>(parentTexture->second.height);
         }
@@ -766,7 +770,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_end(WlcSessionId id)
                 || parentTexture == session->resources.textures.end()) {
             setLastError("Parent render target disappeared from the active stack"); return false;
         }
-        restoreFramebuffer = parentFbo->second;
+        restoreFramebuffer = static_cast<GLuint>(parentFbo->second);
         restoreWidth = static_cast<int32_t>(parentTexture->second.width);
         restoreHeight = static_cast<int32_t>(parentTexture->second.height);
     }
@@ -803,12 +807,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_set_sampling(
         setLastError("Unknown independent texture handle for sampling update");
         return false;
     }
-    static const GLint filters[] = {GL_NEAREST, GL_LINEAR};
-    static const GLint wraps[] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT};
-    it->second.minFilter = filters[minFilter];
-    it->second.magFilter = filters[magFilter];
-    it->second.wrapS = wraps[wrapS];
-    it->second.wrapT = wraps[wrapT];
+    it->second.sampling = {
+        static_cast<WlcTextureFilter>(minFilter),
+        static_cast<WlcTextureFilter>(magFilter),
+        static_cast<WlcTextureWrap>(wrapS),
+        static_cast<WlcTextureWrap>(wrapT)
+    };
     return true;
 }
 
@@ -853,7 +857,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_upload_format(WlcSessionId
     }
     double gpuUploadMs = 0.0;
     if (!wlc_gles_texture_resource_upload(textureResourceContext(session),
-            texture.glId, static_cast<GLsizei>(width), static_cast<GLsizei>(height),
+            static_cast<GLuint>(texture.backendTexture), static_cast<GLsizei>(width), static_cast<GLsizei>(height),
             resolvedFormat.internalFormat, resolvedFormat.externalFormat,
             resolvedFormat.type, pixels, sameStorage,
             "Independent texture update failed", "Independent texture allocation failed",
@@ -945,7 +949,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_blur(
             std::chrono::steady_clock::now() - scratchStart).count();
     WlcGlesBlurTimings blurTimings{};
     if (!wlc_gles_blur_execute(blurContext(session), &session->blur,
-            it->second.glId, session->texturePipeline.vertexBuffer, width, height, radius,
+            static_cast<GLuint>(it->second.backendTexture), session->texturePipeline.vertexBuffer, width, height, radius,
             platformWidth(session), platformHeight(session), &blurTimings)) {
         return false;
     }
@@ -969,13 +973,12 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
     if (!ensureTexturePipeline(session)) return false;
     if (!wlc_gles_texture_resource_apply_sampling(textureResourceContext(session),
-            it->second.glId, it->second.minFilter, it->second.magFilter,
-            it->second.wrapS, it->second.wrapT,
+            static_cast<GLuint>(it->second.backendTexture), it->second.sampling,
             "Invalid stored texture sampling descriptor",
             "Independent texture sampling setup failed")) {
         return false;
     }
-    return drawTextureOnSession(session, it->second.glId);
+    return drawTextureOnSession(session, static_cast<GLuint>(it->second.backendTexture));
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(
@@ -1150,18 +1153,12 @@ static bool drawTextureRegionUvTintMultiMask(
     glesContext.checkError = compositorAdapterCheckError;
 
     WlcCompositorDrawResources resources{};
-    resources.source = {it->second.glId, static_cast<int32_t>(it->second.minFilter),
-            static_cast<int32_t>(it->second.magFilter), static_cast<int32_t>(it->second.wrapS),
-            static_cast<int32_t>(it->second.wrapT)};
+    resources.source = {it->second.backendTexture, it->second.sampling};
     if (maskHandle != 0) {
-        resources.firstMask = {maskIt->second.glId, static_cast<int32_t>(maskIt->second.minFilter),
-                static_cast<int32_t>(maskIt->second.magFilter), static_cast<int32_t>(maskIt->second.wrapS),
-                static_cast<int32_t>(maskIt->second.wrapT)};
+        resources.firstMask = {maskIt->second.backendTexture, maskIt->second.sampling};
     }
     if (maskHandle2 != 0) {
-        resources.secondMask = {maskIt2->second.glId, static_cast<int32_t>(maskIt2->second.minFilter),
-                static_cast<int32_t>(maskIt2->second.magFilter), static_cast<int32_t>(maskIt2->second.wrapS),
-                static_cast<int32_t>(maskIt2->second.wrapT)};
+        resources.secondMask = {maskIt2->second.backendTexture, maskIt2->second.sampling};
     }
 
     WlcGlesCompositorAdapter glesAdapter(glesContext);
@@ -1370,18 +1367,19 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_delete(WlcSessionId id, Wl
     auto framebuffer = session->resources.renderTargets.find(handle);
     if (framebuffer != session->resources.renderTargets.end() && it->second.isRenderTarget) {
         RenderTargetPoolEntry pooled;
-        pooled.textureId = it->second.glId;
-        pooled.framebufferId = framebuffer->second;
+        pooled.textureHandle = it->second.backendTexture;
+        pooled.framebufferHandle = framebuffer->second;
         pooled.width = it->second.width;
         pooled.height = it->second.height;
         pooled.bytes = it->second.bytes;
         if (!session->resources.cache_render_target(
                 pooled, 4, 32ULL * 1024ULL * 1024ULL)) {
-            wlc_gles_render_target_destroy({it->second.glId, framebuffer->second});
+            wlc_gles_render_target_destroy({static_cast<GLuint>(it->second.backendTexture),
+                    static_cast<GLuint>(framebuffer->second)});
         }
         session->resources.renderTargets.erase(framebuffer);
-    } else if (it->second.glId) {
-        wlc_gles_texture_resource_delete(it->second.glId);
+    } else if (it->second.backendTexture) {
+        wlc_gles_texture_resource_delete(static_cast<GLuint>(it->second.backendTexture));
     }
     if (!checkGlError("Independent texture deletion failed")) return false;
     session->resources.release_active_bytes(it->second.bytes);

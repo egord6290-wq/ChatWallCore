@@ -1,15 +1,13 @@
 #pragma once
 
 #include "wlc_compositor_draw_packet.h"
+#include "wlc_graphics_resource_types.h"
 
 #include <cstdint>
 
 struct WlcCompositorTextureBinding {
-    uint32_t object = 0;
-    int32_t minFilter = 0;
-    int32_t magFilter = 0;
-    int32_t wrapS = 0;
-    int32_t wrapT = 0;
+    WlcBackendTextureHandle object = 0;
+    WlcTextureSampling sampling{};
 };
 
 struct WlcCompositorDrawResources {

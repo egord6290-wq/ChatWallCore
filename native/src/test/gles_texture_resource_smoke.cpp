@@ -2,6 +2,7 @@
 
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_graphics_resource_types.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -43,11 +44,11 @@ bool checkError(void* userData, const char* operation) {
 
 }  // namespace
 
-GLuint wlc_gles_texture_create(GLint minFilter, GLint magFilter,
-                               GLint wrapS, GLint wrapT) {
-    gFakeGl->calls.emplace_back("create:" + std::to_string(minFilter) + ":"
-            + std::to_string(magFilter) + ":" + std::to_string(wrapS) + ":"
-            + std::to_string(wrapT));
+GLuint wlc_gles_texture_create(const WlcTextureSampling& sampling) {
+    gFakeGl->calls.emplace_back("create:" + std::to_string(static_cast<int>(sampling.minFilter)) + ":"
+            + std::to_string(static_cast<int>(sampling.magFilter)) + ":"
+            + std::to_string(static_cast<int>(sampling.wrapS)) + ":"
+            + std::to_string(static_cast<int>(sampling.wrapT)));
     ++gFakeGl->createCount;
     if (gFakeGl->failAt != 0 && gFakeGl->createCount == gFakeGl->failAt) {
         return 0;
@@ -79,7 +80,7 @@ void wlc_gles_texture_allocate(GLint, GLsizei width, GLsizei height,
             + std::to_string(height));
 }
 
-bool wlc_gles_texture_apply_sampling(GLenum, GLint, GLint, GLint, GLint) {
+bool wlc_gles_texture_apply_sampling(GLenum, const WlcTextureSampling&) {
     gFakeGl->calls.emplace_back("sampling");
     return gFakeGl->samplingValid;
 }
@@ -92,7 +93,7 @@ int main() {
 
     GLuint textures[3] = {99, 99, 99};
     assert(wlc_gles_texture_resource_create_batch(
-            context, 3, textures, 1, 2, 3, 4, "batch init"));
+            context, 3, textures, WlcTextureSampling{}, "batch init"));
     assert(textures[0] == 1 && textures[1] == 2 && textures[2] == 3);
     assert(gl.createCount == 3);
     assert(state.checks.size() == 1 && state.checks[0] == "batch init");
@@ -114,7 +115,7 @@ int main() {
     state.checks.clear();
     state.error.clear();
     const bool partialFailure = wlc_gles_texture_resource_create_batch(
-            context, 3, textures, 1, 2, 3, 4, "must not run");
+            context, 3, textures, WlcTextureSampling{}, "must not run");
     assert(!partialFailure);
     assert(textures[0] == 0 && textures[1] == 0 && textures[2] == 0);
     assert(state.error == "glGenTextures failed during independent texture batch create");
@@ -129,7 +130,7 @@ int main() {
     state.error.clear();
     state.checkResult = false;
     const bool glFailure = wlc_gles_texture_resource_create_batch(
-            context, 2, textures, 1, 2, 3, 4, nullptr);
+            context, 2, textures, WlcTextureSampling{}, nullptr);
     assert(!glFailure);
     assert(textures[0] == 0 && textures[1] == 0);
     assert(state.checks.size() == 1);
@@ -159,13 +160,13 @@ int main() {
 
     gl.calls.clear();
     assert(wlc_gles_texture_resource_apply_sampling(
-            context, 7, 1, 2, 3, 4, "invalid sampling", "sampling failed"));
+            context, 7, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(gl.calls[0] == "bind:7" && gl.calls[1] == "sampling");
 
     gl.samplingValid = false;
     state.error.clear();
     assert(!wlc_gles_texture_resource_apply_sampling(
-            context, 7, 1, 2, 3, 4, "invalid sampling", "sampling failed"));
+            context, 7, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(state.error == "invalid sampling");
 
     gl.calls.clear();
@@ -178,7 +179,7 @@ int main() {
     const WlcGlesTextureResourceContext incomplete{&state, setError, nullptr};
     state.error.clear();
     assert(!wlc_gles_texture_resource_apply_sampling(
-            incomplete, 7, 1, 2, 3, 4, "invalid sampling", "sampling failed"));
+            incomplete, 7, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(state.error == "GLES texture-resource adapter has no GL error callback");
     return 0;
 }

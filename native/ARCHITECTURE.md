@@ -262,3 +262,14 @@ Keep GLES as the only rendering backend until a second backend is justified. Do 
 - The adapter does not perform GL calls, allocate resources, or own session state; it only resolves the backend format descriptor. Unsupported identifiers leave the caller's output unchanged.
 - Host smoke coverage verifies RGBA8/RGB8/R8/RG8 mappings, byte sizes, upload type, null output, and invalid identifiers.
 - Public C ABI/JNI, pixel layout semantics, upload ordering, and Consumer behavior remain unchanged.
+
+
+### Backend-neutral resource registry types
+
+- `wlc_graphics_resource_types.h` defines opaque backend texture/framebuffer handles and API-neutral texture sampling descriptors.
+- `ResourceManager` stores only opaque handles, dimensions, format metadata, sampling choices, and budget/accounting data. It no longer includes GLES headers or stores GLES enum values.
+- The compositor command contract carries the same neutral sampling descriptor. Backend sinks translate it at their own boundary.
+- `wlc_gles_texture_sampling_adapter.h/.cpp` resolves filter and wrap choices to GLES constants. Both standalone texture operations and compositor sampling use this resolver through the GLES texture layer.
+- Render-target pool bookkeeping remains backend-neutral; GLES handle narrowing occurs only when calling the concrete GLES render-target adapter.
+- Host smoke coverage verifies default and alternate filter/wrap mappings, rejects invalid descriptors without mutating output, and keeps the existing resource-manager accounting test independent of GLES headers.
+- This change does not alter public C ABI/JNI, texture sampling values, render-target pooling policy, GPU budgets, or rendering behavior.

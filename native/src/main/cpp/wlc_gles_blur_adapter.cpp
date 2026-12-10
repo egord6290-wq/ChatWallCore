@@ -113,8 +113,7 @@ bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
         return false;
     }
 
-    const GLuint texture = wlc_gles_texture_create(
-            GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+    const GLuint texture = wlc_gles_texture_create(WlcTextureSampling{});
     if (texture == 0) {
         setError(context, "Unable to create Gaussian blur scratch texture");
         return false;

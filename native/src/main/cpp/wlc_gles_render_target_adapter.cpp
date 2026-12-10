@@ -24,8 +24,7 @@ bool wlc_gles_render_target_create(const WlcGlesRenderTargetContext& context,
     if (!validContext(context)) return false;
     if (output == nullptr || width == 0 || height == 0) return false;
     WlcGlesRenderTargetObjects objects{};
-    objects.textureId = wlc_gles_texture_create(
-            GL_LINEAR, GL_LINEAR, GL_CLAMP_TO_EDGE, GL_CLAMP_TO_EDGE);
+    objects.textureId = wlc_gles_texture_create(WlcTextureSampling{});
     if (objects.textureId == 0) {
         setError(context, "glGenTextures failed for render target");
         return false;

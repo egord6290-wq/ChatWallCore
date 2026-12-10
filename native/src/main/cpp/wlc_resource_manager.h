@@ -1,39 +1,36 @@
 #pragma once
 #include "wlc_graphics.h"
-#include <GLES2/gl2.h>
+#include "wlc_graphics_resource_types.h"
 #include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
 
 struct TextureResource {
-    GLuint glId = 0;
+    WlcBackendTextureHandle backendTexture = 0;
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t allocations = 0;
     uint64_t updates = 0;
     uint64_t bytes = 0;
     int32_t format = WLC_PIXEL_FORMAT_RGBA8;
-    GLint minFilter = GL_LINEAR;
-    GLint magFilter = GL_LINEAR;
-    GLint wrapS = GL_CLAMP_TO_EDGE;
-    GLint wrapT = GL_CLAMP_TO_EDGE;
+    WlcTextureSampling sampling{};
     bool isRenderTarget = false;
 };
 
 struct RenderTargetPoolEntry {
-    GLuint textureId = 0;
-    GLuint framebufferId = 0;
+    WlcBackendTextureHandle textureHandle = 0;
+    WlcBackendFramebufferHandle framebufferHandle = 0;
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t bytes = 0;
 };
 
-/* Per-session registry and GPU budget ledger. No GLES calls or GL destruction. */
+/* Per-session registry and GPU budget ledger. No backend API types or calls. */
 class ResourceManager {
 public:
     std::unordered_map<WlcTextureId, TextureResource> textures;
-    std::unordered_map<WlcTextureId, GLuint> renderTargets;
+    std::unordered_map<WlcTextureId, WlcBackendFramebufferHandle> renderTargets;
     std::vector<RenderTargetPoolEntry> renderTargetPool;
     WlcTextureId nextTextureId = 1;
     uint64_t textureBytes = 0;
