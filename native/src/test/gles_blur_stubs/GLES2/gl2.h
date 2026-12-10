@@ -24,6 +24,7 @@ typedef float GLfloat;
 #define GL_RGBA 0x1908
 #define GL_UNSIGNED_BYTE 0x1401
 #define GL_BLEND 0x0BE2
+#define GL_COLOR_BUFFER_BIT 0x00004000
 
 typedef char GLchar;
 #define GL_VERTEX_SHADER 0x8B31

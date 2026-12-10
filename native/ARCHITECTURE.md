@@ -62,6 +62,9 @@ The native library is split into four layers. The split is intentionally increme
 - It requires an already-current GLES context on the owning render thread. It owns no framebuffer/texture objects, session, render-target stack, surface dimensions, or presentation lifecycle.
 
 ### GLES render-target adapter
+- `gles_render_target_adapter_smoke` compiles the production render-target and shared pass-state adapters against isolated host GLES stubs. It covers texture/FBO allocation failures, storage and completeness rollback, output-handle publication, explicit pair destruction, target begin/clear state, parent/default framebuffer restoration, viewport changes, GLsizei dimension-overflow rejection, and error propagation. The adapter rejects dimensions that cannot be represented by GLES `GLsizei` before issuing allocation or viewport commands.
+- The smoke validates adapter command sequencing and rollback contracts only. It does not exercise real GLES framebuffer completeness, driver state, nested-target policy, resource pooling, or rendered pixels; nesting/pooling remain in Graphics Core and ResourceManager.
+
 
 - `src/main/cpp/wlc_gles_render_target_adapter.h/.cpp` orchestrates GLES render-target resource operations: allocate RGBA8 texture storage, create and validate its framebuffer attachment, delegate begin/clear and parent/default target restoration to the shared pass-state adapter, and destroy a texture/framebuffer pair.
 - The adapter requires an already-current GLES context on the owning render thread and reports errors through narrow callbacks. It does not own session state, resource handles, the active nesting stack, pool policy, or memory accounting.

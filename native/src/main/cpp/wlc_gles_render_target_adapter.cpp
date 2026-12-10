@@ -4,6 +4,8 @@
 #include "wlc_gles_pass_state_adapter.h"
 #include "wlc_gles_texture.h"
 
+#include <limits>
+
 namespace {
 void setError(const WlcGlesRenderTargetContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
@@ -23,6 +25,12 @@ bool wlc_gles_render_target_create(const WlcGlesRenderTargetContext& context,
         uint32_t width, uint32_t height, WlcGlesRenderTargetObjects* output) {
     if (!validContext(context)) return false;
     if (output == nullptr || width == 0 || height == 0) return false;
+    const uint32_t maxDimension = static_cast<uint32_t>(
+            std::numeric_limits<GLsizei>::max());
+    if (width > maxDimension || height > maxDimension) {
+        setError(context, "Render-target dimensions exceed GLES limits");
+        return false;
+    }
     WlcGlesRenderTargetObjects objects{};
     objects.textureId = wlc_gles_texture_create(WlcTextureSampling{});
     if (objects.textureId == 0) {
@@ -68,6 +76,12 @@ bool wlc_gles_render_target_begin(const WlcGlesRenderTargetContext& context,
         float red, float green, float blue, float alpha) {
     if (!validContext(context)) return false;
     if (framebuffer == 0 || width == 0 || height == 0) return false;
+    const uint32_t maxDimension = static_cast<uint32_t>(
+            std::numeric_limits<GLsizei>::max());
+    if (width > maxDimension || height > maxDimension) {
+        setError(context, "Render-target dimensions exceed GLES limits");
+        return false;
+    }
     const WlcGlesPassStateContext stateContext{
         context.userData, context.setError, context.checkError};
     return wlc_gles_pass_state_begin_target(stateContext, framebuffer,
