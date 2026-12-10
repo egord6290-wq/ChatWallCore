@@ -228,3 +228,11 @@ These are separate render modes and must not be conflated. The Lab remains a sta
 - Report the captured draw error after frame cleanup. If the slot is empty, emit the explicit `<native last_error empty>` marker rather than an uninformative blank suffix.
 - An empty native error can indicate rejection in a higher-level Java validation guard before JNI is reached; it does not by itself prove a GLES/compositor failure.
 - Package validation checks the diagnostic snapshot and ordering relative to frame-end, as well as the isolated plugin version marker.
+
+
+## Shader Lab build 0.1.9 — isolated Gaussian blur validation
+
+- Shader Lab adds a Gaussian Blur effect using the already validated Engine runtime API `blur_texture`; it does not call private JNI or raw GLES operations.
+- The Lab lazily creates a second independent GPU texture from the same calibration Bitmap, applies radius 16 once, and draws that result. The original source texture remains untouched for the other effects.
+- A failed first attempt is retried only after re-uploading the original Bitmap, preventing accidental repeated blur of partially modified output. The blur texture is deleted with the source texture during Surface teardown.
+- This gives the standalone Shader Lab a direct visual path for validating the manager-backed separable Gaussian blur without using ChatLiveWallpapers.
