@@ -186,6 +186,8 @@ class ShaderLabSession(object):
     def _attach_and_render(self, surface_texture, width, height):
         if self.closed:
             return
+        if self.session_id > 0 or self.surface is not None:
+            self._detach_surface_worker()
         Surface = _J("android.view.Surface")
         surface = Surface(surface_texture)
         try:
@@ -340,7 +342,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
         session = self.session
         self.session = None
         if session is not None:
-            session.close()
+            try:
+                run_on_ui_thread(session.dialog.dismiss)
+            except Exception:
+                session.close()
 
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
@@ -363,6 +368,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         return runtime
 
     def open_lab(self):
+        session = None
         if self.session is not None:
             try:
                 if self.session.dialog.isShowing():
@@ -422,6 +428,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             dialog.show()
             self.log("Shader Lab opened; Engine GLES " + str(runtime.get("version", "unknown")))
         except Exception as error:
+            if session is not None:
+                session.close()
             self.log("Shader Lab open failed: " + str(error))
             try:
                 from android.widget import Toast
