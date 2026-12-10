@@ -50,7 +50,7 @@ ChatWallEngine remains the reusable plugin and owns the native renderer implemen
 
 ChatLiveWallpapers remains a consumer and is not used as a Shader System test harness.
 
-A separate **Shader Lab** plugin will consume ChatWallEngine through its public runtime API and contain only its own UI, demo scenes, and test controls. The runtime API exposes only validated high-level renderer operations (including tint and channel interpretation); it does not expose raw GL program names, uniform locations, or renderer-session internals. Shader Lab must not embed another copy of Engine DEX or native libraries, and must not depend on ChatLiveWallpapers.
+A separate **Shader Lab** plugin (`plugin/shader_lab.py`) consumes ChatWallEngine through its public runtime API. It owns only its UI, generated test texture, Surface lifecycle, and demo controls. The runtime API exposes validated high-level renderer operations (including tint and channel interpretation); it does not expose raw GL program names, uniform locations, or renderer-session internals. Shader Lab does not embed Engine DEX/native libraries and does not depend on ChatLiveWallpapers.
 
 ## Core concepts
 
@@ -137,7 +137,7 @@ Host stubs validate ownership and call sequences, not real driver compilation or
 
 ### Android/GPU validation
 
-Use Shader Lab, not ChatLiveWallpapers, for on-device visual checks. Begin with simple, isolated effects (for example: solid color, texture tint, grayscale, and UV distortion) and a small source image or generated test texture.
+Use Shader Lab, not ChatLiveWallpapers, for on-device visual checks. The first isolated lab build uses a generated 256x256 test texture and exercises normal textured drawing, GPU tint, grayscale channel interpretation, and red-channel-to-alpha. Arbitrary GLSL, UV distortion, and user-provided shader sources are not exposed by this initial consumer.
 
 Validate GLES 3.0 and GLES 2.0 fallback where available, compile/link diagnostics, uniform updates, switching effects, Surface recreation, and context-loss recovery. Distinguish normal Surface recreation from an actual EGL/GL context-loss test.
 
@@ -147,7 +147,7 @@ Validate GLES 3.0 and GLES 2.0 fallback where available, compile/link diagnostic
 2. **Shader Manager foundation** — implement bounded per-session program records/cache and strict failure cleanup on top of existing GLES utilities; add host stub tests.
 3. **Pipeline integration** — the standard textured-quad program is resolved, cached, bound, and released through the per-session Shader Manager. Its GLES2 and GLES3 sources preserve the existing shader semantics; the compositor/full-screen draw adapters keep their current geometry and uniform submission paths. Gaussian blur remains on its existing implementation for a later isolated migration.
 4. **Engine API surface** — expose existing validated texture-shader operations through the Engine runtime API additively. Keep raw GL handles, program names, and uniform locations private; no JNI/C ABI expansion is needed for operations already present in the DEX bridge.
-5. **Shader Lab** — create a separate minimal plugin consuming the Engine runtime API, with tint/channel effects and lifecycle diagnostics. No dependency on ChatLiveWallpapers.
+5. **Shader Lab** — initial separate Engine consumer implemented as `plugin/shader_lab.py`, with generated texture, tint/channel effects, and isolated Surface/renderer teardown. Broader shader demos remain gated on additional built-in shader descriptors and a future effect API.
 6. **Broader shader library** — add additional built-in shader programs and effect composition only after the manager and test client are stable.
 
 Each stage is independently testable. No stage may remove existing rendering behavior, diagnostics, media paths, or public API compatibility.
@@ -161,3 +161,78 @@ Each stage is independently testable. No stage may remove existing rendering beh
 - Context loss invalidates handles without issuing GL deletion calls on a lost context.
 - Host tests cover deterministic manager policy and failure cleanup before Shader Lab is used.
 - Shader Lab is a separate Engine consumer; ChatLiveWallpapers is untouched by shader experiments.
+
+## Shader Lab initial implementation
+
+- Plugin ID: `chatwall_shader_lab`; independent package artifact: `ChatWallShaderLab.plugin`.
+- Connects to the active `chatwall_engine` module through `get_runtime_api()` and checks runtime API version 1 plus the required high-level methods.
+- Creates its own renderer handle, TextureView/Surface, generated 256x256 checkerboard Bitmap, and GPU texture. All renderer operations are serialized on a dedicated worker.
+- Initial modes: normal textured quad, GPU tint, grayscale channel interpretation, and red-channel-to-alpha.
+- Texture handles are released before Surface detach while the session is healthy; renderer teardown is serialized after detach. Surface destruction waits for the worker's detach operation before allowing TextureView to release its SurfaceTexture.
+- The package contains only the Shader Lab Python plugin. Its packaging workflow rejects Engine DEX/native payload markers.
+- This is a visual consumer of the manager-backed standard texture pipeline, not an arbitrary GLSL editor. New shader programs and UV-distortion demos require a later descriptor/effect API stage.
+
+Device acceptance remains separate from host packaging: verify Engine discovery, each effect mode, Surface recreation, dialog close, plugin unload, and actual rendered output on Android. A normal Surface recreation must not be reported as a verified EGL context-loss recovery test.
+
+
+## Shader Lab build 0.1.1 — callback and diagnostics hardening
+
+- Fix dynamic-proxy listener constructors by invoking the generated Java proxy superclass initializer before storing Python callback/session state. This applies to TextureView, click, and dialog-dismiss listeners.
+- Add an isolated 500-entry Shader Lab log buffer with timestamps, traceback capture, a selectable in-plugin log viewer, and clipboard export. Logs cover plugin/session startup, UI effect clicks, Surface lifecycle, renderer/texture setup, frame submission, worker failures, and teardown.
+- Logging remains local to Shader Lab and does not change ChatWallEngine diagnostics or ChatLiveWallpapers.
+
+
+## Shader Lab build 0.1.2 — Activity-owned windows
+
+- Resolve the current ExteraGram Activity from `get_last_fragment().getParentActivity()`, with `LaunchActivity.instance` as a fallback.
+- Reject missing, finishing, or destroyed Activities before constructing any window.
+- Construct the Shader Lab Dialog and all child views with the live Activity context, never `ApplicationLoader.applicationContext`.
+- Use the same Activity resolver for the in-plugin diagnostic log viewer. Keep application context only for non-window services such as clipboard access.
+- This fixes the `WindowManager.BadTokenException: token null` observed when showing the Shader Lab dialog.
+
+
+## Shader Lab build 0.1.3 — explicit ARGB int overload
+
+- The checkerboard generator wraps each ARGB color as `java.lang.Integer` before calling `Paint.setColor`, forcing Android's `setColor(int)` overload. Passing a Python integer directly can bind to the packed-long Color overload on newer Android versions, which interprets the value as a ColorSpace-tagged long and throws `IllegalArgumentException: Invalid ID`.
+- Worker failures continue to surface in the dialog status and timestamped log with traceback.
+
+
+## Shader Lab build 0.1.5 — restore Java Integer bridge import
+
+- Restored `java.lang.Integer` import used by Engine runtime API bridge calls (`renderer_id`, channel arguments, draw flags and teardown). This is separate from Bitmap color painting, which continues to use the unambiguous `Paint.setARGB(a, r, g, b)` API.
+
+
+## Shader Lab build 0.1.6 — fixed calibration texture and draw geometry
+
+- Replace the repeating palette with a deterministic asymmetric 8×8 calibration pattern: per-cell colors, dark cell boundaries, and opposite-corner orientation markers.
+- Generate the Bitmap once per Shader Lab session and upload it once per Surface attachment. Effect changes reuse the same texture ID; no effect switch recreates or uploads the source image.
+- Route the Normal mode through the same validated textured-region Tint draw operation as the Tint mode, using identity RGBA multipliers. This removes the separate fit-mode geometry from the baseline comparison.
+- All four modes retain the same normalized source region and renderer session. Channel modes continue to use the Engine channel operation.
+- Logs identify the calibration pattern and texture ID at upload, render start, and successful presentation. Host CI checks the fixed pattern marker and that Shader Lab no longer calls the distinct fit draw API.
+- Device acceptance: confirm all four modes retain the same grid boundaries, orientation markers, and framing. Color changes are expected; geometry changes are not.
+
+
+## Shader Lab channel-alpha verification
+
+The isolated Shader Lab exposes two distinct checks for red-derived alpha:
+
+- `R → Alpha` uses channel mode 2: original RGB is retained and source red becomes output alpha.
+- `Alpha Preview` uses channel mode 4: source red is displayed as opaque grayscale so the mask can be inspected independently of blending.
+
+These are separate render modes and must not be conflated. The Lab remains a standalone consumer of the validated Engine runtime API.
+
+
+## Shader Lab build 0.1.8 — preserve draw diagnostics
+
+- Snapshot the native `last_error` immediately when a draw operation returns false and retain that value through frame finalization. The native frame-end entry point clears the shared error slot, so the snapshot must precede it.
+- Report the captured draw error after frame cleanup. If the slot is empty, emit the explicit `<native last_error empty>` marker rather than an uninformative blank suffix.
+- An empty native error can indicate rejection in a higher-level Java validation guard before JNI is reached; it does not by itself prove a GLES/compositor failure.
+- Package validation checks the diagnostic snapshot and ordering relative to frame-end, as well as the isolated plugin version marker.
+
+
+## Shader Lab build 0.1.9 — isolated Gaussian blur validation
+
+- Shader Lab adds a Gaussian Blur effect using the already validated Engine runtime API `blur_texture`; it does not call private JNI or raw GLES operations.
+- The Lab lazily creates a second independent GPU texture from the same calibration Bitmap, applies radius 16 once, and draws that result. The original source texture remains untouched for the other effects.
+- A failed first attempt is retried only after re-uploading the original Bitmap, preventing accidental repeated blur of partially modified output. The blur texture is deleted with the source texture during Surface teardown.
+- This gives the standalone Shader Lab a direct visual path for validating the manager-backed separable Gaussian blur without using ChatLiveWallpapers.

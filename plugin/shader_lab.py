@@ -1,0 +1,724 @@
+# -*- coding: utf-8 -*-
+"""Shader Lab — isolated visual consumer of the installed ChatWallEngine runtime API."""
+import datetime
+import queue
+import sys
+import threading
+import traceback
+
+from android_utils import run_on_ui_thread
+from base_plugin import BasePlugin
+from android.content import ClipData
+from java import dynamic_proxy, jclass
+from java.lang import Float, Integer, Long, String
+from org.telegram.messenger import ApplicationLoader
+from ui.settings import Divider, Header, Text
+
+
+__id__ = "chatwall_shader_lab"
+__name__ = "ChatWall Shader Lab"
+__description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
+__author__ = "@DeathSpank17"
+__version__ = "0.1.9-shader-lab-build10"
+__min_version__ = "13.2.2"
+__category__ = "libraries"
+__icon__ = "ChatWallCorePlugins/0"
+
+
+_JC = {}
+
+
+def _J(name):
+    value = _JC.get(name)
+    if value is None:
+        value = jclass(name)
+        _JC[name] = value
+    return value
+
+
+_TextureListener = _J("android.view.TextureView$SurfaceTextureListener")
+_ClickListener = _J("android.view.View$OnClickListener")
+_DismissListener = _J("android.content.DialogInterface$OnDismissListener")
+
+
+class _TextureCallbacks(dynamic_proxy(_TextureListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        self.session.on_surface_available(surface_texture, width, height)
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        self.session.on_surface_size_changed(width, height)
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        return self.session.on_surface_destroyed()
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
+
+
+class _ButtonClick(dynamic_proxy(_ClickListener)):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def onClick(self, view):
+        self.callback()
+
+
+class _DialogDismiss(dynamic_proxy(_DismissListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onDismiss(self, dialog):
+        self.session.close()
+
+
+class ShaderLabSession(object):
+    """Owns only its UI, render worker, renderer handle, and test texture."""
+
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur")
+
+    def __init__(self, plugin, runtime_api, dialog):
+        self.plugin = plugin
+        self.api = runtime_api["native_api"]
+        self.dialog = dialog
+        self.context = plugin.ctx
+        self.renderer_id = int(self.api["create_renderer"].invoke(None))
+        if self.renderer_id <= 0:
+            raise RuntimeError("ChatWallEngine could not create a renderer")
+        self.session_id = 0
+        self.texture_id = 0
+        self.blur_texture_id = 0
+        self.blur_ready = False
+        self.surface = None
+        self.bitmap = None
+        self.texture_view = None
+        self.status_view = None
+        self.effect = "normal"
+        self.closed = False
+        self.lock = threading.RLock()
+        self.ops = queue.Queue()
+        self.worker = threading.Thread(target=self._worker_loop, name="ShaderLabRender", daemon=True)
+        self.worker.start()
+        self.texture_callbacks = _TextureCallbacks(self)
+        self.dismiss_callback = _DialogDismiss(self)
+        self.click_callbacks = []
+        self.log("Session created; renderer_id=" + str(self.renderer_id))
+
+    def log(self, message):
+        self.plugin.log("[ShaderLab] " + str(message))
+
+    def set_status(self, message):
+        text = str(message)
+        def update():
+            try:
+                if self.status_view is not None:
+                    self.status_view.setText(String(text))
+            except Exception:
+                pass
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def enqueue(self, function, *args):
+        with self.lock:
+            if not self.closed:
+                self.ops.put((function, args))
+
+    def _worker_loop(self):
+        while True:
+            item = self.ops.get()
+            if item is None:
+                return
+            function, args = item
+            try:
+                function(*args)
+            except Exception as error:
+                self.log("ERROR: worker operation failed: " + str(error))
+                self.plugin.log_exception("Worker traceback", error)
+                self.set_status("Ошибка: " + str(error))
+
+    def _invoke(self, name, *args):
+        method = self.api.get(name)
+        if method is None:
+            raise RuntimeError("ChatWallEngine API method is missing: " + name)
+        return method.invoke(None, *args)
+
+    def _future(self, name, *args):
+        future = self._invoke(name, *args)
+        if future is None:
+            raise RuntimeError("Engine returned no Future for " + name)
+        return future.get()
+
+    def _make_test_bitmap(self):
+        Bitmap = _J("android.graphics.Bitmap")
+        Config = _J("android.graphics.Bitmap$Config")
+        Canvas = _J("android.graphics.Canvas")
+        Paint = _J("android.graphics.Paint")
+        bitmap = Bitmap.createBitmap(256, 256, Config.ARGB_8888)
+        canvas = Canvas(bitmap)
+        paint = Paint()
+
+        # Fixed asymmetric calibration pattern: every tile has its own color,
+        # with dark separators and orientation markers. Generated once per
+        # session and reused for every effect switch.
+        for y in range(8):
+            for x in range(8):
+                red = 32 + ((x * 29 + y * 11) % 192)
+                green = 32 + ((x * 13 + y * 37) % 192)
+                blue = 32 + ((x * 47 + y * 7) % 192)
+                paint.setARGB(255, red, green, blue)
+                canvas.drawRect(float(x * 32), float(y * 32),
+                                float((x + 1) * 32), float((y + 1) * 32), paint)
+
+        paint.setARGB(255, 18, 18, 18)
+        for edge in range(9):
+            pos = float(edge * 32)
+            canvas.drawRect(pos - 1.0, 0.0, pos + 1.0, 256.0, paint)
+            canvas.drawRect(0.0, pos - 1.0, 256.0, pos + 1.0, paint)
+
+        # Orientation markers: white at top-left, black at bottom-right.
+        paint.setARGB(255, 255, 255, 255)
+        canvas.drawRect(5.0, 5.0, 17.0, 17.0, paint)
+        paint.setARGB(255, 0, 0, 0)
+        canvas.drawRect(239.0, 239.0, 251.0, 251.0, paint)
+        return bitmap
+
+    def on_surface_available(self, surface_texture, width, height):
+        self.log("Surface available: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._attach_and_render, surface_texture, int(width), int(height))
+
+    def on_surface_size_changed(self, width, height):
+        self.log("Surface size changed: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._render)
+
+    def on_surface_destroyed(self):
+        self.log("Surface destroyed callback")
+        completed = threading.Event()
+        with self.lock:
+            already_closing = self.closed
+            if not already_closing:
+                self.ops.put((self._detach_surface_worker, (completed,)))
+        # TextureView may release its SurfaceTexture after this callback returns.
+        if already_closing:
+            self.worker.join(5.0)
+        else:
+            completed.wait(5.0)
+        return True
+
+    def _attach_and_render(self, surface_texture, width, height):
+        if self.closed:
+            return
+        self.log("Attaching renderer to Surface")
+        if self.session_id > 0 or self.surface is not None:
+            self._detach_surface_worker()
+        Surface = _J("android.view.Surface")
+        surface = Surface(surface_texture)
+        try:
+            attached = int(self._future("attach_surface", Integer(self.renderer_id), surface))
+            if attached <= 0:
+                raise RuntimeError("EGL Surface attach failed")
+            self.surface = surface
+            self.session_id = attached
+            self.log("Surface attached; session_id=" + str(self.session_id))
+            self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+            if self.texture_id <= 0:
+                raise RuntimeError("GPU texture allocation failed")
+            if self.bitmap is None:
+                self.bitmap = self._make_test_bitmap()
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(self.texture_id), self.bitmap))
+            if not uploaded:
+                raise RuntimeError("Test texture upload failed")
+            self.log("Test texture uploaded: texture_id=%d size=256x256 pattern=calibration-8x8-v2" % self.texture_id)
+            self.set_status("GLES готов. Активный эффект: " + self.effect)
+            self._render()
+        except Exception:
+            try:
+                self._detach_surface_worker()
+            except Exception as cleanup_error:
+                self.log("attach rollback warning: " + str(cleanup_error))
+            if self.surface is None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+            raise
+
+    def _prepare_blur_effect(self):
+        if self.blur_texture_id <= 0:
+            self.blur_texture_id = int(self._future(
+                "create_texture", Integer(self.renderer_id)))
+            if self.blur_texture_id <= 0:
+                raise RuntimeError("Gaussian blur test texture allocation failed")
+            self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
+        # Restore the original pixels before each first attempt. If a previous
+        # blur operation failed part-way through, a retry must not blur its output.
+        uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                     Long(self.blur_texture_id), self.bitmap))
+        if not uploaded:
+            raise RuntimeError("Gaussian blur source upload failed: " + self._read_last_error())
+        blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                    Long(self.blur_texture_id), Integer(16)))
+        if not blurred:
+            raise RuntimeError("Gaussian blur failed: " + self._read_last_error())
+        self.blur_ready = True
+        self.log("Gaussian blur completed: texture_id=%d radius=16 (two separable iterations)" %
+                 self.blur_texture_id)
+
+    def _draw_effect(self):
+        renderer = Integer(self.renderer_id)
+        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
+        texture = Long(active_texture)
+        zero = Float(0.0)
+        one = Float(1.0)
+        if self.effect == "gaussian_blur":
+            return bool(self._future(
+                "draw_texture_tint", renderer, texture,
+                zero, zero, one, one, zero, one,
+                one, one, one, one))
+        if self.effect == "tint":
+            return bool(self._future(
+                "draw_texture_tint", renderer, texture,
+                zero, zero, one, one, zero, one,
+                Float(0.62), Float(0.84), Float(1.0), one))
+        if self.effect == "grayscale":
+            return bool(self._future(
+                "draw_channels", renderer, texture, Long(0), Integer(1), Integer(0),
+                zero, zero, one, one, zero, one,
+                zero, zero, one, one))
+        if self.effect == "red_alpha":
+            return bool(self._future(
+                "draw_channels", renderer, texture, Long(0), Integer(2), Integer(0),
+                zero, zero, one, one, zero, one,
+                zero, zero, one, one))
+        if self.effect == "alpha_preview":
+            return bool(self._future(
+                "draw_channels", renderer, texture, Long(0), Integer(4), Integer(0),
+                zero, zero, one, one, zero, one,
+                zero, zero, one, one))
+        # Use the same region-quad geometry as Tint and channel modes.
+        # White multipliers preserve the source pixels unchanged.
+        return bool(self._future(
+            "draw_texture_tint", renderer, texture,
+            zero, zero, one, one, zero, one,
+            one, one, one, one))
+
+    def _read_last_error(self):
+        try:
+            message = str(self._invoke("last_error"))
+        except Exception as error:
+            return "Unable to read native last_error: " + str(error)
+        return message if message else "<native last_error empty>"
+
+    def _render(self):
+        if self.closed or self.session_id <= 0 or self.texture_id <= 0:
+            self.log("Render skipped: session/texture is not ready")
+            return
+        self.log("Render begin; effect=%s; texture_id=%d; pattern=calibration-8x8-v2" % (
+            self.effect, self.texture_id))
+        renderer = Integer(self.renderer_id)
+        if self.effect == "gaussian_blur" and not self.blur_ready:
+            self._prepare_blur_effect()
+        begun = bool(self._future("frame_begin", renderer,
+                                  Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
+        if not begun:
+            raise RuntimeError("Frame begin failed: " + self._read_last_error())
+        drawn = False
+        draw_error = None
+        try:
+            drawn = self._draw_effect()
+            if not drawn:
+                # frame_end clears the native last-error slot, so snapshot the
+                # draw failure before presenting/closing the frame.
+                draw_error = self._read_last_error()
+        finally:
+            presented = bool(self._future("frame_end", renderer))
+        if not drawn:
+            raise RuntimeError("Shader draw failed: " + str(draw_error))
+        if not presented:
+            raise RuntimeError("Frame presentation failed: " + self._read_last_error())
+        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
+        self.log("Frame presented; effect=%s; texture_id=%d" % (
+            self.effect, active_texture))
+        self.set_status("GLES · " + self.effect + " · frame presented")
+
+    def select_effect(self, effect):
+        if effect not in self.EFFECTS:
+            return
+        with self.lock:
+            if self.closed:
+                return
+            self.effect = effect
+        self.log("Effect selected: " + effect)
+        self.set_status("Переключение эффекта: " + effect)
+        self.enqueue(self._render)
+
+    def _delete_texture_worker(self):
+        for label, texture_id in (("source", self.texture_id),
+                                  ("blur", self.blur_texture_id)):
+            if self.session_id > 0 and texture_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
+                except Exception as error:
+                    self.log(label + " texture release warning: " + str(error))
+        self.texture_id = 0
+        self.blur_texture_id = 0
+        self.blur_ready = False
+
+    def _detach_surface_worker(self, completed=None):
+        try:
+            self._delete_texture_worker()
+            if self.session_id > 0:
+                try:
+                    self._future("detach_surface", Integer(self.renderer_id))
+                finally:
+                    self.session_id = 0
+            if self.surface is not None:
+                try:
+                    self.surface.release()
+                except Exception:
+                    pass
+                self.surface = None
+        finally:
+            if completed is not None:
+                completed.set()
+
+    def _shutdown_worker(self):
+        self._detach_surface_worker()
+        if self.renderer_id > 0:
+            try:
+                self._invoke("destroy_renderer", Integer(self.renderer_id))
+            except Exception as error:
+                self.log("renderer destroy warning: " + str(error))
+            self.renderer_id = 0
+        if self.bitmap is not None:
+            try:
+                self.bitmap.recycle()
+            except Exception:
+                pass
+            self.bitmap = None
+
+    def close(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.log("Session close requested")
+            self.closed = True
+            self.ops.put((self._shutdown_worker, ()))
+            self.ops.put(None)
+
+
+class ChatWallShaderLabPlugin(BasePlugin):
+    def __init__(self):
+        super().__init__()
+        self.ctx = None
+        self.session = None
+        self._log_lock = threading.RLock()
+        self._log_lines = []
+        self._log_view = None
+        self._log_scroll = None
+        self._logs_dialog = None
+        self._logs_close_listener = None
+
+    def log(self, message):
+        line = datetime.datetime.now().strftime("%H:%M:%S") + " " + str(message)
+        try:
+            super().log(line)
+        except Exception:
+            pass
+        try:
+            with self._log_lock:
+                self._log_lines.append(line)
+                if len(self._log_lines) > 500:
+                    self._log_lines = self._log_lines[-500:]
+            self._refresh_log_view()
+        except Exception:
+            pass
+
+    def log_exception(self, message, error):
+        self.log("ERROR: " + str(message) + ": " + str(error))
+        details = traceback.format_exc()
+        if details and details.strip() != "NoneType: None":
+            for line in details.rstrip().splitlines():
+                self.log("TRACE: " + line)
+
+    def _refresh_log_view(self):
+        if self._log_view is None:
+            return
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+        def update():
+            try:
+                if self._log_view is not None:
+                    self._log_view.setText(String(content))
+                    if self._log_scroll is not None:
+                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+            except Exception:
+                pass
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def _show_logs_dialog(self, context):
+        try:
+            if self._logs_dialog is not None and self._logs_dialog.isShowing():
+                return
+        except Exception:
+            pass
+        Dialog = _J("android.app.Dialog")
+        LinearLayout = _J("android.widget.LinearLayout")
+        Button = _J("android.widget.Button")
+        ScrollView = _J("android.widget.ScrollView")
+        TextView = _J("android.widget.TextView")
+        LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+        dialog = Dialog(context)
+        dialog.setTitle(String("ChatWall Shader Lab — логи"))
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        heading = TextView(context)
+        heading.setText(String("Диагностические логи Shader Lab"))
+        heading.setTextSize(18)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LayoutParams(-1, -2))
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LayoutParams(-1, 0, 1.0))
+        buttons = LinearLayout(context)
+        buttons.setOrientation(LinearLayout.HORIZONTAL)
+        copy_button = Button(context)
+        copy_button.setText(String("Копировать"))
+        copy_button.setAllCaps(False)
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(close_button, LayoutParams(0, -2, 1.0))
+        root.addView(buttons, LayoutParams(-1, -2))
+
+        plugin = self
+        class CopyLogsClickListener(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                plugin._copy_logs(context)
+
+        class CloseLogsClickListener(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                try:
+                    dialog.dismiss()
+                except Exception:
+                    pass
+                if plugin._logs_dialog is dialog:
+                    plugin._logs_dialog = None
+                    plugin._log_view = None
+                    plugin._log_scroll = None
+
+        copy_listener = CopyLogsClickListener()
+        close_listener = CloseLogsClickListener()
+        copy_button.setOnClickListener(copy_listener)
+        close_button.setOnClickListener(close_listener)
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+        self._logs_dialog = dialog
+        self._logs_close_listener = close_listener
+        self._logs_copy_listener = copy_listener
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("Открыт просмотр логов.")
+
+    def _copy_logs(self, context):
+        try:
+            with self._log_lock:
+                content = "\n".join(self._log_lines)
+            if not content:
+                content = "ChatWall Shader Lab: лог пуст."
+            clipboard = context.getSystemService(String("clipboard"))
+            clipboard.setPrimaryClip(ClipData.newPlainText(
+                String("ChatWall Shader Lab logs"), String(content)))
+            self.log("Логи скопированы в буфер обмена (" + str(len(content)) + " символов).")
+        except Exception as error:
+            self.log_exception("Не удалось скопировать логи", error)
+
+    def _activity(self):
+        """Return a live Activity; applicationContext cannot own Dialog windows."""
+        from client_utils import get_last_fragment
+        fragment = get_last_fragment()
+        activity = fragment.getParentActivity() if fragment is not None else None
+        source = "active fragment"
+        if activity is None:
+            activity = _J("org.telegram.ui.LaunchActivity").instance
+            source = "LaunchActivity.instance"
+        if activity is None:
+            raise RuntimeError("Нет активной Activity ExteraGram для показа окна")
+        if activity.isFinishing():
+            raise RuntimeError("Activity ExteraGram уже завершает работу")
+        try:
+            if activity.isDestroyed():
+                raise RuntimeError("Activity ExteraGram уже уничтожена")
+        except AttributeError:
+            pass
+        self.log("Resolved UI Activity from " + source)
+        return activity
+
+    def _open_logs_from_settings(self):
+        try:
+            activity = self._activity()
+            self._show_logs_dialog(activity)
+        except Exception as error:
+            self.log_exception("Не удалось открыть просмотр логов", error)
+
+    def on_plugin_load(self):
+        self.ctx = ApplicationLoader.applicationContext
+        self.log("Shader Lab plugin loaded; version " + str(__version__))
+
+    def on_plugin_unload(self):
+        session = self.session
+        self.session = None
+        if session is not None:
+            self.log("Plugin unload: closing active Shader Lab session")
+            try:
+                run_on_ui_thread(session.dialog.dismiss)
+            except Exception:
+                pass
+            session.close()
+        self.log("Shader Lab plugin unloaded")
+
+    def _runtime_api(self):
+        module = sys.modules.get("chatwall_engine")
+        engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        getter = getattr(engine, "get_runtime_api", None) if engine is not None else None
+        runtime = getter() if callable(getter) else None
+        if not isinstance(runtime, dict):
+            raise RuntimeError("Сначала включи отдельный плагин ChatWallEngine")
+        if int(runtime.get("api_version", 0)) != 1:
+            raise RuntimeError("Неподдерживаемая версия Engine API")
+        api = runtime.get("native_api")
+        required = ("create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+                    "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels", "blur_texture",
+                    "frame_end", "delete_texture", "detach_surface", "destroy_renderer")
+        if not isinstance(api, dict):
+            raise RuntimeError("Engine native API недоступен")
+        missing = [name for name in required if name not in api]
+        if missing:
+            raise RuntimeError("Обнови ChatWallEngine: отсутствуют API " + ", ".join(missing))
+        return runtime
+
+    def open_lab(self):
+        session = None
+        if self.session is not None:
+            try:
+                if self.session.dialog.isShowing():
+                    return
+            except Exception:
+                pass
+            self.session.close()
+            self.session = None
+        activity = None
+        try:
+            activity = self._activity()
+            runtime = self._runtime_api()
+            self.log("Engine runtime API connected; version=" + str(runtime.get("version", "unknown")))
+            Dialog = _J("android.app.Dialog")
+            LinearLayout = _J("android.widget.LinearLayout")
+            Button = _J("android.widget.Button")
+            TextView = _J("android.widget.TextView")
+            TextureView = _J("android.view.TextureView")
+            LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+
+            dialog = Dialog(activity)
+            dialog.setTitle(String("ChatWall Shader Lab"))
+            root = LinearLayout(activity)
+            root.setOrientation(LinearLayout.VERTICAL)
+            root.setPadding(16, 12, 16, 12)
+
+            controls = LinearLayout(activity)
+            controls.setOrientation(LinearLayout.VERTICAL)
+            primary_controls = LinearLayout(activity)
+            primary_controls.setOrientation(LinearLayout.HORIZONTAL)
+            secondary_controls = LinearLayout(activity)
+            secondary_controls.setOrientation(LinearLayout.HORIZONTAL)
+            session = ShaderLabSession(self, runtime, dialog)
+            session.status_view = TextView(activity)
+            session.status_view.setTextSize(12)
+            session.status_view.setText(String("Ожидание GLES Surface…"))
+
+            def add_effect_button(parent, label, effect):
+                button = Button(activity)
+                button.setText(String(label))
+                button.setAllCaps(False)
+                def on_effect_click(selected=effect):
+                    self.log("UI click: effect=" + selected)
+                    session.select_effect(selected)
+                callback = _ButtonClick(on_effect_click)
+                session.click_callbacks.append(callback)
+                button.setOnClickListener(callback)
+                parent.addView(button, LayoutParams(0, -2, 1.0))
+
+            add_effect_button(primary_controls, "Обычный", "normal")
+            add_effect_button(primary_controls, "Тонировка", "tint")
+            add_effect_button(primary_controls, "Ч/Б", "grayscale")
+            add_effect_button(secondary_controls, "R → Alpha", "red_alpha")
+            add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
+            add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
+            controls.addView(primary_controls, LayoutParams(-1, -2))
+            controls.addView(secondary_controls, LayoutParams(-1, -2))
+
+            texture_view = TextureView(activity)
+            texture_view.setOpaque(True)
+            texture_view.setSurfaceTextureListener(session.texture_callbacks)
+            session.texture_view = texture_view
+
+            root.addView(controls, LayoutParams(-1, -2))
+            root.addView(texture_view, LayoutParams(-1, 0, 1.0))
+            root.addView(session.status_view, LayoutParams(-1, -2))
+            dialog.setContentView(root)
+            dialog.setOnDismissListener(session.dismiss_callback)
+            session.dialog = dialog
+            self.session = session
+            dialog.show()
+            self.log("Shader Lab opened; Engine GLES " + str(runtime.get("version", "unknown")))
+        except Exception as error:
+            if session is not None:
+                session.close()
+            self.log_exception("Shader Lab open failed", error)
+            try:
+                from android.widget import Toast
+                Toast.makeText(activity if activity is not None else self.ctx, String(str(error)), Toast.LENGTH_LONG).show()
+            except Exception:
+                pass
+
+    def create_settings(self):
+        return [
+            Header(text="ChatWall Shader Lab"),
+            Text(
+                text="Открыть изолированную GPU-песочницу",
+                subtext="Обычный вывод, оттенок, grayscale и red-to-alpha. Требуется ChatWallEngine.",
+                on_click=lambda *args: run_on_ui_thread(self.open_lab),
+            ),
+            Divider(),
+            Text(
+                text="Просмотр диагностических логов",
+                icon="msg_info",
+                on_click=lambda _: self._open_logs_from_settings(),
+            ),
+            Text(
+                text="Скопировать диагностические логи",
+                icon="msg_copy",
+                on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
+            ),
+            Divider(),
+            Text(text="Плагин не изменяет ChatLiveWallpapers и не содержит копию Engine DEX/native."),
+        ]
