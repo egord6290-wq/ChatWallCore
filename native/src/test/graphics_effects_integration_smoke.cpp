@@ -212,6 +212,8 @@ int main() {
             && trace.passIds[2] == "gaussian_blur");
     CHECK(trace.inputs[0] != 0 && trace.inputs[1] == trace.outputs[0]
             && trace.inputs[2] == trace.outputs[1]);
+    CHECK(trace.inputOrigins.size() == 3 && !trace.inputOrigins[0]
+            && trace.inputOrigins[1] && trace.inputOrigins[2]);
     CHECK(trace.auxiliary.size() == 1);
     CHECK(trace.auxiliary[0] != trace.outputs[0]
             && trace.auxiliary[0] != trace.outputs[1]
