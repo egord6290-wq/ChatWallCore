@@ -84,20 +84,18 @@ int main() {
         {"gaussian_blur", 1, nullptr, 0, 1}
     };
 
-    // Three passes reserve two intermediates before drawing and ping-pong.
+    // Three passes reserve two chain targets plus one auxiliary target for Blur.
     Trace success{};
     auto result = wlc_effects_execute(makeContext(&success), makeExecution(passes, 3));
     CHECK(result.status == WlcEffectsResult::Success);
     CHECK(result.outputTexture == 2 && result.completedPasses == 3);
-    CHECK(success.acquireCalls == 2 && success.releaseCalls == 2);
+    CHECK(success.acquireCalls == 3 && success.releaseCalls == 3);
     CHECK(success.passCalls == 3 && success.restoreCalls == 1);
     CHECK(success.inputs[0] == 1);
     CHECK(success.inputs[1] == success.outputs[0]);
     CHECK(success.inputs[2] == success.outputs[1]);
     CHECK(success.outputs[0] != success.outputs[1]);
     CHECK(success.outputs[2] == 2);
-    CHECK(success.acquireCalls == 3);
-    CHECK(success.releaseCalls == 3);
 
     // One pass needs no scratch allocation.
     Trace one{};
@@ -132,14 +130,14 @@ int main() {
     result = wlc_effects_execute(makeContext(&passFailure), makeExecution(passes, 3));
     CHECK(result.status == WlcEffectsResult::PassExecutionFailed);
     CHECK(result.outputTexture == 0 && result.completedPasses == 1);
-    CHECK(passFailure.restoreCalls == 1 && passFailure.releaseCalls == 2);
+    CHECK(passFailure.restoreCalls == 1 && passFailure.releaseCalls == 3);
 
     // Restoration failure prevents publishing the output.
     Trace restoreFailure{};
     restoreFailure.failRestore = true;
     result = wlc_effects_execute(makeContext(&restoreFailure), makeExecution(passes, 3));
     CHECK(result.status == WlcEffectsResult::ParentRestoreFailed);
-    CHECK(result.outputTexture == 0 && restoreFailure.releaseCalls == 2);
+    CHECK(result.outputTexture == 0 && restoreFailure.releaseCalls == 3);
 
     // Invalid pass metadata and non-finite parameters are rejected before
     // acquiring resources or issuing a draw.
