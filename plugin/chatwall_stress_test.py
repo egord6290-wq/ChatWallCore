@@ -577,6 +577,8 @@ class StressTestSession(object):
             with self.lock:
                 self.surface_recreation_waiting = False
                 self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
             raise RuntimeError("New TextureView did not produce SurfaceTexture within 8 seconds.")
         if ui_error:
             with self.lock:
