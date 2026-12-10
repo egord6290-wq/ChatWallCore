@@ -45,3 +45,9 @@ void glLinkProgram(GLuint program);
 void glGetProgramiv(GLuint program, GLenum pname, GLint* params);
 void glGetProgramInfoLog(GLuint program, GLsizei maxLength, GLsizei* length, GLchar* infoLog);
 void glDeleteProgram(GLuint program);
+
+void glEnableVertexAttribArray(GLuint index);
+void glDisableVertexAttribArray(GLuint index);
+void glVertexAttribPointer(GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, const void* pointer);
+void glDrawArrays(GLenum mode, GLint first, GLsizei count);
+
