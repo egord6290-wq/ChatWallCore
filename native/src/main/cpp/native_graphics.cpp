@@ -33,7 +33,6 @@ constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
 
 struct RenderSession {
     WlcGraphicsPlatform platform{};
-    bool supportsEs3 = false;
     std::thread::id ownerThread;
     uint32_t textureWidth = 0;
     uint32_t textureHeight = 0;
@@ -254,7 +253,7 @@ extern "C" WLC_GRAPHICS_API const char* wlc_graphics_version(void) {
 
 
 extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
-        const WlcGraphicsPlatform* platform, bool supports_es3,
+        const WlcGraphicsPlatform* platform,
         WlcRendererBackendFactory rendererFactory) {
     clearLastError();
     if (platform == nullptr) {
@@ -271,7 +270,6 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
         return 0;
     }
     session->platform = *platform;
-    session->supportsEs3 = supports_es3;
     session->ownerThread = std::this_thread::get_id();
     if (rendererFactory != nullptr) {
         session->renderer.reset(rendererFactory());
@@ -295,7 +293,7 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
         return 0;
     }
 
-    if (!session->renderer->initialize(rendererBackendContext(session), session->supportsEs3)) {
+    if (!session->renderer->initialize(rendererBackendContext(session))) {
         setLastError("Unable to initialize the renderer backend");
         destroySession(session);
         return 0;
