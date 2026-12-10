@@ -166,7 +166,7 @@ int main() {
     gl.samplingValid = false;
     state.error.clear();
     assert(!wlc_gles_texture_resource_apply_sampling(
-            context, 7, 1, 2, 3, 4, "invalid sampling", "sampling failed"));
+            context, 7, WlcTextureSampling{}, "invalid sampling", "sampling failed"));
     assert(state.error == "invalid sampling");
 
     gl.calls.clear();
