@@ -295,9 +295,6 @@ class StressTestSession(object):
             if self.lifecycle_stress_queued or self.lifecycle_stress_active:
                 self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
                 return
-            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
-                self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
-                return
             self.texture_stress_queued = True
             self.ops.put((self._run_texture_stress, ()))
 
