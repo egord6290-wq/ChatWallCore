@@ -7,7 +7,7 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.1.3-shader-lab-build4"',
+    '__version__ = "0.1.4-shader-lab-build5"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
