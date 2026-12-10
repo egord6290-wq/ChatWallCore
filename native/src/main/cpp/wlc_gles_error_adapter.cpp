@@ -19,12 +19,15 @@ bool wlc_gles_error_check(
     if (error == GL_NO_ERROR) return true;
 
     char message[192];
-    std::snprintf(message, sizeof(message), "%s (OpenGL ES error 0x%04x)",
+    const bool contextLost = error == static_cast<GLenum>(0x0507);
+    std::snprintf(message, sizeof(message),
+                  contextLost ? "%s (GL_CONTEXT_LOST, OpenGL ES error 0x%04x)"
+                              : "%s (OpenGL ES error 0x%04x)",
                   operation == nullptr ? "OpenGL ES operation failed" : operation,
                   static_cast<unsigned int>(error));
     context.setError(context.userData, message);
     context.logError(context.userData, message);
-    if (error == static_cast<GLenum>(0x0507)) {
+    if (contextLost) {
         if (context.markContextLost != nullptr) context.markContextLost(context.userData);
         return false;
     }
