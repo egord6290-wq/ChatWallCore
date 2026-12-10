@@ -65,6 +65,15 @@ if(NOT ANDROID)
         add_test(NAME ${target} COMMAND ${target})
     endfunction()
 
+    add_executable(wlc_effects_executor_smoke
+        src/test/effects_executor_smoke.cpp
+        src/main/cpp/wlc_effects_executor.cpp
+    )
+    target_include_directories(wlc_effects_executor_smoke PRIVATE src/main/cpp)
+    target_compile_features(wlc_effects_executor_smoke PRIVATE cxx_std_17)
+    target_compile_options(wlc_effects_executor_smoke PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME wlc_effects_executor_smoke COMMAND wlc_effects_executor_smoke)
+
     wlc_add_core_host_smoke(
         wlc_graphics_resource_manager_integration_smoke
         src/test/graphics_resource_manager_integration_smoke.cpp

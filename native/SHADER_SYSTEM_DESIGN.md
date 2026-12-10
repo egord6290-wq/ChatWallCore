@@ -1,6 +1,6 @@
 # Shader System Architecture
 
-Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab runtime/frame-presentation validation on Redmi Note 14 4G / Android 16; pixel-level visual confirmation is not recorded. Multi-pass Effects Layer is the next architecture and implementation stage.
+Status: Shader Manager foundation, texture pipeline, and Gaussian Blur are integrated. Gaussian Blur has passed isolated Shader Lab runtime/frame-presentation validation on Redmi Note 14 4G / Android 16; pixel-level visual confirmation is not recorded. The linear Effects Executor foundation is implemented with host coverage; GLES pass integration and Shader Lab chain controls remain subsequent stages.
 
 ## Goals
 
@@ -264,3 +264,20 @@ Host coverage should use fake renderer/resource operations to verify validation,
 6. **Additional built-ins** — only after chain lifecycle, resource accounting, and device validation are stable.
 
 No stage may remove existing one-pass operations, blur behavior, media paths, diagnostics, or public API compatibility.
+
+
+## Effects Executor foundation
+
+The first implementation stage adds an internal bounded linear executor without wiring it into the GLES renderer or public Engine API.
+
+- A chain contains 1–8 immutable pass descriptors with stable IDs/revisions and up to 16 finite float parameters per pass.
+- Source and final output are caller-owned; the executor never mutates or releases them.
+- Before the first pass, the executor transactionally acquires up to two intermediate targets at the source dimensions. Three or more passes alternate these targets in ping-pong order, and the final pass writes to the caller-provided output.
+- Acquired targets are validated for nonzero handles, matching dimensions, and non-aliasing with the source, final output, and one another.
+- No pass starts unless all required intermediates are ready.
+- On a pass failure, parent framebuffer/viewport restoration is attempted, every acquired intermediate is released, and no output texture is published.
+- Parent restoration failure also prevents output publication.
+- The executor is renderer-operation agnostic: callbacks perform target acquisition/release, pass execution, and parent restoration. It does not import GLES or enter renderer-neutral Graphics Core.
+- Host smoke covers one- and three-pass execution, ping-pong order, transactional acquisition failure, pass failure cleanup, restoration failure, and invalid parameter rejection.
+
+This foundation does not yet execute actual shaders. The next stage binds the callbacks to the GLES renderer session, Shader Manager, and existing Render Target adapter, with GLES-stub coverage before Shader Lab device validation.
