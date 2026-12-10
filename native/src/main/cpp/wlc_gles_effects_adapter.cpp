@@ -280,7 +280,7 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
     for (uint32_t i = 0; i < execution.passCount; ++i) {
         const WlcEffectsPass& pass = execution.passes[i];
         if (pass.id != nullptr && std::strcmp(pass.id, "color_adjust") == 0
-                && !validColorAdjustPass(pass)) {
+                && !wlc_color_adjust_pass_valid(pass)) {
             setError(context, "Color Adjust pass parameters are outside the validated contract");
             invalid.status = WlcEffectsResult::InvalidPass;
             return invalid;
