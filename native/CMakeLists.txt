@@ -87,6 +87,23 @@ if(NOT ANDROID)
         src/test/graphics_blur_integration_smoke.cpp
     )
 
+    add_executable(wlc_graphics_effects_integration_smoke
+        src/test/graphics_effects_integration_smoke.cpp
+        src/main/cpp/wlc_effects_executor.cpp
+    )
+    target_include_directories(wlc_graphics_effects_integration_smoke PRIVATE
+        include src/main/cpp
+    )
+    target_compile_features(wlc_graphics_effects_integration_smoke PRIVATE cxx_std_17)
+    target_compile_options(wlc_graphics_effects_integration_smoke PRIVATE
+        -Wall -Wextra -Werror
+    )
+    target_link_libraries(wlc_graphics_effects_integration_smoke PRIVATE
+        wlc_graphics_core Threads::Threads
+    )
+    add_test(NAME wlc_graphics_effects_integration_smoke
+             COMMAND wlc_graphics_effects_integration_smoke)
+
     add_executable(wlc_gles_blur_shader_manager_smoke
         src/test/gles_blur_adapter_smoke.cpp
         src/main/cpp/wlc_gles_blur_adapter.cpp
