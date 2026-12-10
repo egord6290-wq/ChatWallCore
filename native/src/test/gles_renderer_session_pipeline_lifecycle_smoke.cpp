@@ -176,6 +176,7 @@ int main() {
     CHECK(!renderer.initialize(context));
     CHECK(trace.glGetStringCalls == 1);
     CHECK(renderer.shaderManager().contextGeneration() != 0);
+    const uint64_t firstShaderGeneration = renderer.shaderManager().contextGeneration();
     CHECK(renderer.shaderManager().capacity() == WlcGlesShaderManager::kDefaultCapacity);
 
     const WlcGlesShaderAttributeDesc shaderAttributes[] = {{"aPosition", 0, true}};
@@ -243,6 +244,7 @@ int main() {
     // Reinitialization after shutdown creates a fresh session; ES2 keeps R8/RG8 unavailable.
     trace.glVersion = "OpenGL ES 2.0 host-stub";
     CHECK(renderer.initialize(context));
+    CHECK(renderer.shaderManager().contextGeneration() != firstShaderGeneration);
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RG8));
