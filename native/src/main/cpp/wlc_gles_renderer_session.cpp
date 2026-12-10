@@ -15,6 +15,11 @@ namespace {
 std::atomic<uint64_t> gNextShaderContextGeneration{1};
 }
 
+WlcGlesRendererSession::WlcGlesRendererSession() noexcept
+    : shaderManager_(WlcGlesShaderManagerContext{
+        this, setErrorCallback, checkErrorCallback, isContextLostCallback
+    }) {}
+
 bool WlcGlesRendererSession::initialize(
         const WlcRendererBackendContext& context) {
     if (initialized_ || context.setError == nullptr || context.logMessage == nullptr
@@ -33,9 +38,6 @@ bool WlcGlesRendererSession::initialize(
         setErrorCallback(this, "Shader context generation space exhausted");
         return false;
     }
-    const WlcGlesShaderManagerContext shaderContext{
-        this, setErrorCallback, checkErrorCallback, isContextLostCallback
-    };
     if (!shaderManager_.initialize(
             supportsEs3_ ? WlcGlesShaderProfile::GLES3 : WlcGlesShaderProfile::GLES2,
             generation)) {
