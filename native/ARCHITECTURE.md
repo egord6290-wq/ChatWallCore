@@ -205,6 +205,12 @@ This device run validates the ResourceManager integration and the exercised GLES
 - Failed packet construction leaves the caller's output unchanged.
 - `compositor_draw_packet_smoke` validates combined geometry/mask/blend/tint state, premultiplied shader mode selection, second-mask-only compatibility, and rejection of invalid input.
 
+## Immediate-mode compositor host integration
+
+- The current native C ABI exposes an immediate-mode frame compositor: callers begin a frame, submit texture-layer draw calls, optionally nest render targets, and present once. It does not expose a retained scene graph or standalone native Scene Manager API.
+- `graphics_compositor_integration_smoke` compiles the actual Graphics Core and drives those public operations through a fake renderer. It verifies frame-state guards, invalid-input rejection, layer packet/resource binding, two-mask configuration, all four blend modes, premultiplied render-target sampling, V-flipped render-target UVs, four-level target nesting, cycle rejection, parent/default framebuffer restoration, failed-begin rollback, failed-restore retry, draw failure propagation, swap failure handling, and session teardown.
+- The smoke runs in Native CI without Android, EGL, or GPU access. It validates orchestration and policy handoff, not pixel output or GLES driver behavior.
+
 ## Renderer backend separation is now an active architecture goal
 
 The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
