@@ -10,7 +10,6 @@ class WlcGlesShaderManager;
 // The graphics session owns this state and its lifetime; the adapter performs
 // the GLES commands and stores the per-session shader locations.
 struct WlcGlesBlurState {
-    GLuint program = 0; // Borrowed program object; Shader Manager owns its lifetime.
     WlcGlesShaderManager* shaderManager = nullptr;
     uint64_t shaderHandle = 0;
     GLuint framebuffer = 0;
