@@ -72,7 +72,7 @@ public:
             void (*releaseTarget)(void*, const WlcEffectsTarget&),
             const WlcRendererTarget& output,
             WlcBackendFramebufferHandle parentFramebuffer,
-            int32_t parentViewportWidth, int32_t parentViewportHeight);
+            int32_t parentViewportWidth, int32_t parentViewportHeight) override;
 
     bool ensureTexturePipeline(const WlcGlesTexturePipelineContext& context);
     bool drawFullscreen(const WlcGlesTextureDrawContext& context,

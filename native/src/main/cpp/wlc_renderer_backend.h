@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wlc_compositor_command_executor.h"
+#include "wlc_effects_executor.h"
 #include "wlc_graphics.h"
 #include "wlc_graphics_resource_types.h"
 
@@ -87,6 +88,25 @@ public:
                              uint32_t width, uint32_t height, int32_t radius,
                              int32_t viewportWidth, int32_t viewportHeight,
                              WlcRendererBlurTimings* timings) = 0;
+
+    // Renderer-specific execution of a bounded Effects chain. Intermediate
+    // targets remain caller-owned through ResourceManager callbacks.
+    virtual WlcEffectsExecutionResult executeEffects(
+            WlcBackendTextureHandle sourceTexture, uint32_t width, uint32_t height,
+            const WlcEffectsPass* passes, uint32_t passCount,
+            void* targetUserData,
+            bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
+            void (*releaseTarget)(void*, const WlcEffectsTarget&),
+            const WlcRendererTarget& output,
+            WlcBackendFramebufferHandle parentFramebuffer,
+            int32_t parentViewportWidth, int32_t parentViewportHeight) {
+        (void)sourceTexture; (void)width; (void)height; (void)passes; (void)passCount;
+        (void)targetUserData; (void)acquireTarget; (void)releaseTarget; (void)output;
+        (void)parentFramebuffer; (void)parentViewportWidth; (void)parentViewportHeight;
+        WlcEffectsExecutionResult result{};
+        result.status = WlcEffectsResult::InvalidArguments;
+        return result;
+    }
     virtual bool drawCompositorPacket(const WlcCompositorDrawPacket& packet,
                                       const WlcCompositorDrawResources& resources) = 0;
 };

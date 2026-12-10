@@ -23,6 +23,9 @@ public final class NativeGraphics {
     public static final int PIXEL_FORMAT_RGB8 = 1;
     public static final int PIXEL_FORMAT_R8 = 2;
     public static final int PIXEL_FORMAT_RG8 = 3;
+    public static final int EFFECT_PASS_NORMAL = 0;
+    public static final int EFFECT_PASS_TINT = 1;
+    public static final int EFFECT_PASS_GAUSSIAN_BLUR = 2;
     private static volatile boolean AVAILABLE;
     private static volatile String VERSION = "unavailable";
     private static volatile String LOAD_ERROR = "Native library has not been loaded";
@@ -993,6 +996,27 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Queues a bounded built-in Effects chain. passTypes contains 0=normal,
+         * 1=tint, 2=gaussian blur; parameters contains four floats per pass.
+         * Tint consumes RGBA; Gaussian Blur consumes the first value as radius.
+         */
+        public synchronized Future<Boolean> executeEffects(final long sourceTexture,
+                final long outputTarget, int[] passTypes, float[] parameters) {
+            if (!isValidEffectsRequest(sourceTexture, outputTarget, passTypes, parameters)) {
+                throw new IllegalArgumentException("Invalid built-in Effects chain");
+            }
+            final int[] ownedTypes = passTypes.clone();
+            final float[] ownedParameters = parameters.clone();
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.nativeExecuteEffects(sessionId,
+                                    sourceTexture, outputTarget, ownedTypes, ownedParameters));
+                }
+            });
+        }
+
         public synchronized Future<Boolean> deleteTexture(final long textureId) {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() { return Boolean.valueOf(sessionId != 0L && textureId != 0L && NativeGraphics.nativeDeleteTexture(sessionId, textureId)); }
@@ -1114,6 +1138,34 @@ public final class NativeGraphics {
         return !Float.isNaN(value) && !Float.isInfinite(value);
     }
 
+    static boolean isValidEffectsRequest(long sourceTexture, long outputTarget,
+            int[] passTypes, float[] parameters) {
+        if (sourceTexture == 0L || outputTarget == 0L || sourceTexture == outputTarget
+                || passTypes == null || passTypes.length < 1 || passTypes.length > 8
+                || parameters == null || parameters.length != passTypes.length * 4) {
+            return false;
+        }
+        for (int i = 0; i < passTypes.length; i++) {
+            int type = passTypes[i];
+            int offset = i * 4;
+            for (int j = 0; j < 4; j++) {
+                if (!isFinite(parameters[offset + j])) return false;
+            }
+            if (type == EFFECT_PASS_TINT) {
+                for (int j = 0; j < 4; j++) {
+                    if (!isUnit(parameters[offset + j])) return false;
+                }
+            } else if (type == EFFECT_PASS_GAUSSIAN_BLUR) {
+                float radius = parameters[offset];
+                if (radius < 1.0f || radius > 24.0f
+                        || radius != (float) Math.floor(radius)) return false;
+            } else if (type != EFFECT_PASS_NORMAL) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static boolean isUnit(float value) {
         return value >= 0.0f && value <= 1.0f
                 && !Float.isNaN(value) && !Float.isInfinite(value);
@@ -1166,6 +1218,7 @@ public final class NativeGraphics {
     private static native boolean nativeFrameEnd(long sessionId);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeBlurTexture(long sessionId, long textureId, int radius);
+    private static native boolean nativeExecuteEffects(long sessionId, long sourceTexture, long outputTarget, int[] passTypes, float[] parameters);
     private static native boolean nativeDeleteTexture(long sessionId, long textureId);
     private static native int nativeTextureCount(long sessionId);
     private static native long nativeGetLiveTextureCount();

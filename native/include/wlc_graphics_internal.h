@@ -58,6 +58,14 @@ void wlc_graphics_internal_get_last_error(char* output, size_t capacity);
 bool wlc_graphics_internal_session_stats(WlcSessionId session_id, char* output, size_t capacity);
 bool wlc_graphics_internal_texture_stats(WlcSessionId session_id, WlcTextureId texture_id, char* output, size_t capacity);
 
+/* Private JNI bridge: pass types 0=normal, 1=tint, 2=gaussian_blur.
+ * Parameters are four floats per pass; only the documented leading values
+ * for each pass type are consumed. */
+bool wlc_graphics_internal_execute_effects(WlcSessionId session_id,
+        WlcTextureId source_texture_id, WlcTextureId output_target_id,
+        const int32_t* pass_types, const float* pass_parameters,
+        uint32_t pass_count);
+
 #ifdef __cplusplus
 }
 #endif

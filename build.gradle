@@ -26,3 +26,10 @@ tasks.register('nativeGraphicsChannelModeSmoke', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.chatwallcore.NativeGraphicsChannelModeSmoke'
 }
+
+
+tasks.register('effectsApiSmoke', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.chatwallcore.EffectsApiSmoke'
+}
