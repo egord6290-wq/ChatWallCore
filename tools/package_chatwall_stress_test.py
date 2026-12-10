@@ -41,6 +41,7 @@ REQUIRED = (
     'def _save_logs(self):',
     '_LOG_LIMIT = 2000',
     'ChatWallStressTest report',
+    'Run report finalized.',
     'CLEANUP_ERROR',
     'TRACE:',
     'run_id',
