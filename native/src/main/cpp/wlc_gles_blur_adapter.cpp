@@ -25,6 +25,10 @@ bool checkError(const WlcGlesBlurContext& context, const char* operation) {
             && context.checkError(context.userData, operation);
 }
 
+void logMessage(const WlcGlesBlurContext& context, const char* message) {
+    if (context.logMessage != nullptr) context.logMessage(context.userData, message);
+}
+
 void restoreDefaultTarget(const WlcGlesBlurContext& context,
                          int32_t viewportWidth, int32_t viewportHeight) {
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
@@ -194,6 +198,7 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
     if (state->shaderHandle == 0) {
         WlcGlesShaderHandle handle = 0;
         if (!context.shaderManager->resolve(blurShaderDescriptor(), &handle)) {
+            logMessage(context, "Gaussian blur pipeline: Shader Manager resolution failed");
             restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
@@ -224,6 +229,7 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
             state->shaderManager = nullptr;
             state->shaderHandle = 0;
             setError(context, "Gaussian blur shader manager interface is incomplete");
+            logMessage(context, "Gaussian blur pipeline: Shader Manager interface validation failed");
             restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
