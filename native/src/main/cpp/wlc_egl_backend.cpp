@@ -167,10 +167,10 @@ void wlc_egl_backend_destroy(WlcEglBackend* backend) {
             eglMakeCurrent(backend->display, backend->surface,
                            backend->surface, backend->context);
         }
-        if (contextUsable) {
-            eglMakeCurrent(backend->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
-                           EGL_NO_CONTEXT);
-        }
+        // Unbind is an EGL lifecycle operation and remains necessary even after
+        // context loss; only rebinding the lost context and issuing GL cleanup are skipped.
+        eglMakeCurrent(backend->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                       EGL_NO_CONTEXT);
 
         if (backend->surface != EGL_NO_SURFACE) {
             eglDestroySurface(backend->display, backend->surface);
