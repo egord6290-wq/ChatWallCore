@@ -212,6 +212,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "frame_begin": core.getDeclaredMethod("nativeFrameBegin", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "draw_fit": core.getDeclaredMethod("nativeDrawTextureRegionFit", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Integer.TYPE),
                 "draw_texture_tint": core.getDeclaredMethod("nativeDrawTextureRegionTint", Integer.TYPE, Long.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
+                "draw_channels": core.getDeclaredMethod("nativeDrawTextureRegionChannels", Integer.TYPE, Long.TYPE, Long.TYPE, Integer.TYPE, Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE),
                 "frame_end": core.getDeclaredMethod("nativeFrameEnd", Integer.TYPE),
                 "detach_surface": core.getDeclaredMethod("nativeDetachSurface", Integer.TYPE),
                 "destroy_renderer": core.getDeclaredMethod("nativeDestroyRenderer", Integer.TYPE),
