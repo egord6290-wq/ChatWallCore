@@ -669,7 +669,8 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
         session->resources.renderTargets.emplace(handle, framebufferId);
     } catch (const std::bad_alloc&) {
         session->resources.textures.erase(handle); session->resources.renderTargets.erase(handle);
-        wlc_gles_render_target_destroy({textureId, framebufferId});
+        wlc_gles_render_target_destroy({static_cast<GLuint>(textureId),
+                static_cast<GLuint>(framebufferId)});
         setLastError("Unable to register render target"); return 0;
     }
     session->resources.add_active_bytes(bytes);
