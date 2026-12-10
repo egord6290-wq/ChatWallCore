@@ -156,6 +156,11 @@ void destroySession(RenderSession* session) {
         }
     }
 
+    // Destroy the backend object before its platform context. shutdown() is
+    // responsible for graphics-resource release when the context is current;
+    // the backend destructor itself must remain context-independent.
+    session->renderer.reset();
+
     if (session->platform.destroy != nullptr) {
         session->platform.destroy(session->platform.context);
         session->platform.context = nullptr;
