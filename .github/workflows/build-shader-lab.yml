@@ -40,7 +40,7 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.2.1-color-adjust-build1"' in plugin
+          assert '__version__ = "0.2.2-color-adjust-sliders-build1"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -56,6 +56,19 @@ jobs:
           assert "def _prepare_color_adjust(self):" in plugin
           assert "Array.setInt(pass_types, 0, 3)" in plugin
           assert "color_adjust" in plugin
+          assert '_SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")' in plugin
+          assert 'seek_bar.setMax(200)' in plugin
+          assert 'add_color_adjust_slider("brightness", "Яркость", 100)' in plugin
+          assert 'add_color_adjust_slider("contrast", "Контраст", 100)' in plugin
+          assert 'add_color_adjust_slider("saturation", "Насыщенность", 100)' in plugin
+          assert 'def set_color_adjust_parameter(self, name, value):' in plugin
+          assert 'def _render_color_adjust_latest(self):' in plugin
+          assert 'self.color_adjust_render_pending = True' in plugin
+          assert 'self.color_adjust_preset = "custom"' in plugin
+          assert '"neutral": (0.0, 1.0, 1.0)' in plugin
+          assert '"brightness": (0.18, 1.0, 1.0)' in plugin
+          assert '"contrast": (0.0, 1.55, 1.0)' in plugin
+          assert '"saturation": (0.0, 1.0, 1.65)' in plugin
           assert '"Gaussian Blur"' in plugin
           assert '"gaussian_blur"' in plugin
           assert "calibration-8x8-v2" in plugin
@@ -69,7 +82,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.2.1-color-adjust-build1
+          name: ChatWallShaderLab-0.2.2-color-adjust-sliders-build1
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
