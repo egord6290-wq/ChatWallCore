@@ -294,7 +294,7 @@ The first GLES integration stage adds a renderer-session-only execution path. It
 - The final output target and source texture remain caller-owned.
 - This is an internal renderer-session method only. No public C ABI, JNI, Engine runtime API, Shader Lab UI, or Consumer behavior changes in this stage.
 
-Gaussian Blur is intentionally not accepted as an Effects pass yet. The current legacy blur adapter owns one scratch target and its vertical pass writes back into the source texture. That behavior is not a valid immutable-source/destination-target contract for a multi-pass chain. A separate destination-preserving blur entry point and GLES-stub coverage must land before the full Normal → Tint → Gaussian Blur → Output chain is enabled. The existing legacy blur path remains unchanged.
+At this stage, Gaussian Blur was initially deferred because the legacy blur adapter writes its vertical pass back into the source texture. The destination-preserving composite pass described below resolves that limitation without changing the existing legacy blur path.
 
 
 ## Destination-preserving Gaussian Blur Effects pass
