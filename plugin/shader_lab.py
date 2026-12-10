@@ -175,7 +175,10 @@ class ShaderLabSession(object):
 
     def on_surface_destroyed(self):
         completed = threading.Event()
-        self.enqueue(self._detach_surface_worker, completed)
+        with self.lock:
+            if self.closed:
+                return True
+            self.ops.put((self._detach_surface_worker, (completed,)))
         # TextureView may release its SurfaceTexture after this callback returns.
         completed.wait(5.0)
         return True
@@ -205,11 +208,14 @@ class ShaderLabSession(object):
             self._render()
         except Exception:
             try:
-                surface.release()
-            except Exception:
-                pass
-            self.surface = None
-            self.session_id = 0
+                self._detach_surface_worker()
+            except Exception as cleanup_error:
+                self.log("attach rollback warning: " + str(cleanup_error))
+            if self.surface is None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
             raise
 
     def _draw_effect(self):
