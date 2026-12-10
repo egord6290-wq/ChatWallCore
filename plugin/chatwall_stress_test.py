@@ -121,6 +121,8 @@ class StressTestSession(object):
         self.texture_callbacks = _TextureCallbacks(self)
         self.dismiss_callback = _DialogDismiss(self)
         self.report_lines = []
+        self.cleanup_errors = []
+        self.shutdown_complete = False
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
             target=self._worker_loop,
@@ -225,21 +227,21 @@ class StressTestSession(object):
 
         # Asymmetric calibration image: orientation and color changes are visible.
         colors = (
-            (0xFFFF3030, 0, 0xFF30FF30, 0),
-            (0, 0xFF3030FF, 0, 0xFFFFFF30),
-            (0xFF30FFFF, 0, 0xFFFF30FF, 0),
-            (0, 0xFFFFFFFF, 0, 0xFF202020),
+            ((255, 48, 48), (20, 20, 20), (48, 255, 48), (20, 20, 20)),
+            ((20, 20, 20), (48, 48, 255), (20, 20, 20), (255, 255, 48)),
+            ((48, 255, 255), (20, 20, 20), (255, 48, 255), (20, 20, 20)),
+            ((20, 20, 20), (255, 255, 255), (20, 20, 20), (32, 32, 32)),
         )
         for y in range(4):
             for x in range(4):
-                paint.setColor(int(colors[y][x]))
+                paint.setARGB(255, colors[y][x][0], colors[y][x][1], colors[y][x][2])
                 canvas.drawRect(
                     float(x * 32), float(y * 32),
                     float((x + 1) * 32), float((y + 1) * 32), paint,
                 )
-        paint.setColor(0xFFFFFFFF)
+        paint.setARGB(255, 255, 255, 255)
         canvas.drawRect(4.0, 4.0, 20.0, 20.0, paint)
-        paint.setColor(0xFF000000)
+        paint.setARGB(255, 0, 0, 0)
         canvas.drawRect(108.0, 108.0, 124.0, 124.0, paint)
         return bitmap
 
@@ -358,7 +360,6 @@ class StressTestSession(object):
     def _finalize_failure(self):
         self.log("LIFECYCLE", "Failure finalizer started; releasing run-owned resources.")
         self._shutdown_worker()
-        self.plugin.finish_report(self)
 
     def _delete_texture_worker(self):
         texture = self.texture_id
@@ -372,6 +373,7 @@ class StressTestSession(object):
                     raise RuntimeError(self._native_error())
                 self.log("CLEANUP", "Texture released: " + str(texture))
             except Exception as error:
+                self.cleanup_errors.append("texture release: " + str(error))
                 self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
 
     def _detach_surface_worker(self, completed=None):
@@ -384,10 +386,13 @@ class StressTestSession(object):
                         "detach_surface", Integer(self.renderer_id)
                     ))
                     if not detached:
-                        self.log("CLEANUP_ERROR", "detach_surface returned false: " + self._native_error())
+                        detail = "detach_surface returned false: " + self._native_error()
+                        self.cleanup_errors.append(detail)
+                        self.log("CLEANUP_ERROR", detail)
                     else:
                         self.log("CLEANUP", "Engine Surface detached.")
                 except Exception as error:
+                    self.cleanup_errors.append("Surface detach: " + str(error))
                     self.log("CLEANUP_ERROR", "Surface detach failed: " + str(error))
                 finally:
                     self.session_id = 0
@@ -411,6 +416,7 @@ class StressTestSession(object):
                 self._invoke("destroy_renderer", Integer(renderer))
                 self.log("CLEANUP", "Renderer destroyed: " + str(renderer))
             except Exception as error:
+                self.cleanup_errors.append("renderer destroy: " + str(error))
                 self.log("CLEANUP_ERROR", "Renderer destroy failed: " + str(error))
         if self.bitmap is not None:
             try:
@@ -418,7 +424,13 @@ class StressTestSession(object):
             except Exception as error:
                 self.log("CLEANUP_WARN", "Bitmap recycle: " + str(error))
             self.bitmap = None
+        self.shutdown_complete = True
+        if self.cleanup_errors:
+            self.report("FAIL", "cleanup: " + "; ".join(self.cleanup_errors))
+        else:
+            self.report("PASS", "cleanup completed; run-owned objects released")
         self.log("LIFECYCLE", "Shutdown worker completed.")
+        self.plugin.finish_report(self)
 
     def close(self):
         with self.lock:
@@ -481,6 +493,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             "Engine plugin: " + str(session.runtime.get("plugin_version", "unknown")),
             "Native Core: " + str(session.runtime.get("version", "unknown")),
             "Engine API: " + str(session.runtime.get("api_version", "unknown")),
+            "Cleanup: " + ("complete" if session.shutdown_complete else "pending until test window closes"),
             "",
         ] + list(session.report_lines)
         report = "\n".join(lines)
