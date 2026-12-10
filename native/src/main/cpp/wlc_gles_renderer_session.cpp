@@ -1,6 +1,7 @@
 #include "wlc_gles_renderer_session.h"
 
 #include "wlc_gles_texture_format_adapter.h"
+#include "wlc_gles_effects_adapter.h"
 #include "wlc_gles_error_adapter.h"
 #include "wlc_compositor_command_executor.h"
 #include "wlc_gles_version.h"
@@ -369,6 +370,38 @@ bool WlcGlesRendererSession::blurTexture(
         timings->iterations = nativeTimings.iterations;
     }
     return ok;
+}
+
+WlcEffectsExecutionResult WlcGlesRendererSession::executeEffects(
+        uint64_t sourceTexture, uint32_t width, uint32_t height,
+        const WlcEffectsPass* passes, uint32_t passCount,
+        const WlcRendererTarget& output,
+        WlcBackendFramebufferHandle parentFramebuffer,
+        int32_t parentViewportWidth, int32_t parentViewportHeight) {
+    WlcEffectsExecutionResult invalid{};
+    invalid.status = WlcEffectsResult::InvalidArguments;
+    if (!initialized_ || contextLost_ || sourceTexture == 0
+            || output.texture == 0 || output.framebuffer == 0) {
+        setErrorCallback(this, "Effects execution requires a healthy renderer session and output target");
+        return invalid;
+    }
+    if (!ensureTexturePipeline(texturePipelineContext())) return invalid;
+
+    WlcEffectsExecution execution{};
+    execution.sourceTexture = sourceTexture;
+    execution.width = width;
+    execution.height = height;
+    execution.passes = passes;
+    execution.passCount = passCount;
+    execution.output = {output.texture, output.framebuffer, width, height};
+    execution.parentFramebuffer = parentFramebuffer;
+    execution.parentViewportWidth = parentViewportWidth;
+    execution.parentViewportHeight = parentViewportHeight;
+
+    const WlcGlesEffectsContext effectsContext{
+        this, setErrorCallback, checkErrorCallback, &shaderManager_, &texturePipeline_
+    };
+    return wlc_gles_effects_execute(effectsContext, execution);
 }
 
 bool WlcGlesRendererSession::compositorPrepareCallback(
