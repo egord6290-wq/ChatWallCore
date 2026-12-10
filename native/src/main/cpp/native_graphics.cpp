@@ -1,4 +1,5 @@
 #include "wlc_graphics_internal.h"
+#include "wlc_renderer_backend.h"
 #include "wlc_resource_manager.h"
 #include "wlc_compositor_policy.h"
 #include "wlc_compositor_geometry.h"
