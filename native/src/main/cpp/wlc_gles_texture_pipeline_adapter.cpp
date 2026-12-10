@@ -36,6 +36,10 @@ void destroyObjects(WlcGlesTexturePipeline* pipeline) {
         wlc_gles_buffer_delete(pipeline->vertexBuffer);
     }
     pipeline->vertexBuffer = 0;
+    if (contextCurrent && pipeline->renderTargetVertexBuffer != 0) {
+        wlc_gles_buffer_delete(pipeline->renderTargetVertexBuffer);
+    }
+    pipeline->renderTargetVertexBuffer = 0;
     if (pipeline->shaderHandle != 0 && pipeline->shaderManager != nullptr) {
         if (contextCurrent) pipeline->shaderManager->release(pipeline->shaderHandle);
         pipeline->shaderHandle = 0;
@@ -60,11 +64,11 @@ bool wlc_gles_texture_pipeline_ensure(
         return false;
     }
     if (pipeline->shaderProgram != 0 && pipeline->vertexBuffer != 0
-            && pipeline->defaultTexture != 0) {
+            && pipeline->renderTargetVertexBuffer != 0 && pipeline->defaultTexture != 0) {
         return true;
     }
     if (pipeline->shaderProgram != 0 || pipeline->shaderHandle != 0 || pipeline->vertexBuffer != 0
-            || pipeline->defaultTexture != 0) {
+            || pipeline->renderTargetVertexBuffer != 0 || pipeline->defaultTexture != 0) {
         wlc_gles_texture_pipeline_destroy(pipeline);
         setError(context, "Texture pipeline contained partial resources; reset before retry");
         return false;
@@ -244,10 +248,21 @@ bool wlc_gles_texture_pipeline_ensure(
         -1.0f,  1.0f, 0.0f, 0.0f,
          1.0f,  1.0f, 1.0f, 0.0f
     };
+    // Presentation geometry treats uploaded Android pixel row zero as the top.
+    // Render-target copies instead preserve GL's native bottom-left texture origin.
+    static const GLfloat renderTargetVertices[] = {
+        -1.0f, -1.0f, 0.0f, 0.0f,
+         1.0f, -1.0f, 1.0f, 0.0f,
+        -1.0f,  1.0f, 0.0f, 1.0f,
+         1.0f,  1.0f, 1.0f, 1.0f
+    };
     pipeline->vertexBuffer = wlc_gles_buffer_create(
             GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    pipeline->renderTargetVertexBuffer = wlc_gles_buffer_create(
+            GL_ARRAY_BUFFER, sizeof(renderTargetVertices), renderTargetVertices, GL_STATIC_DRAW);
     pipeline->defaultTexture = wlc_gles_texture_create(WlcTextureSampling{});
-    if (pipeline->vertexBuffer == 0 || pipeline->defaultTexture == 0) {
+    if (pipeline->vertexBuffer == 0 || pipeline->renderTargetVertexBuffer == 0
+            || pipeline->defaultTexture == 0) {
         setError(context, "Unable to allocate texture pipeline resources");
         wlc_gles_texture_pipeline_destroy(pipeline);
         return false;

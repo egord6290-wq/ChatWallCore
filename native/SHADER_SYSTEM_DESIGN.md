@@ -280,7 +280,7 @@ The first implementation stage adds an internal bounded linear executor without 
 - The executor is renderer-operation agnostic: callbacks perform target acquisition/release, pass execution, and parent restoration. It does not import GLES or enter renderer-neutral Graphics Core.
 - Host smoke covers one- and three-pass execution, ping-pong order, transactional acquisition failure, pass failure cleanup, restoration failure, and invalid parameter rejection.
 
-This foundation does not yet execute actual shaders. The GLES adapter binds executor callbacks to the renderer session's Shader Manager and standard textured-quad pipeline. Intermediate target acquire/release are injected by the Graphics Core/Resource Manager caller; target begin/restore use the existing Render Target adapter. The built-ins are `normal`, `tint`, and `gaussian_blur`. Gaussian Blur declares one auxiliary target, performs a horizontal draw into that ResourceManager-owned scratch target, then a vertical draw into the pass output. Its source is never attached to a framebuffer or modified. The existing legacy in-place blur API remains unchanged.
+This foundation does not yet execute actual shaders. The GLES adapter binds executor callbacks to the renderer session's Shader Manager and standard textured-quad pipeline. Presentation draws use Android top-left pixel orientation; copies between GL Render Targets use a separate native-origin UV buffer so each pass preserves orientation and the final caller-owned output remains compatible with the standard presentation path. Intermediate target acquire/release are injected by the Graphics Core/Resource Manager caller; target begin/restore use the existing Render Target adapter. The built-ins are `normal`, `tint`, and `gaussian_blur`. Gaussian Blur declares one auxiliary target, performs a horizontal draw into that ResourceManager-owned scratch target, then a vertical draw into the pass output. Its source is never attached to a framebuffer or modified. The existing legacy in-place blur API remains unchanged.
 
 
 ## GLES Effects pass integration
@@ -288,7 +288,7 @@ This foundation does not yet execute actual shaders. The GLES adapter binds exec
 The first GLES integration stage adds a renderer-session-only execution path. It reuses the session-owned Shader Manager and standard textured-quad pipeline, and delegates intermediate target allocation, binding, and restoration to the existing GLES Render Target adapter.
 
 - The initial supported built-ins are `normal` (zero parameters) and `tint` (four finite RGBA multipliers).
-- Every pass explicitly binds its output framebuffer/viewport, shader, input texture, sampler, neutral mask/channel/blend state, tint, and vertex buffer.
+- Every pass explicitly binds its output framebuffer/viewport, shader, input texture, sampler, neutral mask/channel/blend state, tint, and Render-Target-origin vertex buffer. This avoids applying the Android Bitmap upload UV flip to framebuffer-backed textures.
 - Intermediate target acquisition/release is injected by the caller through Resource Manager callbacks. The GLES adapter does not allocate or own scratch targets and cannot bypass the shared 128 MiB session budget or target pool.
 - Context-loss checks prevent parent restoration or target deletion from issuing GLES commands after the session is lost.
 - The final output target and source texture remain caller-owned.

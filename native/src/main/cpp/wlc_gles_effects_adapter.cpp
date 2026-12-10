@@ -51,7 +51,8 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
 
     const WlcGlesTexturePipeline& pipeline = *context->texturePipeline;
     if (pipeline.shaderManager != context->shaderManager || pipeline.shaderHandle == 0
-            || pipeline.vertexBuffer == 0 || pipeline.positionAttribute < 0
+            || pipeline.vertexBuffer == 0 || pipeline.renderTargetVertexBuffer == 0
+            || pipeline.positionAttribute < 0
             || pipeline.texCoordAttribute < 0) {
         setError(*context, "Effects pass requires the initialized session texture pipeline");
         return false;
@@ -85,7 +86,7 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
         };
         return wlc_gles_blur_execute_to_target(blurContext, context->blurState,
                 static_cast<GLuint>(inputTexture),
-                context->texturePipeline->vertexBuffer, output.width, output.height,
+                context->texturePipeline->renderTargetVertexBuffer, output.width, output.height,
                 static_cast<int32_t>(pass.parameters[0]),
                 static_cast<GLuint>(auxiliaryTargets[0].texture),
                 static_cast<GLuint>(auxiliaryTargets[0].framebuffer),
@@ -112,7 +113,7 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
     wlc_gles_disable(GL_BLEND);
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, static_cast<GLuint>(inputTexture));
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, pipeline.vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, pipeline.renderTargetVertexBuffer);
 
     const float tintR = isTint ? pass.parameters[0] : 1.0f;
     const float tintG = isTint ? pass.parameters[1] : 1.0f;

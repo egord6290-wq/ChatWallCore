@@ -209,13 +209,13 @@ int main() {
     const unsigned int programsAfterResolve = createCalls;
     assert(wlc_gles_texture_pipeline_ensure(pipelineContext, &pipeline));
     assert(createCalls == programsAfterResolve);
-    assert(bufferCreateCalls == 1 && textureCreateCalls == 1);
+    assert(bufferCreateCalls == 2 && textureCreateCalls == 1);
     const unsigned int programsDeletedBeforePipeline = deleteProgramCalls;
     wlc_gles_texture_pipeline_destroy(&pipeline);
     assert(pipeline.shaderHandle == 0 && pipeline.shaderManager == nullptr);
     assert(pipelineManager.size() == 0);
     assert(deleteProgramCalls == programsDeletedBeforePipeline + 1);
-    assert(bufferDeleteCalls == 1 && textureDeleteCalls == 1);
+    assert(bufferDeleteCalls == 2 && textureDeleteCalls == 1);
     pipelineManager.shutdown(true);
 
     // The same descriptor must select its explicit GLES 3.0 source profile.

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
 
@@ -29,6 +30,7 @@ struct Trace {
     std::string lastError;
     std::string lastLog;
     std::string shaderSourceText;
+    std::vector<std::vector<GLfloat>> createdBufferVertices;
     int32_t shaderCreates = 0;
     int32_t shaderCompiles = 0;
     int32_t shaderDeletes = 0;
@@ -128,12 +130,19 @@ void glDeleteProgram(GLuint program) {
 }
 
 GLuint wlc_gles_buffer_create(GLenum target, GLsizeiptr size,
-                              const void*, GLenum usage) {
+                              const void* data, GLenum usage) {
     if (!gTrace) return 0;
     ++gTrace->bufferCreates;
     gTrace->bufferTarget = target;
     gTrace->bufferSize = size;
     gTrace->bufferUsage = usage;
+    if (data != nullptr && size > 0) {
+        const auto* values = static_cast<const GLfloat*>(data);
+        gTrace->createdBufferVertices.emplace_back(values,
+                values + size / static_cast<GLsizeiptr>(sizeof(GLfloat)));
+    } else {
+        gTrace->createdBufferVertices.emplace_back();
+    }
     return gTrace->bufferCreateFails ? 0 : gTrace->nextBuffer++;
 }
 void wlc_gles_buffer_delete(GLuint buffer) {
@@ -232,23 +241,23 @@ int main() {
     trace.bufferCreateFails = true;
     CHECK(!wlc_gles_texture_pipeline_ensure(context, &pipeline));
     CHECK(trace.programDeletes == 3);
-    CHECK(trace.bufferCreates == 1 && trace.textureCreates == 1);
+    CHECK(trace.bufferCreates == 2 && trace.textureCreates == 1);
     CHECK(trace.textureDeletes == 1);
     trace.bufferCreateFails = false;
 
     // Default texture allocation failure releases both buffer and program.
     trace.textureCreateFails = true;
     CHECK(!wlc_gles_texture_pipeline_ensure(context, &pipeline));
-    CHECK(trace.programDeletes == 4 && trace.bufferDeletes == 1);
+    CHECK(trace.programDeletes == 4 && trace.bufferDeletes == 2);
     trace.textureCreateFails = false;
 
     // GL error after all allocations also rolls the complete bundle back.
     trace.errorCheckFails = true;
     CHECK(!wlc_gles_texture_pipeline_ensure(context, &pipeline));
-    CHECK(trace.programDeletes == 5 && trace.bufferDeletes == 2);
+    CHECK(trace.programDeletes == 5 && trace.bufferDeletes == 4);
     CHECK(trace.textureDeletes == 2);
     CHECK(pipeline.shaderProgram == 0 && pipeline.vertexBuffer == 0
-            && pipeline.defaultTexture == 0);
+            && pipeline.renderTargetVertexBuffer == 0 && pipeline.defaultTexture == 0);
     CHECK(pipeline.positionAttribute == -1 && pipeline.alphaUniform == -1
             && pipeline.blendModeUniform == -1);
     trace.errorCheckFails = false;
@@ -261,7 +270,18 @@ int main() {
     CHECK(trace.shaderSourceText.find("color=vec4(color.r,color.r,color.r,1.0)") != std::string::npos);
     CHECK(trace.shaderSourceText.find("color=vec4(1.0,1.0,1.0,color.r)") == std::string::npos);
     CHECK(pipeline.shaderProgram != 0 && pipeline.vertexBuffer != 0
+            && pipeline.renderTargetVertexBuffer != 0
+            && pipeline.renderTargetVertexBuffer != pipeline.vertexBuffer
             && pipeline.defaultTexture != 0);
+    CHECK(trace.createdBufferVertices.size() >= 2);
+    const auto& presentationVertices = trace.createdBufferVertices[
+            trace.createdBufferVertices.size() - 2];
+    const auto& renderTargetVertices = trace.createdBufferVertices.back();
+    CHECK(presentationVertices.size() == 16 && renderTargetVertices.size() == 16);
+    CHECK(presentationVertices[3] == 1.0f && presentationVertices[7] == 1.0f
+            && presentationVertices[11] == 0.0f && presentationVertices[15] == 0.0f);
+    CHECK(renderTargetVertices[3] == 0.0f && renderTargetVertices[7] == 0.0f
+            && renderTargetVertices[11] == 1.0f && renderTargetVertices[15] == 1.0f);
     CHECK(pipeline.positionAttribute == 0 && pipeline.texCoordAttribute == 1);
     CHECK(pipeline.samplerUniform >= 0 && pipeline.alphaUniform >= 0
             && pipeline.tintUniform >= 0 && pipeline.maskSamplerUniform >= 0
@@ -301,7 +321,7 @@ int main() {
     CHECK(wlc_gles_texture_pipeline_ensure(context, &pipeline));
     wlc_gles_texture_pipeline_destroy(&pipeline);
     CHECK(pipeline.shaderProgram == 0 && pipeline.vertexBuffer == 0
-            && pipeline.defaultTexture == 0);
+            && pipeline.renderTargetVertexBuffer == 0 && pipeline.defaultTexture == 0);
     CHECK(pipeline.positionAttribute == -1 && pipeline.texCoordAttribute == -1
             && pipeline.samplerUniform == -1 && pipeline.alphaUniform == -1
             && pipeline.tintUniform == -1 && pipeline.maskSamplerUniform == -1
