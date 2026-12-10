@@ -69,11 +69,9 @@ The following responsibilities are now implemented behind `WlcRendererBackend` b
 - Blur scratch resize/release and Gaussian blur execution.
 - Compositor adapter construction, shader/VBO/uniform state, and opaque-handle conversion.
 
-The remaining core/backend coupling is:
+The remaining platform/backend coupling is:
 
-- `RenderSession` still constructs and stores the concrete `WlcGlesRendererSession` instead of receiving an abstract `WlcRendererBackend` instance.
-- The legacy `wlc_graphics_render_rgba` preview path still uses GLES-specific texture upload and full-screen presentation helpers for the backend-owned default texture.
-- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root and still queries the GL version to report ES3 capability to the renderer.
+- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root and still queries the GL version to report ES3 capability to the renderer. The GL-version query and ES capability result will move behind the EGL platform capability contract in the platform-boundary stage.
 
 The following responsibilities intentionally stay in the core:
 
