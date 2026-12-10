@@ -12,8 +12,6 @@ struct WlcRendererBackendContext {
     void* userData = nullptr;
     void (*setError)(void* userData, const char* message) = nullptr;
     void (*logMessage)(void* userData, const char* message) = nullptr;
-    bool (*checkError)(void* userData, const char* operation) = nullptr;
-    void (*clearErrors)(void* userData) = nullptr;
 };
 
 struct WlcRendererTarget {
@@ -53,6 +51,12 @@ public:
     virtual bool drawTexture(WlcBackendTextureHandle texture,
                              const WlcTextureSampling& sampling,
                              int32_t viewportWidth, int32_t viewportHeight) = 0;
+
+    // Compatibility preview texture is backend-owned and intentionally not
+    // registered in ResourceManager. Core retains dimensions and statistics.
+    virtual bool uploadPreviewRgba(const uint8_t* pixels, uint32_t width,
+                                   uint32_t height, bool reuseStorage) = 0;
+    virtual bool drawPreview(int32_t viewportWidth, int32_t viewportHeight) = 0;
 
     virtual bool createRenderTarget(uint32_t width, uint32_t height,
                                     WlcRendererTarget* output) = 0;
