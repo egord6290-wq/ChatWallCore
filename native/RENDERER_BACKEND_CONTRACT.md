@@ -61,17 +61,19 @@ The current native_graphics_android.cpp queries GL_VERSION only to determine ES3
 
 ## Current dependency inventory
 
-The following concrete GLES responsibilities are still orchestrated by native_graphics.cpp or the session owner and must move behind the renderer interface:
+The following responsibilities are now implemented behind `WlcRendererBackend` by `WlcGlesRendererSession`:
 
-- `WlcGlesRendererSession` owns `WlcGlesTexturePipeline` (shader program, vertex buffer, default texture, and shader locations) and `WlcGlesBlurState` (cached shader/scratch objects). `RenderSession` no longer stores either concrete structure directly.
-- GLES error queue clearing and error-context callbacks.
-- Texture batch creation/deletion, format resolution, upload, and sampling application.
-- Full-screen textured-quad drawing and texture-pipeline initialization/destruction.
+- GLES texture batch creation/deletion, format resolution, upload, sampling, and full-screen independent-texture draw.
 - Render-target texture/framebuffer creation, destruction, begin, and restore operations.
 - Surface clear, compositor frame begin, transient state preparation, and post-present cleanup.
-- Blur scratch create/destroy and blur execution.
-- Construction of WlcGlesCompositorContext, extraction of GL program/VBO/uniform identifiers, and direct construction of WlcGlesCompositorAdapter.
-- Conversion of ResourceManager's opaque 64-bit handles to GLuint.
+- Blur scratch resize/release and Gaussian blur execution.
+- Compositor adapter construction, shader/VBO/uniform state, and opaque-handle conversion.
+
+The remaining core/backend coupling is:
+
+- `RenderSession` still constructs and stores the concrete `WlcGlesRendererSession` instead of receiving an abstract `WlcRendererBackend` instance.
+- The legacy `wlc_graphics_render_rgba` preview path still uses GLES-specific texture upload and full-screen presentation helpers for the backend-owned default texture.
+- The core still supplies the GLES error-queue callback used by the backend, and `native_graphics_android.cpp` still queries the GL version to report ES3 capability to the renderer.
 
 The following responsibilities intentionally stay in the core:
 
@@ -107,12 +109,12 @@ The following responsibilities intentionally stay in the core:
 
 ## Migration sequence
 
-1. Freeze this interface and add host tests for neutral data, failure atomicity, and lifecycle ordering.
-2. [In progress] Move renderer-owned pipeline/blur state out of RenderSession and establish a GLES session owner. Next, implement the complete GLES backend behind `WlcRendererBackend` and migrate the remaining operations.
-3. Route texture resource creation, upload, sampling, and full-screen draw through the interface.
-4. Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the interface.
-5. Remove GLES headers, types, constants, and direct GLES adapter calls from the graphics core. Keep GLES implementation files in a distinct backend target/module.
-6. Add a host fake backend that exercises the core's lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
+1. [Complete] Define the neutral renderer contract and add host smoke coverage for the interface.
+2. [Complete] Implement the concrete GLES backend and move session pipeline/blur ownership behind it.
+3. [Complete] Route independent texture creation, deletion, upload, sampling, and draw through the backend.
+4. [Complete] Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the backend.
+5. [In progress] Inject the backend through the abstract interface, move legacy preview presentation behind neutral methods, and remove GLES headers/types from the graphics core.
+6. Add host fake-backend tests that exercise core lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
 7. Run all native ABI builds, DEX/Engine/Consumer packaging checks, and artifact-content guards.
 8. On the real Android device, run Quick EGL and Extended GPU Regression separately. Also verify the legacy video/GIF/WebP path and both diagnostics in the final .plugin.
 
