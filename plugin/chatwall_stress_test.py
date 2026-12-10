@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """ChatWallStressTest — standalone on-device Engine API and GLES smoke tester."""
 import datetime
+import math
 import os
 import queue
 import sys
@@ -22,16 +23,37 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.1-surface-recreation-fix-build1"
-__build_marker__ = "20261211-stress-surface-recreate-fix-001"
+__version__ = "0.6.5-lazy-effects-reference-build1"
+__build_marker__ = "20261211-stress-lazy-effects-reference-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
 
 
 _LOG_LIMIT = 2000
+_FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
+_EFFECTS_STRESS_CYCLES = 2
+_EFFECTS_STRESS_PROFILES = (
+    ("normal-1", (0,), (0.0, 0.0, 0.0, 0.0), "reference"),
+    ("tint-1", (1,), (0.72, 0.88, 1.0, 1.0), "reference"),
+    ("normal-tint-blur-3", (0, 1, 2), (
+        0.0, 0.0, 0.0, 0.0,
+        0.82, 0.68, 1.0, 1.0,
+        20.0, 0.0, 0.0, 0.0,
+    ), "reference"),
+    ("mixed-chain-8", (0, 1, 0, 2, 1, 0, 2, 1), (
+        0.0, 0.0, 0.0, 0.0,
+        0.88, 0.72, 1.0, 1.0,
+        0.0, 0.0, 0.0, 0.0,
+        12.0, 0.0, 0.0, 0.0,
+        1.0, 0.78, 0.62, 1.0,
+        0.0, 0.0, 0.0, 0.0,
+        20.0, 0.0, 0.0, 0.0,
+        0.72, 0.90, 1.0, 1.0,
+    ), "reference"),
+)
 _TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
 _REQUIRED_API = (
     "create_renderer",
@@ -77,7 +99,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
         self.session.on_surface_size_changed(width, height, self.generation)
 
     def onSurfaceTextureDestroyed(self, surface_texture):
-        return self.session.on_surface_destroyed(self.generation)
+        return self.session.on_surface_destroyed(surface_texture, self.generation)
 
     def onSurfaceTextureUpdated(self, surface_texture):
         self.session.on_surface_updated(self.generation)
@@ -112,9 +134,12 @@ class StressTestSession(object):
         self.run_id = uuid.uuid4().hex[:10]
         self.renderer_id = 0
         self.session_id = 0
+        self.surface_detach_confirmed = True
         self.texture_id = 0
         self.surface = None
         self.surface_texture = None
+        self.pending_surface_textures = []
+        self.surface_cleanup_queued = False
         self.bitmap = None
         self.texture_view = None
         self.status_view = None
@@ -138,6 +163,8 @@ class StressTestSession(object):
         self.lifecycle_stress_active = False
         self.surface_texture_stress_queued = False
         self.surface_texture_stress_active = False
+        self.effects_stress_queued = False
+        self.effects_stress_active = False
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -151,6 +178,7 @@ class StressTestSession(object):
         self.visual_expected = None
         self.visual_cycle = 0
         self.visual_result = None
+        self.visual_mode = "match"
         self.suites_run = ["Engine API / GLES Smoke"]
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
@@ -224,7 +252,6 @@ class StressTestSession(object):
                             except queue.Empty:
                                 break
                         self.ops.put((self._finalize_failure, ()))
-                        self.ops.put(None)
 
     def _invoke(self, name, *args):
         # Teardown and frame-end remain best-effort callable through the captured
@@ -242,7 +269,17 @@ class StressTestSession(object):
         future = self._invoke(name, *args)
         if future is None:
             raise RuntimeError("Engine returned no Future for " + name)
-        result = future.get()
+        TimeUnit = _J("java.util.concurrent.TimeUnit")
+        try:
+            result = future.get(int(_FUTURE_TIMEOUT_SECONDS), TimeUnit.SECONDS)
+        except Exception as error:
+            detail = str(error)
+            if "TimeoutException" in detail or "timed out" in detail.lower():
+                self.log("WARN", "%s Future exceeded %d-second safety timeout." % (name, _FUTURE_TIMEOUT_SECONDS))
+                raise RuntimeError("Engine Future %s exceeded %d seconds; operation may still be completing." % (
+                    name, _FUTURE_TIMEOUT_SECONDS,
+                ))
+            raise
         elapsed = (time.time() - started) * 1000.0
         self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
         return result
@@ -337,15 +374,264 @@ class StressTestSession(object):
             for y in range(4)
         ]
 
-    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):
-        expected = self._visual_sample_grid(expected_bitmap)
+    @staticmethod
+    def _reference_quantize(value):
+        return max(0, min(255, int(float(value) + 0.5)))
+
+    @staticmethod
+    def _reference_sample_linear(image, x, y):
+        height = len(image)
+        width = len(image[0])
+        x = max(0.0, min(float(width - 1), float(x)))
+        y = max(0.0, min(float(height - 1), float(y)))
+        x0 = int(math.floor(x))
+        y0 = int(math.floor(y))
+        x1 = min(width - 1, x0 + 1)
+        y1 = min(height - 1, y0 + 1)
+        tx = x - float(x0)
+        ty = y - float(y0)
+        p00 = image[y0][x0]
+        p10 = image[y0][x1]
+        p01 = image[y1][x0]
+        p11 = image[y1][x1]
+        result = []
+        for channel in range(4):
+            top = float(p00[channel]) * (1.0 - tx) + float(p10[channel]) * tx
+            bottom = float(p01[channel]) * (1.0 - tx) + float(p11[channel]) * tx
+            result.append(top * (1.0 - ty) + bottom * ty)
+        return result
+
+    def _reference_bitmap_pixels(self, bitmap):
+        width = int(bitmap.getWidth())
+        height = int(bitmap.getHeight())
+        Array = _J("java.lang.reflect.Array")
+        pixels = Array.newInstance(Integer.TYPE, width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        image = []
+        for y in range(height):
+            if y % 4 == 0:
+                time.sleep(0)
+            row = []
+            for x in range(width):
+                value = int(Array.getInt(pixels, y * width + x))
+                row.append((
+                    (value >> 16) & 255,
+                    (value >> 8) & 255,
+                    value & 255,
+                    (value >> 24) & 255,
+                ))
+            image.append(row)
+        return image
+
+    def _reference_blur(self, source, radius):
+        width = len(source[0])
+        height = len(source)
+        iterations = 2 if int(radius) > 8 else 1
+        iteration_scale = math.sqrt(float(iterations))
+        sigma = max(0.65, float(radius) / (3.0 * iteration_scale))
+        sample_step = max(0.75, float(radius) / (6.0 * iteration_scale))
+        weights = []
+        weight_sum = 0.0
+        for tap in range(7):
+            distance = float(tap) * sample_step
+            weight = math.exp(-(distance * distance) / (2.0 * sigma * sigma))
+            weights.append(weight)
+            weight_sum += (1.0 if tap == 0 else 2.0) * weight
+        weights = [weight / weight_sum for weight in weights]
+
+        # Precompute the exact bilinear coordinate pairs used by the separable
+        # kernel. Horizontal samples interpolate only within one source row;
+        # vertical samples interpolate only within one source column.
+        x_samples = []
+        for x in range(width):
+            samples = []
+            for tap in range(-6, 7):
+                coordinate = max(
+                    0.0,
+                    min(float(width - 1), float(x) + float(tap) * sample_step),
+                )
+                x0 = int(math.floor(coordinate))
+                x1 = min(width - 1, x0 + 1)
+                samples.append((
+                    x0, x1, coordinate - float(x0), weights[abs(tap)],
+                ))
+            x_samples.append(samples)
+
+        y_samples = []
+        for y in range(height):
+            samples = []
+            for tap in range(-6, 7):
+                coordinate = max(
+                    0.0,
+                    min(float(height - 1), float(y) + float(tap) * sample_step),
+                )
+                y0 = int(math.floor(coordinate))
+                y1 = min(height - 1, y0 + 1)
+                samples.append((
+                    y0, y1, coordinate - float(y0), weights[abs(tap)],
+                ))
+            y_samples.append(samples)
+
+        def convolve(image, horizontal):
+            output = []
+            if horizontal:
+                for y in range(height):
+                    if y % 4 == 0:
+                        time.sleep(0)
+                    source_row = image[y]
+                    row = []
+                    for x in range(width):
+                        red = green = blue = alpha = 0.0
+                        for x0, x1, fraction, weight in x_samples[x]:
+                            pixel0 = source_row[x0]
+                            pixel1 = source_row[x1]
+                            inverse = 1.0 - fraction
+                            sample_red = float(pixel0[0]) * inverse + float(pixel1[0]) * fraction
+                            sample_green = float(pixel0[1]) * inverse + float(pixel1[1]) * fraction
+                            sample_blue = float(pixel0[2]) * inverse + float(pixel1[2]) * fraction
+                            sample_alpha = float(pixel0[3]) * inverse + float(pixel1[3]) * fraction
+                            red += sample_red * sample_alpha * weight
+                            green += sample_green * sample_alpha * weight
+                            blue += sample_blue * sample_alpha * weight
+                            alpha += sample_alpha * weight
+                        if alpha > 0.0001:
+                            pixel = (
+                                self._reference_quantize(red / alpha),
+                                self._reference_quantize(green / alpha),
+                                self._reference_quantize(blue / alpha),
+                                self._reference_quantize(alpha),
+                            )
+                        else:
+                            pixel = (0, 0, 0, 0)
+                        row.append(pixel)
+                    output.append(row)
+            else:
+                for y in range(height):
+                    if y % 4 == 0:
+                        time.sleep(0)
+                    row = []
+                    for x in range(width):
+                        red = green = blue = alpha = 0.0
+                        for y0, y1, fraction, weight in y_samples[y]:
+                            pixel0 = image[y0][x]
+                            pixel1 = image[y1][x]
+                            inverse = 1.0 - fraction
+                            sample_red = float(pixel0[0]) * inverse + float(pixel1[0]) * fraction
+                            sample_green = float(pixel0[1]) * inverse + float(pixel1[1]) * fraction
+                            sample_blue = float(pixel0[2]) * inverse + float(pixel1[2]) * fraction
+                            sample_alpha = float(pixel0[3]) * inverse + float(pixel1[3]) * fraction
+                            red += sample_red * sample_alpha * weight
+                            green += sample_green * sample_alpha * weight
+                            blue += sample_blue * sample_alpha * weight
+                            alpha += sample_alpha * weight
+                        if alpha > 0.0001:
+                            pixel = (
+                                self._reference_quantize(red / alpha),
+                                self._reference_quantize(green / alpha),
+                                self._reference_quantize(blue / alpha),
+                                self._reference_quantize(alpha),
+                            )
+                        else:
+                            pixel = (0, 0, 0, 0)
+                        row.append(pixel)
+                    output.append(row)
+            return output
+
+        # Match the established Gaussian Blur iteration policy: radius > 8
+        # requires two horizontal/vertical pairs. The destination-preserving
+        # Effects path must preserve this same output contract without mutating
+        # the caller's source texture.
+        result = source
+        for _ in range(iterations):
+            scratch = convolve(result, True)
+            result = convolve(scratch, False)
+        return result
+
+    def _effects_reference_grid(self, pass_types, parameters):
+        if self.bitmap is None:
+            raise RuntimeError("CPU Effects reference requires the uploaded calibration Bitmap.")
+        expected_parameter_count = len(pass_types) * 4
+        if len(parameters) != expected_parameter_count:
+            raise RuntimeError(
+                "CPU reference expected exactly four floats per pass: passes=%d parameters=%d."
+                % (len(pass_types), len(parameters))
+            )
+        image = self._reference_bitmap_pixels(self.bitmap)
+        for pass_index, pass_type in enumerate(pass_types):
+            pass_type = int(pass_type)
+            parameter_offset = pass_index * 4
+            pass_parameters = tuple(
+                float(value) for value in parameters[parameter_offset:parameter_offset + 4]
+            )
+            if pass_type == 0:
+                # Normal has a four-float reserved block, even though it does
+                # not currently consume any values semantically.
+                image = [[tuple(pixel) for pixel in row] for row in image]
+            elif pass_type == 1:
+                tint = pass_parameters
+                tinted = []
+                for row in image:
+                    tinted_row = []
+                    for pixel in row:
+                        tinted_row.append(tuple(
+                            self._reference_quantize(float(pixel[channel]) * tint[channel])
+                            for channel in range(4)
+                        ))
+                    tinted.append(tinted_row)
+                image = tinted
+            elif pass_type == 2:
+                # Gaussian Blur currently reads radius from the first value;
+                # the remaining three floats are reserved by the API contract.
+                radius = int(pass_parameters[0])
+                if radius < 1 or radius > 24:
+                    raise RuntimeError("CPU reference: Gaussian Blur radius is outside Engine limits.")
+                image = self._reference_blur(image, radius)
+            else:
+                raise RuntimeError("CPU reference: unsupported Effects pass type %d." % pass_type)
+
+        view = self.texture_view
+        view_width = int(view.getWidth()) if view is not None else int(self.bitmap.getWidth())
+        view_height = int(view.getHeight()) if view is not None else int(self.bitmap.getHeight())
+        if view_width <= 0 or view_height <= 0:
+            raise RuntimeError("CPU reference cannot resolve TextureView dimensions.")
+        image_width = len(image[0])
+        image_height = len(image)
+        expected = []
+        for grid_y in range(4):
+            screen_y = int((float(grid_y) + 0.5) * float(view_height) / 4.0)
+            texture_y = ((float(screen_y) + 0.5) / float(view_height)) * float(image_height) - 0.5
+            row = []
+            for grid_x in range(4):
+                screen_x = int((float(grid_x) + 0.5) * float(view_width) / 4.0)
+                texture_x = ((float(screen_x) + 0.5) / float(view_width)) * float(image_width) - 0.5
+                pixel = self._reference_sample_linear(image, texture_x, texture_y)
+                row.append(tuple(
+                    max(0, min(31, int(float(pixel[channel]) * 31.0 / 255.0 + 0.5)))
+                    for channel in range(3)
+                ))
+            expected.append(row)
+        return expected
+
+    def _arm_visual_expected_grid(self, expected, cycle, visual_label, visual_mode):
         with self.lock:
             self.visual_event.clear()
             self.visual_expected = expected
             self.visual_cycle = int(cycle)
             self.visual_result = None
+            self.visual_mode = str(visual_mode)
             self.visual_armed = True
-        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s cycle=%d generation=%d." % (str(visual_label), int(cycle), self.view_generation))
+        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s mode=%s cycle=%d generation=%d." % (
+            str(visual_label), str(visual_mode), int(cycle), self.view_generation,
+        ))
+
+    def _arm_visual_reference_verification(self, expected_grid, cycle, visual_label):
+        if not expected_grid or len(expected_grid) != 4:
+            raise RuntimeError("CPU Effects reference grid is not a 4x4 sample set.")
+        self._arm_visual_expected_grid(expected_grid, cycle, visual_label, "reference")
+
+    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle", visual_mode="match"):
+        expected = self._visual_sample_grid(expected_bitmap)
+        self._arm_visual_expected_grid(expected, cycle, visual_label, visual_mode)
 
     def on_surface_updated(self, generation):
         with self.lock:
@@ -355,6 +641,7 @@ class StressTestSession(object):
             event = self.visual_event
             expected = self.visual_expected
             cycle = self.visual_cycle
+            visual_mode = self.visual_mode
         result = None
         captured = None
         try:
@@ -377,13 +664,53 @@ class StressTestSession(object):
                                 count += 1
                     matches = max(matches, count)
             unique_colors = len(set(pixel for row in observed for pixel in row))
-            passed = matches >= 12 and unique_colors >= 6
-            result = {
-                "passed": passed,
-                "matches": matches,
-                "unique_colors": unique_colors,
-                "cycle": cycle,
-            }
+            if visual_mode == "reference":
+                best_matches = -1
+                best_max_error = 999
+                best_total_error = 999999
+                for flip_y in (False, True):
+                    for flip_x in (False, True):
+                        candidate_matches = 0
+                        candidate_max_error = 0
+                        candidate_total_error = 0
+                        for y in range(4):
+                            for x in range(4):
+                                expected_y = 3 - y if flip_y else y
+                                expected_x = 3 - x if flip_x else x
+                                target = expected[expected_y][expected_x]
+                                actual = observed[y][x]
+                                deltas = [abs(int(actual[channel]) - int(target[channel])) for channel in range(3)]
+                                pixel_error = max(deltas)
+                                candidate_max_error = max(candidate_max_error, pixel_error)
+                                candidate_total_error += sum(deltas)
+                                if pixel_error <= 2:
+                                    candidate_matches += 1
+                        if (candidate_matches > best_matches
+                                or (candidate_matches == best_matches and candidate_total_error < best_total_error)):
+                            best_matches = candidate_matches
+                            best_max_error = candidate_max_error
+                            best_total_error = candidate_total_error
+                matches = best_matches
+                mean_error = float(best_total_error) / 48.0
+                passed = matches >= 14 and unique_colors >= 4
+                result = {
+                    "passed": passed,
+                    "matches": matches,
+                    "unique_colors": unique_colors,
+                    "cycle": cycle,
+                    "mode": visual_mode,
+                    "max_channel_error": best_max_error,
+                    "mean_channel_error": mean_error,
+                    "tolerance": 2,
+                }
+            elif visual_mode == "different":
+                passed = matches <= 8 and unique_colors >= 6
+                result = {"passed": passed, "matches": matches, "unique_colors": unique_colors,
+                          "cycle": cycle, "mode": visual_mode}
+            else:
+                passed = matches >= 12 and unique_colors >= 6
+                result = {"passed": passed, "matches": matches, "unique_colors": unique_colors,
+                          "cycle": cycle, "mode": visual_mode}
         except Exception as error:
             result = {"passed": False, "error": str(error), "cycle": cycle}
         finally:
@@ -396,9 +723,15 @@ class StressTestSession(object):
             self.visual_result = result
         event.set()
         if result.get("passed"):
-            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d matches=%d/16 unique_colors=%d." % (
-                cycle, result["matches"], result["unique_colors"],
-            ))
+            if visual_mode == "reference":
+                self.log("VISUAL", "TextureView output matched CPU reference: cycle=%d matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31 unique_colors=%d." % (
+                    cycle, result["matches"], result["tolerance"], result["max_channel_error"],
+                    result["mean_channel_error"], result["unique_colors"],
+                ))
+            else:
+                self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d mode=%s matches=%d/16 unique_colors=%d." % (
+                    cycle, visual_mode, result["matches"], result["unique_colors"],
+                ))
         else:
             self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
 
@@ -417,9 +750,172 @@ class StressTestSession(object):
             detail = str(result) if result else "TextureView callback returned no verification result."
             self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
             raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
-        self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
-            str(visual_label), int(cycle), result["matches"], result["unique_colors"],
+        if result.get("mode") == "reference":
+            self.report("PASS", "VISUAL PASS: %s cycle %d; reference_matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31" % (
+                str(visual_label), int(cycle), result["matches"], result["tolerance"],
+                result["max_channel_error"], result["mean_channel_error"],
+            ))
+        else:
+            self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
+                str(visual_label), int(cycle), result["matches"], result["unique_colors"],
+            ))
+
+    def request_effects_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("EFFECTS", "Effects Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0 or self.texture_id <= 0:
+                self.log("EFFECTS", "Effects Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            required = ("create_render_target", "execute_effects", "frame_begin",
+                        "draw_texture_tint", "frame_end", "delete_texture")
+            missing = [name for name in required if name not in self.api]
+            if missing:
+                self.log("EFFECTS", "Effects Stress unavailable; Engine API methods missing: " + ", ".join(missing))
+                self.set_status("Effects API недоступен: " + ", ".join(missing))
+                return
+            if (self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("EFFECTS", "Effects Stress ignored: another stress suite is queued/running.")
+                return
+            self.effects_stress_queued = True
+            self.ops.put((self._run_effects_stress, ()))
+
+    def _effect_java_arrays(self, pass_types, parameters):
+        Array = _J("java.lang.reflect.Array")
+        int_values = Array.newInstance(Integer.TYPE, len(pass_types))
+        float_values = Array.newInstance(Float.TYPE, len(parameters))
+        for index, value in enumerate(pass_types):
+            Array.setInt(int_values, int(index), int(value))
+        for index, value in enumerate(parameters):
+            Array.setFloat(float_values, int(index), float(value))
+        return int_values, float_values
+
+    def _present_effect_target(self, target_id, cycle, profile_name, expected_grid):
+        renderer = Integer(self.renderer_id)
+        self._arm_visual_reference_verification(
+            expected_grid, cycle,
+            visual_label="Effects " + str(profile_name),
+        )
+        begun = bool(self._future(
+            "frame_begin", renderer,
+            Float(0.035), Float(0.045), Float(0.065), Float(1.0),
         ))
+        if not begun:
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+            raise RuntimeError("Effects presentation frame_begin failed: " + self._native_error())
+        drawn = False
+        draw_error = None
+        try:
+            drawn = bool(self._future(
+                "draw_texture_tint", renderer, Long(target_id),
+                Float(0.0), Float(0.0), Float(1.0), Float(1.0),
+                Float(0.0), Float(1.0),
+                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+            ))
+            if not drawn:
+                draw_error = self._native_error()
+        finally:
+            presented = bool(self._future("frame_end", renderer))
+        if not drawn:
+            raise RuntimeError("Effects output draw failed for %s: %s" % (str(profile_name), str(draw_error)))
+        if not presented:
+            raise RuntimeError("Effects output frame_end failed for %s: %s" % (str(profile_name), self._native_error()))
+        self._wait_visual_verification(cycle, visual_label="Effects " + str(profile_name))
+
+    def _run_effects_stress(self):
+        with self.lock:
+            self.effects_stress_queued = False
+            if self.closed:
+                return
+            self.effects_stress_active = True
+        if "Effects Stress" not in self.suites_run:
+            self.suites_run.append("Effects Stress")
+        renderer_id = self.renderer_id
+        output_target = 0
+        chains_completed = 0
+        passes_completed = 0
+        primary_error = None
+        self.log("STAGE", "Effects Stress started: cycles=%d profiles=%d max_passes=8" % (
+            _EFFECTS_STRESS_CYCLES, len(_EFFECTS_STRESS_PROFILES),
+        ))
+        self.set_status("Effects Stress · цепочки 1–8 проходов")
+        try:
+            output_target = int(self._future(
+                "create_render_target", Integer(renderer_id), Integer(128), Integer(128),
+            ))
+            if output_target <= 0:
+                raise RuntimeError("Effects output Render Target creation failed: " + self._native_error())
+            self.report("PASS", "Effects output Render Target created -> handle %d (128x128)" % output_target)
+            # Build each independent CPU oracle only when its profile is first
+            # reached. The cached 4x4 grid is reused by the second stress cycle.
+            expected_grids = {}
+            for cycle in range(1, _EFFECTS_STRESS_CYCLES + 1):
+                if self.closed:
+                    raise RuntimeError("Effects Stress cancelled by window close")
+                for profile_name, pass_types, parameters, _visual_mode in _EFFECTS_STRESS_PROFILES:
+                    if self.closed:
+                        raise RuntimeError("Effects Stress cancelled by window close")
+                    expected_grid = expected_grids.get(profile_name)
+                    if expected_grid is None:
+                        self.set_status("Effects Stress · подготовка " + str(profile_name))
+                        reference_started = time.time()
+                        self.log("REFERENCE", "CPU oracle started for %s; lazy preparation; cooperative row yields enabled." % str(profile_name))
+                        expected_grid = self._effects_reference_grid(pass_types, parameters)
+                        expected_grids[profile_name] = expected_grid
+                        self.log("REFERENCE", "CPU oracle generated for %s in %.2f ms: 4x4 samples from uploaded Bitmap and Engine pass parameters." % (
+                            str(profile_name), (time.time() - reference_started) * 1000.0,
+                        ))
+                    int_array, float_array = self._effect_java_arrays(pass_types, parameters)
+                    executed = bool(self._future(
+                        "execute_effects",
+                        Integer(renderer_id), Long(self.texture_id), Long(output_target),
+                        int_array, float_array,
+                    ))
+                    if not executed:
+                        raise RuntimeError("Effects chain %s (%d passes) failed: %s" % (
+                            str(profile_name), len(pass_types), self._native_error(),
+                        ))
+                    passes_completed += len(pass_types)
+                    self._present_effect_target(output_target, cycle, profile_name, expected_grid)
+                    chains_completed += 1
+                    self.report("PASS", "Effects chain %s completed; cycle=%d/%d passes=%d output_target=%d" % (
+                        str(profile_name), cycle, _EFFECTS_STRESS_CYCLES,
+                        len(pass_types), output_target,
+                    ))
+            self.report("PASS", "Effects Stress completed: chains=%d passes=%d output_target_reused=1" % (
+                chains_completed, passes_completed,
+            ))
+            self.set_status("Effects Stress завершён · цепочки 1–8 проходов")
+        except Exception as error:
+            primary_error = error
+            self.report("FAIL", "Effects Stress failed: " + str(error))
+            self.set_status("Effects Stress: ошибка — " + str(error))
+        finally:
+            if output_target > 0:
+                try:
+                    deleted = bool(self._future(
+                        "delete_texture", Integer(renderer_id), Long(output_target),
+                    ))
+                    if not deleted:
+                        raise RuntimeError("delete_texture returned false for Effects output target %d: %s" % (
+                            output_target, self._native_error(),
+                        ))
+                    self.report("PASS", "Effects output Render Target deleted -> handle %d" % output_target)
+                except Exception as cleanup_error:
+                    self.report("FAIL", "Effects Render Target cleanup failed: " + str(cleanup_error))
+                    if primary_error is None:
+                        primary_error = cleanup_error
+            with self.lock:
+                self.effects_stress_active = False
+        if primary_error is not None:
+            raise primary_error
 
     def request_texture_stress(self):
         with self.lock:
@@ -434,8 +930,9 @@ class StressTestSession(object):
                 self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
-                self.log("TEXTURE", "Texture Stress request ignored: another lifecycle suite is active.")
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("TEXTURE", "Texture Stress request ignored: another stress suite is active.")
                 return
             self.texture_stress_queued = True
             self.ops.put((self._run_texture_stress, ()))
@@ -453,8 +950,9 @@ class StressTestSession(object):
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: Texture Stress is active.")
                 return
             if (self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
-                self.log("LIFECYCLE", "Lifecycle Stress request ignored: another lifecycle suite is queued/running.")
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None:
                 self.log("LIFECYCLE", "Lifecycle Stress unavailable: TextureView SurfaceTexture is absent.")
@@ -529,7 +1027,8 @@ class StressTestSession(object):
                 return
             if (self.texture_stress_queued or self.texture_stress_active
                     or self.lifecycle_stress_queued or self.lifecycle_stress_active
-                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active):
                 self.log("LIFECYCLE", "SurfaceTexture Recreation ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None or self.texture_view is None:
@@ -595,6 +1094,14 @@ class StressTestSession(object):
                 self.surface_recreation_destroyed_event = None
                 self.surface_recreation_old_generation = None
             raise RuntimeError("Old TextureView did not report SurfaceTexture destruction within 8 seconds.")
+        # The Engine Surface was detached before replacing the TextureView.
+        # The callback returned False, so release the retained SurfaceTexture here.
+        try:
+            previous_surface_texture.release()
+            self.log("CLEANUP", "Previous SurfaceTexture released after confirmed Engine detach.")
+        except Exception as release_error:
+            self.log("CLEANUP_ERROR", "Previous SurfaceTexture release failed: " + str(release_error))
+            raise
         with self.lock:
             new_surface_texture = self.surface_texture
             dimensions = self.surface_recreation_dimensions
@@ -660,7 +1167,8 @@ class StressTestSession(object):
             with self.lock:
                 self.surface_texture_stress_active = False
 
-    def on_surface_destroyed(self, generation):
+    def on_surface_destroyed(self, surface_texture, generation):
+        queue_cleanup = False
         with self.lock:
             if int(generation) != self.view_generation:
                 if int(generation) == self.surface_recreation_old_generation:
@@ -668,19 +1176,47 @@ class StressTestSession(object):
                     destroyed_event = self.surface_recreation_destroyed_event
                     if destroyed_event is not None:
                         destroyed_event.set()
-                else:
-                    self.log("LIFECYCLE", "Ignoring stale TextureView destroy callback; generation=%d current=%d" % (int(generation), self.view_generation))
-                return True
-            self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
-            self.surface_texture = None
-            closing = self.closed
-            needs_detach = self.session_id > 0 or self.surface is not None or self.texture_id > 0
-            completed = threading.Event()
-            if not closing and needs_detach:
-                self.ops.put((self._detach_surface_worker, (completed,)))
-        if not closing and needs_detach and not completed.wait(5.0):
-            self.log("WARN", "Surface detach did not finish within 5 seconds.")
-        return True
+                    # Recreation worker detached the Engine before replacing this view.
+                    # Returning False transfers release responsibility to this plugin.
+                    return False
+                self.log("LIFECYCLE", "Stale TextureView SurfaceTexture destruction; generation=%d current=%d" % (
+                    int(generation), self.view_generation,
+                ))
+            else:
+                self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
+                self.surface_texture = None
+            if surface_texture is not None:
+                self.pending_surface_textures.append(surface_texture)
+            # This callback runs on Android's UI thread. Never wait here.
+            if self.closed and self.shutdown_complete:
+                if surface_texture is not None and self.surface_detach_confirmed:
+                    self.pending_surface_textures.remove(surface_texture)
+                    threading.Thread(
+                            target=self._release_surface_texture,
+                        args=(surface_texture,),
+                        name="ChatWallSurfaceRelease-" + self.run_id,
+                        daemon=True,
+                    ).start()
+                elif surface_texture is not None:
+                    self.log("CLEANUP_WARN", "Late SurfaceTexture retained: Engine detach was not confirmed.")
+            elif not self.surface_recreation_waiting and not self.surface_cleanup_queued:
+                self.surface_cleanup_queued = True
+                self.ops.put((self._detach_surface_worker, ()))
+                queue_cleanup = True
+        if queue_cleanup:
+            self.log("LIFECYCLE", "Surface cleanup queued asynchronously; UI callback returned without waiting.")
+        return False
+
+    def _release_surface_texture(self, surface_texture):
+        if not self.surface_detach_confirmed:
+            self.log("CLEANUP_WARN", "SurfaceTexture retained: Engine detach has not been confirmed.")
+            return
+        try:
+            surface_texture.release()
+            self.log("CLEANUP", "Retained SurfaceTexture released after Engine detach.")
+        except Exception as error:
+            self.cleanup_errors.append("SurfaceTexture release: " + str(error))
+            self.log("CLEANUP_ERROR", "SurfaceTexture release failed: " + str(error))
 
     def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None, visual_label="lifecycle"):
         if self.closed:
@@ -710,6 +1246,7 @@ class StressTestSession(object):
                 raise RuntimeError("EGL Surface attach failed: " + self._native_error())
             self.surface = surface
             self.session_id = attached
+            self.surface_detach_confirmed = False
             self.report("PASS", "attach_surface -> session " + str(attached))
 
             self.log("STAGE", "03/05 Allocate and upload calibration texture")
@@ -982,6 +1519,7 @@ class StressTestSession(object):
                 self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
 
     def _detach_surface_worker(self, completed=None):
+        detached_safely = self.session_id <= 0 or self.surface_detach_confirmed
         try:
             self.ready = False
             self._delete_texture_worker()
@@ -995,18 +1533,33 @@ class StressTestSession(object):
                         self.cleanup_errors.append(detail)
                         self.log("CLEANUP_ERROR", detail)
                     else:
+                        detached_safely = True
+                        self.surface_detach_confirmed = True
+                        self.session_id = 0
                         self.log("CLEANUP", "Engine Surface detached.")
                 except Exception as error:
                     self.cleanup_errors.append("Surface detach: " + str(error))
                     self.log("CLEANUP_ERROR", "Surface detach failed: " + str(error))
-                finally:
-                    self.session_id = 0
-            if self.surface is not None:
-                try:
-                    self.surface.release()
-                except Exception as error:
-                    self.log("CLEANUP_WARN", "Surface release: " + str(error))
-                self.surface = None
+            if detached_safely:
+                if self.surface is not None:
+                    try:
+                        self.surface.release()
+                    except Exception as error:
+                        self.log("CLEANUP_WARN", "Surface release: " + str(error))
+                    self.surface = None
+                while True:
+                    with self.lock:
+                        pending = self.pending_surface_textures
+                        self.pending_surface_textures = []
+                        if not pending:
+                            self.surface_cleanup_queued = False
+                            break
+                    for retained_surface_texture in pending:
+                        self._release_surface_texture(retained_surface_texture)
+            else:
+                self.log("WARN", "SurfaceTexture release deferred because Engine detach was not confirmed.")
+                with self.lock:
+                    self.surface_cleanup_queued = False
         finally:
             if completed is not None:
                 completed.set()
@@ -1029,13 +1582,20 @@ class StressTestSession(object):
             except Exception as error:
                 self.log("CLEANUP_WARN", "Bitmap recycle: " + str(error))
             self.bitmap = None
+        if self.pending_surface_textures and not self.surface_detach_confirmed:
+            self.cleanup_errors.append("SurfaceTexture retained because Engine detach was not confirmed.")
         self.shutdown_complete = True
         if self.cleanup_errors:
             self.report("FAIL", "cleanup: " + "; ".join(self.cleanup_errors))
         else:
             self.report("PASS", "cleanup completed; run-owned objects released")
         self.log("LIFECYCLE", "Shutdown worker completed.")
-        self.plugin.finish_report(self)
+        try:
+            self.plugin.finish_report(self)
+        finally:
+            # Keep the worker alive until shutdown is complete so a late
+            # TextureView destruction callback can still enqueue its cleanup.
+            self.ops.put(None)
 
     def close(self):
         with self.lock:
@@ -1044,7 +1604,6 @@ class StressTestSession(object):
             self.closed = True
             self.log("LIFECYCLE", "Close requested; queueing resource cleanup.")
             self.ops.put((self._shutdown_worker, ()))
-            self.ops.put(None)
 
 
 class ChatWallStressTestPlugin(BasePlugin):
@@ -1375,6 +1934,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
             controls.addView(surface_recreate, LayoutParams(0, -2, 1.0))
 
+            effects_controls = LinearLayout(activity)
+            effects_controls.setOrientation(LinearLayout.HORIZONTAL)
+            effects_stress = Button(activity)
+            effects_stress.setText(String("Effects Stress"))
+            effects_stress.setAllCaps(False)
+            effects_callback = _ButtonClick(session.request_effects_stress)
+            session.click_callbacks.append(effects_callback)
+            effects_stress.setOnClickListener(effects_callback)
+            effects_controls.addView(effects_stress, LayoutParams(0, -2, 1.0))
+
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
@@ -1384,6 +1953,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             session.texture_layout_params = LayoutParams(-1, 0, 1.0)
 
             root.addView(controls, LayoutParams(-1, -2))
+            root.addView(effects_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)

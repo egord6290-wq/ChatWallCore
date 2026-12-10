@@ -2,13 +2,14 @@ name: Build ChatWall Stress Test
 
 on:
   push:
-    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1 ]
+    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
+      - 'tools/test_chatwall_stress_reference.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
-    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1 ]
+    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
@@ -27,19 +28,21 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify CPU Gaussian equivalence and lazy profile preparation
+        run: python3 tools/test_chatwall_stress_reference.py --source plugin/chatwall_stress_test.py
       - name: Package standalone Stress Test plugin
         run: |
           set -euo pipefail
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin
-          python3 -m py_compile build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin
+            --output build/plugin/ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin
           python3 - <<'PY'
           from pathlib import Path
-          plugin = Path("build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin").read_text(encoding="utf-8")
+          plugin = Path("build/plugin/ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-surface-recreate-fix-001"' in plugin
+          assert '__build_marker__ = "20261211-stress-lazy-effects-reference-001"' in plugin
           assert "def _show_logs_dialog(self, context):" in plugin
           assert "def _copy_logs(self, context):" in plugin
           assert "def _copy_report(self, context):" in plugin
@@ -48,6 +51,18 @@ jobs:
           assert "_TEXTURE_STRESS_CYCLES = 3" in plugin
           assert "_LIFECYCLE_STRESS_CYCLES = 3" in plugin
           assert "def request_lifecycle_stress(self):" in plugin
+          assert "def request_effects_stress(self):" in plugin
+          assert "def _run_effects_stress(self):" in plugin
+          assert "def _effects_reference_grid(self, pass_types, parameters):" in plugin
+          assert "def _reference_blur(self, source, radius):" in plugin
+          assert "def _arm_visual_reference_verification(self, expected_grid, cycle, visual_label):" in plugin
+          assert 'visual_mode == "reference"' in plugin
+          assert "reference_matches=%d/16" in plugin
+          assert "def _effect_java_arrays(self, pass_types, parameters):" in plugin
+          assert "mixed-chain-8" in plugin
+          assert "max_passes=8" in plugin
+          assert '"execute_effects"' in plugin
+          assert '"create_render_target"' in plugin
           assert "def _run_lifecycle_stress(self):" in plugin
           assert "def _run_surface_texture_recreation_stress(self):" in plugin
           assert "def _replace_texture_view_worker(self, previous_surface_texture, cycle):" in plugin
@@ -67,12 +82,12 @@ jobs:
           assert "GLES20." not in plugin and "GLES30." not in plugin
           print("Stress Test package is standalone and retains its full logging/cleanup surface.")
           PY
-          sha256sum build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin > build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin.sha256
+          (cd build/plugin && sha256sum ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin > ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001
+          name: ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001
           path: |
-            build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin
-            build/plugin/ChatWallStressTest-0.5.1-surface-recreation-fix-build1-20261211-stress-surface-recreate-fix-001.plugin.sha256
+            build/plugin/ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin
+            build/plugin/ChatWallStressTest-0.6.5-lazy-effects-reference-build1-20261211-stress-lazy-effects-reference-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
