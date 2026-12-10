@@ -116,6 +116,8 @@ void wlc_gles_program_delete(GLuint) {}
 void wlc_gles_uniform_1i(GLint, GLint) { ++g->uniform1iCalls; }
 void wlc_gles_uniform_1f(GLint, GLfloat) { ++g->uniform1fCalls; }
 void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) { ++g->uniform4fCalls; }
+void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) {}
+void wlc_gles_uniform_1fv(GLint, GLsizei, const GLfloat*) {}
 void wlc_gles_viewport(GLint x, GLint y, GLsizei width, GLsizei height) {
     if (x == 0 && y == 0) { g->viewportWidth = width; g->viewportHeight = height; }
     g->calls.push_back("viewport");
