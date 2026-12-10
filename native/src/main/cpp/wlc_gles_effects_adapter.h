@@ -20,9 +20,8 @@ struct WlcGlesEffectsContext {
 };
 
 // Executes the bounded linear Effects chain using the session's standard
-// manager-backed textured-quad pipeline and the existing render-target adapter.
-// Initial built-ins: "normal" and "tint". Gaussian Blur is added only after its
-// destination-preserving pass contract is available.
+// manager-backed textured-quad pipeline, Shader Manager blur program, and the
+// existing render-target adapter. Built-ins: "normal", "tint", "gaussian_blur".
 WlcEffectsExecutionResult wlc_gles_effects_execute(
         const WlcGlesEffectsContext& context,
         const WlcEffectsExecution& execution) noexcept;
