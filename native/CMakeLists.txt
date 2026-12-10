@@ -249,6 +249,9 @@ add_executable(wlc_renderer_backend_contract_smoke
 add_executable(wlc_gles_version_smoke
     src/test/gles_version_smoke.cpp
 )
+add_executable(wlc_color_adjust_contract_smoke
+    src/test/color_adjust_contract_smoke.cpp
+)
 add_executable(wlc_gles_shader_validation_smoke
     src/test/gles_shader_validation_smoke.cpp
 )
@@ -297,6 +300,7 @@ target_include_directories(wlc_compositor_draw_packet_smoke PRIVATE src/main/cpp
 target_include_directories(wlc_compositor_command_executor_smoke PRIVATE src/main/cpp)
 target_include_directories(wlc_renderer_backend_contract_smoke PRIVATE include src/main/cpp)
 target_include_directories(wlc_gles_version_smoke PRIVATE src/main/cpp)
+target_include_directories(wlc_color_adjust_contract_smoke PRIVATE src/main/cpp)
 target_include_directories(wlc_gles_shader_validation_smoke PRIVATE src/main/cpp)
 target_include_directories(wlc_gles_texture_resource_smoke PRIVATE src/main/cpp src/test/stubs)
 target_include_directories(wlc_gles_texture_format_smoke PRIVATE src/main/cpp src/test/stubs)
@@ -309,6 +313,7 @@ target_compile_features(wlc_compositor_draw_packet_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_compositor_command_executor_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_renderer_backend_contract_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_version_smoke PRIVATE cxx_std_17)
+target_compile_features(wlc_color_adjust_contract_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_shader_validation_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_texture_resource_smoke PRIVATE cxx_std_17)
 target_compile_features(wlc_gles_texture_format_smoke PRIVATE cxx_std_17)
@@ -321,6 +326,7 @@ target_compile_options(wlc_compositor_draw_packet_smoke PRIVATE -Wall -Wextra -W
 target_compile_options(wlc_compositor_command_executor_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_renderer_backend_contract_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_version_smoke PRIVATE -Wall -Wextra -Werror)
+target_compile_options(wlc_color_adjust_contract_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_shader_validation_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_texture_resource_smoke PRIVATE -Wall -Wextra -Werror)
 target_compile_options(wlc_gles_texture_format_smoke PRIVATE -Wall -Wextra -Werror)
