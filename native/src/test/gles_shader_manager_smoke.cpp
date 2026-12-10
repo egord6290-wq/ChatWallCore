@@ -116,9 +116,21 @@ int main() {
     assert(manager.resolve(desc, &cached));
     assert(cached == first && createCalls == built);
     assert(manager.bind(first));
+    GLuint resolvedProgram = 0;
+    GLint resolvedAttribute = -1;
+    GLint resolvedUniform = -1;
+    assert(manager.getProgramObject(first, &resolvedProgram) && resolvedProgram != 0);
+    assert(manager.getAttributeLocation(first, "aPosition", &resolvedAttribute));
+    assert(resolvedAttribute == 0);
+    assert(manager.getUniformLocation(first, "uAmount", &resolvedUniform));
+    assert(resolvedUniform == 7);
     assert(manager.setFloat(first, "uAmount", 0.5f));
     assert(uniformCalls == 1);
     assert(!manager.setInt(first, "uAmount", 1));
+    manager.unbind();
+    assert(currentProgram == 0);
+    assert(!manager.setFloat(first, "uAmount", 0.25f));
+    assert(manager.bind(first));
 
     WlcGlesShaderDesc secondDesc = desc;
     secondDesc.id = "second";
@@ -151,6 +163,7 @@ int main() {
     assert(!manager.bind(second));
     assert(manager.initialize(WlcGlesShaderProfile::GLES2, 2));
     contextLost = true;
+    assert(manager.contextIsLost());
     WlcGlesShaderDesc lostDesc = desc;
     lostDesc.id = "loss-during-resolution";
     WlcGlesShaderHandle lostHandle = 0;
