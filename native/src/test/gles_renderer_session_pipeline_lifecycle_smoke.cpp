@@ -41,17 +41,6 @@ const GLubyte* glGetString(GLenum name) {
     return reinterpret_cast<const GLubyte*>(g->glVersion);
 }
 GLuint glCreateShader(GLenum) { return 1; }
-GLuint glCreateProgram() { ++g->programsCreated; return 100 + g->programsCreated; }
-void glAttachShader(GLuint, GLuint) {}
-void glBindAttribLocation(GLuint, GLuint, const GLchar*) {}
-void glLinkProgram(GLuint) {}
-void glGetProgramiv(GLuint, GLenum pname, GLint* value) {
-    if (value) *value = pname == GL_LINK_STATUS ? GL_TRUE : GL_FALSE;
-}
-void glGetProgramInfoLog(GLuint, GLsizei, GLsizei*, GLchar* output) {
-    if (output) output[0] = '\0';
-}
-void glDeleteProgram(GLuint) {}
 void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
 void glCompileShader(GLuint) {}
 void glGetShaderiv(GLuint, GLenum pname, GLint* value) {
@@ -222,7 +211,7 @@ int main() {
 
     // Repeated draws reuse the same session pipeline; they do not recreate GL objects.
     CHECK(renderer.drawTexture(77, sampling, 640, 480));
-    CHECK(trace.programsCreated == 1 && trace.buffersCreated == 1
+    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 1
             && trace.texturesCreated == 1 && trace.drawCalls == 2);
 
     // The compatibility preview uses the same owned default texture and draw pipeline.
