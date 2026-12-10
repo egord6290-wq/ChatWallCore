@@ -70,6 +70,7 @@ public:
     virtual void preparePresent() noexcept = 0;
     virtual void finishPresent() noexcept = 0;
 
+    virtual void releaseBlurResources() noexcept = 0;
     virtual bool prepareBlurScratch(uint32_t width, uint32_t height) = 0;
     virtual bool blurTexture(WlcBackendTextureHandle source,
                              uint32_t width, uint32_t height, int32_t radius,
