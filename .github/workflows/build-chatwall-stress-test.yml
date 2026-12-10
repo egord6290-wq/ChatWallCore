@@ -33,13 +33,13 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin
+            --output build/plugin/ChatWallStressTest-0.5.0-surface-recreation-build1-20261211-stress-surface-recreate-001.plugin
           python3 -m py_compile build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin
           python3 - <<'PY'
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-visual-verify-001"' in plugin
+          assert '__build_marker__ = "20261211-stress-surface-recreate-001"' in plugin
           assert "def _show_logs_dialog(self, context):" in plugin
           assert "def _copy_logs(self, context):" in plugin
           assert "def _copy_report(self, context):" in plugin
@@ -49,6 +49,9 @@ jobs:
           assert "_LIFECYCLE_STRESS_CYCLES = 3" in plugin
           assert "def request_lifecycle_stress(self):" in plugin
           assert "def _run_lifecycle_stress(self):" in plugin
+          assert "def _run_surface_texture_recreation_stress(self):" in plugin
+          assert "def _replace_texture_view_worker(self, previous_surface_texture, cycle):" in plugin
+          assert "SurfaceTexture Recreation Stress" in plugin
           assert "Surface detach/reattach" in plugin
           assert "renderer_recreated=0" in plugin
           assert "def request_texture_stress(self):" in plugin
