@@ -99,10 +99,16 @@ bool WlcGlesRendererSession::createTextures(
         return false;
     }
     std::fill(output, output + count, 0);
-    if (!initialized_ || count > std::numeric_limits<size_t>::max() / sizeof(GLuint)) {
-        setErrorCallback(this, "GLES renderer is not initialized or texture batch is too large");
+    if (!initialized_) {
+        setErrorCallback(this, "GLES renderer is not initialized");
         return false;
     }
+#if SIZE_MAX <= UINT32_MAX
+    if (count > static_cast<uint32_t>(SIZE_MAX / sizeof(GLuint))) {
+        setErrorCallback(this, "GLES texture batch is too large for this ABI");
+        return false;
+    }
+#endif
     GLuint* nativeHandles = new (std::nothrow) GLuint[count]();
     if (nativeHandles == nullptr) {
         setErrorCallback(this, "Unable to allocate GLES texture batch handles");
