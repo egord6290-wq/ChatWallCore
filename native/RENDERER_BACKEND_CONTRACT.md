@@ -35,7 +35,7 @@ The interface is a compact set of meaningful renderer operations, not a one-to-o
    - Create and destroy batches of independent textures transactionally.
    - Upload/update storage from a neutral pixel-format descriptor and preserve upload timing.
    - Apply the neutral min/mag filter and wrap descriptor.
-   - Draw a texture through the standard full-screen presentation path.
+   - Draw a texture through the standard full-screen presentation path using the supplied neutral sampling descriptor.
 3. **Render targets**
    - Create/destroy the backend texture + framebuffer pair as one renderer operation.
    - Begin a target and restore the requested parent/default target.
@@ -47,7 +47,7 @@ The interface is a compact set of meaningful renderer operations, not a one-to-o
    - Consume the existing backend-neutral draw packet and resource bindings.
    - Own shader/program/VBO/uniform state and translate neutral geometry, sampling, masks, tint, and blend policy into backend commands.
 6. **Blur**
-   - Own the implementation-specific blur pipeline and scratch GPU objects.
+   - Own the implementation-specific blur pipeline and scratch GPU objects. `prepareBlurScratch` is called only after the core admits the requested byte size; `releaseBlurResources` runs before independent texture teardown while the platform context is current.
    - Preserve the existing separable 13-tap Gaussian behavior, radius range, iteration policy, premultiplied-alpha behavior, timing fields, and reuse/resize semantics.
    - The core remains responsible for API validation, scratch memory admission/accounting, and public texture statistics.
 
