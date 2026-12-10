@@ -165,7 +165,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.42.1-effects-orientation-build1
+          name: ChatWallEngine-0.42.2-effects-origin-contract-build1
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
