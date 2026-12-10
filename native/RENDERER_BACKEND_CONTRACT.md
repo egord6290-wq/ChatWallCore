@@ -71,7 +71,7 @@ The following responsibilities are now implemented behind `WlcRendererBackend` b
 
 The remaining platform/backend coupling is:
 
-- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root and still queries the GL version to report ES3 capability to the renderer. The GL-version query and ES capability result will move behind the EGL platform capability contract in the platform-boundary stage.
+- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root. The EGL adapter creates the context and performs the ES3-to-ES2 fallback; after the context is current, `WlcGlesRendererSession` queries its own GLES version. No GLES-specific capability flag crosses the platform attach contract.
 
 The following responsibilities intentionally stay in the core:
 
