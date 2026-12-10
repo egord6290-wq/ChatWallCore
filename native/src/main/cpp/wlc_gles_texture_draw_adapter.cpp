@@ -3,6 +3,7 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_program.h"
+#include "wlc_gles_shader_manager.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 
@@ -45,7 +46,11 @@ bool wlc_gles_texture_draw_fullscreen(
     }
 
     wlc_gles_viewport(0, 0, viewportWidth, viewportHeight);
-    wlc_gles_program_use(pipeline.shaderProgram);
+    if (pipeline.shaderManager != nullptr && pipeline.shaderHandle != 0) {
+        if (!pipeline.shaderManager->bind(pipeline.shaderHandle)) return false;
+    } else {
+        wlc_gles_program_use(pipeline.shaderProgram);
+    }
     wlc_gles_active_texture(GL_TEXTURE0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
     wlc_gles_uniform_1i(pipeline.samplerUniform, 0);
