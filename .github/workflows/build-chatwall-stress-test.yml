@@ -46,7 +46,7 @@ jobs:
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def _run_multiconsumer_stress(self):' in plugin
           assert 'Multi-consumer Integration Stress' in plugin
-          assert 'external renderer handles are not exposed by the public API' in plugin
+          assert 'External renderer handles are not exposed by the public API' in plugin
           assert "def _show_logs_dialog(self, context):" in plugin
           assert "def _copy_logs(self, context):" in plugin
           assert "def _copy_report(self, context):" in plugin
