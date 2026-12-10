@@ -3,11 +3,11 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_program.h"
+#include "wlc_gles_framebuffer.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 
 #include <cstring>
-#include <limits>
 #include "wlc_gles_shader_manager.h"
 
 namespace {
@@ -16,32 +16,21 @@ void setError(const WlcGlesEffectsContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
 }
 
-bool acquireTarget(void* userData, uint32_t width, uint32_t height,
-                   WlcEffectsTarget* output) {
+bool acquireIntermediate(void* userData, uint32_t width, uint32_t height,
+                         WlcEffectsTarget* output) {
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
-    if (context == nullptr || output == nullptr) return false;
+    if (context == nullptr || context->acquireTarget == nullptr
+            || output == nullptr) return false;
     *output = {};
-    WlcGlesRenderTargetObjects objects{};
-    const WlcGlesRenderTargetContext targetContext{
-        context->userData, context->setError, context->checkError};
-    if (!wlc_gles_render_target_create(targetContext, width, height, &objects)) {
-        return false;
-    }
-    output->texture = objects.textureId;
-    output->framebuffer = objects.framebufferId;
-    output->width = width;
-    output->height = height;
-    return true;
+    return context->acquireTarget(context->targetUserData, width, height, output);
 }
 
-void releaseTarget(void* userData, const WlcEffectsTarget& target) {
+void releaseIntermediate(void* userData, const WlcEffectsTarget& target) {
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
-    if (context == nullptr || context->shaderManager == nullptr
+    if (context == nullptr || context->releaseTarget == nullptr
+            || context->shaderManager == nullptr
             || context->shaderManager->contextIsLost()) return;
-    wlc_gles_render_target_destroy({
-        static_cast<GLuint>(target.texture),
-        static_cast<GLuint>(target.framebuffer)
-    });
+    context->releaseTarget(context->targetUserData, target);
 }
 
 bool executePass(void* userData, const WlcEffectsPass& pass,
@@ -125,11 +114,16 @@ bool restoreParent(void* userData, uint64_t framebuffer,
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
     if (context == nullptr || context->shaderManager == nullptr
             || context->shaderManager->contextIsLost()
-            || framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())) return false;
-    const WlcGlesRenderTargetContext targetContext{
-        context->userData, context->setError, context->checkError};
-    return wlc_gles_render_target_restore(targetContext,
-            static_cast<GLuint>(framebuffer), width, height);
+            || framebuffer > static_cast<uint64_t>(std::numeric_limits<GLuint>::max())
+            || width <= 0 || height <= 0) return false;
+    wlc_gles_framebuffer_bind(static_cast<GLuint>(framebuffer));
+    wlc_gles_viewport(0, 0, width, height);
+    wlc_gles_disable(GL_BLEND);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
+    wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
+    context->shaderManager->unbind();
+    return context->checkError != nullptr
+            && context->checkError(context->userData, "GLES Effects parent restore failed");
 }
 
 }  // namespace
@@ -141,13 +135,14 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
     invalid.status = WlcEffectsResult::InvalidArguments;
     if (context.setError == nullptr || context.checkError == nullptr
             || context.shaderManager == nullptr || context.texturePipeline == nullptr
+            || context.acquireTarget == nullptr || context.releaseTarget == nullptr
             || context.shaderManager->contextIsLost()) {
         setError(context, "Invalid or lost GLES Effects execution context");
         return invalid;
     }
     WlcEffectsExecutorContext executor{
         const_cast<WlcGlesEffectsContext*>(&context),
-        acquireTarget, releaseTarget, executePass, restoreParent
+        acquireIntermediate, releaseIntermediate, executePass, restoreParent
     };
     return wlc_effects_execute(executor, execution);
 }
