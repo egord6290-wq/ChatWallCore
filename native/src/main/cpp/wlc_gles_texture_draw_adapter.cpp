@@ -30,12 +30,15 @@ bool wlc_gles_texture_draw_fullscreen(
         GLuint texture,
         int32_t viewportWidth,
         int32_t viewportHeight,
-        const char* drawError) {
+        const char* drawError,
+        bool sourceIsRenderTarget) {
     if (viewportWidth <= 0 || viewportHeight <= 0) {
         setError(context, "Invalid GLES full-screen texture draw viewport");
         return false;
     }
-    if (texture == 0 || pipeline.shaderProgram == 0 || pipeline.vertexBuffer == 0
+    const GLuint vertexBuffer = sourceIsRenderTarget
+            ? pipeline.renderTargetVertexBuffer : pipeline.vertexBuffer;
+    if (texture == 0 || pipeline.shaderProgram == 0 || vertexBuffer == 0
             || pipeline.positionAttribute < 0 || pipeline.texCoordAttribute < 0) {
         setError(context, "Invalid GLES full-screen texture draw resources");
         return false;
@@ -60,7 +63,7 @@ bool wlc_gles_texture_draw_fullscreen(
     wlc_gles_uniform_1f(pipeline.channelModeUniform, 0.0f);
     wlc_gles_uniform_1f(pipeline.blendModeUniform, 0.0f);
     wlc_gles_disable(GL_BLEND);
-    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, pipeline.vertexBuffer);
+    wlc_gles_buffer_bind(GL_ARRAY_BUFFER, vertexBuffer);
 
     const WlcGlesVertexAttribute attributes[] = {
         {static_cast<GLuint>(pipeline.positionAttribute), 2, GL_FLOAT, GL_FALSE,
