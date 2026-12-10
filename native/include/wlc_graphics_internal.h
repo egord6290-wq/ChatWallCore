@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
+class WlcRendererBackend;
+typedef WlcRendererBackend* (*WlcRendererBackendFactory)() noexcept;
 extern "C" {
 #endif
 
@@ -28,7 +30,8 @@ typedef struct WlcGraphicsPlatform {
 } WlcGraphicsPlatform;
 
 WlcSessionId wlc_graphics_internal_attach_platform(
-        const WlcGraphicsPlatform* platform, bool supports_es3);
+        const WlcGraphicsPlatform* platform, bool supports_es3,
+        WlcRendererBackendFactory renderer_factory);
 bool wlc_graphics_internal_detach_platform(WlcSessionId session_id);
 
 /* Private bridge used by the JNI adapter; not part of the public engine ABI. */

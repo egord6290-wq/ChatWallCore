@@ -11,9 +11,10 @@ The native library is split into four layers. The split is intentionally increme
 
 ### Graphics core
 
-- `src/main/cpp/native_graphics.cpp` owns sessions, texture handles, resource accounting, scene/compositor state, and the GLES rendering implementation.
-- The core does not include EGL or Android window types.
-- The core currently uses OpenGL ES directly for resource allocation and drawing. Shader compilation/linking, texture object/storage operations, framebuffer/buffer resources, and vertex draw submission have been moved into private GLES utilities, but this is still an incremental extraction. The core is not yet a renderer-independent GPU abstraction.
+- `src/main/cpp/native_graphics.cpp` owns sessions, public texture handles, resource accounting, scene/compositor policy, and platform orchestration.
+- Each session owns a `std::unique_ptr<WlcRendererBackend>` injected by the platform composition root through a backend factory.
+- Independent texture operations, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution call only the neutral backend contract. Graphics Core no longer includes GLES headers or calls GLES adapters directly.
+- The Android composition root currently selects GLES; EGL capability reporting and lifecycle remain the next platform-boundary extraction.
 
 ### Resource manager boundary
 
@@ -25,7 +26,7 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES utility boundary
 
 - `src/main/cpp/wlc_gles_shader.h/.cpp` owns shader compilation and program linking, including the fixed `aPosition`/`aTexCoord` attribute contract.
-- The utility requires an already-current GLES context and returns program handles to the caller; session ownership, uniform lookup, vertex buffers, and draw state remain in the graphics core for now.
+- The utility requires an already-current GLES context and returns program handles to its caller. `WlcGlesRendererSession` owns program lifetime, uniform lookup, vertex buffers, and renderer draw state; the graphics core does not manage GL programs or locations.
 - Both the standard texture pipeline and Gaussian blur pipeline use this shared utility, so shader lifecycle/error handling is no longer duplicated in the core.
 
 ### GLES texture utility boundary
@@ -33,13 +34,13 @@ The native library is split into four layers. The split is intentionally increme
 - Texture sampling application is centralized in `wlc_gles_texture_apply_sampling`. It validates the complete min/mag filter and S/T wrap descriptor before issuing GLES parameter calls. Accepted values remain NEAREST/LINEAR and CLAMP_TO_EDGE/REPEAT/MIRRORED_REPEAT; public API enum mapping and stored per-texture policy remain in the core. Independent texture and compositor mask draw paths share this validation boundary.
 
 - `src/main/cpp/wlc_gles_texture.h/.cpp` provides low-level GLES texture commands. The unified `wlc_gles_texture_resource_adapter.h/.cpp` coordinates object creation/deletion, storage allocation/update, upload binding/pixel-store state, and sampler application as one private resource boundary.
-- The helper operates only with an already-current GLES context on the render thread. Texture handles remain owned and accounted for by the graphics core; the utility performs only explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
+- The helper operates only with an already-current GLES context on the render thread. The graphics core owns public texture IDs, registry metadata, and accounting; the GLES backend owns native texture object handles and their GPU lifecycle. The utility performs explicit bind/parameter commands and does not cache or restore texture state. Framebuffer attachment and draw submission remain separate boundaries.
 - The utility is used by the presentation texture, independent textures, render-target storage, and Gaussian-blur scratch texture paths. It preserves the existing GLES formats and allocation-versus-update decisions.
 
 ### GLES buffer utility
 
 - `src/main/cpp/wlc_gles_buffer.h/.cpp` owns buffer object creation/deletion, binding, storage allocation, and sub-data updates.
-- The helper requires an already-current GLES context on the render thread. Vertex-buffer handles, layouts, upload timing, and draw submission remain owned by the graphics core.
+- The helper requires an already-current GLES context on the render thread. `WlcGlesRendererSession` owns vertex-buffer handles, layouts, upload timing, and draw submission policy.
 - The presentation pipeline, compositor vertex updates, and Gaussian-blur quad uploads use this utility; the core no longer calls the GLES buffer-object API directly.
 
 ### GLES framebuffer utility
@@ -80,28 +81,28 @@ The native library is split into four layers. The split is intentionally increme
 ### GLES draw utility
 
 - `src/main/cpp/wlc_gles_draw.h/.cpp` owns vertex-attribute activation/layout setup, `glDrawArrays` submission, and attribute cleanup.
-- The utility consumes the currently bound array buffer but does not own or change its binding. The graphics core retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
+- The utility consumes the currently bound array buffer but does not own or change its binding. `WlcGlesRendererSession` retains vertex-buffer ownership, geometry generation/upload, shader/uniform state, and draw submission policy.
 - Both the simple texture presentation paths, Gaussian blur passes, and scene compositor use this shared draw utility. The core no longer calls GLES vertex-attribute or draw-array APIs directly.
 
 ### GLES program and uniform utility
 
 - `src/main/cpp/wlc_gles_program.h/.cpp` owns program attribute/uniform lookup, program activation/deletion, and typed uniform submission.
-- The utility requires an already-current GLES context on the render thread. Program handles and cached locations remain owned by the graphics core/session.
-- The core uses this utility for the texture pipeline, Gaussian blur pipeline, and teardown. It no longer calls GLES program/uniform APIs directly.
-- This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain in the core.
+- The utility requires an already-current GLES context on the render thread. Program handles and cached locations are owned by `WlcGlesRendererSession`.
+- The renderer session uses this utility for the standard texture pipeline, Gaussian blur pipeline, and teardown. Graphics Core does not call GLES program/uniform APIs or own shader locations.
+- This is a narrow GLES utility boundary, not a renderer-independent shader abstraction; shader source, program lifetime policy, and uniform-location caching remain inside the concrete GLES backend.
 
 ### GLES full-screen texture draw adapter
 
 - `src/main/cpp/wlc_gles_texture_draw_adapter.h/.cpp` owns the GLES command sequence for the existing full-screen textured-quad presentation: viewport setup, standard pipeline activation, source texture binding, default presentation uniforms, blend disable, vertex layout/draw, and transient program/buffer unbinding.
-- The adapter borrows the `WlcGlesTexturePipeline` owned by `WlcGlesRendererSession` and the selected texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface. Viewport dimensions are resolved by the core and passed explicitly.
-- `native_graphics.cpp` retains session/thread checks, surface-dimension lookup, preview texture upload/statistics, and platform buffer swap. Both the legacy RGBA preview and independent-texture diagnostic draw use the same adapter.
+- The adapter borrows the `WlcGlesTexturePipeline` owned by `WlcGlesRendererSession` and the selected texture object; it does not allocate or destroy either resource, upload pixels, query platform dimensions, or present the EGL surface.
+- The renderer backend supplies viewport dimensions and invokes this adapter for independent texture and legacy RGBA preview presentation. Graphics Core does not call the adapter.
 - The adapter keeps the existing full-screen quad, sampler/tint/alpha defaults, mask-disabled state, and blend behavior. Transient program and array-buffer bindings are released on both successful and failed draw submission.
 
 ### GLES renderer session resource owner
 
-- `src/main/cpp/wlc_gles_renderer_session.h/.cpp` owns the session-scoped standard texture pipeline and Gaussian blur state. It centralizes pipeline initialization/destruction, full-screen texture drawing, blur scratch resize/execution, and the GLES shader bindings consumed by the compositor adapter.
-- `RenderSession` now stores this owner rather than the concrete `WlcGlesTexturePipeline` and `WlcGlesBlurState` structures. GPU teardown order remains explicit: blur resources are released before independent textures, then the standard pipeline is released while the platform context is current.
-- This is an ownership extraction, not yet the complete `WlcRendererBackend` implementation. Texture creation/upload/sampling, render targets, frame lifecycle, compositor command submission, and opaque-handle conversion still have call sites in `native_graphics.cpp` and are scheduled for later interface migrations.
+- `src/main/cpp/wlc_gles_renderer_session.h/.cpp` is the concrete GLES implementation of `WlcRendererBackend`. It owns the standard texture pipeline, blur resources, and backend callback adapters.
+- `RenderSession` owns the renderer through `std::unique_ptr<WlcRendererBackend>`; the platform composition root supplies the selected backend factory.
+- Independent texture operations, legacy RGBA preview upload/presentation, render-target lifecycle, frame lifecycle, blur execution, and compositor packet submission enter through backend methods. Concrete GLES types and GL object fields remain private to the backend.
 
 ### GLES frame and surface-presentation adapter
 
@@ -109,19 +110,19 @@ The native library is split into four layers. The split is intentionally increme
 - Standalone clear preserves stale-driver-error draining and checks viewport, clear-color, and clear commands independently. The adapter stops before EGL/platform buffer swap; the graphics core remains responsible for presenting the cleared surface.
 - Compositor frame begin delegates the default-framebuffer bind, viewport, blend reset, and clear sequence to the shared GLES pass-state adapter. Frame presentation continues to release transient framebuffer/program/buffer bindings and preserve the existing post-present blend cleanup.
 - The adapter requires an already-current GLES context on the owning render thread. Error checking and stale-error draining are supplied through explicit callbacks; it owns no session, render-target stack, EGL/Surface lifecycle, or platform swap.
-- The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and frame-active state transitions. Public C ABI/JNI and diagnostic scenarios remain unchanged.
+- The graphics core retains session/thread/frame validation, render-target stack ownership, surface dimension lookup, platform buffer swapping, and logical frame-active state transitions. The renderer backend executes the GLES frame commands. Public C ABI/JNI and diagnostic scenarios remain unchanged.
 
 ### Compositor policy boundary
 
 - `src/main/cpp/wlc_compositor_policy.h/.cpp` resolves the requested blend mode into a backend-neutral policy: shader mode, color/alpha factors, and whether separate alpha factors are required.
 - It handles Normal/Additive/Multiply/Screen, premultiplied render-target sources, and the existing destination-render-target Normal alpha behavior. It has no GLES dependency and is covered by a host-compiled runtime smoke test in native CI plus a CMake compile target.
-- `native_graphics.cpp` translates the policy factors to GLES enums and submits them through `wlc_gles_state`; it no longer decides blend factors inline or calls `glBlendFuncSeparate` directly.
+- The GLES compositor backend translates policy factors to GLES enums and submits them through `wlc_gles_state`; `native_graphics.cpp` supplies neutral packet and resource data.
 
 ### GLES fixed-function state utility
 
 - `src/main/cpp/wlc_gles_state.h/.cpp` owns the core's viewport, pixel-store, active texture-unit, capability enable/disable, clear-color/clear, and blend-function commands.
 - The utility is stateless and requires the caller's current GLES context on the render thread; it does not cache, restore, or implicitly reorder state.
-- The graphics core retains responsibility for choosing state values and command order. Texture binding and sampling parameters remain in the texture utility/core boundary.
+- The concrete renderer backend chooses state values and command order. Graphics Core supplies neutral operation inputs; texture binding and sampling parameters remain inside the GLES backend boundary.
 - The core no longer invokes these fixed-function state APIs directly.
 
 ### GLES failure contracts and shader-interface validation
@@ -142,7 +143,7 @@ The native library is split into four layers. The split is intentionally increme
 
 `include/wlc_graphics_internal.h` defines the private `WlcGraphicsPlatform` callback table. It intentionally contains no Android or EGL types.
 
-The core takes ownership of `platform.context` when `wlc_graphics_internal_attach_platform` is called. The supplied `destroy` callback is responsible for releasing that context and is invoked on successful detach and on attach failure after ownership has been accepted.
+The core takes ownership of `platform.context` when `wlc_graphics_internal_attach_platform` is called. The private C++ bridge also receives a `WlcRendererBackendFactory`; the Android composition root currently supplies the GLES factory. The supplied `destroy` callback is responsible for releasing the platform context and is invoked on successful detach and on attach failure after ownership has been accepted.
 
 ## Thread and lifetime invariants
 
@@ -192,7 +193,7 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 - `wlc_compositor_geometry.h/.cpp` computes normalized layer bounds, pivot-relative rotation, and atlas UV orientation into an interleaved clip-space vertex array. It has no GLES dependency.
 - `wlc_compositor_mask_policy.h/.cpp` validates and resolves mask enablement, both channel interpretations, combine mode, and texture channel mode into a shader-facing policy. It has no GLES dependency.
-- `native_graphics.cpp` now builds these policies and submits their results to existing uniforms/buffers. Texture lookup, render-thread ownership, and GPU command ordering remain in the graphics core.
+- `native_graphics.cpp` builds the neutral policies and draw packet. Texture lookup and public render-thread ownership remain in the core; the GLES backend handles uniform/buffer submission and GPU command ordering.
 - `compositor_geometry_mask_smoke` exercises normalized geometry, pivot/rotation, render-target UV flip, invalid bounds, mask mode combinations, and invalid mask configurations as a host runtime test.
 
 ## Compositor draw packet boundary
@@ -204,9 +205,9 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 ## Renderer backend separation is now an active architecture goal
 
-The compositor draw packet/executor and backend-neutral ResourceManager are the starting points for a complete renderer boundary. The current GLES utilities are implementation details, not the final ownership boundary: native_graphics.cpp still coordinates concrete GLES resources and adapters.
+The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
 
-The target contract and migration inventory are defined in [Renderer Backend Contract](RENDERER_BACKEND_CONTRACT.md). The separation is being implemented incrementally on top of the validated GLES path. Vulkan is explicitly out of scope until the GLES backend is fully isolated and the existing behavior is protected by host and device regression.
+The next step is to separate Android/EGL platform capability and lifecycle from renderer selection. The existing host smoke validates the backend contract; broader fake-backend coverage of core session/resource orchestration remains a separate follow-up. Vulkan remains out of scope until the GLES backend is isolated and existing behavior is protected by host and device regression.
 
 The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/compositor/blur/render-target behavior, memory accounting and pooling, render-thread affinity, deterministic cleanup, diagnostics, legacy media paths, and the public C ABI/JNI.
 
@@ -215,7 +216,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 
 - `wlc_compositor_command_executor.h/.cpp` owns the backend-neutral command order for one resolved draw packet: begin, source/mask texture binding, uniform submission, blend application, geometry upload, draw, and finish.
 - The executor validates required texture bindings before starting and invokes backend abort exactly once after any failure once begin succeeds.
-- `WlcCompositorCommandSink` is the backend contract. The current GLES sink in `native_graphics.cpp` maps the ordered operations to the existing GLES utility layer; the executor itself contains no GLES headers, GL enums, or GPU handles.
+- `WlcCompositorCommandSink` is the backend contract. The GLES sink is owned by `WlcGlesRendererSession` and maps ordered operations to the existing GLES utility layer; the executor itself contains no GLES headers, GL enums, or GPU handles.
 - Host runtime smoke coverage verifies full command order, optional masks, missing-resource rejection before backend entry, and failure short-circuit/abort behavior.
 - This is an execution boundary, not a second renderer: resource lookup, GL context/thread ownership, and actual GLES calls remain in the GLES adapter. Future backends can implement the same sink contract without changing packet resolution or command sequencing.
 
@@ -225,7 +226,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - `src/main/cpp/wlc_gles_compositor_adapter.h/.cpp` is the concrete GLES implementation of `WlcCompositorCommandSink`.
 - It owns GLES command translation for compositor packet execution: texture-unit binding and sampling, uniform submission, blend-state application, vertex upload, triangle-strip draw, and cleanup.
 - The adapter header is GLES-free. It receives session-owned GL object/uniform identifiers and narrow callbacks for context activation, pipeline readiness, and diagnostics; it does not own the session, program, buffer, textures, or EGL context.
-- `native_graphics.cpp` now performs scene/resource lookup and packet construction, creates the adapter context from the current session, and invokes `wlc_compositor_execute_draw_packet`. The compositor entry point no longer submits GLES commands directly.
+- `native_graphics.cpp` performs scene/resource lookup and packet construction, then calls `WlcRendererBackend::drawCompositorPacket`. The concrete backend creates the GLES adapter context and invokes `wlc_compositor_execute_draw_packet`; the core no longer constructs a GLES compositor adapter.
 - The adapter requires the session's owning render thread and current context. It preserves the existing source/mask texture units, sampling descriptors, blend factors, shader uniforms, vertex layout, and cleanup state.
 - The backend-neutral executor remains independently host-tested. Android NDK builds compile the GLES adapter for each supported ABI.
 
@@ -234,7 +235,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 
 - `wlc_gles_texture_resource_adapter.h/.cpp` is the single private GLES boundary for independently managed texture objects and their storage: transactional batch creation/rollback, single/batch deletion, storage allocation versus same-size subimage update, upload binding and unpack alignment, and validated sampling application.
 - Object and storage operations share one narrow error context and one render-thread/current-context contract. The adapter reports GL failures through callbacks and returns measured upload-command duration before error inspection.
-- The graphics core retains public handles, registry transactions, format and dimension validation, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, performance labels, and session lifetime.
+- The graphics core retains public handles, registry transactions, neutral format/dimension validation, same-storage decisions, resource metadata, allocation/update counters, GPU budget admission, performance labels, and session lifetime. Backend format translation and GLES upload calls are inside `WlcGlesRendererSession`.
 - The adapter does not own the session or ResourceManager and does not absorb render-target or Gaussian-blur scratch texture lifecycles. Those remain with their existing owners.
 - Host runtime smoke coverage exercises batch success and rollback, object deletion, allocation/update selection, upload command ordering, sampling success/failure, and missing error callbacks. Android NDK CI compiles the module for all supported ABIs.
 
@@ -244,7 +245,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - `wlc_gles_texture_pipeline_adapter.h/.cpp` owns creation and teardown of the session's standard textured-quad shader program, its required attribute/uniform locations, the static quad VBO, and the default texture object.
 - The adapter preserves the existing vertex data/layout, shader sources and mask/channel/blend behavior. It reports shader diagnostics through narrow callbacks and validates the completed pipeline before publishing it as ready.
 - Pipeline object handles and locations are grouped in `WlcGlesTexturePipeline`; the graphics session remains the lifecycle owner and destroys the bundle while its EGL context is current.
-- The graphics core still owns session/thread checks, EGL activation, frame sequencing, resource registries, and draw orchestration. The compositor adapter continues to consume the same program/VBO/uniform identifiers.
+- `WlcGlesRendererSession` owns the pipeline and invokes it through backend draw operations. Graphics Core retains session/thread checks, public resource registries, and platform activation; legacy RGBA preview upload and presentation also enter through the neutral backend contract.
 - Partial initialization is cleaned up transactionally. No public C ABI, JNI, Consumer, shader semantics, or rendering backend changes.
 
 
@@ -260,7 +261,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 ### GLES texture pixel-format resolution adapter
 
 - `wlc_gles_texture_format_adapter.h/.cpp` owns the GLES-specific mapping from the stable public pixel-format identifiers to sized internal format, external format, upload type, and bytes per pixel.
-- The graphics core retains public enum validation, dimensions/size limits, GLES-version capability policy (R8/RG8 require ES3), session budget admission, and texture allocation/update accounting.
+- The graphics core retains public enum validation, dimensions/size limits, session budget admission, and texture allocation/update accounting. GLES-version capability policy (R8/RG8 require ES3) is queried through `WlcRendererBackend::supportsPixelFormat`.
 - The adapter does not perform GL calls, allocate resources, or own session state; it only resolves the backend format descriptor. Unsupported identifiers leave the caller's output unchanged.
 - Host smoke coverage verifies RGBA8/RGB8/R8/RG8 mappings, byte sizes, upload type, null output, and invalid identifiers.
 - Public C ABI/JNI, pixel layout semantics, upload ordering, and Consumer behavior remain unchanged.

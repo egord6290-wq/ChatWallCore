@@ -35,7 +35,7 @@ The interface is a compact set of meaningful renderer operations, not a one-to-o
    - Create and destroy batches of independent textures transactionally.
    - Upload/update storage from a neutral pixel-format descriptor and preserve upload timing.
    - Apply the neutral min/mag filter and wrap descriptor.
-   - Draw a texture through the standard full-screen presentation path.
+   - Draw a texture through the standard full-screen presentation path using the supplied neutral sampling descriptor.
 3. **Render targets**
    - Create/destroy the backend texture + framebuffer pair as one renderer operation.
    - Begin a target and restore the requested parent/default target.
@@ -47,7 +47,7 @@ The interface is a compact set of meaningful renderer operations, not a one-to-o
    - Consume the existing backend-neutral draw packet and resource bindings.
    - Own shader/program/VBO/uniform state and translate neutral geometry, sampling, masks, tint, and blend policy into backend commands.
 6. **Blur**
-   - Own the implementation-specific blur pipeline and scratch GPU objects.
+   - Own the implementation-specific blur pipeline and scratch GPU objects. `prepareBlurScratch` is called only after the core admits the requested byte size; `releaseBlurResources` runs before independent texture teardown while the platform context is current.
    - Preserve the existing separable 13-tap Gaussian behavior, radius range, iteration policy, premultiplied-alpha behavior, timing fields, and reuse/resize semantics.
    - The core remains responsible for API validation, scratch memory admission/accounting, and public texture statistics.
 
@@ -61,17 +61,17 @@ The current native_graphics_android.cpp queries GL_VERSION only to determine ES3
 
 ## Current dependency inventory
 
-The following concrete GLES responsibilities are still orchestrated by native_graphics.cpp or the session owner and must move behind the renderer interface:
+The following responsibilities are now implemented behind `WlcRendererBackend` by `WlcGlesRendererSession`:
 
-- `WlcGlesRendererSession` owns `WlcGlesTexturePipeline` (shader program, vertex buffer, default texture, and shader locations) and `WlcGlesBlurState` (cached shader/scratch objects). `RenderSession` no longer stores either concrete structure directly.
-- GLES error queue clearing and error-context callbacks.
-- Texture batch creation/deletion, format resolution, upload, and sampling application.
-- Full-screen textured-quad drawing and texture-pipeline initialization/destruction.
+- GLES texture batch creation/deletion, format resolution, upload, sampling, and full-screen independent-texture draw.
 - Render-target texture/framebuffer creation, destruction, begin, and restore operations.
 - Surface clear, compositor frame begin, transient state preparation, and post-present cleanup.
-- Blur scratch create/destroy and blur execution.
-- Construction of WlcGlesCompositorContext, extraction of GL program/VBO/uniform identifiers, and direct construction of WlcGlesCompositorAdapter.
-- Conversion of ResourceManager's opaque 64-bit handles to GLuint.
+- Blur scratch resize/release and Gaussian blur execution.
+- Compositor adapter construction, shader/VBO/uniform state, and opaque-handle conversion.
+
+The remaining platform/backend coupling is:
+
+- `native_graphics_android.cpp` selects the GLES implementation through a factory at the composition root and still queries the GL version to report ES3 capability to the renderer. The GL-version query and ES capability result will move behind the EGL platform capability contract in the platform-boundary stage.
 
 The following responsibilities intentionally stay in the core:
 
@@ -107,12 +107,12 @@ The following responsibilities intentionally stay in the core:
 
 ## Migration sequence
 
-1. Freeze this interface and add host tests for neutral data, failure atomicity, and lifecycle ordering.
-2. [In progress] Move renderer-owned pipeline/blur state out of RenderSession and establish a GLES session owner. Next, implement the complete GLES backend behind `WlcRendererBackend` and migrate the remaining operations.
-3. Route texture resource creation, upload, sampling, and full-screen draw through the interface.
-4. Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the interface.
-5. Remove GLES headers, types, constants, and direct GLES adapter calls from the graphics core. Keep GLES implementation files in a distinct backend target/module.
-6. Add a host fake backend that exercises the core's lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
+1. [Complete] Define the neutral renderer contract and add host smoke coverage for the interface.
+2. [Complete] Implement the concrete GLES backend and move session pipeline/blur ownership behind it.
+3. [Complete] Route independent texture creation, deletion, upload, sampling, and draw through the backend.
+4. [Complete] Route render-target lifecycle, frame lifecycle, compositor packet execution, and blur through the backend.
+5. [Complete] Inject the backend through the abstract interface, move legacy preview upload/presentation behind neutral methods, and remove GLES headers/types from the graphics core.
+6. [In progress] Add host fake-backend tests that exercise core lifecycle, resource transactions, frame ordering, target nesting, and failure paths without a GPU.
 7. Run all native ABI builds, DEX/Engine/Consumer packaging checks, and artifact-content guards.
 8. On the real Android device, run Quick EGL and Extended GPU Regression separately. Also verify the legacy video/GIF/WebP path and both diagnostics in the final .plugin.
 
