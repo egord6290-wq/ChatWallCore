@@ -2,6 +2,11 @@
 
 bool wlc_resource_manager_smoke_test() {
     ResourceManager resources;
+    TextureResource texture{};
+    if (texture.backendTexture != 0 || texture.sampling.minFilter != WlcTextureFilter::Linear
+            || texture.sampling.magFilter != WlcTextureFilter::Linear
+            || texture.sampling.wrapS != WlcTextureWrap::ClampToEdge
+            || texture.sampling.wrapT != WlcTextureWrap::ClampToEdge) return false;
     constexpr uint64_t kBudget = 128ULL * 1024ULL * 1024ULL;
     if (!resources.can_register(1, 16)) return false;
     if (!resources.can_fit(1024, kBudget)) return false;
