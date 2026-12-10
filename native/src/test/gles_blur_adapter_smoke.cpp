@@ -7,6 +7,7 @@
 #include "wlc_gles_shader.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
+#include "wlc_gles_shader_manager.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -14,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)
+#define CHECK(condition) do { if (!(condition)) { std::fprintf(stderr, "CHECK failed at %d: %s\\n", __LINE__, #condition); return __LINE__; } } while (0)
 
 namespace {
 
@@ -56,6 +57,7 @@ struct Trace {
     std::vector<GLuint> attachedTextures;
     std::vector<GLuint> sampledTextures;
     std::vector<GLuint> drawFramebuffers;
+    std::string shaderSourceText;
     std::string lastError;
     std::string lastLog;
     std::string missingLocation;
@@ -67,6 +69,7 @@ void setError(void* userData, const char* message) {
     auto* trace = static_cast<Trace*>(userData);
     if (trace) trace->lastError = message ? message : "";
 }
+bool isContextLost(void*) { return false; }
 bool checkError(void* userData, const char*) {
     auto* trace = static_cast<Trace*>(userData);
     if (!trace) return false;
@@ -83,7 +86,13 @@ void logMessage(void* userData, const char* message) {
 GLuint glCreateShader(GLenum) {
     return gTrace ? gTrace->nextShader++ : 0;
 }
-void glShaderSource(GLuint, GLsizei, const GLchar* const*, const GLint*) {}
+void glShaderSource(GLuint, GLsizei count, const GLchar* const* sources, const GLint*) {
+    if (gTrace && sources != nullptr) {
+        for (GLsizei i = 0; i < count; ++i) {
+            if (sources[i] != nullptr) gTrace->shaderSourceText += sources[i];
+        }
+    }
+}
 void glCompileShader(GLuint) {
     if (gTrace) ++gTrace->shaderCompileCalls;
 }
@@ -177,6 +186,7 @@ GLint wlc_gles_program_uniform_location(GLuint, const char* name) {
 void wlc_gles_uniform_1i(GLint, GLint) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_1f(GLint, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
+void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) { if (gTrace) ++gTrace->uniformCalls; }
 void wlc_gles_uniform_1fv(GLint, GLsizei count, const GLfloat*) {
     if (gTrace && count == 7) ++gTrace->uniformCalls;
 }
@@ -199,7 +209,9 @@ bool wlc_gles_draw_arrays(GLenum, GLint, GLsizei,
 int main() {
     Trace trace;
     gTrace = &trace;
-    const WlcGlesBlurContext context{&trace, setError, checkError, logMessage};
+    WlcGlesShaderManager manager({&trace, setError, checkError, isContextLost});
+    CHECK(manager.initialize(WlcGlesShaderProfile::GLES2, 1));
+    const WlcGlesBlurContext context{&trace, setError, checkError, &manager, logMessage};
 
     // Scratch target creation validates completeness and rolls back partial resources.
     WlcGlesBlurState scratch{};
@@ -237,15 +249,15 @@ int main() {
     trace.missingLocation = "uDirection";
     CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
     CHECK(trace.programDeletes == 1);
-    CHECK(scratch.program == 0 && scratch.directionUniform == -1);
-    CHECK(trace.lastError.find("missing required attributes or uniforms") != std::string::npos);
+    CHECK(scratch.shaderHandle == 0 && scratch.directionUniform == -1);
+    CHECK(trace.lastError.find("Required shader uniform is unavailable after link") != std::string::npos);
     trace.missingLocation.clear();
 
     // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
     WlcGlesBlurTimings timings{};
     CHECK(wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 8, 800, 600, &timings));
-    CHECK(scratch.program != 0 && trace.programCreateCalls == 3);
-    CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 10);
+    CHECK(scratch.shaderHandle != 0 && trace.programCreateCalls == 3);
+    CHECK(trace.attributeQueries == 4 && trace.uniformQueries == 8);
     CHECK(trace.drawCalls == 2 && timings.iterations == 1);
     CHECK(trace.drawFramebuffers.size() == 2);
     CHECK(trace.drawFramebuffers[0] == scratch.framebuffer
@@ -278,14 +290,29 @@ int main() {
 
     // Program and scratch resources are released exactly once.
     const int32_t programDeletesBeforeDestroy = trace.programDeletes;
-    wlc_gles_blur_destroy(&scratch);
-    CHECK(scratch.program == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
+    wlc_gles_blur_destroy(context, &scratch);
+    CHECK(scratch.shaderHandle == 0 && scratch.texture == 0 && scratch.framebuffer == 0);
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
-    wlc_gles_blur_destroy(&scratch);
+    wlc_gles_blur_destroy(context, &scratch);
     CHECK(trace.programDeletes == programDeletesBeforeDestroy + 1);
     CHECK(trace.textureDeletes == 2 && trace.framebufferDeletes == 2);
 
+    manager.shutdown(true);
+
+    // The same built-in descriptor must select its explicit GLES 3.0 source variant.
+    CHECK(manager.initialize(WlcGlesShaderProfile::GLES3, 2));
+    trace.shaderSourceText.clear();
+    WlcGlesBlurState es3Scratch{};
+    CHECK(wlc_gles_blur_scratch_create(context, &es3Scratch, 64, 32));
+    CHECK(wlc_gles_blur_execute(context, &es3Scratch, 42, 8, 64, 32, 4,
+            800, 600, nullptr));
+    CHECK(es3Scratch.shaderHandle != 0);
+    CHECK(trace.shaderSourceText.find("#version 300 es") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("texture(") != std::string::npos);
+    CHECK(trace.shaderSourceText.find("texture2D(") == std::string::npos);
+    wlc_gles_blur_destroy(context, &es3Scratch);
+    manager.shutdown(true);
     gTrace = nullptr;
     return 0;
 }

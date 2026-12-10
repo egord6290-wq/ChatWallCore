@@ -78,6 +78,21 @@ if(NOT ANDROID)
         src/test/graphics_blur_integration_smoke.cpp
     )
 
+    add_executable(wlc_gles_blur_shader_manager_smoke
+        src/test/gles_blur_adapter_smoke.cpp
+        src/main/cpp/wlc_gles_blur_adapter.cpp
+        src/main/cpp/wlc_gles_shader.cpp
+        src/main/cpp/wlc_gles_shader_manager.cpp
+    )
+    target_include_directories(wlc_gles_blur_shader_manager_smoke PRIVATE
+        src/test/gles_blur_stubs
+        src/main/cpp
+    )
+    target_compile_features(wlc_gles_blur_shader_manager_smoke PRIVATE cxx_std_17)
+    target_compile_options(wlc_gles_blur_shader_manager_smoke PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME wlc_gles_blur_shader_manager_smoke
+             COMMAND wlc_gles_blur_shader_manager_smoke)
+
     add_executable(wlc_gles_shader_manager_smoke
         src/test/gles_shader_manager_smoke.cpp
         src/main/cpp/wlc_gles_shader.cpp

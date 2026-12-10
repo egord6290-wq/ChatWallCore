@@ -3,16 +3,14 @@
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
 #include "wlc_gles_framebuffer.h"
-#include "wlc_gles_program.h"
-#include "wlc_gles_shader.h"
 #include "wlc_gles_state.h"
 #include "wlc_gles_texture.h"
 #include "wlc_gles_shader_validation.h"
+#include "wlc_gles_shader_manager.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 
 namespace {
 
@@ -28,65 +26,76 @@ bool checkError(const WlcGlesBlurContext& context, const char* operation) {
 }
 
 void logMessage(const WlcGlesBlurContext& context, const char* message) {
-    if (context.logMessage != nullptr) {
-        context.logMessage(context.userData, message);
-    }
+    if (context.logMessage != nullptr) context.logMessage(context.userData, message);
 }
 
-void restoreDefaultTarget(int32_t viewportWidth, int32_t viewportHeight) {
+void restoreDefaultTarget(const WlcGlesBlurContext& context,
+                         int32_t viewportWidth, int32_t viewportHeight) {
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
-    wlc_gles_program_use(0);
+    if (context.shaderManager != nullptr) context.shaderManager->unbind();
     wlc_gles_framebuffer_bind(0);
     wlc_gles_viewport(0, 0, viewportWidth, viewportHeight);
 }
 
-GLuint buildBlurProgram(const WlcGlesBlurContext& context) {
-    static const char* vertexSource =
+const WlcGlesShaderDesc& blurShaderDescriptor() {
+    static const char* vertexEs2 =
         "attribute vec2 aPosition;\n"
         "attribute vec2 aTexCoord;\n"
         "varying vec2 vTexCoord;\n"
         "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
-    static const char* fragmentSource =
+    static const char* fragmentEs2 =
         "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
         "precision highp float;\n"
         "#else\n"
         "precision mediump float;\n"
         "#endif\n"
-        "varying vec2 vTexCoord;\n"
-        "uniform sampler2D uTexture;\n"
-        "uniform vec2 uTexelSize;\n"
-        "uniform vec2 uDirection;\n"
-        "uniform float uRadius;\n"
-        "uniform float uWeights[7];\n"
-        "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }\n"
-        "void main(){\n"
-        " vec2 d=uTexelSize*uDirection*uRadius;\n"
-        " vec4 c=pm(vTexCoord)*uWeights[0];\n"
-        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];\n"
-        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];\n"
-        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];\n"
-        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];\n"
-        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];\n"
-        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];\n"
-        " if(c.a>0.0001) c.rgb/=c.a;\n"
-        " gl_FragColor=c;\n"
-        "}\n";
-
-    char diagnostic[512] = {};
-    const GLuint program = wlc_gles_build_program(
-            vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
-    if (program == 0) {
-        const char* message = diagnostic[0] == '\0'
-                ? "OpenGL ES program creation failed" : diagnostic;
-        setError(context, message);
-        char log[640] = {};
-        std::snprintf(log, sizeof(log), "Gaussian blur pipeline: %s", message);
-        logMessage(context, log);
-    }
-    return program;
+        "varying vec2 vTexCoord; uniform sampler2D uTexture; uniform vec2 uTexelSize;"
+        "uniform vec2 uDirection; uniform float uRadius; uniform float uWeights[7];"
+        "vec4 pm(vec2 uv){ vec4 c=texture2D(uTexture,uv); c.rgb*=c.a; return c; }"
+        "void main(){ vec2 d=uTexelSize*uDirection*uRadius; vec4 c=pm(vTexCoord)*uWeights[0];"
+        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];"
+        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];"
+        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];"
+        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];"
+        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];"
+        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];"
+        " if(c.a>0.0001) c.rgb/=c.a; gl_FragColor=c; }\n";
+    static const char* vertexEs3 =
+        "#version 300 es\n"
+        "in vec2 aPosition; in vec2 aTexCoord; out vec2 vTexCoord;"
+        "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }\n";
+    static const char* fragmentEs3 =
+        "#version 300 es\n"
+        "precision highp float; in vec2 vTexCoord; out vec4 fragColor;"
+        "uniform sampler2D uTexture; uniform vec2 uTexelSize; uniform vec2 uDirection;"
+        "uniform float uRadius; uniform float uWeights[7];"
+        "vec4 pm(vec2 uv){ vec4 c=texture(uTexture,uv); c.rgb*=c.a; return c; }"
+        "void main(){ vec2 d=uTexelSize*uDirection*uRadius; vec4 c=pm(vTexCoord)*uWeights[0];"
+        " c+=(pm(vTexCoord+d)+pm(vTexCoord-d))*uWeights[1];"
+        " c+=(pm(vTexCoord+d*2.0)+pm(vTexCoord-d*2.0))*uWeights[2];"
+        " c+=(pm(vTexCoord+d*3.0)+pm(vTexCoord-d*3.0))*uWeights[3];"
+        " c+=(pm(vTexCoord+d*4.0)+pm(vTexCoord-d*4.0))*uWeights[4];"
+        " c+=(pm(vTexCoord+d*5.0)+pm(vTexCoord-d*5.0))*uWeights[5];"
+        " c+=(pm(vTexCoord+d*6.0)+pm(vTexCoord-d*6.0))*uWeights[6];"
+        " if(c.a>0.0001) c.rgb/=c.a; fragColor=c; }\n";
+    static const WlcGlesShaderAttributeDesc attributes[] = {
+        {"aPosition", 0, true}, {"aTexCoord", 1, true}
+    };
+    static const WlcGlesShaderUniformDesc uniforms[] = {
+        {"uTexture", WlcGlesUniformType::Int, true},
+        {"uTexelSize", WlcGlesUniformType::Vec2, true},
+        {"uDirection", WlcGlesUniformType::Vec2, true},
+        {"uRadius", WlcGlesUniformType::Float, true},
+        {"uWeights", WlcGlesUniformType::FloatArray, true}
+    };
+    static const WlcGlesShaderDesc descriptor = {
+        "builtin.gaussian-blur.separable-13tap", 1,
+        vertexEs2, fragmentEs2, vertexEs3, fragmentEs3,
+        attributes, 2, uniforms, 5
+    };
+    return descriptor;
 }
-
 }  // namespace
 
 void wlc_gles_blur_scratch_destroy(WlcGlesBlurState* state) {
@@ -149,13 +158,15 @@ bool wlc_gles_blur_scratch_create(const WlcGlesBlurContext& context,
     return true;
 }
 
-void wlc_gles_blur_destroy(WlcGlesBlurState* state) {
+void wlc_gles_blur_destroy(const WlcGlesBlurContext& context, WlcGlesBlurState* state) {
     if (state == nullptr) return;
     wlc_gles_blur_scratch_destroy(state);
-    if (state->program != 0) {
-        wlc_gles_program_delete(state->program);
+    if (state->shaderManager != nullptr && state->shaderManager == context.shaderManager
+            && state->shaderHandle != 0 && !state->shaderManager->contextIsLost()) {
+        state->shaderManager->release(state->shaderHandle);
     }
-    state->program = 0;
+    state->shaderManager = nullptr;
+    state->shaderHandle = 0;
     state->positionAttribute = -1;
     state->texCoordAttribute = -1;
     state->samplerUniform = -1;
@@ -174,7 +185,7 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
                            int32_t viewportWidth, int32_t viewportHeight,
                            WlcGlesBlurTimings* timings) {
     if (context.setError == nullptr || context.checkError == nullptr
-            || state == nullptr || state->texture == 0 || state->framebuffer == 0
+            || context.shaderManager == nullptr || state == nullptr || state->texture == 0 || state->framebuffer == 0
             || state->width != width || state->height != height
             || sourceTexture == 0 || vertexBuffer == 0
             || width == 0 || height == 0 || radius < 1 || radius > 24) {
@@ -184,45 +195,47 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
     if (timings != nullptr) *timings = {};
 
     const auto programStart = std::chrono::steady_clock::now();
-    if (state->program == 0) {
-        state->program = buildBlurProgram(context);
-        if (state->program == 0) {
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+    if (state->shaderHandle == 0) {
+        WlcGlesShaderHandle handle = 0;
+        if (!context.shaderManager->resolve(blurShaderDescriptor(), &handle)) {
+            logMessage(context, "Gaussian blur pipeline: Shader Manager resolution failed");
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
-        state->positionAttribute = wlc_gles_program_attribute_location(
-                state->program, "aPosition");
-        state->texCoordAttribute = wlc_gles_program_attribute_location(
-                state->program, "aTexCoord");
-        state->samplerUniform = wlc_gles_program_uniform_location(
-                state->program, "uTexture");
-        state->texelSizeUniform = wlc_gles_program_uniform_location(
-                state->program, "uTexelSize");
-        state->directionUniform = wlc_gles_program_uniform_location(
-                state->program, "uDirection");
-        state->radiusUniform = wlc_gles_program_uniform_location(
-                state->program, "uRadius");
-        state->weightsUniform = wlc_gles_program_uniform_location(
-                state->program, "uWeights");
-    }
-    const int32_t locations[] = {
-        state->positionAttribute, state->texCoordAttribute,
-        state->samplerUniform, state->texelSizeUniform,
-        state->directionUniform, state->radiusUniform, state->weightsUniform
-    };
-    if (!wlc_gles_shader_locations_valid(
-            locations, sizeof(locations) / sizeof(locations[0]))) {
-        wlc_gles_program_delete(state->program);
-        state->program = 0;
-        state->positionAttribute = -1;
-        state->texCoordAttribute = -1;
-        state->samplerUniform = -1;
-        state->texelSizeUniform = -1;
-        state->directionUniform = -1;
-        state->radiusUniform = -1;
-        state->weightsUniform = -1;
-        setError(context, "Gaussian blur shader is missing required attributes or uniforms");
-        restoreDefaultTarget(viewportWidth, viewportHeight);
+        state->shaderManager = context.shaderManager;
+        state->shaderHandle = handle;
+        const bool bindingsValid = context.shaderManager->getAttributeLocation(
+                handle, "aPosition", &state->positionAttribute)
+            && context.shaderManager->getAttributeLocation(
+                handle, "aTexCoord", &state->texCoordAttribute)
+            && context.shaderManager->getUniformLocation(
+                handle, "uTexture", &state->samplerUniform)
+            && context.shaderManager->getUniformLocation(
+                handle, "uTexelSize", &state->texelSizeUniform)
+            && context.shaderManager->getUniformLocation(
+                handle, "uDirection", &state->directionUniform)
+            && context.shaderManager->getUniformLocation(
+                handle, "uRadius", &state->radiusUniform)
+            && context.shaderManager->getUniformLocation(
+                handle, "uWeights", &state->weightsUniform);
+        const int32_t locations[] = {
+            state->positionAttribute, state->texCoordAttribute,
+            state->samplerUniform, state->texelSizeUniform,
+            state->directionUniform, state->radiusUniform, state->weightsUniform
+        };
+        if (!bindingsValid || !wlc_gles_shader_locations_valid(
+                locations, sizeof(locations) / sizeof(locations[0]))) {
+            context.shaderManager->release(handle);
+            state->shaderManager = nullptr;
+            state->shaderHandle = 0;
+            setError(context, "Gaussian blur shader manager interface is incomplete");
+            logMessage(context, "Gaussian blur pipeline: Shader Manager interface validation failed");
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
+            return false;
+        }
+    } else if (state->shaderManager != context.shaderManager) {
+        setError(context, "Gaussian blur shader handle belongs to another session");
+        restoreDefaultTarget(context, viewportWidth, viewportHeight);
         return false;
     }
     const double programMs = std::chrono::duration<double, std::milli>(
@@ -235,7 +248,10 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
          1.0f,  1.0f, 1.0f, 0.0f
     };
     wlc_gles_disable(GL_BLEND);
-    wlc_gles_program_use(state->program);
+    if (!context.shaderManager->bind(state->shaderHandle)) {
+        restoreDefaultTarget(context, viewportWidth, viewportHeight);
+        return false;
+    }
     wlc_gles_buffer_bind(GL_ARRAY_BUFFER, vertexBuffer);
     wlc_gles_buffer_allocate(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_DYNAMIC_DRAW);
     const WlcGlesVertexAttribute attributes[] = {
@@ -244,9 +260,12 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
         {static_cast<GLuint>(state->texCoordAttribute), 2, GL_FLOAT, GL_FALSE,
          4 * sizeof(GLfloat), 2 * sizeof(GLfloat)}
     };
-    wlc_gles_uniform_1i(state->samplerUniform, 0);
-    wlc_gles_uniform_2f(state->texelSizeUniform,
-            1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height));
+    if (!context.shaderManager->setInt(state->shaderHandle, "uTexture", 0)
+            || !context.shaderManager->setVec2(state->shaderHandle, "uTexelSize",
+                1.0f / static_cast<float>(width), 1.0f / static_cast<float>(height))) {
+        restoreDefaultTarget(context, viewportWidth, viewportHeight);
+        return false;
+    }
 
     const int32_t iterations = radius > 8 ? 2 : 1;
     const float sigma = std::max(0.65f, static_cast<float>(radius) /
@@ -261,8 +280,12 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
         weightSum += (i == 0 ? 1.0f : 2.0f) * weights[i];
     }
     for (int i = 0; i <= 6; ++i) weights[i] /= weightSum;
-    wlc_gles_uniform_1f(state->radiusUniform, sampleStep);
-    wlc_gles_uniform_1fv(state->weightsUniform, 7, weights);
+    if (!context.shaderManager->setFloat(state->shaderHandle, "uRadius", sampleStep)
+            || !context.shaderManager->setFloatArray(
+                state->shaderHandle, "uWeights", 7, weights)) {
+        restoreDefaultTarget(context, viewportWidth, viewportHeight);
+        return false;
+    }
     wlc_gles_viewport(0, 0, static_cast<GLsizei>(width), static_cast<GLsizei>(height));
 
     const auto passesStart = std::chrono::steady_clock::now();
@@ -271,39 +294,47 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
         wlc_gles_framebuffer_attach_texture(state->texture);
         wlc_gles_active_texture(GL_TEXTURE0);
         wlc_gles_texture_bind(GL_TEXTURE_2D, sourceTexture);
-        wlc_gles_uniform_2f(state->directionUniform, 1.0f, 0.0f);
+        if (!context.shaderManager->setVec2(state->shaderHandle,
+                "uDirection", 1.0f, 0.0f)) {
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
+            return false;
+        }
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
                 sizeof(attributes) / sizeof(attributes[0]))) {
             setError(context, "Gaussian blur horizontal draw layout is invalid");
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
         if (!checkError(context, "Gaussian blur horizontal pass failed")) {
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
 
         wlc_gles_framebuffer_attach_texture(sourceTexture);
         if (wlc_gles_framebuffer_status() != GL_FRAMEBUFFER_COMPLETE) {
             setError(context, "Gaussian blur destination framebuffer is incomplete");
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
         wlc_gles_texture_bind(GL_TEXTURE_2D, state->texture);
-        wlc_gles_uniform_2f(state->directionUniform, 0.0f, 1.0f);
+        if (!context.shaderManager->setVec2(state->shaderHandle,
+                "uDirection", 0.0f, 1.0f)) {
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
+            return false;
+        }
         if (!wlc_gles_draw_arrays(GL_TRIANGLE_STRIP, 0, 4, attributes,
                 sizeof(attributes) / sizeof(attributes[0]))) {
             setError(context, "Gaussian blur vertical draw layout is invalid");
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
         if (!checkError(context, "Gaussian blur vertical pass failed")) {
-            restoreDefaultTarget(viewportWidth, viewportHeight);
+            restoreDefaultTarget(context, viewportWidth, viewportHeight);
             return false;
         }
     }
 
-    restoreDefaultTarget(viewportWidth, viewportHeight);
+    restoreDefaultTarget(context, viewportWidth, viewportHeight);
     const bool cleanupSucceeded = checkError(context, "Gaussian blur vertical pass failed");
     const double passesMs = std::chrono::duration<double, std::milli>(
             std::chrono::steady_clock::now() - passesStart).count();
