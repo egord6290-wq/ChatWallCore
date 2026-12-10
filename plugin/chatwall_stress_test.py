@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.3-surface-lifecycle-unblock-build3"
-__build_marker__ = "20261211-stress-surface-lifecycle-unblock-003"
+__version__ = "0.6.3-surface-lifecycle-unblock-build4"
+__build_marker__ = "20261211-stress-surface-lifecycle-unblock-004"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1123,9 +1123,9 @@ class StressTestSession(object):
                 if surface_texture is not None and self.surface_detach_confirmed:
                     self.pending_surface_textures.remove(surface_texture)
                     threading.Thread(
-                        target=self._release_surface_texture,
-                    args=(surface_texture,),
-                    name="ChatWallSurfaceRelease-" + self.run_id,
+                            target=self._release_surface_texture,
+                        args=(surface_texture,),
+                        name="ChatWallSurfaceRelease-" + self.run_id,
                         daemon=True,
                     ).start()
                 elif surface_texture is not None:
