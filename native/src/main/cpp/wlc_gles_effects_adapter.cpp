@@ -139,9 +139,10 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
         setError(context, "Invalid or lost GLES Effects execution context");
         return invalid;
     }
+    WlcGlesEffectsContext callbackContext = context;
     WlcEffectsExecutorContext executor{
-        const_cast<WlcGlesEffectsContext*>(&context),
-        acquireIntermediate, releaseIntermediate, executePass, restoreParent
+        &callbackContext, acquireIntermediate, releaseIntermediate,
+        executePass, restoreParent
     };
     return wlc_effects_execute(executor, execution);
 }
