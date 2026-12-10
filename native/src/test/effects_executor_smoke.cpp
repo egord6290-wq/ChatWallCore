@@ -39,13 +39,16 @@ void release(void* data, const WlcEffectsTarget&) {
     ++static_cast<Trace*>(data)->releaseCalls;
 }
 bool execute(void* data, const WlcEffectsPass& pass, uint64_t input,
-             const WlcEffectsTarget& output) {
+             const WlcEffectsTarget& output,
+             const WlcEffectsTarget* auxiliaryTargets, uint32_t auxiliaryTargetCount) {
     auto& t = *static_cast<Trace*>(data);
     ++t.passCalls;
     t.inputs.push_back(input);
     t.outputs.push_back(output.texture);
     t.framebuffers.push_back(output.framebuffer);
     t.passIds.push_back(pass.id);
+    if (pass.auxiliaryTargetCount > auxiliaryTargetCount
+            || (pass.auxiliaryTargetCount != 0 && auxiliaryTargets == nullptr)) return false;
     return t.failPassAt != t.passCalls;
 }
 bool restore(void* data, uint64_t framebuffer, int32_t width, int32_t height) {
@@ -78,7 +81,7 @@ int main() {
     const WlcEffectsPass passes[] = {
         {"normal", 1, nullptr, 0},
         {"tint", 1, nullptr, 0},
-        {"gaussian_blur", 1, nullptr, 0}
+        {"gaussian_blur", 1, nullptr, 0, 1}
     };
 
     // Three passes reserve two intermediates before drawing and ping-pong.
@@ -93,6 +96,8 @@ int main() {
     CHECK(success.inputs[2] == success.outputs[1]);
     CHECK(success.outputs[0] != success.outputs[1]);
     CHECK(success.outputs[2] == 2);
+    CHECK(success.acquireCalls == 3);
+    CHECK(success.releaseCalls == 3);
 
     // One pass needs no scratch allocation.
     Trace one{};
@@ -145,6 +150,13 @@ int main() {
                                  makeExecution(invalid, 1));
     CHECK(result.status == WlcEffectsResult::InvalidPass);
     CHECK(invalidTrace.acquireCalls == 0 && invalidTrace.passCalls == 0);
+
+    const WlcEffectsPass tooManyAuxiliary[] = {{"bad_aux", 1, nullptr, 0, 2}};
+    Trace auxiliaryInvalid{};
+    result = wlc_effects_execute(makeContext(&auxiliaryInvalid),
+                                 makeExecution(tooManyAuxiliary, 1));
+    CHECK(result.status == WlcEffectsResult::InvalidPass);
+    CHECK(auxiliaryInvalid.acquireCalls == 0 && auxiliaryInvalid.passCalls == 0);
 
     WlcEffectsExecution invalidExecution = makeExecution(passes, 0);
     result = wlc_effects_execute(makeContext(&invalidTrace), invalidExecution);
