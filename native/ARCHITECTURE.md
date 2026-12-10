@@ -14,7 +14,7 @@ The native library is split into four layers. The split is intentionally increme
 - `src/main/cpp/native_graphics.cpp` owns sessions, public texture handles, resource accounting, scene/compositor policy, and platform orchestration.
 - Each session owns a `std::unique_ptr<WlcRendererBackend>` injected by the platform composition root through a backend factory.
 - Independent texture operations, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution call only the neutral backend contract. Graphics Core no longer includes GLES headers or calls GLES adapters directly.
-- The Android composition root currently selects GLES; EGL capability reporting and lifecycle remain the next platform-boundary extraction.
+- The Android composition root selects GLES through a renderer factory. The EGL adapter owns EGL context/config/surface creation and teardown; the renderer now detects the current GLES version itself, without passing GLES-specific flags through the platform contract.
 
 ### Resource manager boundary
 
@@ -207,7 +207,7 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
 
-The next step is to separate Android/EGL platform capability and lifecycle from renderer selection. The existing host smoke validates the backend contract; broader fake-backend coverage of core session/resource orchestration remains a separate follow-up. Vulkan remains out of scope until the GLES backend is isolated and existing behavior is protected by host and device regression.
+The platform attach contract now carries only platform lifecycle callbacks and the renderer factory; GLES version detection belongs to the concrete renderer. Further platform-boundary work can now focus on lifecycle ownership and callback semantics without leaking renderer-specific capability flags into Graphics Core. The existing host smoke validates the backend contract; broader fake-backend coverage of core session/resource orchestration remains a separate follow-up. Vulkan remains out of scope.
 
 The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/compositor/blur/render-target behavior, memory accounting and pooling, render-thread affinity, deterministic cleanup, diagnostics, legacy media paths, and the public C ABI/JNI.
 
