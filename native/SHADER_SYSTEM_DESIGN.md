@@ -222,9 +222,9 @@ The isolated Shader Lab exposes two distinct checks for red-derived alpha:
 These are separate render modes and must not be conflated. The Lab remains a standalone consumer of the validated Engine runtime API.
 
 
-## Shader Lab build 0.1.8 — preserve native draw diagnostics
+## Shader Lab build 0.1.8 — preserve draw diagnostics
 
-- Snapshot the native `last_error` immediately when a draw operation returns false, before calling `frame_end`.
-- The native frame-end entry point clears the shared last-error slot at operation start; reading it after presentation erased the actual compositor failure and produced an empty `Shader draw failed:` message.
-- Keep frame finalization in the existing `finally` path. Report the captured draw error after frame cleanup, and use an explicit placeholder only when the native error slot is genuinely empty.
-- Package validation checks that the diagnostic snapshot occurs before frame-end and that the isolated plugin version marker matches this build.
+- Snapshot the native `last_error` immediately when a draw operation returns false and retain that value through frame finalization. The native frame-end entry point clears the shared error slot, so the snapshot must precede it.
+- Report the captured draw error after frame cleanup. If the slot is empty, emit the explicit `<native last_error empty>` marker rather than an uninformative blank suffix.
+- An empty native error can indicate rejection in a higher-level Java validation guard before JNI is reached; it does not by itself prove a GLES/compositor failure.
+- Package validation checks the diagnostic snapshot and ordering relative to frame-end, as well as the isolated plugin version marker.
