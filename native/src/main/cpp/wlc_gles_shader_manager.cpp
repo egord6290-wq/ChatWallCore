@@ -253,6 +253,20 @@ bool WlcGlesShaderManager::bind(WlcGlesShaderHandle handle) noexcept {
     return true;
 }
 
+void WlcGlesShaderManager::unbind() noexcept {
+    if (contextIsLost()) {
+        boundHandle_ = 0;
+        return;
+    }
+    wlc_gles_program_use(0);
+    boundHandle_ = 0;
+}
+
+bool WlcGlesShaderManager::contextIsLost() const noexcept {
+    return context_.isContextLost != nullptr
+            && context_.isContextLost(context_.userData);
+}
+
 bool WlcGlesShaderManager::getProgramObject(
         WlcGlesShaderHandle handle, GLuint* output) noexcept {
     if (output != nullptr) *output = 0;
