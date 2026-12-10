@@ -1,0 +1,73 @@
+name: Build ChatWall Stress Test
+
+on:
+  push:
+    branches: [ plugin/chatwall-stress-test-runtime-v1 ]
+    paths:
+      - 'plugin/chatwall_stress_test.py'
+      - 'tools/package_chatwall_stress_test.py'
+      - '.github/workflows/build-chatwall-stress-test.yml'
+  pull_request:
+    branches: [ plugin/chatwall-stress-test-design-v1 ]
+    paths:
+      - 'plugin/chatwall_stress_test.py'
+      - 'tools/package_chatwall_stress_test.py'
+      - '.github/workflows/build-chatwall-stress-test.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Package standalone Stress Test plugin
+        run: |
+          set -euo pipefail
+          mkdir -p build/plugin
+          python3 tools/package_chatwall_stress_test.py \
+            --source plugin/chatwall_stress_test.py \
+            --output build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin
+          python3 - <<'PY'
+          from pathlib import Path
+          plugin = Path("build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin").read_text(encoding="utf-8")
+          assert '__id__ = "chatwall_stress_test"' in plugin
+          assert '__build_marker__ = "20261211-stress-visual-verify-001"' in plugin
+          assert "def _show_logs_dialog(self, context):" in plugin
+          assert "def _copy_logs(self, context):" in plugin
+          assert "def _copy_report(self, context):" in plugin
+          assert "def _save_logs(self):" in plugin
+          assert "def _finalize_failure(self):" in plugin
+          assert "_TEXTURE_STRESS_CYCLES = 3" in plugin
+          assert "_LIFECYCLE_STRESS_CYCLES = 3" in plugin
+          assert "def request_lifecycle_stress(self):" in plugin
+          assert "def _run_lifecycle_stress(self):" in plugin
+          assert "Surface detach/reattach" in plugin
+          assert "renderer_recreated=0" in plugin
+          assert "def request_texture_stress(self):" in plugin
+          assert "def _run_texture_stress(self):" in plugin
+          assert "report_finalized" in plugin
+          assert "Run report finalized." in plugin
+          assert "CHATWALL DEX BEGIN" not in plugin
+          assert "CHATWALL NATIVE BEGIN" not in plugin
+          assert "libwlc_graphics.so" not in plugin
+          assert "ChatWallCore.dex" not in plugin
+          assert "GLES20." not in plugin and "GLES30." not in plugin
+          print("Stress Test package is standalone and retains its full logging/cleanup surface.")
+          PY
+          sha256sum build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin > build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001
+          path: |
+            build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin
+            build/plugin/ChatWallStressTest-0.4.0-visual-verify-build1-20261211-stress-visual-verify-001.plugin.sha256
+          if-no-files-found: error
+          retention-days: 30

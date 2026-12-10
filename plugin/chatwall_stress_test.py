@@ -1,0 +1,1272 @@
+# -*- coding: utf-8 -*-
+"""ChatWallStressTest — standalone on-device Engine API and GLES smoke tester."""
+import datetime
+import os
+import queue
+import sys
+import threading
+import time
+import traceback
+import uuid
+
+from android_utils import run_on_ui_thread
+from base_plugin import BasePlugin
+from android.content import ClipData
+from java import dynamic_proxy, jclass
+from java.lang import Float, Integer, Long, String
+from org.telegram.messenger import ApplicationLoader
+from ui.settings import Divider, Header, Text
+
+
+__id__ = "chatwall_stress_test"
+__name__ = "ChatWall Stress Test"
+__description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
+__author__ = "@DeathSpank17"
+__version__ = "0.4.0-visual-verify-build1"
+__build_marker__ = "20261211-stress-visual-verify-001"
+__min_version__ = "13.2.2"
+__category__ = "libraries"
+__icon__ = "ChatWallCorePlugins/0"
+
+
+_LOG_LIMIT = 2000
+_TEXTURE_STRESS_CYCLES = 3
+_LIFECYCLE_STRESS_CYCLES = 3
+_TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
+_REQUIRED_API = (
+    "create_renderer",
+    "attach_surface",
+    "create_texture",
+    "upload_bitmap",
+    "frame_begin",
+    "draw_texture_tint",
+    "frame_end",
+    "delete_texture",
+    "detach_surface",
+    "destroy_renderer",
+    "last_error",
+)
+
+
+_JC = {}
+
+
+def _J(name):
+    value = _JC.get(name)
+    if value is None:
+        value = jclass(name)
+        _JC[name] = value
+    return value
+
+
+_TextureListener = _J("android.view.TextureView$SurfaceTextureListener")
+_ClickListener = _J("android.view.View$OnClickListener")
+_DismissListener = _J("android.content.DialogInterface$OnDismissListener")
+
+
+class _TextureCallbacks(dynamic_proxy(_TextureListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        self.session.on_surface_available(surface_texture, width, height)
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        self.session.on_surface_size_changed(width, height)
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        return self.session.on_surface_destroyed()
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        self.session.on_surface_updated()
+
+
+class _ButtonClick(dynamic_proxy(_ClickListener)):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def onClick(self, view):
+        self.callback()
+
+
+class _DialogDismiss(dynamic_proxy(_DismissListener)):
+    def __init__(self, session):
+        super().__init__()
+        self.session = session
+
+    def onDismiss(self, dialog):
+        self.session.close()
+
+
+class StressTestSession(object):
+    """Owns one diagnostic Surface, renderer, texture, worker and run report."""
+
+    def __init__(self, plugin, runtime, dialog):
+        self.plugin = plugin
+        self.runtime = runtime
+        self.api = runtime["native_api"]
+        self.dialog = dialog
+        self.run_id = uuid.uuid4().hex[:10]
+        self.renderer_id = 0
+        self.session_id = 0
+        self.texture_id = 0
+        self.surface = None
+        self.surface_texture = None
+        self.bitmap = None
+        self.texture_view = None
+        self.status_view = None
+        self.closed = False
+        self.ready = False
+        self.lock = threading.RLock()
+        self.ops = queue.Queue()
+        self.click_callbacks = []
+        self.texture_callbacks = _TextureCallbacks(self)
+        self.dismiss_callback = _DialogDismiss(self)
+        self.report_lines = []
+        self.cleanup_errors = []
+        self.shutdown_complete = False
+        self.report_finalized = False
+        self.texture_stress_queued = False
+        self.texture_stress_active = False
+        self.lifecycle_stress_queued = False
+        self.lifecycle_stress_active = False
+        self.visual_event = threading.Event()
+        self.visual_armed = False
+        self.visual_expected = None
+        self.visual_cycle = 0
+        self.visual_result = None
+        self.suites_run = ["Engine API / GLES Smoke"]
+        self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        self.worker = threading.Thread(
+            target=self._worker_loop,
+            name="ChatWallStress-" + self.run_id,
+            daemon=True,
+        )
+        self.worker.start()
+        self.log("RUN", "Создан диагностический прогон; run_id=" + self.run_id)
+        self.log("ENGINE", "Engine plugin=" + str(runtime.get("plugin_version", "unknown"))
+                 + "; Native Core=" + str(runtime.get("version", "unknown"))
+                 + "; API=" + str(runtime.get("api_version", "unknown")))
+
+    def log(self, stage, message):
+        self.plugin.log_event(self.run_id, stage, message)
+
+    def report(self, status, message):
+        line = "%s | %s | %s" % (
+            datetime.datetime.now().strftime("%H:%M:%S"),
+            str(status),
+            str(message),
+        )
+        self.report_lines.append(line)
+        self.log("RESULT", line)
+
+    def set_status(self, message):
+        value = str(message)
+
+        def update():
+            try:
+                if self.status_view is not None:
+                    self.status_view.setText(String(value))
+            except Exception:
+                pass
+
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def enqueue(self, function, *args):
+        with self.lock:
+            if not self.closed:
+                self.ops.put((function, args))
+            else:
+                self.log("QUEUE", "Операция пропущена: прогон уже закрывается.")
+
+    def _worker_loop(self):
+        while True:
+            item = self.ops.get()
+            if item is None:
+                return
+            function, args = item
+            try:
+                function(*args)
+            except Exception as error:
+                if "ChatWallEngine disappeared" in str(error):
+                    self.log("ENGINE_GONE", str(error))
+                    self.report("INTERRUPTED", "Engine plugin disappeared; queued work cancelled.")
+                else:
+                    self.log("ERROR", str(error))
+                    self.report("FAIL", "worker: " + str(error))
+                self.plugin.log_exception("Worker operation failed", error, self.run_id)
+                self.set_status("Ошибка: " + str(error))
+                with self.lock:
+                    if not self.closed:
+                        self.closed = True
+                        while True:
+                            try:
+                                self.ops.get_nowait()
+                            except queue.Empty:
+                                break
+                        self.ops.put((self._finalize_failure, ()))
+                        self.ops.put(None)
+
+    def _invoke(self, name, *args):
+        # Teardown and frame-end remain best-effort callable through the captured
+        # API snapshot after Engine unload; new work requires the same live instance.
+        cleanup_methods = ("frame_end", "delete_texture", "detach_surface", "destroy_renderer", "last_error")
+        if name not in cleanup_methods and not self.plugin.engine_is_current(self.runtime):
+            raise RuntimeError("ChatWallEngine disappeared during the run; new operations were stopped.")
+        method = self.api.get(name)
+        if method is None:
+            raise RuntimeError("ChatWallEngine API method is missing: " + name)
+        return method.invoke(None, *args)
+
+    def _future(self, name, *args):
+        started = time.time()
+        future = self._invoke(name, *args)
+        if future is None:
+            raise RuntimeError("Engine returned no Future for " + name)
+        result = future.get()
+        elapsed = (time.time() - started) * 1000.0
+        self.log("TIMING", "%s Future wall time: %.2f ms" % (name, elapsed))
+        return result
+
+    def _native_error(self):
+        try:
+            value = str(self._invoke("last_error"))
+            return value if value else "<native last_error empty>"
+        except Exception as error:
+            return "last_error unavailable: " + str(error)
+
+    def _make_test_bitmap(self, width=128, height=128, variant=0):
+        Bitmap = _J("android.graphics.Bitmap")
+        Config = _J("android.graphics.Bitmap$Config")
+        Canvas = _J("android.graphics.Canvas")
+        Paint = _J("android.graphics.Paint")
+        width = int(width)
+        height = int(height)
+        bitmap = Bitmap.createBitmap(width, height, Config.ARGB_8888)
+        canvas = Canvas(bitmap)
+        paint = Paint()
+
+        # Asymmetric calibration pattern; variant changes colors without changing dimensions.
+        colors = (
+            ((255, 48, 48), (20, 20, 20), (48, 255, 48), (20, 20, 20)),
+            ((20, 20, 20), (48, 48, 255), (20, 20, 20), (255, 255, 48)),
+            ((48, 255, 255), (20, 20, 20), (255, 48, 255), (20, 20, 20)),
+            ((20, 20, 20), (255, 255, 255), (20, 20, 20), (32, 32, 32)),
+        )
+        variant = int(variant)
+        cell_width = float(width) / 4.0
+        cell_height = float(height) / 4.0
+        for y in range(4):
+            for x in range(4):
+                color = colors[(y + variant) % 4][(x + variant * 3) % 4]
+                paint.setARGB(255, color[0], color[1], color[2])
+                canvas.drawRect(
+                    float(x) * cell_width, float(y) * cell_height,
+                    float(x + 1) * cell_width, float(y + 1) * cell_height, paint,
+                )
+        paint.setARGB(255, 255, 255, 255)
+        canvas.drawRect(width * 0.04, height * 0.04, width * 0.16, height * 0.16, paint)
+        paint.setARGB(255, 0, 0, 0)
+        canvas.drawRect(width * 0.84, height * 0.84, width * 0.96, height * 0.96, paint)
+        return bitmap
+
+    def on_surface_available(self, surface_texture, width, height):
+        with self.lock:
+            self.surface_texture = surface_texture
+        self.log("SURFACE", "Surface available: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._attach_and_smoke, surface_texture, int(width), int(height))
+
+    def on_surface_size_changed(self, width, height):
+        self.log("SURFACE", "Surface size changed: %dx%d" % (int(width), int(height)))
+        self.enqueue(self._run_frame, "surface-size-change")
+
+    @staticmethod
+    def _visual_pixel_key(pixel):
+        value = int(pixel)
+        return ((value >> 19) & 31, (value >> 11) & 31, (value >> 3) & 31)
+
+    @classmethod
+    def _visual_sample_grid(cls, bitmap):
+        width = int(bitmap.getWidth())
+        height = int(bitmap.getHeight())
+        if width < 4 or height < 4:
+            raise RuntimeError("Visual verification bitmap is smaller than 4x4.")
+        return [
+            [
+                cls._visual_pixel_key(bitmap.getPixel(
+                    min(width - 1, int((x + 0.5) * width / 4.0)),
+                    min(height - 1, int((y + 0.5) * height / 4.0)),
+                ))
+                for x in range(4)
+            ]
+            for y in range(4)
+        ]
+
+    def _arm_visual_verification(self, expected_bitmap, cycle):
+        expected = self._visual_sample_grid(expected_bitmap)
+        with self.lock:
+            self.visual_event.clear()
+            self.visual_expected = expected
+            self.visual_cycle = int(cycle)
+            self.visual_result = None
+            self.visual_armed = True
+        self.log("VISUAL", "Armed TextureView pixel verification for lifecycle cycle %d." % int(cycle))
+
+    def on_surface_updated(self):
+        with self.lock:
+            if not self.visual_armed:
+                return
+            self.visual_armed = False
+            event = self.visual_event
+            expected = self.visual_expected
+            cycle = self.visual_cycle
+        result = None
+        captured = None
+        try:
+            view = self.texture_view
+            if view is None:
+                raise RuntimeError("TextureView disappeared before visual capture.")
+            captured = view.getBitmap()
+            if captured is None:
+                raise RuntimeError("TextureView.getBitmap() returned null.")
+            observed = self._visual_sample_grid(captured)
+            matches = 0
+            for flip_y in (False, True):
+                for flip_x in (False, True):
+                    count = 0
+                    for y in range(4):
+                        for x in range(4):
+                            expected_y = 3 - y if flip_y else y
+                            expected_x = 3 - x if flip_x else x
+                            if observed[y][x] == expected[expected_y][expected_x]:
+                                count += 1
+                    matches = max(matches, count)
+            unique_colors = len(set(pixel for row in observed for pixel in row))
+            passed = matches >= 12 and unique_colors >= 6
+            result = {
+                "passed": passed,
+                "matches": matches,
+                "unique_colors": unique_colors,
+                "cycle": cycle,
+            }
+        except Exception as error:
+            result = {"passed": False, "error": str(error), "cycle": cycle}
+        finally:
+            if captured is not None:
+                try:
+                    captured.recycle()
+                except Exception:
+                    pass
+        with self.lock:
+            self.visual_result = result
+        event.set()
+        if result.get("passed"):
+            self.log("VISUAL", "TextureView updated; pixel pattern verified: cycle=%d matches=%d/16 unique_colors=%d." % (
+                cycle, result["matches"], result["unique_colors"],
+            ))
+        else:
+            self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
+
+    def _wait_visual_verification(self, cycle, timeout_seconds=3.0):
+        if not self.visual_event.wait(float(timeout_seconds)):
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+            detail = "TextureView did not report a new frame within %.1f seconds." % float(timeout_seconds)
+            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
+            raise RuntimeError(detail)
+        with self.lock:
+            result = self.visual_result
+            self.visual_expected = None
+        if not result or not result.get("passed"):
+            detail = str(result) if result else "TextureView callback returned no verification result."
+            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
+            raise RuntimeError("Visual verification failed for lifecycle cycle %d: %s" % (int(cycle), detail))
+        self.report("PASS", "VISUAL PASS: lifecycle cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
+            int(cycle), result["matches"], result["unique_colors"],
+        ))
+
+    def request_texture_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("TEXTURE", "Texture Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("TEXTURE", "Texture Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if self.texture_stress_queued or self.texture_stress_active:
+                self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
+                return
+            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
+                self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
+                return
+            self.texture_stress_queued = True
+            self.ops.put((self._run_texture_stress, ()))
+
+    def request_lifecycle_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("LIFECYCLE", "Lifecycle Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if self.texture_stress_queued or self.texture_stress_active:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: Texture Stress is active.")
+                return
+            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: suite is already queued/running.")
+                return
+            if self.surface_texture is None:
+                self.log("LIFECYCLE", "Lifecycle Stress unavailable: TextureView SurfaceTexture is absent.")
+                self.set_status("SurfaceTexture недоступна")
+                return
+            self.lifecycle_stress_queued = True
+            self.ops.put((self._run_lifecycle_stress, ()))
+
+    def _run_lifecycle_stress(self):
+        with self.lock:
+            self.lifecycle_stress_queued = False
+            if self.closed:
+                return
+            self.lifecycle_stress_active = True
+            surface_texture = self.surface_texture
+        if "Lifecycle Stress" not in self.suites_run:
+            self.suites_run.append("Lifecycle Stress")
+        if surface_texture is None:
+            self.lifecycle_stress_active = False
+            raise RuntimeError("Lifecycle Stress cancelled: SurfaceTexture is unavailable.")
+        renderer = self.renderer_id
+        completed = 0
+        self.log("STAGE", "Lifecycle Stress started: cycles=%d; mode=Surface detach/reattach; renderer reuse" % _LIFECYCLE_STRESS_CYCLES)
+        self.set_status("Lifecycle Stress · повторное подключение Surface")
+        try:
+            for cycle in range(1, _LIFECYCLE_STRESS_CYCLES + 1):
+                with self.lock:
+                    if self.closed or self.surface_texture is None:
+                        raise RuntimeError("Lifecycle Stress interrupted: TextureView SurfaceTexture was destroyed.")
+                previous_session = self.session_id
+                self.log("LIFECYCLE", "Cycle %d/%d: detaching session %d" % (
+                    cycle, _LIFECYCLE_STRESS_CYCLES, previous_session,
+                ))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Lifecycle Stress detach invariant failed after cycle %d." % cycle)
+                self.report("PASS", "cycle %d Surface detached; renderer %d retained" % (cycle, renderer))
+                with self.lock:
+                    if self.closed or self.surface_texture is None:
+                        raise RuntimeError("Lifecycle Stress interrupted before Surface reattach.")
+                    surface_texture = self.surface_texture
+                self._attach_and_smoke(
+                    surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()), "lifecycle-rebind-%d" % cycle,
+                    visual_cycle=cycle,
+                )
+                if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Lifecycle Stress reattach invariant failed after cycle %d." % cycle)
+                completed += 1
+                self.report("PASS", "cycle %d/%d reattached Surface and rendered frame; renderer=%d session=%d" % (
+                    cycle, _LIFECYCLE_STRESS_CYCLES, self.renderer_id, self.session_id,
+                ))
+            self.report("PASS", "Lifecycle Stress completed: rebind_cycles=%d renderer_recreated=0" % completed)
+            self.log("STAGE", "Lifecycle Stress completed; diagnostic Surface remains attached until close.")
+            self.set_status("Lifecycle Stress завершён · Renderer сохранён")
+        except Exception as error:
+            self.report("FAIL", "Lifecycle Stress failed: " + str(error))
+            self.set_status("Lifecycle Stress: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.lifecycle_stress_active = False
+
+    def on_surface_destroyed(self):
+        self.log("LIFECYCLE", "TextureView Surface destroyed callback")
+        completed = threading.Event()
+        with self.lock:
+            self.surface_texture = None
+            closing = self.closed
+            if not closing:
+                self.ops.put((self._detach_surface_worker, (completed,)))
+        if not closing:
+            if not completed.wait(5.0):
+                self.log("WARN", "Surface detach did not finish within 5 seconds.")
+        return True
+
+    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None):
+        if self.closed:
+            return
+        Surface = _J("android.view.Surface")
+        surface = Surface(surface_texture)
+        replacement_bitmap = None
+        try:
+            if self.session_id > 0 or self.surface is not None:
+                self._detach_surface_worker()
+            if self.renderer_id <= 0:
+                self.log("STAGE", "01/05 Create renderer")
+                renderer = int(self._invoke("create_renderer"))
+                if renderer <= 0:
+                    raise RuntimeError("Engine returned invalid renderer handle")
+                self.renderer_id = renderer
+                self.report("PASS", "create_renderer -> " + str(renderer))
+            else:
+                self.log("STAGE", "01/05 Reuse renderer after Surface recreation")
+                self.report("PASS", "reusing renderer -> " + str(self.renderer_id))
+
+            self.log("STAGE", "02/05 Attach diagnostic Surface")
+            attached = int(self._future(
+                "attach_surface", Integer(self.renderer_id), surface
+            ))
+            if attached <= 0:
+                raise RuntimeError("EGL Surface attach failed: " + self._native_error())
+            self.surface = surface
+            self.session_id = attached
+            self.report("PASS", "attach_surface -> session " + str(attached))
+
+            self.log("STAGE", "03/05 Allocate and upload calibration texture")
+            texture = int(self._future("create_texture", Integer(self.renderer_id)))
+            if texture <= 0:
+                raise RuntimeError("GPU texture allocation failed: " + self._native_error())
+            self.texture_id = texture
+            bitmap = self.bitmap
+            if visual_cycle is not None:
+                replacement_bitmap = self._make_test_bitmap(128, 128, int(visual_cycle))
+                bitmap = replacement_bitmap
+            elif bitmap is None:
+                bitmap = self._make_test_bitmap()
+            uploaded = bool(self._future(
+                "upload_bitmap", Integer(self.renderer_id),
+                Long(self.texture_id), bitmap,
+            ))
+            if not uploaded:
+                raise RuntimeError("Bitmap upload failed: " + self._native_error())
+            if replacement_bitmap is not None:
+                previous_bitmap = self.bitmap
+                self.bitmap = replacement_bitmap
+                if previous_bitmap is not None:
+                    try:
+                        previous_bitmap.recycle()
+                    except Exception as recycle_error:
+                        self.log("CLEANUP_WARN", "Previous calibration Bitmap recycle: " + str(recycle_error))
+            elif self.bitmap is None:
+                self.bitmap = bitmap
+            self.report("PASS", "upload_bitmap -> texture %d, 128x128" % texture)
+
+            self.ready = True
+            self.set_status("Engine подключён · Surface готов · запускаю кадр")
+            if visual_cycle is not None:
+                self._arm_visual_verification(self.bitmap, visual_cycle)
+            self._run_frame(reason)
+            if visual_cycle is not None:
+                self._wait_visual_verification(visual_cycle)
+        except Exception:
+            with self.lock:
+                self.visual_armed = False
+                self.visual_expected = None
+                self.visual_event.set()
+            if replacement_bitmap is not None and self.bitmap is not replacement_bitmap:
+                try:
+                    replacement_bitmap.recycle()
+                except Exception:
+                    pass
+            self.report("FAIL", "Surface attach/frame verification failed")
+            try:
+                self._detach_surface_worker()
+            except Exception as cleanup_error:
+                self.log("CLEANUP_ERROR", "Attach rollback: " + str(cleanup_error))
+            if self.surface is None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+            raise
+
+    def _run_frame(self, source="manual-repeat"):
+        if self.closed or not self.ready or self.session_id <= 0 or self.texture_id <= 0:
+            self.log("FRAME", "Frame skipped: renderer/session/texture is not ready.")
+            return
+        renderer = Integer(self.renderer_id)
+        if source == "initial-smoke":
+            self.log("STAGE", "04/05 Frame begin -> textured draw -> frame end")
+        else:
+            self.log("FRAME", "Rendering frame requested by " + str(source))
+        begun = bool(self._future(
+            "frame_begin", renderer,
+            Float(0.035), Float(0.045), Float(0.065), Float(1.0),
+        ))
+        if not begun:
+            raise RuntimeError("frame_begin failed: " + self._native_error())
+
+        drawn = False
+        draw_error = None
+        try:
+            drawn = bool(self._future(
+                "draw_texture_tint",
+                renderer, Long(self.texture_id),
+                Float(0.0), Float(0.0), Float(1.0), Float(1.0),
+                Float(0.0), Float(1.0),
+                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+            ))
+            if not drawn:
+                # frame_end may clear the native error slot; snapshot it first.
+                draw_error = self._native_error()
+        finally:
+            presented = bool(self._future("frame_end", renderer))
+
+        if not drawn:
+            raise RuntimeError("draw_texture_tint failed: " + str(draw_error))
+        if not presented:
+            raise RuntimeError("frame_end/presentation failed: " + self._native_error())
+
+        if str(source).startswith("lifecycle-rebind-"):
+            self.report("PASS", "API PASS: frame_begin + draw_texture_tint + frame_end; source=" + str(source))
+        else:
+            self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
+        if source == "initial-smoke":
+            self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
+            self.set_status("Smoke успешно завершён · доступны Texture и Lifecycle Stress")
+        else:
+            self.log("FRAME", "Frame presented; source=" + str(source))
+
+    def _run_texture_stress(self):
+        with self.lock:
+            self.texture_stress_queued = False
+            if self.closed:
+                return
+            self.texture_stress_active = True
+        if "Texture Stress" not in self.suites_run:
+            self.suites_run.append("Texture Stress")
+
+        created_total = 0
+        uploads_total = 0
+        draws_total = 0
+        deleted_total = 0
+        self.log("STAGE", "Texture Stress started: cycles=%d textures/cycle=%d" % (
+            _TEXTURE_STRESS_CYCLES, len(_TEXTURE_STRESS_SIZES),
+        ))
+        self.set_status("Texture Stress · ограниченный прогон")
+        try:
+            for cycle in range(1, _TEXTURE_STRESS_CYCLES + 1):
+                if self.closed:
+                    raise RuntimeError("Texture Stress cancelled by window close")
+                handles = []
+                cycle_cleanup_errors = []
+                cycle_error = None
+                try:
+                    for index, dimensions in enumerate(_TEXTURE_STRESS_SIZES):
+                        if self.closed:
+                            raise RuntimeError("Texture Stress cancelled by window close")
+                        width, height = dimensions
+                        texture = int(self._future("create_texture", Integer(self.renderer_id)))
+                        if texture <= 0:
+                            raise RuntimeError("create_texture failed: " + self._native_error())
+                        handles.append((texture, index))
+                        created_total += 1
+                        self.report("PASS", "cycle %d texture %d created -> handle %d" % (
+                            cycle, index + 1, texture,
+                        ))
+
+                        upload_steps = (
+                            ("initial upload", width, height, cycle * 11 + index),
+                            ("same-size update", width, height, cycle * 11 + index + 1),
+                            ("dimension-change update", width + 32, height + 16, cycle * 11 + index + 2),
+                        )
+                        for label, upload_width, upload_height, variant in upload_steps:
+                            if self.closed:
+                                raise RuntimeError("Texture Stress cancelled by window close")
+                            bitmap = self._make_test_bitmap(upload_width, upload_height, variant)
+                            try:
+                                uploaded = bool(self._future(
+                                    "upload_bitmap", Integer(self.renderer_id),
+                                    Long(texture), bitmap,
+                                ))
+                            finally:
+                                try:
+                                    bitmap.recycle()
+                                except Exception as recycle_error:
+                                    self.log("CLEANUP_WARN", "Temporary Bitmap recycle: " + str(recycle_error))
+                            if not uploaded:
+                                raise RuntimeError("%s failed for texture %d (%dx%d): %s" % (
+                                    label, texture, upload_width, upload_height, self._native_error(),
+                                ))
+                            uploads_total += 1
+                            self.report("PASS", "cycle %d texture %d %s accepted (%dx%d)" % (
+                                cycle, texture, label, upload_width, upload_height,
+                            ))
+
+                    if self.closed:
+                        raise RuntimeError("Texture Stress cancelled before draw")
+                    begun = bool(self._future(
+                        "frame_begin", Integer(self.renderer_id),
+                        Float(0.025), Float(0.035), Float(0.055), Float(1.0),
+                    ))
+                    if not begun:
+                        raise RuntimeError("Texture Stress frame_begin failed: " + self._native_error())
+
+                    draw_error = None
+                    positions = ((0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5))
+                    try:
+                        for texture, index in handles:
+                            if self.closed:
+                                draw_error = "cancelled while drawing textures"
+                                break
+                            x, y = positions[index]
+                            drawn = bool(self._future(
+                                "draw_texture_tint",
+                                Integer(self.renderer_id), Long(texture),
+                                Float(x), Float(y), Float(0.48), Float(0.48),
+                                Float(0.0), Float(1.0),
+                                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+                            ))
+                            if not drawn:
+                                draw_error = "draw_texture_tint failed for handle %d: %s" % (
+                                    texture, self._native_error(),
+                                )
+                                break
+                            draws_total += 1
+                    finally:
+                        presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+                    if draw_error:
+                        raise RuntimeError(draw_error)
+                    if not presented:
+                        raise RuntimeError("Texture Stress frame_end failed: " + self._native_error())
+                    self.report("PASS", "cycle %d presented %d independently updated textures" % (
+                        cycle, len(handles),
+                    ))
+                except Exception as error:
+                    cycle_error = error
+                finally:
+                    for texture, index in reversed(handles):
+                        try:
+                            deleted = bool(self._future(
+                                "delete_texture", Integer(self.renderer_id), Long(texture)
+                            ))
+                            if not deleted:
+                                raise RuntimeError(self._native_error())
+                            deleted_total += 1
+                            self.report("PASS", "cycle %d texture %d deleted -> handle %d" % (
+                                cycle, index + 1, texture,
+                            ))
+                        except Exception as cleanup_error:
+                            detail = "Texture Stress delete handle %d: %s" % (texture, cleanup_error)
+                            cycle_cleanup_errors.append(detail)
+                            self.cleanup_errors.append(detail)
+                            self.log("CLEANUP_ERROR", detail)
+                if cycle_error is not None:
+                    raise cycle_error
+                if cycle_cleanup_errors:
+                    raise RuntimeError("Texture Stress resource cleanup failed: " + "; ".join(cycle_cleanup_errors))
+                self.report("PASS", "Texture Stress cycle %d/%d completed" % (
+                    cycle, _TEXTURE_STRESS_CYCLES,
+                ))
+
+            self.report("PASS", "Texture Stress completed: created=%d uploads=%d draws=%d deleted=%d" % (
+                created_total, uploads_total, draws_total, deleted_total,
+            ))
+            self.set_status("Texture Stress завершён · ресурсы цикла освобождены")
+            self.log("STAGE", "Texture Stress completed; final Engine cleanup remains pending until close.")
+        except Exception as error:
+            self.report("FAIL", "Texture Stress failed: " + str(error))
+            self.set_status("Texture Stress: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.texture_stress_active = False
+
+    def _finalize_failure(self):
+        self.log("LIFECYCLE", "Failure finalizer started; releasing run-owned resources.")
+        self._shutdown_worker()
+
+    def _delete_texture_worker(self):
+        texture = self.texture_id
+        self.texture_id = 0
+        if self.session_id > 0 and texture > 0:
+            try:
+                deleted = bool(self._future(
+                    "delete_texture", Integer(self.renderer_id), Long(texture)
+                ))
+                if not deleted:
+                    raise RuntimeError(self._native_error())
+                self.log("CLEANUP", "Texture released: " + str(texture))
+            except Exception as error:
+                self.cleanup_errors.append("texture release: " + str(error))
+                self.log("CLEANUP_ERROR", "Texture release failed: " + str(error))
+
+    def _detach_surface_worker(self, completed=None):
+        try:
+            self.ready = False
+            self._delete_texture_worker()
+            if self.session_id > 0 and self.renderer_id > 0:
+                try:
+                    detached = bool(self._future(
+                        "detach_surface", Integer(self.renderer_id)
+                    ))
+                    if not detached:
+                        detail = "detach_surface returned false: " + self._native_error()
+                        self.cleanup_errors.append(detail)
+                        self.log("CLEANUP_ERROR", detail)
+                    else:
+                        self.log("CLEANUP", "Engine Surface detached.")
+                except Exception as error:
+                    self.cleanup_errors.append("Surface detach: " + str(error))
+                    self.log("CLEANUP_ERROR", "Surface detach failed: " + str(error))
+                finally:
+                    self.session_id = 0
+            if self.surface is not None:
+                try:
+                    self.surface.release()
+                except Exception as error:
+                    self.log("CLEANUP_WARN", "Surface release: " + str(error))
+                self.surface = None
+        finally:
+            if completed is not None:
+                completed.set()
+
+    def _shutdown_worker(self):
+        self.log("LIFECYCLE", "Shutdown worker started.")
+        self._detach_surface_worker()
+        if self.renderer_id > 0:
+            renderer = self.renderer_id
+            self.renderer_id = 0
+            try:
+                self._invoke("destroy_renderer", Integer(renderer))
+                self.log("CLEANUP", "Renderer destroyed: " + str(renderer))
+            except Exception as error:
+                self.cleanup_errors.append("renderer destroy: " + str(error))
+                self.log("CLEANUP_ERROR", "Renderer destroy failed: " + str(error))
+        if self.bitmap is not None:
+            try:
+                self.bitmap.recycle()
+            except Exception as error:
+                self.log("CLEANUP_WARN", "Bitmap recycle: " + str(error))
+            self.bitmap = None
+        self.shutdown_complete = True
+        if self.cleanup_errors:
+            self.report("FAIL", "cleanup: " + "; ".join(self.cleanup_errors))
+        else:
+            self.report("PASS", "cleanup completed; run-owned objects released")
+        self.log("LIFECYCLE", "Shutdown worker completed.")
+        self.plugin.finish_report(self)
+
+    def close(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.log("LIFECYCLE", "Close requested; queueing resource cleanup.")
+            self.ops.put((self._shutdown_worker, ()))
+            self.ops.put(None)
+
+
+class ChatWallStressTestPlugin(BasePlugin):
+    def __init__(self):
+        super().__init__()
+        self.ctx = None
+        self.session = None
+        self._log_lock = threading.RLock()
+        self._log_lines = []
+        self._log_view = None
+        self._log_scroll = None
+        self._logs_dialog = None
+        self._logs_listeners = []
+        self._last_report = ""
+        self._last_run_id = None
+
+    def log(self, message):
+        line = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3] + " " + str(message)
+        try:
+            super().log(line)
+        except Exception:
+            pass
+        try:
+            with self._log_lock:
+                self._log_lines.append(line)
+                if len(self._log_lines) > _LOG_LIMIT:
+                    self._log_lines = self._log_lines[-_LOG_LIMIT:]
+            self._refresh_log_view()
+        except Exception:
+            pass
+
+    def log_event(self, run_id, stage, message):
+        self.log("[run:%s] [%s] %s" % (run_id, stage, str(message)))
+
+    def log_exception(self, message, error, run_id=None):
+        prefix = "[run:%s] " % run_id if run_id else ""
+        self.log(prefix + "ERROR: " + str(message) + ": " + str(error))
+        details = traceback.format_exc()
+        if details and details.strip() != "NoneType: None":
+            for line in details.rstrip().splitlines():
+                self.log(prefix + "TRACE: " + line)
+
+    def finish_report(self, session):
+        with session.lock:
+            if session.report_finalized:
+                self.log_event(session.run_id, "REPORT", "Duplicate finalization ignored.")
+                return
+            session.report_finalized = True
+        lines = [
+            "ChatWallStressTest report",
+            "Plugin version: " + str(__version__),
+            "Build marker: " + str(__build_marker__),
+            "Run ID: " + str(session.run_id),
+            "Started: " + str(session.started_at),
+            "Finished: " + datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "Engine plugin: " + str(session.runtime.get("plugin_version", "unknown")),
+            "Native Core: " + str(session.runtime.get("version", "unknown")),
+            "Engine API: " + str(session.runtime.get("api_version", "unknown")),
+            "Suites: " + ", ".join(session.suites_run),
+            "Cleanup: " + ("complete" if session.shutdown_complete else "pending until test window closes"),
+            "",
+        ] + list(session.report_lines)
+        report = "\n".join(lines)
+        with self._log_lock:
+            self._last_report = report
+            self._last_run_id = session.run_id
+        self.log_event(session.run_id, "REPORT", "Run report finalized.")
+        self._refresh_log_view()
+
+    def _refresh_log_view(self):
+        if self._log_view is None:
+            return
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+
+        def update():
+            try:
+                if self._log_view is not None:
+                    self._log_view.setText(String(content))
+                    if self._log_scroll is not None:
+                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+            except Exception:
+                pass
+
+        try:
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def _copy_text(self, context, label, content):
+        try:
+            if not content:
+                content = "ChatWallStressTest: пока нечего копировать."
+            clipboard = context.getSystemService(String("clipboard"))
+            clipboard.setPrimaryClip(ClipData.newPlainText(String(label), String(content)))
+            self.log("LOGS: copied %d characters to clipboard (%s)." % (len(content), label))
+        except Exception as error:
+            self.log_exception("Clipboard copy failed", error)
+
+    def _copy_logs(self, context):
+        with self._log_lock:
+            content = "\n".join(self._log_lines)
+        self._copy_text(context, "ChatWallStressTest logs", content)
+
+    def _copy_report(self, context):
+        with self._log_lock:
+            content = self._last_report
+        self._copy_text(context, "ChatWallStressTest report", content)
+
+    def _save_logs(self):
+        try:
+            directory = os.path.join(
+                str(self.ctx.getFilesDir().getAbsolutePath()),
+                "chatwall_stress_test", "logs",
+            )
+            os.makedirs(directory, exist_ok=True)
+            stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            with self._log_lock:
+                content = "\n".join(self._log_lines)
+            path = os.path.join(directory, "ChatWallStressTest-%s-%s.log" % (stamp, __build_marker__))
+            with open(path, "w", encoding="utf-8") as output:
+                output.write(content)
+                output.write("\n")
+            self.log("LOGS: saved " + path + " (" + str(os.path.getsize(path)) + " bytes)")
+            return path
+        except Exception as error:
+            self.log_exception("Log file export failed", error)
+            return None
+
+    def _show_logs_dialog(self, context):
+        try:
+            if self._logs_dialog is not None and self._logs_dialog.isShowing():
+                return
+        except Exception:
+            pass
+        Dialog = _J("android.app.Dialog")
+        LinearLayout = _J("android.widget.LinearLayout")
+        Button = _J("android.widget.Button")
+        ScrollView = _J("android.widget.ScrollView")
+        TextView = _J("android.widget.TextView")
+        LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+
+        dialog = Dialog(context)
+        dialog.setTitle(String("ChatWall Stress Test — логи"))
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        heading = TextView(context)
+        heading.setText(String("Технический журнал · последние %d строк" % _LOG_LIMIT))
+        heading.setTextSize(16)
+        heading.setPadding(24, 20, 16, 16)
+        root.addView(heading, LayoutParams(-1, -2))
+
+        scroll = ScrollView(context)
+        text_view = TextView(context)
+        text_view.setTextSize(12)
+        text_view.setTextIsSelectable(True)
+        text_view.setPadding(24, 12, 24, 12)
+        scroll.addView(text_view)
+        root.addView(scroll, LayoutParams(-1, 0, 1.0))
+
+        buttons = LinearLayout(context)
+        buttons.setOrientation(LinearLayout.HORIZONTAL)
+        copy_button = Button(context)
+        copy_button.setText(String("Копировать"))
+        copy_button.setAllCaps(False)
+        save_button = Button(context)
+        save_button.setText(String("Сохранить .log"))
+        save_button.setAllCaps(False)
+        close_button = Button(context)
+        close_button.setText(String("Закрыть"))
+        close_button.setAllCaps(False)
+        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(save_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(close_button, LayoutParams(0, -2, 1.0))
+        root.addView(buttons, LayoutParams(-1, -2))
+
+        plugin = self
+
+        class CopyClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                plugin._copy_logs(context)
+
+        class SaveClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                path = plugin._save_logs()
+                if path:
+                    plugin.log("LOGS: file saved to app-private storage: " + path)
+
+        class CloseClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                dialog.dismiss()
+
+        listeners = [CopyClick(), SaveClick(), CloseClick()]
+        copy_button.setOnClickListener(listeners[0])
+        save_button.setOnClickListener(listeners[1])
+        close_button.setOnClickListener(listeners[2])
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+
+        self._logs_dialog = dialog
+        self._logs_listeners = listeners
+        self._log_view = text_view
+        self._log_scroll = scroll
+        self._refresh_log_view()
+        self.log("LOGS: viewer opened.")
+
+    def _activity(self):
+        from client_utils import get_last_fragment
+        fragment = get_last_fragment()
+        activity = fragment.getParentActivity() if fragment is not None else None
+        source = "active fragment"
+        if activity is None:
+            activity = _J("org.telegram.ui.LaunchActivity").instance
+            source = "LaunchActivity.instance"
+        if activity is None:
+            raise RuntimeError("Нет активной Activity ExteraGram для показа окна")
+        if activity.isFinishing():
+            raise RuntimeError("Activity ExteraGram уже завершает работу")
+        try:
+            if activity.isDestroyed():
+                raise RuntimeError("Activity ExteraGram уже уничтожена")
+        except Exception:
+            pass
+        self.log("UI: resolved Activity from " + source)
+        return activity
+
+    def engine_is_current(self, runtime):
+        module = sys.modules.get("chatwall_engine")
+        active = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        expected = runtime.get("_engine_instance")
+        if active is None or expected is None or active is not expected:
+            return False
+        getter = getattr(active, "get_runtime_api", None)
+        try:
+            return callable(getter) and getter() is not None
+        except Exception:
+            return False
+
+    def _runtime_api(self):
+        module = sys.modules.get("chatwall_engine")
+        engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        getter = getattr(engine, "get_runtime_api", None) if engine is not None else None
+        runtime = getter() if callable(getter) else None
+        if not isinstance(runtime, dict):
+            raise RuntimeError("ChatWallEngine не загружен или Native Core не готов.")
+        api_version = int(runtime.get("api_version", 0))
+        if api_version != 1:
+            raise RuntimeError("Неподдерживаемая версия Engine API: " + str(api_version))
+        api = runtime.get("native_api")
+        if not isinstance(api, dict):
+            raise RuntimeError("ChatWallEngine native_api недоступен.")
+        missing = [name for name in _REQUIRED_API if name not in api]
+        if missing:
+            raise RuntimeError("Engine API неполон; отсутствуют: " + ", ".join(missing))
+        runtime = dict(runtime)
+        runtime["_engine_instance"] = engine
+        runtime["plugin_version"] = getattr(module, "__version__", "unknown")
+        self.log("ENGINE: handshake OK; plugin=%s native=%s api=%s" % (
+            runtime["plugin_version"], runtime.get("version", "unknown"), api_version
+        ))
+        return runtime
+
+    def open_test(self):
+        current = self.session
+        if current is not None:
+            try:
+                if current.dialog.isShowing():
+                    return
+            except Exception:
+                pass
+            current.close()
+            self.session = None
+
+        session = None
+        activity = None
+        try:
+            activity = self._activity()
+            runtime = self._runtime_api()
+            Dialog = _J("android.app.Dialog")
+            LinearLayout = _J("android.widget.LinearLayout")
+            Button = _J("android.widget.Button")
+            TextView = _J("android.widget.TextView")
+            TextureView = _J("android.view.TextureView")
+            LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+
+            dialog = Dialog(activity)
+            dialog.setTitle(String("ChatWall Stress Test"))
+            root = LinearLayout(activity)
+            root.setOrientation(LinearLayout.VERTICAL)
+            root.setPadding(16, 12, 16, 12)
+
+            session = StressTestSession(self, runtime, dialog)
+            session.status_view = TextView(activity)
+            session.status_view.setTextSize(12)
+            session.status_view.setText(String("Ожидание диагностической Surface…"))
+
+            controls = LinearLayout(activity)
+            controls.setOrientation(LinearLayout.HORIZONTAL)
+            rerun = Button(activity)
+            rerun.setText(String("Повторить Smoke"))
+            rerun.setAllCaps(False)
+            callback = _ButtonClick(lambda: session.enqueue(session._run_frame, "manual-repeat"))
+            session.click_callbacks.append(callback)
+            rerun.setOnClickListener(callback)
+            texture_stress = Button(activity)
+            texture_stress.setText(String("Texture Stress"))
+            texture_stress.setAllCaps(False)
+            texture_callback = _ButtonClick(session.request_texture_stress)
+            session.click_callbacks.append(texture_callback)
+            texture_stress.setOnClickListener(texture_callback)
+            lifecycle_stress = Button(activity)
+            lifecycle_stress.setText(String("Lifecycle Stress"))
+            lifecycle_stress.setAllCaps(False)
+            lifecycle_callback = _ButtonClick(session.request_lifecycle_stress)
+            session.click_callbacks.append(lifecycle_callback)
+            lifecycle_stress.setOnClickListener(lifecycle_callback)
+            controls.addView(rerun, LayoutParams(0, -2, 1.0))
+            controls.addView(texture_stress, LayoutParams(0, -2, 1.0))
+            controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
+
+            texture_view = TextureView(activity)
+            texture_view.setOpaque(True)
+            texture_view.setSurfaceTextureListener(session.texture_callbacks)
+            session.texture_view = texture_view
+
+            root.addView(controls, LayoutParams(-1, -2))
+            root.addView(texture_view, LayoutParams(-1, 0, 1.0))
+            root.addView(session.status_view, LayoutParams(-1, -2))
+            dialog.setContentView(root)
+            dialog.setOnDismissListener(session.dismiss_callback)
+            session.dialog = dialog
+            self.session = session
+            dialog.show()
+            self.log_event(session.run_id, "UI", "Diagnostic window opened.")
+        except Exception as error:
+            if session is not None:
+                session.close()
+            self.log_exception("Stress Test open failed", error)
+            try:
+                from android.widget import Toast
+                Toast.makeText(
+                    activity if activity is not None else self.ctx,
+                    String(str(error)), Toast.LENGTH_LONG,
+                ).show()
+            except Exception:
+                pass
+
+    def _open_logs_from_settings(self):
+        try:
+            self._show_logs_dialog(self._activity())
+        except Exception as error:
+            self.log_exception("Could not open log viewer", error)
+
+    def on_plugin_load(self):
+        self.ctx = ApplicationLoader.applicationContext
+        self.log("ChatWallStressTest loaded; version=%s build=%s" % (
+            __version__, __build_marker__,
+        ))
+
+    def on_plugin_unload(self):
+        self.log("Plugin unload requested.")
+        session = self.session
+        self.session = None
+        if session is not None:
+            try:
+                run_on_ui_thread(session.dialog.dismiss)
+            except Exception:
+                pass
+            session.close()
+        self.log("ChatWallStressTest unloaded.")
+
+    def create_settings(self):
+        return [
+            Header(text="ChatWall Stress Test"),
+            Text(
+                text="Запустить Engine API / GLES Smoke",
+                subtext="Изолированная Surface: renderer → EGL attach → texture upload → draw → present → cleanup. Требуется ChatWallEngine.",
+                on_click=lambda *args: run_on_ui_thread(self.open_test),
+            ),
+            Divider(),
+            Text(
+                text="Просмотр технических логов",
+                icon="msg_info",
+                on_click=lambda *args: self._open_logs_from_settings(),
+            ),
+            Text(
+                text="Скопировать все логи",
+                icon="msg_copy",
+                on_click=lambda *args: self._copy_logs(ApplicationLoader.applicationContext),
+            ),
+            Text(
+                text="Скопировать последний отчёт",
+                icon="msg_copy",
+                on_click=lambda *args: self._copy_report(ApplicationLoader.applicationContext),
+            ),
+            Text(
+                text="Сохранить логи в .log",
+                icon="msg_gallery",
+                on_click=lambda *args: self._save_logs(),
+            ),
+            Divider(),
+            Text(
+                text="Версия %s · сборка %s" % (__version__, __build_marker__),
+            ),
+        ]
