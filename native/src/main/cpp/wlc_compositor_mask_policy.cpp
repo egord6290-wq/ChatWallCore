@@ -6,7 +6,7 @@ bool wlc_compositor_build_mask_policy(const WlcCompositorMaskInput& input,
             || input.firstMode < 0 || input.firstMode > 3
             || input.secondMode < 0 || input.secondMode > 3
             || input.combineMode < 0 || input.combineMode > 3
-            || input.channelMode < 0 || input.channelMode > 3) {
+            || input.channelMode < 0 || input.channelMode > 4) {
         return false;
     }
 

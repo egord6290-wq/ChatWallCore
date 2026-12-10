@@ -174,3 +174,11 @@ The standard GLES texture pipeline exposes stable channel modes through the vali
 - Mode 4: display source red as opaque grayscale, intended for inspecting an alpha mask without blending it into the background.
 
 Mode 2 must not replace RGB with white or grayscale. The shader applies the selected interpretation before the existing tint, opacity, mask, and blend policy. The native API accepts channel modes 0..4; mask-channel selection remains 0..3. GLES 2.0 and GLES 3.0 shader variants must implement identical channel semantics.
+
+
+## Alpha Preview Java bridge validation fix
+
+- Source channel interpretation mode 4 (opaque red-channel preview) is accepted by the C ABI, GLES texture shader, and compositor policy.
+- The Java `NativeGraphics` facade must apply the same 0..4 range for both single-mask and multi-mask texture draws. Mask channel selectors and mask combine modes remain 0..3.
+- A stale Java-side 0..3 guard returned `false` before JNI without setting native `last_error`, which produced an empty Shader Lab failure message. The guard is now centralized and covered by a host smoke test for accepted modes 0..4 and rejected values outside that range.
+- ChatWallCore DEX version advances independently to 0.25.0; Native Core remains 0.35.2 because no native binary behavior changed in this fix.

@@ -68,17 +68,29 @@ bool wlc_compositor_geometry_mask_smoke_test() {
         }
     }
 
+    // Texture channel interpretation supports mode 4 (opaque red-channel preview).
     mask.firstEnabled = false;
     mask.secondEnabled = true;
     mask.firstMode = 0;
     mask.secondMode = 2;
     mask.combineMode = 0;
-    mask.channelMode = 0;
+    mask.channelMode = 4;
     CHECK_TRUE(wlc_compositor_build_mask_policy(mask, &policy));
-    CHECK_TRUE(!policy.firstEnabled && policy.secondEnabled && policy.secondMode == 2);
+    CHECK_TRUE(!policy.firstEnabled && policy.secondEnabled
+            && policy.secondMode == 2 && policy.channelMode == 4);
+
+    // Mask channel selectors and combine mode retain their narrower 0..3 range.
     mask.firstEnabled = true;
-    mask.secondEnabled = true;
     mask.firstMode = 4;
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
+    mask.firstMode = 0;
+    mask.secondMode = 4;
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
+    mask.secondMode = 0;
+    mask.combineMode = 4;
+    CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
+    mask.combineMode = 0;
+    mask.channelMode = 5;
     CHECK_FALSE(wlc_compositor_build_mask_policy(mask, &policy));
     CHECK_FALSE(wlc_compositor_build_mask_policy(mask, nullptr));
     return true;

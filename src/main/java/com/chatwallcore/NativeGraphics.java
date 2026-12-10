@@ -48,6 +48,11 @@ public final class NativeGraphics {
     private NativeGraphics() {
     }
 
+    // Source channel interpretation modes 0..4; mask-channel selectors remain 0..3.
+    static boolean isValidTextureChannelMode(int channelMode) {
+        return channelMode >= 0 && channelMode <= 4;
+    }
+
     public static boolean isAvailable() {
         return AVAILABLE;
     }
@@ -227,7 +232,7 @@ public final class NativeGraphics {
             int channelMode, int maskChannel, float x, float y, float width, float height,
             float rotationRadians, float opacity, float u0, float v0, float u1, float v1) {
         return AVAILABLE && sessionId != 0L && textureId != 0L
-                && channelMode >= 0 && channelMode <= 3 && maskChannel >= 0 && maskChannel <= 3
+                && isValidTextureChannelMode(channelMode) && maskChannel >= 0 && maskChannel <= 3
                 && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
                 && isFinite(rotationRadians) && isUnit(opacity)
                 && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
@@ -248,7 +253,7 @@ public final class NativeGraphics {
         return AVAILABLE && sessionId != 0L && textureId != 0L && mask1Id != 0L && mask2Id != 0L
                 && mask1Id != mask2Id && mask1Channel >= 0 && mask1Channel <= 3
                 && mask2Channel >= 0 && mask2Channel <= 3 && combineMode >= 0 && combineMode <= 3
-                && channelMode >= 0 && channelMode <= 3
+                && isValidTextureChannelMode(channelMode)
                 && isFinite(x) && isFinite(y) && isFinite(width) && isFinite(height)
                 && isFinite(rotationRadians) && isUnit(opacity)
                 && x >= 0.0f && y >= 0.0f && width > 0.0f && height > 0.0f
