@@ -16,7 +16,7 @@ REQUIRED = (
     '"create_render_target"',
     '"Normal → Tint → Blur"',
     '"color_adjust"',
-    '"Color Adjust"',
+    'Color Adjust · ручная настройка',
     "def _prepare_color_adjust(self):",
     "Array.setInt(pass_types, 0, 3)",
     '_SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")',
