@@ -413,8 +413,8 @@ class StressTestSession(object):
             self.visual_expected = None
         if not result or not result.get("passed"):
             detail = str(result) if result else "TextureView callback returned no verification result."
-            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
-            raise RuntimeError("Visual verification failed for lifecycle cycle %d: %s" % (int(cycle), detail))
+            self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
+            raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
         self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
             str(visual_label), int(cycle), result["matches"], result["unique_colors"],
         ))
