@@ -250,7 +250,7 @@ int main() {
     CHECK(!wlc_gles_blur_execute(context, &scratch, 41, 7, 64, 32, 4, 800, 600, nullptr));
     CHECK(trace.programDeletes == 1);
     CHECK(scratch.shaderHandle == 0 && scratch.directionUniform == -1);
-    CHECK(trace.lastError.find("interface is incomplete") != std::string::npos);
+    CHECK(trace.lastError.find("Required shader uniform is unavailable after link") != std::string::npos);
     trace.missingLocation.clear();
 
     // A valid program is cached; radius <= 8 uses one horizontal/vertical pair.
