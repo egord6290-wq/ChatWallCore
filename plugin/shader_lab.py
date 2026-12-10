@@ -10,7 +10,7 @@ from android_utils import run_on_ui_thread
 from base_plugin import BasePlugin
 from android.content import ClipData
 from java import dynamic_proxy, jclass
-from java.lang import Float, Long, String
+from java.lang import Float, Integer, Long, String
 from org.telegram.messenger import ApplicationLoader
 from ui.settings import Divider, Header, Text
 
