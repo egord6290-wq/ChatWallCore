@@ -14,7 +14,7 @@ The native library is split into four layers. The split is intentionally increme
 - `src/main/cpp/native_graphics.cpp` owns sessions, public texture handles, resource accounting, scene/compositor policy, and platform orchestration.
 - Each session owns a `std::unique_ptr<WlcRendererBackend>` injected by the platform composition root through a backend factory.
 - Independent texture operations, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution call only the neutral backend contract. Graphics Core no longer includes GLES headers or calls GLES adapters directly.
-- The Android composition root selects GLES through a renderer factory. The EGL adapter owns EGL context/config/surface creation and teardown; the renderer now detects the current GLES version itself, without passing GLES-specific flags through the platform contract.
+- `native_graphics_android.cpp` is only the Android composition root: it selects the GLES renderer factory and attaches the platform returned by `wlc_android_egl_platform_create`. The dedicated Android/EGL adapter owns native-window acquisition, EGL initialization, callback wiring, and platform-context destruction; the renderer detects the current GLES version itself.
 
 ### Resource manager boundary
 
@@ -133,11 +133,13 @@ The native library is split into four layers. The split is intentionally increme
 - `gles_shader_validation_smoke` exercises valid location zero, multiple valid locations, missing locations at each position, null input, and empty input as a host runtime test. Native CI runs it independently of Android/GPU availability.
 - These checks do not change resource ownership, GLES command ordering, public C ABI/JNI, shader semantics, diagnostics, or Consumer behavior.
 
-### Android/EGL adapter
+### Android/EGL platform adapter
 
-- `src/main/cpp/native_graphics_android.cpp` converts an `ANativeWindow` into a private platform context and supplies callbacks to the core.
-- `src/main/cpp/wlc_egl_backend.cpp` owns EGL display/config/context/surface setup, ES3-to-ES2 fallback, buffer geometry, swap, dimensions, and teardown.
-- `src/main/cpp/native_graphics_jni.cpp` is the Java/Surface bridge. JNI and Android types must remain outside the graphics core.
+- `src/main/cpp/wlc_android_egl_platform.h/.cpp` creates the concrete Android platform and returns it through the neutral `WlcGraphicsPlatform` callback table. It owns allocation, callback wiring, transfer of platform-context ownership, and failure cleanup before that ownership is transferred.
+- `src/main/cpp/wlc_egl_backend.cpp` remains the lower-level EGL resource owner: native-window reference, EGL display/config/context/surface, ES3-to-ES2 fallback, buffer geometry, make-current, swap, dimensions, and EGL teardown.
+- `native_graphics_android.cpp` now only validates the incoming window, configures logging, requests the platform adapter, and injects the selected renderer factory. It contains no EGL lifecycle callbacks or EGL object management.
+- The core still invokes the neutral callbacks at the same lifecycle points. Renderer resources are released while the EGL context is current; the platform destroy callback then tears down EGL and releases the acquired native-window reference.
+- `src/main/cpp/native_graphics_jni.cpp` remains the Java/Surface bridge. JNI and Android types must remain outside the graphics core.
 
 ### Private platform boundary
 
