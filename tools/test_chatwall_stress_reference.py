@@ -117,10 +117,69 @@ def _load_optimized_blur(source_path):
     return namespace["ReferenceUnderTest"]()
 
 
+def _assert_lazy_reference_preparation(source_path):
+    module = ast.parse(Path(source_path).read_text(encoding="utf-8"))
+    owner = next(
+        node for node in module.body
+        if isinstance(node, ast.ClassDef) and node.name == "StressTestSession"
+    )
+    method = next(
+        node for node in owner.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_effects_stress"
+    )
+    reference_calls = [
+        node for node in ast.walk(method)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "_effects_reference_grid"
+    ]
+    if len(reference_calls) != 1:
+        raise AssertionError("Expected exactly one CPU oracle call in Effects Stress.")
+
+    profile_loop = next(
+        (
+            node for node in ast.walk(method)
+            if isinstance(node, ast.For)
+            and isinstance(node.target, ast.Tuple)
+            and {"profile_name", "pass_types", "parameters"}.issubset(
+                {child.id for child in ast.walk(node.target) if isinstance(child, ast.Name)}
+            )
+        ),
+        None,
+    )
+    if profile_loop is None:
+        raise AssertionError("Could not locate the Effects profile loop.")
+    reference_call = reference_calls[0]
+    if not any(node is reference_call for node in ast.walk(profile_loop)):
+        raise AssertionError("CPU oracle must be generated inside the profile loop, not eagerly.")
+
+    guarded = False
+    for node in ast.walk(profile_loop):
+        if not isinstance(node, ast.If):
+            continue
+        test = node.test
+        is_cache_miss = (
+            isinstance(test, ast.Compare)
+            and isinstance(test.left, ast.Name)
+            and test.left.id == "expected_grid"
+            and len(test.ops) == 1
+            and isinstance(test.ops[0], ast.Is)
+            and len(test.comparators) == 1
+            and isinstance(test.comparators[0], ast.Constant)
+            and test.comparators[0].value is None
+        )
+        if is_cache_miss and any(child is reference_call for child in ast.walk(node)):
+            guarded = True
+            break
+    if not guarded:
+        raise AssertionError("CPU oracle generation must be guarded by the per-profile cache miss.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
     args = parser.parse_args()
+    _assert_lazy_reference_preparation(args.source)
     optimized = _load_optimized_blur(args.source)
 
     cases = ((32, 24, 19), (48, 40, 73))
@@ -153,7 +212,7 @@ def main():
             checks += 1
 
     print(
-        "CPU Gaussian reference equivalence PASS: %d cases, radii=%s, "
+        "CPU Gaussian equivalence and lazy profile preparation PASS: %d cases, radii=%s, "
         "including alpha and two-iteration blur; source immutability PASS."
         % (checks, ",".join(str(radius) for radius in radii))
     )
