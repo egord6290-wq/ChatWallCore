@@ -26,21 +26,25 @@ bool checkError(const WlcGlesTexturePipelineContext& context, const char* operat
 
 void destroyObjects(WlcGlesTexturePipeline* pipeline) {
     if (pipeline == nullptr) return;
-    if (pipeline->defaultTexture != 0) {
+    const bool contextCurrent = pipeline->shaderManager == nullptr
+            || !pipeline->shaderManager->contextIsLost();
+    if (contextCurrent && pipeline->defaultTexture != 0) {
         wlc_gles_texture_delete(pipeline->defaultTexture);
-        pipeline->defaultTexture = 0;
     }
-    if (pipeline->vertexBuffer != 0) {
+    pipeline->defaultTexture = 0;
+    if (contextCurrent && pipeline->vertexBuffer != 0) {
         wlc_gles_buffer_delete(pipeline->vertexBuffer);
-        pipeline->vertexBuffer = 0;
     }
+    pipeline->vertexBuffer = 0;
     if (pipeline->shaderHandle != 0 && pipeline->shaderManager != nullptr) {
-        pipeline->shaderManager->release(pipeline->shaderHandle);
+        if (contextCurrent) pipeline->shaderManager->release(pipeline->shaderHandle);
         pipeline->shaderHandle = 0;
         pipeline->shaderManager = nullptr;
         pipeline->shaderProgram = 0;
-    } else if (pipeline->shaderProgram != 0) {
-        wlc_gles_program_delete(pipeline->shaderProgram);
+    } else {
+        if (contextCurrent && pipeline->shaderProgram != 0) {
+            wlc_gles_program_delete(pipeline->shaderProgram);
+        }
         pipeline->shaderProgram = 0;
     }
 }
