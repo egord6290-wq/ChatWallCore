@@ -5,16 +5,24 @@
 #include "wlc_compositor_command_executor.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <GLES2/gl2.h>
 #include <limits>
 #include <new>
 
 bool WlcGlesRendererSession::initialize(
-        const WlcRendererBackendContext& context, bool platformSupportsEs3) {
+        const WlcRendererBackendContext& context) {
     if (initialized_ || context.setError == nullptr || context.logMessage == nullptr) {
         return false;
     }
     context_ = context;
-    supportsEs3_ = platformSupportsEs3;
+    const GLubyte* version = glGetString(GL_VERSION);
+    int majorVersion = 0;
+    int minorVersion = 0;
+    supportsEs3_ = version != nullptr
+            && std::sscanf(reinterpret_cast<const char*>(version),
+                    "OpenGL ES %d.%d", &majorVersion, &minorVersion) == 2
+            && majorVersion >= 3;
     initialized_ = true;
     return true;
 }
