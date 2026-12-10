@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.8-shader-lab-build9"
+__version__ = "0.1.9-shader-lab-build10"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -80,7 +80,7 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -92,6 +92,8 @@ class ShaderLabSession(object):
             raise RuntimeError("ChatWallEngine could not create a renderer")
         self.session_id = 0
         self.texture_id = 0
+        self.blur_texture_id = 0
+        self.blur_ready = False
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -248,11 +250,38 @@ class ShaderLabSession(object):
                     pass
             raise
 
+    def _prepare_blur_effect(self):
+        if self.blur_texture_id <= 0:
+            self.blur_texture_id = int(self._future(
+                "create_texture", Integer(self.renderer_id)))
+            if self.blur_texture_id <= 0:
+                raise RuntimeError("Gaussian blur test texture allocation failed")
+            self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
+        # Restore the original pixels before each first attempt. If a previous
+        # blur operation failed part-way through, a retry must not blur its output.
+        uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                     Long(self.blur_texture_id), self.bitmap))
+        if not uploaded:
+            raise RuntimeError("Gaussian blur source upload failed: " + self._read_last_error())
+        blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
+                                    Long(self.blur_texture_id), Integer(16)))
+        if not blurred:
+            raise RuntimeError("Gaussian blur failed: " + self._read_last_error())
+        self.blur_ready = True
+        self.log("Gaussian blur completed: texture_id=%d radius=16 (two separable iterations)" %
+                 self.blur_texture_id)
+
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
-        texture = Long(self.texture_id)
+        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
+        texture = Long(active_texture)
         zero = Float(0.0)
         one = Float(1.0)
+        if self.effect == "gaussian_blur":
+            return bool(self._future(
+                "draw_texture_tint", renderer, texture,
+                zero, zero, one, one, zero, one,
+                one, one, one, one))
         if self.effect == "tint":
             return bool(self._future(
                 "draw_texture_tint", renderer, texture,
@@ -294,6 +323,8 @@ class ShaderLabSession(object):
         self.log("Render begin; effect=%s; texture_id=%d; pattern=calibration-8x8-v2" % (
             self.effect, self.texture_id))
         renderer = Integer(self.renderer_id)
+        if self.effect == "gaussian_blur" and not self.blur_ready:
+            self._prepare_blur_effect()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
@@ -312,8 +343,9 @@ class ShaderLabSession(object):
             raise RuntimeError("Shader draw failed: " + str(draw_error))
         if not presented:
             raise RuntimeError("Frame presentation failed: " + self._read_last_error())
+        active_texture = self.blur_texture_id if self.effect == "gaussian_blur" else self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
-            self.effect, self.texture_id))
+            self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
 
     def select_effect(self, effect):
@@ -328,12 +360,16 @@ class ShaderLabSession(object):
         self.enqueue(self._render)
 
     def _delete_texture_worker(self):
-        if self.session_id > 0 and self.texture_id > 0:
-            try:
-                self._future("delete_texture", Integer(self.renderer_id), Long(self.texture_id))
-            except Exception as error:
-                self.log("texture release warning: " + str(error))
+        for label, texture_id in (("source", self.texture_id),
+                                  ("blur", self.blur_texture_id)):
+            if self.session_id > 0 and texture_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
+                except Exception as error:
+                    self.log(label + " texture release warning: " + str(error))
         self.texture_id = 0
+        self.blur_texture_id = 0
+        self.blur_ready = False
 
     def _detach_surface_worker(self, completed=None):
         try:
@@ -571,7 +607,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             raise RuntimeError("Неподдерживаемая версия Engine API")
         api = runtime.get("native_api")
         required = ("create_renderer", "attach_surface", "create_texture", "upload_bitmap",
-                    "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
+                    "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels", "blur_texture",
                     "frame_end", "delete_texture", "detach_surface", "destroy_renderer")
         if not isinstance(api, dict):
             raise RuntimeError("Engine native API недоступен")
@@ -636,6 +672,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(primary_controls, "Ч/Б", "grayscale")
             add_effect_button(secondary_controls, "R → Alpha", "red_alpha")
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
+            add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
 
