@@ -2,6 +2,7 @@
 
 #include "wlc_effects_executor.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_blur_adapter.h"
 
 #include <cstdint>
 
@@ -11,6 +12,7 @@ struct WlcGlesEffectsContext {
     bool (*checkError)(void* userData, const char* operation) = nullptr;
     WlcGlesShaderManager* shaderManager = nullptr;
     WlcGlesTexturePipeline* texturePipeline = nullptr;
+    WlcGlesBlurState* blurState = nullptr;
     void* targetUserData = nullptr;
     bool (*acquireTarget)(void* userData, uint32_t width, uint32_t height,
                           WlcEffectsTarget* output) = nullptr;
