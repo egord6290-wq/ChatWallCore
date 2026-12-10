@@ -54,7 +54,7 @@ jobs:
           /tmp/wlc_renderer_backend_contract_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/main/cpp native/src/test/gles_version_smoke.cpp -o /tmp/wlc_gles_version_smoke
           /tmp/wlc_gles_version_smoke
-          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_blur_adapter.cpp native/src/main/cpp/wlc_gles_shader.cpp native/src/main/cpp/wlc_gles_shader_manager.cpp native/src/test/gles_blur_adapter_smoke.cpp -o /tmp/wlc_gles_blur_adapter_smoke
+          g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_blur_adapter.cpp native/src/main/cpp/wlc_gles_render_target_adapter.cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/main/cpp/wlc_gles_shader.cpp native/src/main/cpp/wlc_gles_shader_manager.cpp native/src/test/gles_blur_adapter_smoke.cpp -o /tmp/wlc_gles_blur_adapter_smoke
           /tmp/wlc_gles_blur_adapter_smoke
           g++ -std=c++17 -Wall -Wextra -Werror -Inative/src/test/gles_blur_stubs -Inative/src/main/cpp native/src/main/cpp/wlc_gles_render_target_adapter.cpp native/src/main/cpp/wlc_gles_pass_state_adapter.cpp native/src/test/gles_render_target_adapter_smoke.cpp -o /tmp/wlc_gles_render_target_adapter_smoke
           /tmp/wlc_gles_render_target_adapter_smoke

@@ -31,7 +31,8 @@ void releaseTargets(const WlcEffectsExecutorContext& context,
 bool validPass(const WlcEffectsPass& pass) {
     if (pass.id == nullptr || pass.id[0] == '\0' || pass.revision == 0
             || pass.parameterCount > WLC_EFFECTS_MAX_PARAMETERS
-            || (pass.parameterCount != 0 && pass.parameters == nullptr)) {
+            || (pass.parameterCount != 0 && pass.parameters == nullptr)
+            || pass.auxiliaryTargetCount > WLC_EFFECTS_MAX_AUXILIARY_TARGETS) {
         return false;
     }
     for (uint32_t i = 0; i < pass.parameterCount; ++i) {
@@ -66,9 +67,16 @@ WlcEffectsExecutionResult wlc_effects_execute(
         }
     }
 
-    WlcEffectsTarget scratch[2]{};
-    const uint32_t scratchCount = execution.passCount > 1
+    const uint32_t chainScratchCount = execution.passCount > 1
             ? (execution.passCount - 1 < 2 ? execution.passCount - 1 : 2) : 0;
+    uint32_t auxiliaryScratchCount = 0;
+    for (uint32_t i = 0; i < execution.passCount; ++i) {
+        if (execution.passes[i].auxiliaryTargetCount > auxiliaryScratchCount) {
+            auxiliaryScratchCount = execution.passes[i].auxiliaryTargetCount;
+        }
+    }
+    const uint32_t scratchCount = chainScratchCount + auxiliaryScratchCount;
+    WlcEffectsTarget scratch[3]{};
     uint32_t acquired = 0;
     for (; acquired < scratchCount; ++acquired) {
         if (!context.acquireTarget(context.userData, execution.width,
@@ -82,9 +90,13 @@ WlcEffectsExecutionResult wlc_effects_execute(
                 || target.texture == execution.sourceTexture
                 || target.texture == execution.output.texture
                 || target.framebuffer == execution.output.framebuffer
-                || (acquired > 0
-                    && (target.texture == scratch[0].texture
-                        || target.framebuffer == scratch[0].framebuffer))) {
+                || (acquired > 0 && [&]() {
+                for (uint32_t j = 0; j < acquired; ++j) {
+                    if (target.texture == scratch[j].texture
+                            || target.framebuffer == scratch[j].framebuffer) return true;
+                }
+                return false;
+            }())) {
             // A successful acquire transfers ownership even if its dimensions
             // are malformed. Release it when its handles do not alias caller-
             // owned resources or an already acquired intermediate.
@@ -92,9 +104,13 @@ WlcEffectsExecutionResult wlc_effects_execute(
                     && target.texture != execution.sourceTexture
                     && target.texture != execution.output.texture
                     && target.framebuffer != execution.output.framebuffer
-                    && (acquired == 0
-                        || (target.texture != scratch[0].texture
-                            && target.framebuffer != scratch[0].framebuffer))) {
+                    && (acquired == 0 || [&]() {
+                        for (uint32_t j = 0; j < acquired; ++j) {
+                            if (target.texture == scratch[j].texture
+                                    || target.framebuffer == scratch[j].framebuffer) return false;
+                        }
+                        return true;
+                    }())) {
                 ++acquired;
             }
             releaseTargets(context, scratch, acquired);
@@ -109,9 +125,11 @@ WlcEffectsExecutionResult wlc_effects_execute(
     for (uint32_t i = 0; i < execution.passCount; ++i) {
         const WlcEffectsTarget& output = i + 1 == execution.passCount
                 ? execution.output : scratch[i % 2];
+        const WlcEffectsPass& pass = execution.passes[i];
+        const WlcEffectsTarget* auxiliary = scratch + chainScratchCount;
         executionStarted = true;
-        if (!context.executePass(context.userData, execution.passes[i],
-                                 inputTexture, output)) {
+        if (!context.executePass(context.userData, pass, inputTexture, output,
+                                 auxiliary, pass.auxiliaryTargetCount)) {
             result.status = WlcEffectsResult::PassExecutionFailed;
             passesSucceeded = false;
             break;

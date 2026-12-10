@@ -272,15 +272,15 @@ The first implementation stage adds an internal bounded linear executor without 
 
 - A chain contains 1–8 immutable pass descriptors with stable IDs/revisions and up to 16 finite float parameters per pass.
 - Source and final output are caller-owned; the executor never mutates or releases them.
-- Before the first pass, the executor transactionally acquires up to two intermediate targets at the source dimensions. Three or more passes alternate these targets in ping-pong order, and the final pass writes to the caller-provided output.
-- Acquired targets are validated for nonzero handles, matching dimensions, and non-aliasing with the source, final output, and one another.
+- Before the first pass, the executor transactionally acquires up to two chain ping-pong targets plus at most one auxiliary target requested by a composite pass. All targets use source dimensions. Auxiliary targets are reserved separately and never become chain outputs; the final pass writes to the caller-provided output.
+- Acquired targets are validated for nonzero handles, matching dimensions, and non-aliasing with the source, final output, and one another. Each pass declares its bounded auxiliary target requirement before admission.
 - No pass starts unless all required intermediates are ready.
 - On a pass failure, parent framebuffer/viewport restoration is attempted, every acquired intermediate is released, and no output texture is published.
 - Parent restoration failure also prevents output publication.
 - The executor is renderer-operation agnostic: callbacks perform target acquisition/release, pass execution, and parent restoration. It does not import GLES or enter renderer-neutral Graphics Core.
 - Host smoke covers one- and three-pass execution, ping-pong order, transactional acquisition failure, pass failure cleanup, restoration failure, and invalid parameter rejection.
 
-This foundation does not yet execute actual shaders. The GLES adapter now binds executor callbacks to the renderer session's Shader Manager and standard textured-quad pipeline. Intermediate target acquire/release are injected by the Graphics Core/Resource Manager caller; target begin/restore use the existing Render Target adapter. The first GLES built-ins are `normal` and `tint`; Gaussian Blur is deliberately not yet accepted as a chain pass because the existing legacy blur adapter does not expose a caller-owned destination target. Its current two-pass implementation is not yet a safe composable pass contract. GLES-stub coverage and a destination-preserving blur pass are required before enabling the full Normal → Tint → Blur chain.
+This foundation does not yet execute actual shaders. The GLES adapter binds executor callbacks to the renderer session's Shader Manager and standard textured-quad pipeline. Intermediate target acquire/release are injected by the Graphics Core/Resource Manager caller; target begin/restore use the existing Render Target adapter. The built-ins are `normal`, `tint`, and `gaussian_blur`. Gaussian Blur declares one auxiliary target, performs a horizontal draw into that ResourceManager-owned scratch target, then a vertical draw into the pass output. Its source is never attached to a framebuffer or modified. The existing legacy in-place blur API remains unchanged.
 
 
 ## GLES Effects pass integration
@@ -294,4 +294,18 @@ The first GLES integration stage adds a renderer-session-only execution path. It
 - The final output target and source texture remain caller-owned.
 - This is an internal renderer-session method only. No public C ABI, JNI, Engine runtime API, Shader Lab UI, or Consumer behavior changes in this stage.
 
-Gaussian Blur is intentionally not accepted as an Effects pass yet. The current legacy blur adapter owns one scratch target and its vertical pass writes back into the source texture. That behavior is not a valid immutable-source/destination-target contract for a multi-pass chain. A separate destination-preserving blur entry point and GLES-stub coverage must land before the full Normal → Tint → Gaussian Blur → Output chain is enabled. The existing legacy blur path remains unchanged.
+At this stage, Gaussian Blur was initially deferred because the legacy blur adapter writes its vertical pass back into the source texture. The destination-preserving composite pass described below resolves that limitation without changing the existing legacy blur path.
+
+
+## Destination-preserving Gaussian Blur Effects pass
+
+The Effects pass contract now supports at most one auxiliary target per pass, admitted transactionally alongside the chain ping-pong targets. This is used by the composite `gaussian_blur` built-in:
+
+- Parameters: one finite integer radius in the inclusive range 1–24.
+- The executor reserves one auxiliary ResourceManager target before the first draw. It is not used as a chain output and is released with the other intermediates on every exit.
+- The GLES blur adapter draws the horizontal 13-tap pass from the immutable input texture into the auxiliary target, then draws the vertical pass from that auxiliary texture into the pass output target.
+- The input/source texture is never attached to a framebuffer. The output texture is caller-owned and is not deleted or reallocated by the blur adapter.
+- The blur shader program remains owned by the session Shader Manager. The existing legacy in-place Gaussian Blur entry point and its scratch allocation/accounting remain unchanged.
+- Host smoke validates auxiliary target reservation/rollback and that the destination-preserving adapter draws to the supplied scratch and output framebuffers without attaching or writing to the source texture.
+
+This makes a chain such as `normal → tint → gaussian_blur → output` structurally possible while preserving Resource Manager ownership and the shared GPU budget. Runtime API exposure and Shader Lab controls remain separate stages.

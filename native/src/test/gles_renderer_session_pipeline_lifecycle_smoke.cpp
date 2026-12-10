@@ -137,6 +137,9 @@ void wlc_gles_blur_destroy(const WlcGlesBlurContext&, WlcGlesBlurState* state) {
 bool wlc_gles_blur_execute(const WlcGlesBlurContext&, WlcGlesBlurState*,
         GLuint, GLuint, uint32_t, uint32_t, int32_t, int32_t, int32_t,
         WlcGlesBlurTimings*) { return false; }
+bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext&,
+        WlcGlesBlurState*, GLuint, GLuint, uint32_t, uint32_t, int32_t,
+        GLuint, GLuint, GLuint, GLuint) { return false; }
 bool wlc_gles_render_target_create(const WlcGlesRenderTargetContext&,
         uint32_t, uint32_t, WlcGlesRenderTargetObjects*) { return false; }
 void wlc_gles_render_target_destroy(const WlcGlesRenderTargetObjects&) {}

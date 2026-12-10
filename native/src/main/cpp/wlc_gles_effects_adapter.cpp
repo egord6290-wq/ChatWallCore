@@ -13,6 +13,8 @@
 #include <cstring>
 #include "wlc_gles_shader_manager.h"
 
+#include <cmath>
+
 namespace {
 
 void setError(const WlcGlesEffectsContext& context, const char* message) {
@@ -37,7 +39,9 @@ void releaseIntermediate(void* userData, const WlcEffectsTarget& target) {
 }
 
 bool executePass(void* userData, const WlcEffectsPass& pass,
-                 uint64_t inputTexture, const WlcEffectsTarget& output) {
+                 uint64_t inputTexture, const WlcEffectsTarget& output,
+                 const WlcEffectsTarget* auxiliaryTargets,
+                 uint32_t auxiliaryTargetCount) {
     auto* context = static_cast<WlcGlesEffectsContext*>(userData);
     if (context == nullptr || context->shaderManager == nullptr
             || context->texturePipeline == nullptr || inputTexture == 0
@@ -55,9 +59,43 @@ bool executePass(void* userData, const WlcEffectsPass& pass,
 
     const bool isNormal = pass.id != nullptr && std::strcmp(pass.id, "normal") == 0;
     const bool isTint = pass.id != nullptr && std::strcmp(pass.id, "tint") == 0;
+    const bool isBlur = pass.id != nullptr && std::strcmp(pass.id, "gaussian_blur") == 0;
+    if (isBlur) {
+        if (context->blurState == nullptr || pass.parameterCount != 1
+                || pass.parameters == nullptr || !std::isfinite(pass.parameters[0])
+                || pass.parameters[0] < 1.0f || pass.parameters[0] > 24.0f
+                || std::floor(pass.parameters[0]) != pass.parameters[0]
+                || auxiliaryTargetCount != 1 || auxiliaryTargets == nullptr
+                || auxiliaryTargets[0].texture == 0
+                || auxiliaryTargets[0].framebuffer == 0
+                || auxiliaryTargets[0].texture > static_cast<uint64_t>(
+                        std::numeric_limits<GLuint>::max())
+                || auxiliaryTargets[0].framebuffer > static_cast<uint64_t>(
+                        std::numeric_limits<GLuint>::max())
+                || output.texture > static_cast<uint64_t>(
+                        std::numeric_limits<GLuint>::max())
+                || output.framebuffer > static_cast<uint64_t>(
+                        std::numeric_limits<GLuint>::max())) {
+            setError(*context, "Invalid Gaussian Blur Effects pass or auxiliary target");
+            return false;
+        }
+        const WlcGlesBlurContext blurContext{
+            context->userData, context->setError, context->checkError,
+            context->shaderManager, nullptr
+        };
+        return wlc_gles_blur_execute_to_target(blurContext, context->blurState,
+                static_cast<GLuint>(inputTexture),
+                context->texturePipeline->vertexBuffer, output.width, output.height,
+                static_cast<int32_t>(pass.parameters[0]),
+                static_cast<GLuint>(auxiliaryTargets[0].texture),
+                static_cast<GLuint>(auxiliaryTargets[0].framebuffer),
+                static_cast<GLuint>(output.texture),
+                static_cast<GLuint>(output.framebuffer));
+    }
     if ((!isNormal && !isTint) || (isNormal && pass.parameterCount != 0)
             || (isTint && pass.parameterCount != 4)
-            || (isTint && pass.parameters == nullptr)) {
+            || (isTint && pass.parameters == nullptr)
+            || pass.auxiliaryTargetCount != 0 || auxiliaryTargetCount != 0) {
         setError(*context, "Unsupported or invalid GLES built-in Effects pass");
         return false;
     }
@@ -134,6 +172,7 @@ WlcEffectsExecutionResult wlc_gles_effects_execute(
     invalid.status = WlcEffectsResult::InvalidArguments;
     if (context.setError == nullptr || context.checkError == nullptr
             || context.shaderManager == nullptr || context.texturePipeline == nullptr
+            || context.blurState == nullptr
             || context.acquireTarget == nullptr || context.releaseTarget == nullptr
             || context.shaderManager->contextIsLost()) {
         setError(context, "Invalid or lost GLES Effects execution context");

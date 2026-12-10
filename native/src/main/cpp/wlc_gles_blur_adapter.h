@@ -57,3 +57,17 @@ bool wlc_gles_blur_execute(const WlcGlesBlurContext& context,
                            int32_t radius,
                            int32_t viewportWidth, int32_t viewportHeight,
                            WlcGlesBlurTimings* timings);
+
+ 
+// Executes a destination-preserving separable Gaussian pass. The caller supplies
+// ResourceManager-owned scratch and output targets; source is never attached.
+bool wlc_gles_blur_execute_to_target(const WlcGlesBlurContext& context,
+                                     WlcGlesBlurState* state,
+                                     GLuint sourceTexture,
+                                     GLuint vertexBuffer,
+                                     uint32_t width, uint32_t height,
+                                     int32_t radius,
+                                     GLuint scratchTexture,
+                                     GLuint scratchFramebuffer,
+                                     GLuint outputTexture,
+                                     GLuint outputFramebuffer);

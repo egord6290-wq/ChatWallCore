@@ -2,6 +2,7 @@
 
 #include "wlc_effects_executor.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_blur_adapter.h"
 
 #include <cstdint>
 
@@ -11,6 +12,7 @@ struct WlcGlesEffectsContext {
     bool (*checkError)(void* userData, const char* operation) = nullptr;
     WlcGlesShaderManager* shaderManager = nullptr;
     WlcGlesTexturePipeline* texturePipeline = nullptr;
+    WlcGlesBlurState* blurState = nullptr;
     void* targetUserData = nullptr;
     bool (*acquireTarget)(void* userData, uint32_t width, uint32_t height,
                           WlcEffectsTarget* output) = nullptr;
@@ -18,9 +20,8 @@ struct WlcGlesEffectsContext {
 };
 
 // Executes the bounded linear Effects chain using the session's standard
-// manager-backed textured-quad pipeline and the existing render-target adapter.
-// Initial built-ins: "normal" and "tint". Gaussian Blur is added only after its
-// destination-preserving pass contract is available.
+// manager-backed textured-quad pipeline, Shader Manager blur program, and the
+// existing render-target adapter. Built-ins: "normal", "tint", "gaussian_blur".
 WlcEffectsExecutionResult wlc_gles_effects_execute(
         const WlcGlesEffectsContext& context,
         const WlcEffectsExecution& execution) noexcept;
