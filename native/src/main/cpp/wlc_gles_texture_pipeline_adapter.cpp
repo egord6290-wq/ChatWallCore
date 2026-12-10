@@ -91,29 +91,29 @@ bool wlc_gles_texture_pipeline_ensure(
 
     if (context.shaderManager != nullptr) {
         static const char* vertexSourceEs3 =
-            "#version 300 es\\n"
-            "in vec2 aPosition;\\n"
-            "in vec2 aTexCoord;\\n"
-            "out vec2 vTexCoord;\\n"
+            "#version 300 es\n"
+            "in vec2 aPosition;\n"
+            "in vec2 aTexCoord;\n"
+            "out vec2 vTexCoord;\n"
             "void main(){ gl_Position=vec4(aPosition,0.0,1.0); vTexCoord=aTexCoord; }";
         static const char* fragmentSourceEs3 =
-            "#version 300 es\\n"
-            "precision mediump float;\\n"
-            "in vec2 vTexCoord;\\n"
-            "out vec4 fragColor;\\n"
-            "uniform sampler2D uTexture;\\n"
-            "uniform float uAlpha;\\n"
-            "uniform vec4 uTint;\\n"
-            "uniform sampler2D uMask;\\n"
-            "uniform float uMaskEnabled;\\n"
-            "uniform float uMaskMode;\\n"
-            "uniform sampler2D uMask2;\\n"
-            "uniform float uMask2Enabled;\\n"
-            "uniform float uMask2Mode;\\n"
-            "uniform float uMaskCombine;\\n"
-            "uniform float uChannelMode;\\n"
-            "uniform float uBlendMode;\\n"
-            "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\\n"
+            "#version 300 es\n"
+            "precision mediump float;\n"
+            "in vec2 vTexCoord;\n"
+            "out vec4 fragColor;\n"
+            "uniform sampler2D uTexture;\n"
+            "uniform float uAlpha;\n"
+            "uniform vec4 uTint;\n"
+            "uniform sampler2D uMask;\n"
+            "uniform float uMaskEnabled;\n"
+            "uniform float uMaskMode;\n"
+            "uniform sampler2D uMask2;\n"
+            "uniform float uMask2Enabled;\n"
+            "uniform float uMask2Mode;\n"
+            "uniform float uMaskCombine;\n"
+            "uniform float uChannelMode;\n"
+            "uniform float uBlendMode;\n"
+            "float sampleMask(vec4 c,float mode){ if(mode<0.5) return c.a; if(mode<1.5) return dot(c.rgb,vec3(0.299,0.587,0.114)); if(mode<2.5) return c.r; return c.g; }\n"
             "void main(){ vec4 color=texture(uTexture,vTexCoord); if(uChannelMode>0.5){ if(uChannelMode<1.5) color=vec4(color.r,color.r,color.r,1.0); else if(uChannelMode<2.5) color=vec4(1.0,1.0,1.0,color.r); else color=vec4(color.r,color.r,color.r,color.g); } float m1=1.0; float m2=1.0; if(uMaskEnabled>0.5) m1=sampleMask(texture(uMask,vTexCoord),uMaskMode); if(uMask2Enabled>0.5) m2=sampleMask(texture(uMask2,vTexCoord),uMask2Mode); float maskValue=m1; if(uMask2Enabled>0.5){ if(uMaskCombine<0.5) maskValue=m1*m2; else if(uMaskCombine<1.5) maskValue=min(m1,m2); else if(uMaskCombine<2.5) maskValue=max(m1,m2); else maskValue=min(1.0,m1+m2); } float outAlpha=color.a*uAlpha*uTint.a*maskValue; vec3 outRgb=color.rgb*uTint.rgb; if(uBlendMode>2.5 && uBlendMode<3.5) outRgb*=outAlpha; else if(uBlendMode>3.5) outRgb*=uAlpha*uTint.a*maskValue; fragColor=vec4(outRgb,outAlpha); }";
 
         static const WlcGlesShaderAttributeDesc attributes[] = {
@@ -193,7 +193,7 @@ bool wlc_gles_texture_pipeline_ensure(
         pipeline->shaderProgram = wlc_gles_build_program(
                 vertexSource, fragmentSource, diagnostic, sizeof(diagnostic));
         if (pipeline->shaderProgram == 0) {
-            const char* message = diagnostic[0] == '\\0'
+            const char* message = diagnostic[0] == '\0'
                     ? "OpenGL ES program creation failed" : diagnostic;
             setError(context, message);
             char log[640] = {};
@@ -272,4 +272,6 @@ void wlc_gles_texture_pipeline_destroy(WlcGlesTexturePipeline* pipeline) {
     pipeline->maskModeUniform = -1;
     pipeline->channelModeUniform = -1;
     pipeline->blendModeUniform = -1;
+    pipeline->shaderHandle = 0;
+    pipeline->shaderManager = nullptr;
 }
