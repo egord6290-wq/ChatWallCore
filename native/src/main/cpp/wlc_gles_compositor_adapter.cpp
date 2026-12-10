@@ -29,7 +29,8 @@ bool WlcGlesCompositorAdapter::begin() {
         return false;
     }
     if (!context_.prepare(context_.userData, &context_)) {
-        setError("Compositor renderer preparation failed without a completed draw");
+        // Preparation owns its detailed failure reporting. Do not overwrite it
+        // with a generic adapter message.
         return false;
     }
     const int32_t locations[] = {
