@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.0-effects-chain-build1"
+__version__ = "0.2.1-effects-stages-build1"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -80,7 +80,7 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "rt_normal", "rt_normal_tint", "rt_full_chain")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -273,6 +273,9 @@ class ShaderLabSession(object):
                  self.blur_texture_id)
 
     def _prepare_effects_chain(self):
+        stage_pass_counts = {"rt_normal": 1, "rt_normal_tint": 2,
+                             "rt_full_chain": 3, "effects_chain": 3}
+        pass_count = stage_pass_counts.get(self.effect, 3)
         if self.effects_output_target_id <= 0:
             self.effects_output_target_id = int(self._future(
                 "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
@@ -281,12 +284,12 @@ class ShaderLabSession(object):
             self.log("Effects output target allocated: texture_id=" + str(
                 self.effects_output_target_id))
         Array = _J("java.lang.reflect.Array")
-        pass_types = Array.newInstance(Integer.TYPE, 3)
-        pass_parameters = Array.newInstance(Float.TYPE, 12)
-        types = (0, 1, 2)
+        pass_types = Array.newInstance(Integer.TYPE, pass_count)
+        pass_parameters = Array.newInstance(Float.TYPE, pass_count * 4)
+        types = (0, 1, 2)[:pass_count]
         parameters = (0.0, 0.0, 0.0, 0.0,
                       0.62, 0.84, 1.0, 1.0,
-                      16.0, 0.0, 0.0, 0.0)
+                      16.0, 0.0, 0.0, 0.0)[:pass_count * 4]
         for index, value in enumerate(types):
             Array.setInt(pass_types, index, int(value))
         for index, value in enumerate(parameters):
@@ -296,15 +299,18 @@ class ShaderLabSession(object):
             Long(self.effects_output_target_id), pass_types, pass_parameters))
         if not executed:
             raise RuntimeError("Effects chain failed: " + self._read_last_error())
-        self.log("Effects chain completed: normal -> tint -> gaussian_blur; "
-                 "source_texture_id=%d output_texture_id=%d radius=16" %
-                 (self.texture_id, self.effects_output_target_id))
+        stage_names = {1: "normal", 2: "normal -> tint",
+                       3: "normal -> tint -> gaussian_blur"}
+        self.log("Effects diagnostic stage completed: %s; source_texture_id=%d "
+                 "output_texture_id=%d passes=%d" %
+                 (stage_names[pass_count], self.texture_id,
+                  self.effects_output_target_id, pass_count))
 
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur":
             active_texture = self.blur_texture_id
-        elif self.effect == "effects_chain":
+        elif self.effect in ("effects_chain", "rt_normal", "rt_normal_tint", "rt_full_chain"):
             active_texture = self.effects_output_target_id
         else:
             active_texture = self.texture_id
@@ -359,7 +365,7 @@ class ShaderLabSession(object):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur" and not self.blur_ready:
             self._prepare_blur_effect()
-        if self.effect == "effects_chain":
+        if self.effect in ("effects_chain", "rt_normal", "rt_normal_tint", "rt_full_chain"):
             self._prepare_effects_chain()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
@@ -696,6 +702,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             secondary_controls.setOrientation(LinearLayout.HORIZONTAL)
             chain_controls = LinearLayout(activity)
             chain_controls.setOrientation(LinearLayout.HORIZONTAL)
+            diagnostic_controls = LinearLayout(activity)
+            diagnostic_controls.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -720,9 +728,13 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
+            add_effect_button(diagnostic_controls, "RT: Normal", "rt_normal")
+            add_effect_button(diagnostic_controls, "RT: + Tint", "rt_normal_tint")
+            add_effect_button(diagnostic_controls, "RT: + Blur", "rt_full_chain")
             controls.addView(primary_controls, LayoutParams(-1, -2))
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
+            controls.addView(diagnostic_controls, LayoutParams(-1, -2))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
@@ -753,7 +765,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur и цепочка Normal → Tint → Blur. Требуется ChatWallEngine 0.42.0+.",
+                subtext="Обычные эффекты, полная цепочка и пошаговая диагностика Render Target. Требуется ChatWallEngine 0.42.1+.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
