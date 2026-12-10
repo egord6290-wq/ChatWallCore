@@ -15,6 +15,7 @@ struct Trace {
     uint32_t passCalls = 0;
     uint32_t restoreCalls = 0;
     uint32_t failAcquireAt = 0;
+    uint32_t wrongTargetDimensionsAt = 0;
     uint32_t failPassAt = 0;
     bool failRestore = false;
     uint64_t nextHandle = 10;
@@ -31,7 +32,7 @@ bool acquire(void* data, uint32_t width, uint32_t height, WlcEffectsTarget* out)
     out->texture = t.nextHandle++;
     out->framebuffer = t.nextHandle++;
     out->width = width;
-    out->height = height;
+    out->height = t.wrongTargetDimensionsAt == t.acquireCalls ? height - 1 : height;
     return true;
 }
 void release(void* data, const WlcEffectsTarget&) {
@@ -109,6 +110,16 @@ int main() {
     CHECK(result.outputTexture == 0 && result.completedPasses == 0);
     CHECK(admission.passCalls == 0 && admission.restoreCalls == 0);
     CHECK(admission.releaseCalls == 1);
+
+    // A malformed but successfully acquired target is rejected and released
+    // before any draw begins.
+    Trace malformedTarget{};
+    malformedTarget.wrongTargetDimensionsAt = 1;
+    result = wlc_effects_execute(makeContext(&malformedTarget),
+                                 makeExecution(passes, 2));
+    CHECK(result.status == WlcEffectsResult::InvalidAcquiredTarget);
+    CHECK(result.outputTexture == 0 && malformedTarget.passCalls == 0);
+    CHECK(malformedTarget.releaseCalls == 1 && malformedTarget.restoreCalls == 0);
 
     // A pass failure restores the parent and releases every intermediate.
     Trace passFailure{};
