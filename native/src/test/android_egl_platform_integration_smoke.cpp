@@ -40,7 +40,6 @@ struct Trace {
 
 void record(const char* event) { if (g) g->events.emplace_back(event); }
 void logIgnore(const char*) {}
-void setError(void*, const char*) {}
 
 class FakeRenderer final : public WlcRendererBackend {
 public:
@@ -185,6 +184,7 @@ int main() {
     CHECK(window.references == 2 && success.windowAcquireCount == 1);
     CHECK(platform.width(platform.context) == 640 && platform.height(platform.context) == 480);
     CHECK(platform.swap_buffers(platform.context));
+    CHECK(has("egl_swap"));
     CHECK(platform.make_current(platform.context));
     CHECK(success.es3ContextRequests == 1 && success.es2ContextRequests == 0);
 
