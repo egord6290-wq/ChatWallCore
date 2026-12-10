@@ -79,6 +79,9 @@ def main() -> None:
 
     future_source = ast.get_source_segment(source, methods["_future"])
     assert "_SOAK_MAX_LATENCY_SAMPLES" in future_source
+    assert "cleanup_methods" in future_source and "name not in cleanup_methods" in future_source, (
+        "The soak deadline must never block resource cleanup"
+    )
     assert "self.soak_stress_active" in future_source
     assert "Future wall time" in future_source
 
