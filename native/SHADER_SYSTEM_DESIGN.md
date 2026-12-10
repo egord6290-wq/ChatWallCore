@@ -182,3 +182,12 @@ Mode 2 must not replace RGB with white or grayscale. The shader applies the sele
 - The Java `NativeGraphics` facade must apply the same 0..4 range for both single-mask and multi-mask texture draws. Mask channel selectors and mask combine modes remain 0..3.
 - A stale Java-side 0..3 guard returned `false` before JNI without setting native `last_error`, which produced an empty Shader Lab failure message. The guard is now centralized and covered by a host smoke test for accepted modes 0..4 and rejected values outside that range.
 - ChatWallCore DEX version advances independently to 0.25.0; Native Core remains 0.35.2 because no native binary behavior changed in this fix.
+
+
+## Gaussian blur Shader Manager migration
+
+- The existing separable 13-tap Gaussian blur is represented by a stable built-in descriptor with explicit GLES 2.0 and GLES 3.0 source variants and typed declarations for sampler, texel size, direction, radius, and seven weights.
+- Each renderer session resolves and caches the blur program through its existing Shader Manager. Program lifetime is released through the manager on healthy teardown; context-loss teardown continues to invalidate manager records without issuing GLES deletion calls.
+- The blur adapter retains ownership of its framebuffer and scratch texture. The 13-tap sampling kernel, premultiplied-alpha handling, radius/iteration policy, pass order, timing fields, and destination accounting are unchanged.
+- Uniform submission uses the manager's typed API; no direct program compilation, program deletion, or raw uniform submission remains in the blur adapter.
+- Host smoke exercises shader compile/link/interface failures, cache reuse, typed uniform dispatch, one- and two-iteration passes, failure cleanup, and manager-owned program release. Host coverage does not replace device-side GLES2/GLES3 visual validation.
