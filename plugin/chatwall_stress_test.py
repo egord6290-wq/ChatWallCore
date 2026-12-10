@@ -22,14 +22,16 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0-runtime-build2"
-__build_marker__ = "20261210-stress-runtime-002"
+__version__ = "0.2.0-texture-build1"
+__build_marker__ = "20261210-stress-texture-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
 
 
 _LOG_LIMIT = 2000
+_TEXTURE_STRESS_CYCLES = 3
+_TEXTURE_STRESS_SIZES = ((64, 64), (96, 64), (128, 96), (160, 128))
 _REQUIRED_API = (
     "create_renderer",
     "attach_surface",
@@ -123,6 +125,10 @@ class StressTestSession(object):
         self.report_lines = []
         self.cleanup_errors = []
         self.shutdown_complete = False
+        self.report_finalized = False
+        self.texture_stress_queued = False
+        self.texture_stress_active = False
+        self.suites_run = ["Engine API / GLES Smoke"]
         self.started_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self.worker = threading.Thread(
             target=self._worker_loop,
@@ -225,33 +231,39 @@ class StressTestSession(object):
         except Exception as error:
             return "last_error unavailable: " + str(error)
 
-    def _make_test_bitmap(self):
+    def _make_test_bitmap(self, width=128, height=128, variant=0):
         Bitmap = _J("android.graphics.Bitmap")
         Config = _J("android.graphics.Bitmap$Config")
         Canvas = _J("android.graphics.Canvas")
         Paint = _J("android.graphics.Paint")
-        bitmap = Bitmap.createBitmap(128, 128, Config.ARGB_8888)
+        width = int(width)
+        height = int(height)
+        bitmap = Bitmap.createBitmap(width, height, Config.ARGB_8888)
         canvas = Canvas(bitmap)
         paint = Paint()
 
-        # Asymmetric calibration image: orientation and color changes are visible.
+        # Asymmetric calibration pattern; variant changes colors without changing dimensions.
         colors = (
             ((255, 48, 48), (20, 20, 20), (48, 255, 48), (20, 20, 20)),
             ((20, 20, 20), (48, 48, 255), (20, 20, 20), (255, 255, 48)),
             ((48, 255, 255), (20, 20, 20), (255, 48, 255), (20, 20, 20)),
             ((20, 20, 20), (255, 255, 255), (20, 20, 20), (32, 32, 32)),
         )
+        variant = int(variant)
+        cell_width = float(width) / 4.0
+        cell_height = float(height) / 4.0
         for y in range(4):
             for x in range(4):
-                paint.setARGB(255, colors[y][x][0], colors[y][x][1], colors[y][x][2])
+                color = colors[(y + variant) % 4][(x + variant * 3) % 4]
+                paint.setARGB(255, color[0], color[1], color[2])
                 canvas.drawRect(
-                    float(x * 32), float(y * 32),
-                    float((x + 1) * 32), float((y + 1) * 32), paint,
+                    float(x) * cell_width, float(y) * cell_height,
+                    float(x + 1) * cell_width, float(y + 1) * cell_height, paint,
                 )
         paint.setARGB(255, 255, 255, 255)
-        canvas.drawRect(4.0, 4.0, 20.0, 20.0, paint)
+        canvas.drawRect(width * 0.04, height * 0.04, width * 0.16, height * 0.16, paint)
         paint.setARGB(255, 0, 0, 0)
-        canvas.drawRect(108.0, 108.0, 124.0, 124.0, paint)
+        canvas.drawRect(width * 0.84, height * 0.84, width * 0.96, height * 0.96, paint)
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
@@ -260,7 +272,22 @@ class StressTestSession(object):
 
     def on_surface_size_changed(self, width, height):
         self.log("SURFACE", "Surface size changed: %dx%d" % (int(width), int(height)))
-        self.enqueue(self._run_frame)
+        self.enqueue(self._run_frame, "surface-size-change")
+
+    def request_texture_stress(self):
+        with self.lock:
+            if self.closed:
+                self.log("TEXTURE", "Texture Stress request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("TEXTURE", "Texture Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if self.texture_stress_queued or self.texture_stress_active:
+                self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
+                return
+            self.texture_stress_queued = True
+            self.ops.put((self._run_texture_stress, ()))
 
     def on_surface_destroyed(self):
         self.log("LIFECYCLE", "TextureView Surface destroyed callback")
@@ -320,7 +347,7 @@ class StressTestSession(object):
 
             self.ready = True
             self.set_status("Engine подключён · Surface готов · запускаю кадр")
-            self._run_frame()
+            self._run_frame("initial-smoke")
         except Exception:
             self.report("FAIL", "Surface smoke failed")
             try:
@@ -334,12 +361,15 @@ class StressTestSession(object):
                     pass
             raise
 
-    def _run_frame(self):
+    def _run_frame(self, source="manual-repeat"):
         if self.closed or not self.ready or self.session_id <= 0 or self.texture_id <= 0:
             self.log("FRAME", "Frame skipped: renderer/session/texture is not ready.")
             return
         renderer = Integer(self.renderer_id)
-        self.log("STAGE", "04/05 Frame begin -> textured draw -> frame end")
+        if source == "initial-smoke":
+            self.log("STAGE", "04/05 Frame begin -> textured draw -> frame end")
+        else:
+            self.log("FRAME", "Rendering frame requested by " + str(source))
         begun = bool(self._future(
             "frame_begin", renderer,
             Float(0.035), Float(0.045), Float(0.065), Float(1.0),
@@ -369,9 +399,156 @@ class StressTestSession(object):
             raise RuntimeError("frame_end/presentation failed: " + self._native_error())
 
         self.report("PASS", "frame_begin + draw_texture_tint + frame_end")
-        self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
-        self.set_status("Успех · Engine API и GLES кадр подтверждены")
-        self.plugin.finish_report(self)
+        if source == "initial-smoke":
+            self.log("STAGE", "05/05 Basic Engine GLES smoke completed.")
+            self.set_status("Smoke успешно завершён · можно запускать Texture Stress")
+        else:
+            self.log("FRAME", "Frame presented; source=" + str(source))
+
+    def _run_texture_stress(self):
+        with self.lock:
+            self.texture_stress_queued = False
+            if self.closed:
+                return
+            self.texture_stress_active = True
+        if "Texture Stress" not in self.suites_run:
+            self.suites_run.append("Texture Stress")
+
+        created_total = 0
+        uploads_total = 0
+        draws_total = 0
+        deleted_total = 0
+        self.log("STAGE", "Texture Stress started: cycles=%d textures/cycle=%d" % (
+            _TEXTURE_STRESS_CYCLES, len(_TEXTURE_STRESS_SIZES),
+        ))
+        self.set_status("Texture Stress · ограниченный прогон")
+        try:
+            for cycle in range(1, _TEXTURE_STRESS_CYCLES + 1):
+                if self.closed:
+                    raise RuntimeError("Texture Stress cancelled by window close")
+                handles = []
+                cycle_cleanup_errors = []
+                cycle_error = None
+                try:
+                    for index, dimensions in enumerate(_TEXTURE_STRESS_SIZES):
+                        if self.closed:
+                            raise RuntimeError("Texture Stress cancelled by window close")
+                        width, height = dimensions
+                        texture = int(self._future("create_texture", Integer(self.renderer_id)))
+                        if texture <= 0:
+                            raise RuntimeError("create_texture failed: " + self._native_error())
+                        handles.append((texture, index))
+                        created_total += 1
+                        self.report("PASS", "cycle %d texture %d created -> handle %d" % (
+                            cycle, index + 1, texture,
+                        ))
+
+                        upload_steps = (
+                            ("initial upload", width, height, cycle * 11 + index),
+                            ("same-size update", width, height, cycle * 11 + index + 1),
+                            ("dimension-change update", width + 32, height + 16, cycle * 11 + index + 2),
+                        )
+                        for label, upload_width, upload_height, variant in upload_steps:
+                            if self.closed:
+                                raise RuntimeError("Texture Stress cancelled by window close")
+                            bitmap = self._make_test_bitmap(upload_width, upload_height, variant)
+                            try:
+                                uploaded = bool(self._future(
+                                    "upload_bitmap", Integer(self.renderer_id),
+                                    Long(texture), bitmap,
+                                ))
+                            finally:
+                                try:
+                                    bitmap.recycle()
+                                except Exception as recycle_error:
+                                    self.log("CLEANUP_WARN", "Temporary Bitmap recycle: " + str(recycle_error))
+                            if not uploaded:
+                                raise RuntimeError("%s failed for texture %d (%dx%d): %s" % (
+                                    label, texture, upload_width, upload_height, self._native_error(),
+                                ))
+                            uploads_total += 1
+                            self.report("PASS", "cycle %d texture %d %s accepted (%dx%d)" % (
+                                cycle, texture, label, upload_width, upload_height,
+                            ))
+
+                    if self.closed:
+                        raise RuntimeError("Texture Stress cancelled before draw")
+                    begun = bool(self._future(
+                        "frame_begin", Integer(self.renderer_id),
+                        Float(0.025), Float(0.035), Float(0.055), Float(1.0),
+                    ))
+                    if not begun:
+                        raise RuntimeError("Texture Stress frame_begin failed: " + self._native_error())
+
+                    draw_error = None
+                    positions = ((0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5))
+                    try:
+                        for texture, index in handles:
+                            if self.closed:
+                                draw_error = "cancelled while drawing textures"
+                                break
+                            x, y = positions[index]
+                            drawn = bool(self._future(
+                                "draw_texture_tint",
+                                Integer(self.renderer_id), Long(texture),
+                                Float(x), Float(y), Float(0.48), Float(0.48),
+                                Float(0.0), Float(1.0),
+                                Float(1.0), Float(1.0), Float(1.0), Float(1.0),
+                            ))
+                            if not drawn:
+                                draw_error = "draw_texture_tint failed for handle %d: %s" % (
+                                    texture, self._native_error(),
+                                )
+                                break
+                            draws_total += 1
+                    finally:
+                        presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+                    if draw_error:
+                        raise RuntimeError(draw_error)
+                    if not presented:
+                        raise RuntimeError("Texture Stress frame_end failed: " + self._native_error())
+                    self.report("PASS", "cycle %d presented %d independently updated textures" % (
+                        cycle, len(handles),
+                    ))
+                except Exception as error:
+                    cycle_error = error
+                finally:
+                    for texture, index in reversed(handles):
+                        try:
+                            deleted = bool(self._future(
+                                "delete_texture", Integer(self.renderer_id), Long(texture)
+                            ))
+                            if not deleted:
+                                raise RuntimeError(self._native_error())
+                            deleted_total += 1
+                            self.report("PASS", "cycle %d texture %d deleted -> handle %d" % (
+                                cycle, index + 1, texture,
+                            ))
+                        except Exception as cleanup_error:
+                            detail = "Texture Stress delete handle %d: %s" % (texture, cleanup_error)
+                            cycle_cleanup_errors.append(detail)
+                            self.cleanup_errors.append(detail)
+                            self.log("CLEANUP_ERROR", detail)
+                if cycle_error is not None:
+                    raise cycle_error
+                if cycle_cleanup_errors:
+                    raise RuntimeError("Texture Stress resource cleanup failed: " + "; ".join(cycle_cleanup_errors))
+                self.report("PASS", "Texture Stress cycle %d/%d completed" % (
+                    cycle, _TEXTURE_STRESS_CYCLES,
+                ))
+
+            self.report("PASS", "Texture Stress completed: created=%d uploads=%d draws=%d deleted=%d" % (
+                created_total, uploads_total, draws_total, deleted_total,
+            ))
+            self.set_status("Texture Stress завершён · ресурсы цикла освобождены")
+            self.log("STAGE", "Texture Stress completed; final Engine cleanup remains pending until close.")
+        except Exception as error:
+            self.report("FAIL", "Texture Stress failed: " + str(error))
+            self.set_status("Texture Stress: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.texture_stress_active = False
 
     def _finalize_failure(self):
         self.log("LIFECYCLE", "Failure finalizer started; releasing run-owned resources.")
@@ -499,6 +676,11 @@ class ChatWallStressTestPlugin(BasePlugin):
                 self.log(prefix + "TRACE: " + line)
 
     def finish_report(self, session):
+        with session.lock:
+            if session.report_finalized:
+                self.log_event(session.run_id, "REPORT", "Duplicate finalization ignored.")
+                return
+            session.report_finalized = True
         lines = [
             "ChatWallStressTest report",
             "Plugin version: " + str(__version__),
@@ -509,6 +691,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             "Engine plugin: " + str(session.runtime.get("plugin_version", "unknown")),
             "Native Core: " + str(session.runtime.get("version", "unknown")),
             "Engine API: " + str(session.runtime.get("api_version", "unknown")),
+            "Suites: " + ", ".join(session.suites_run),
             "Cleanup: " + ("complete" if session.shutdown_complete else "pending until test window closes"),
             "",
         ] + list(session.report_lines)
@@ -754,10 +937,17 @@ class ChatWallStressTestPlugin(BasePlugin):
             rerun = Button(activity)
             rerun.setText(String("Повторить Smoke"))
             rerun.setAllCaps(False)
-            callback = _ButtonClick(lambda: session.enqueue(session._run_frame))
+            callback = _ButtonClick(lambda: session.enqueue(session._run_frame, "manual-repeat"))
             session.click_callbacks.append(callback)
             rerun.setOnClickListener(callback)
-            controls.addView(rerun, LayoutParams(-1, -2))
+            texture_stress = Button(activity)
+            texture_stress.setText(String("Texture Stress"))
+            texture_stress.setAllCaps(False)
+            texture_callback = _ButtonClick(session.request_texture_stress)
+            session.click_callbacks.append(texture_callback)
+            texture_stress.setOnClickListener(texture_callback)
+            controls.addView(rerun, LayoutParams(0, -2, 1.0))
+            controls.addView(texture_stress, LayoutParams(0, -2, 1.0))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
