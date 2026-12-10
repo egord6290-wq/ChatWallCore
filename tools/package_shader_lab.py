@@ -7,7 +7,7 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.2.0-effects-chain-build1"',
+    '__version__ = "0.2.1-color-adjust-build1"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -15,6 +15,13 @@ REQUIRED = (
     '"execute_effects"',
     '"create_render_target"',
     '"Normal → Tint → Blur"',
+    '"color_adjust"',
+    '"Color Adjust"',
+    "def _prepare_color_adjust(self):",
+    "Array.setInt(pass_types, 0, 3)",
+    '"brightness"',
+    '"contrast"',
+    '"saturation"',
     '"Gaussian Blur"',
     '"gaussian_blur"',
     "pattern=calibration-8x8-v2",
