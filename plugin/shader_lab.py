@@ -176,11 +176,14 @@ class ShaderLabSession(object):
     def on_surface_destroyed(self):
         completed = threading.Event()
         with self.lock:
-            if self.closed:
-                return True
-            self.ops.put((self._detach_surface_worker, (completed,)))
+            already_closing = self.closed
+            if not already_closing:
+                self.ops.put((self._detach_surface_worker, (completed,)))
         # TextureView may release its SurfaceTexture after this callback returns.
-        completed.wait(5.0)
+        if already_closing:
+            self.worker.join(5.0)
+        else:
+            completed.wait(5.0)
         return True
 
     def _attach_and_render(self, surface_texture, width, height):
