@@ -339,6 +339,10 @@ bool WlcGlesRendererSession::ensureTexturePipeline(
     return wlc_gles_texture_pipeline_ensure(context, &texturePipeline_);
 }
 
+bool WlcGlesRendererSession::prepareBlur() {
+    return initialized_ && ensureTexturePipeline(texturePipelineContext());
+}
+
 void WlcGlesRendererSession::releaseBlurResources() noexcept {
     wlc_gles_blur_destroy(&blur_);
 }
