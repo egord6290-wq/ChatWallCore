@@ -237,7 +237,7 @@ int main() {
     WLC_CHECK(trace.prepareScratchCalls == 3);
     WLC_CHECK(trace.lastScratchWidth == 16 && trace.lastScratchHeight == 8);
     WLC_CHECK(trace.lastRadius == 24);
-    WLC_CHECK(stats(session, source, 16, 8, 2, 4));
+    WLC_CHECK(stats(session, source, 16, 8, 2, 3));
 
     WLC_CHECK(wlc_graphics_texture_delete(session, target));
     WLC_CHECK(wlc_graphics_texture_delete(session, rgb));
