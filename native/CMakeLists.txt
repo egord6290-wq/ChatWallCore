@@ -80,7 +80,6 @@ if(NOT ANDROID)
 
     add_executable(wlc_gles_shader_manager_smoke
         src/test/gles_shader_manager_smoke.cpp
-        src/main/cpp/wlc_gles_shader_manager.cpp
         src/main/cpp/wlc_gles_shader.cpp
         src/main/cpp/wlc_gles_shader_manager.cpp
         src/main/cpp/wlc_gles_program.cpp
