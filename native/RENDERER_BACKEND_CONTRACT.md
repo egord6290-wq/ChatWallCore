@@ -87,7 +87,7 @@ The following responsibilities intentionally stay in the core:
 
 - Backend texture/framebuffer handles remain opaque 64-bit values from creation through destruction. The core must never assume they are GLuints or encode renderer object semantics in them.
 - Public WlcTextureId values remain core-owned, monotonic IDs and are never reused.
-- Pixel formats cross the boundary as the existing stable WlcPixelFormat values; GLES internal/external formats, upload types, and bytes-per-pixel translation remain inside the GLES backend.
+- Pixel formats cross the boundary as the existing stable WlcPixelFormat values. The core owns the neutral bytes-per-pixel semantics used for validation and budget accounting; the GLES backend owns only the translation to GL internal format, external format, and upload type. Backend capability checks (for example, R8/RG8 availability on ES3) remain inside the backend.
 - Sampling crosses the boundary as WlcTextureSampling; GLES constants remain inside the GLES backend.
 - Render-target creation returns both opaque handles as one result so the backend can clean up partial allocation transactionally.
 - Compositor input remains WlcCompositorDrawPacket plus WlcCompositorDrawResources; no GL names, uniform locations, or shader-specific values may be added to these neutral structures.
