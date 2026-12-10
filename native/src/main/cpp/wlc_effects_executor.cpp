@@ -85,8 +85,10 @@ WlcEffectsExecutionResult wlc_effects_execute(
                 || (acquired > 0
                     && (target.texture == scratch[0].texture
                         || target.framebuffer == scratch[0].framebuffer))) {
-            // Release only independently acquired, structurally valid targets.
-            if (validTarget(target, execution.width, execution.height)
+            // A successful acquire transfers ownership even if its dimensions
+            // are malformed. Release it when its handles do not alias caller-
+            // owned resources or an already acquired intermediate.
+            if (target.texture != 0 && target.framebuffer != 0
                     && target.texture != execution.sourceTexture
                     && target.texture != execution.output.texture
                     && target.framebuffer != execution.output.framebuffer
