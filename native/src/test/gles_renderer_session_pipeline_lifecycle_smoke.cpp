@@ -67,7 +67,6 @@ GLuint wlc_gles_buffer_create(GLenum, GLsizeiptr, const void*, GLenum) {
 }
 void wlc_gles_buffer_delete(GLuint buffer) { if (buffer) ++g->buffersDeleted; }
 void wlc_gles_buffer_bind(GLenum, GLuint buffer) { g->currentBuffer = buffer; }
-void wlc_gles_texture_create_unused();
 GLuint wlc_gles_texture_create(const WlcTextureSampling&) {
     ++g->texturesCreated; return 300 + g->texturesCreated;
 }
