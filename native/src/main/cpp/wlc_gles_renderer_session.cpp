@@ -55,7 +55,6 @@ void WlcGlesRendererSession::shutdown() noexcept {
         blur_ = {};
         texturePipeline_ = {};
     } else {
-        shaderManager_.shutdown(true);
         releaseBlurResources();
         wlc_gles_texture_pipeline_destroy(&texturePipeline_);
         shaderManager_.shutdown(true);
