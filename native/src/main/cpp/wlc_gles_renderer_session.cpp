@@ -417,6 +417,8 @@ void WlcGlesRendererSession::populateCompositorContext(
         WlcGlesCompositorContext* context) const noexcept {
     if (context == nullptr) return;
     context->shaderProgram = texturePipeline_.shaderProgram;
+    context->shaderManager = texturePipeline_.shaderManager;
+    context->shaderHandle = texturePipeline_.shaderHandle;
     context->vertexBuffer = texturePipeline_.vertexBuffer;
     context->positionAttribute = texturePipeline_.positionAttribute;
     context->texCoordAttribute = texturePipeline_.texCoordAttribute;
