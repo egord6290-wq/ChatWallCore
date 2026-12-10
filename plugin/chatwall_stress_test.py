@@ -2263,7 +2263,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             soak_controls = LinearLayout(activity)
             soak_controls.setOrientation(LinearLayout.HORIZONTAL)
             soak_stress = Button(activity)
-            soak_stress.setText(String("Soak Stress · 4 раунда"))
+            soak_stress.setText(String("Soak · 4 раунда / ≤180с"))
             soak_stress.setAllCaps(False)
             soak_callback = _ButtonClick(session.request_soak_stress)
             session.click_callbacks.append(soak_callback)
