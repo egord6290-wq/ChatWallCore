@@ -32,8 +32,8 @@ public:
                             const WlcTextureSampling&) override {
         return initialized && texture != 0;
     }
-    bool drawTexture(WlcBackendTextureHandle texture, int32_t width,
-                     int32_t height) override {
+    bool drawTexture(WlcBackendTextureHandle texture, const WlcTextureSampling&,
+                     int32_t width, int32_t height) override {
         return initialized && texture != 0 && width > 0 && height > 0;
     }
     bool createRenderTarget(uint32_t width, uint32_t height,
@@ -62,6 +62,9 @@ public:
     }
     void preparePresent() noexcept override {}
     void finishPresent() noexcept override {}
+    bool prepareBlurScratch(uint32_t width, uint32_t height) override {
+        return initialized && width > 0 && height > 0;
+    }
     bool blurTexture(WlcBackendTextureHandle source, uint32_t width,
                      uint32_t height, int32_t radius, int32_t viewportWidth,
                      int32_t viewportHeight, WlcRendererBlurTimings*) override {
@@ -90,7 +93,7 @@ int main() {
     WlcBackendTextureHandle handles[2]{};
     assert(backend.createTextures(2, handles, WlcTextureSampling{}));
     assert(handles[0] != 0 && handles[1] != 0 && handles[0] != handles[1]);
-    assert(backend.drawTexture(handles[0], 1080, 2400));
+    assert(backend.drawTexture(handles[0], WlcTextureSampling{}, 1080, 2400));
 
     WlcRendererTarget target{};
     assert(backend.createRenderTarget(128, 128, &target));
