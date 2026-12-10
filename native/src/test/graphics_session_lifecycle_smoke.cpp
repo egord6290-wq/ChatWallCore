@@ -163,8 +163,8 @@ int main() {
     WLC_CHECK(success.events[3] == "make_current");
     WLC_CHECK(success.events[4] == "blur_release");
     WLC_CHECK(success.events[5] == "renderer_shutdown");
-    WLC_CHECK(success.events[6] == "platform_destroy");
-    WLC_CHECK(success.events[7] == "backend_destructor");
+    WLC_CHECK(success.events[6] == "backend_destructor");
+    WLC_CHECK(success.events[7] == "platform_destroy");
 
     // An incomplete platform is rejected before the renderer factory is called.
     Trace incomplete;
@@ -210,8 +210,8 @@ int main() {
     WLC_CHECK(initFailure.events[3] == "make_current");
     WLC_CHECK(initFailure.events[4] == "blur_release");
     WLC_CHECK(initFailure.events[5] == "renderer_shutdown");
-    WLC_CHECK(initFailure.events[6] == "platform_destroy");
-    WLC_CHECK(initFailure.events[7] == "backend_destructor");
+    WLC_CHECK(initFailure.events[6] == "backend_destructor");
+    WLC_CHECK(initFailure.events[7] == "platform_destroy");
 
     WLC_CHECK(wlc_graphics_active_session_count() == 0);
     gTrace = nullptr;
