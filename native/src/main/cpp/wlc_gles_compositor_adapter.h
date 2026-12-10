@@ -4,12 +4,16 @@
 
 #include <cstdint>
 
+class WlcGlesShaderManager;
+
 struct WlcGlesCompositorContext {
     void* userData = nullptr;
     bool (*prepare)(void*, WlcGlesCompositorContext*) = nullptr;
     void (*setError)(void*, const char*) = nullptr;
     bool (*checkError)(void*, const char*) = nullptr;
     uint32_t shaderProgram = 0;
+    WlcGlesShaderManager* shaderManager = nullptr;
+    uint64_t shaderHandle = 0;
     uint32_t vertexBuffer = 0;
     int32_t positionAttribute = -1;
     int32_t texCoordAttribute = -1;
