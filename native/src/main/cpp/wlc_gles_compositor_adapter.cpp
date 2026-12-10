@@ -158,7 +158,11 @@ void WlcGlesCompositorAdapter::cleanup() noexcept {
                                fullScreenVertices);
         wlc_gles_buffer_bind(GL_ARRAY_BUFFER, 0);
     }
-    wlc_gles_program_use(0);
+    if (context_.shaderManager != nullptr && context_.shaderHandle != 0) {
+        context_.shaderManager->unbind();
+    } else {
+        wlc_gles_program_use(0);
+    }
     wlc_gles_active_texture(GL_TEXTURE1);
     wlc_gles_texture_bind(GL_TEXTURE_2D, 0);
     wlc_gles_active_texture(GL_TEXTURE2);
