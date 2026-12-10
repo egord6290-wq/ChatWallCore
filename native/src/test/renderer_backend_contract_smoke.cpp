@@ -1,7 +1,8 @@
 #include "wlc_renderer_backend.h"
 
-#include <cassert>
 #include <cstdint>
+
+#define WLC_CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
 
 namespace {
 
@@ -87,44 +88,44 @@ public:
 
 int main() {
     FakeRendererBackend backend;
-    assert(backend.initialize(WlcRendererBackendContext{}, true));
-    assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
-    assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
-    assert(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
-    assert(!backend.supportsPixelFormat(static_cast<WlcPixelFormat>(99)));
+    WLC_CHECK(backend.initialize(WlcRendererBackendContext{}, true));
+    WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
+    WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
+    WLC_CHECK(backend.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
+    WLC_CHECK(!backend.supportsPixelFormat(static_cast<WlcPixelFormat>(99)));
 
     WlcBackendTextureHandle handles[2]{};
-    assert(backend.createTextures(2, handles, WlcTextureSampling{}));
-    assert(handles[0] != 0 && handles[1] != 0 && handles[0] != handles[1]);
-    assert(backend.drawTexture(handles[0], WlcTextureSampling{}, 1080, 2400));
+    WLC_CHECK(backend.createTextures(2, handles, WlcTextureSampling{}));
+    WLC_CHECK(handles[0] != 0 && handles[1] != 0 && handles[0] != handles[1]);
+    WLC_CHECK(backend.drawTexture(handles[0], WlcTextureSampling{}, 1080, 2400));
     const uint8_t pixel[4] = {255, 0, 0, 255};
-    assert(backend.uploadTexture(handles[0], pixel, 1, 1,
+    WLC_CHECK(backend.uploadTexture(handles[0], pixel, 1, 1,
             WLC_PIXEL_FORMAT_RGBA8, false, nullptr));
-    assert(backend.setTextureSampling(handles[0], WlcTextureSampling{}));
-    assert(backend.clearSurface(1080, 2400, 0, 0, 0, 1));
-    assert(backend.beginFrame(1080, 2400, 0, 0, 0, 1));
+    WLC_CHECK(backend.setTextureSampling(handles[0], WlcTextureSampling{}));
+    WLC_CHECK(backend.clearSurface(1080, 2400, 0, 0, 0, 1));
+    WLC_CHECK(backend.beginFrame(1080, 2400, 0, 0, 0, 1));
 
     WlcRendererTarget target{};
-    assert(backend.createRenderTarget(128, 128, &target));
-    assert(target.texture != 0 && target.framebuffer != 0);
-    assert(target.texture != target.framebuffer);
-    assert(backend.beginRenderTarget(target.framebuffer, 128, 128, 0, 0, 0, 0));
-    assert(backend.restoreRenderTarget(0, 1080, 2400));
+    WLC_CHECK(backend.createRenderTarget(128, 128, &target));
+    WLC_CHECK(target.texture != 0 && target.framebuffer != 0);
+    WLC_CHECK(target.texture != target.framebuffer);
+    WLC_CHECK(backend.beginRenderTarget(target.framebuffer, 128, 128, 0, 0, 0, 0));
+    WLC_CHECK(backend.restoreRenderTarget(0, 1080, 2400));
 
     WlcRendererBlurTimings blurTimings{};
-    assert(backend.prepareBlurScratch(128, 128));
-    assert(backend.blurTexture(handles[0], 128, 128, 4,
+    WLC_CHECK(backend.prepareBlurScratch(128, 128));
+    WLC_CHECK(backend.blurTexture(handles[0], 128, 128, 4,
             1080, 2400, &blurTimings));
     WlcCompositorDrawPacket packet{};
     WlcCompositorDrawResources resources{};
     resources.source = {handles[0], WlcTextureSampling{}};
-    assert(backend.drawCompositorPacket(packet, resources));
+    WLC_CHECK(backend.drawCompositorPacket(packet, resources));
     backend.preparePresent();
     backend.finishPresent();
     backend.releaseBlurResources();
     backend.destroyRenderTarget(target);
     backend.destroyTextures(handles, 2);
     backend.shutdown();
-    assert(!backend.initialized);
+    WLC_CHECK(!backend.initialized);
     return 0;
 }
