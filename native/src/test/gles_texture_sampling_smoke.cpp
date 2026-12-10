@@ -1,5 +1,7 @@
 #include "wlc_gles_texture_sampling_adapter.h"
 
+#include <GLES2/gl2.h>
+
 int main() {
     WlcGlesTextureSampling output{91, 92, 93, 94};
     WlcTextureSampling sampling{};
