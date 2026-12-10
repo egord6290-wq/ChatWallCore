@@ -306,13 +306,13 @@ int main() {
 
     // The pool byte cap is 32 MiB even when the four-entry cap is not reached.
     WlcTextureId overPoolBudget = wlc_graphics_render_target_create(
-            budgetSession, 2048, 2048);
+            budgetSession, 1024, 4096);
     WLC_CHECK(overPoolBudget != 0);
     const uint32_t createsBeforePoolByteCap = budgetTrace.renderTargetCreateCalls;
     WLC_CHECK(wlc_graphics_texture_delete(budgetSession, overPoolBudget));
     WLC_CHECK(budgetTrace.renderTargetDestroyCalls == 1);
     WlcTextureId sameSizeAfterPoolByteCap = wlc_graphics_render_target_create(
-            budgetSession, 2048, 2048);
+            budgetSession, 1024, 4096);
     WLC_CHECK(sameSizeAfterPoolByteCap != 0);
     WLC_CHECK(budgetTrace.renderTargetCreateCalls == createsBeforePoolByteCap + 1);
     WLC_CHECK(wlc_graphics_texture_delete(budgetSession, sameSizeAfterPoolByteCap));
