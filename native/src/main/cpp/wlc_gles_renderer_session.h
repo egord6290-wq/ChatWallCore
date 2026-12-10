@@ -8,6 +8,7 @@
 #include "wlc_gles_texture_draw_adapter.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
 #include "wlc_gles_texture_resource_adapter.h"
+#include "wlc_gles_shader_manager.h"
 
 #include <cstdint>
 
@@ -15,6 +16,7 @@
 // pipeline and blur state and translates neutral backend handles at this edge.
 class WlcGlesRendererSession final : public WlcRendererBackend {
 public:
+    WlcGlesRendererSession() noexcept;
     bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
@@ -67,10 +69,15 @@ public:
                         int32_t viewportHeight, const char* drawError);
     void populateCompositorContext(WlcGlesCompositorContext* context) const noexcept;
 
+    // Internal renderer-side access for shader-backed pipeline adapters.
+    WlcGlesShaderManager& shaderManager() noexcept { return shaderManager_; }
+    const WlcGlesShaderManager& shaderManager() const noexcept { return shaderManager_; }
+
 private:
     static void setErrorCallback(void* userData, const char* message);
     static void logMessageCallback(void* userData, const char* message);
     static void markContextLostCallback(void* userData);
+    static bool isContextLostCallback(void* userData);
     static bool checkErrorCallback(void* userData, const char* operation);
     static bool clearErrorsCallback(void* userData);
     static bool compositorPrepareCallback(void* userData,
@@ -86,6 +93,8 @@ private:
     WlcRendererBackendContext context_{};
     bool initialized_ = false;
     bool supportsEs3_ = false;
+    bool contextLost_ = false;
+    WlcGlesShaderManager shaderManager_;
     WlcGlesTexturePipeline texturePipeline_{};
     WlcGlesBlurState blur_{};
 };

@@ -25,13 +25,14 @@ struct Trace {
     GLuint previewTexture = 0;
     uint32_t uploadWidth = 0, uploadHeight = 0;
     int32_t errors = 0;
+    bool forceContextLost = false;
 } *g = nullptr;
 
 void setError(void* data, const char*) {
     ++static_cast<Trace*>(data)->errors;
 }
 void logMessage(void*, const char*) {}
-void markContextLost(void*) {}
+void markContextLost(void* data) { static_cast<Trace*>(data)->forceContextLost = true; }
 }
 
 const GLubyte* glGetString(GLenum name) {
@@ -83,12 +84,20 @@ void wlc_gles_program_use(GLuint program) { g->currentProgram = program; }
 void wlc_gles_program_delete(GLuint program) { if (program) ++g->programsDeleted; }
 void wlc_gles_uniform_1i(GLint, GLint) {}
 void wlc_gles_uniform_1f(GLint, GLfloat) {}
+void wlc_gles_uniform_2f(GLint, GLfloat, GLfloat) {}
+void wlc_gles_uniform_1fv(GLint, GLsizei, const GLfloat*) {}
 void wlc_gles_uniform_4f(GLint, GLfloat, GLfloat, GLfloat, GLfloat) {}
 void wlc_gles_viewport(GLint, GLint, GLsizei, GLsizei) {}
 void wlc_gles_active_texture(GLenum) {}
 void wlc_gles_disable(GLenum) {}
 
-bool wlc_gles_error_check(const WlcGlesErrorContext&, const char*) { return true; }
+bool wlc_gles_error_check(const WlcGlesErrorContext& context, const char*) {
+    if (g->forceContextLost) {
+        if (context.markContextLost) context.markContextLost(context.userData);
+        return false;
+    }
+    return true;
+}
 bool wlc_gles_error_clear(const WlcGlesErrorContext&) { return true; }
 bool wlc_gles_texture_format_resolve(int32_t format, WlcGlesTextureFormat* output) {
     if (!output || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) return false;
@@ -166,6 +175,28 @@ int main() {
     CHECK(renderer.initialize(context));
     CHECK(!renderer.initialize(context));
     CHECK(trace.glGetStringCalls == 1);
+    CHECK(renderer.shaderManager().contextGeneration() != 0);
+    const uint64_t firstShaderGeneration = renderer.shaderManager().contextGeneration();
+    CHECK(renderer.shaderManager().capacity() == WlcGlesShaderManager::kDefaultCapacity);
+
+    const WlcGlesShaderAttributeDesc shaderAttributes[] = {{"aPosition", 0, true}};
+    const WlcGlesShaderUniformDesc shaderUniforms[] = {{"uAmount", WlcGlesUniformType::Float, true}};
+    const WlcGlesShaderDesc shaderDesc{
+        "session-smoke", 1, nullptr, nullptr,
+        "#version 300 es\nin vec2 aPosition; void main(){gl_Position=vec4(aPosition,0.0,1.0);}",
+        "#version 300 es\nprecision mediump float; uniform float uAmount; out vec4 color; void main(){color=vec4(uAmount);}",
+        shaderAttributes, 1, shaderUniforms, 1
+    };
+    WlcGlesShaderHandle shaderHandle = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &shaderHandle));
+    CHECK(shaderHandle != 0 && renderer.shaderManager().size() == 1);
+    const int32_t shaderProgramsCreated = trace.programsCreated;
+    WlcGlesShaderHandle cachedShaderHandle = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedShaderHandle));
+    CHECK(cachedShaderHandle == shaderHandle && trace.programsCreated == shaderProgramsCreated);
+    CHECK(renderer.shaderManager().bind(shaderHandle));
+    CHECK(renderer.shaderManager().setFloat(shaderHandle, "uAmount", 0.25f));
+
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGB8));
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
@@ -174,14 +205,14 @@ int main() {
     // The first backend draw lazily creates the session-owned production pipeline.
     const WlcTextureSampling sampling{};
     CHECK(renderer.drawTexture(77, sampling, 640, 480));
-    CHECK(trace.programsCreated == 1 && trace.buffersCreated == 1
+    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 1
             && trace.texturesCreated == 1 && trace.drawCalls == 1);
     CHECK(trace.currentProgram == 0 && trace.currentBuffer == 0);
     CHECK(trace.currentTexture == 77 && trace.samplingCalls == 1);
 
     // Repeated draws reuse the same session pipeline; they do not recreate GL objects.
     CHECK(renderer.drawTexture(77, sampling, 640, 480));
-    CHECK(trace.programsCreated == 1 && trace.buffersCreated == 1
+    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 1
             && trace.texturesCreated == 1 && trace.drawCalls == 2);
 
     // The compatibility preview uses the same owned default texture and draw pipeline.
@@ -197,7 +228,7 @@ int main() {
 
     // Shutdown releases all pipeline GL objects while the owning session is alive.
     renderer.shutdown();
-    CHECK(trace.programsDeleted == programsBeforeShutdown + 1);
+    CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
     CHECK(trace.buffersDeleted == buffersBeforeShutdown + 1);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 1);
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
@@ -206,23 +237,43 @@ int main() {
 
     // Shutdown is safe to repeat and must not double-delete the pipeline objects.
     renderer.shutdown();
-    CHECK(trace.programsDeleted == programsBeforeShutdown + 1);
+    CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
     CHECK(trace.buffersDeleted == buffersBeforeShutdown + 1);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 1);
 
     // Reinitialization after shutdown creates a fresh session; ES2 keeps R8/RG8 unavailable.
     trace.glVersion = "OpenGL ES 2.0 host-stub";
     CHECK(renderer.initialize(context));
+    CHECK(renderer.shaderManager().contextGeneration() != firstShaderGeneration);
     CHECK(renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RGBA8));
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_R8));
     CHECK(!renderer.supportsPixelFormat(WLC_PIXEL_FORMAT_RG8));
     CHECK(renderer.drawPreview(100, 100));
-    CHECK(trace.programsCreated == 2 && trace.buffersCreated == 2
+    CHECK(trace.programsCreated == 3 && trace.buffersCreated == 2
             && trace.texturesCreated == 2);
     renderer.shutdown();
-    CHECK(trace.programsDeleted == programsBeforeShutdown + 2);
+    CHECK(trace.programsDeleted == programsBeforeShutdown + 3);
     CHECK(trace.buffersDeleted == buffersBeforeShutdown + 2);
     CHECK(trace.texturesDeleted == texturesBeforeShutdown + 2);
+
+    // Context loss invalidates the manager without deleting GL programs.
+    trace.glVersion = "OpenGL ES 3.2 host-stub";
+    CHECK(renderer.initialize(context));
+    WlcGlesShaderHandle cachedBeforeLoss = 0;
+    CHECK(renderer.shaderManager().resolve(shaderDesc, &cachedBeforeLoss));
+    CHECK(cachedBeforeLoss != 0 && renderer.shaderManager().size() == 1);
+    const int32_t deletesBeforeLoss = trace.programsDeleted;
+    trace.forceContextLost = true;
+    WlcGlesShaderDesc secondShaderDesc = shaderDesc;
+    secondShaderDesc.id = "session-smoke-loss-trigger";
+    WlcGlesShaderHandle lostHandle = 0;
+    CHECK(!renderer.shaderManager().resolve(secondShaderDesc, &lostHandle));
+    CHECK(lostHandle == 0 && renderer.shaderManager().size() == 0);
+    CHECK(!renderer.shaderManager().bind(cachedBeforeLoss));
+    CHECK(trace.programsDeleted == deletesBeforeLoss);
+    renderer.shutdown();
+    CHECK(trace.programsDeleted == deletesBeforeLoss);
+    trace.forceContextLost = false;
 
     g = nullptr;
     return 0;
