@@ -21,4 +21,5 @@ bool wlc_gles_texture_draw_fullscreen(
         GLuint texture,
         int32_t viewportWidth,
         int32_t viewportHeight,
-        const char* drawError);
+        const char* drawError,
+        bool sourceIsRenderTarget = false);

@@ -34,6 +34,9 @@ public:
     bool drawTexture(WlcBackendTextureHandle texture,
                      const WlcTextureSampling& sampling,
                      int32_t viewportWidth, int32_t viewportHeight) override;
+    bool drawRenderTargetTexture(WlcBackendTextureHandle texture,
+                                 const WlcTextureSampling& sampling,
+                                 int32_t viewportWidth, int32_t viewportHeight) override;
     bool uploadPreviewRgba(const uint8_t* pixels, uint32_t width,
                            uint32_t height, bool reuseStorage) override;
     bool drawPreview(int32_t viewportWidth, int32_t viewportHeight) override;
@@ -66,7 +69,7 @@ public:
 
     WlcEffectsExecutionResult executeEffects(
             uint64_t sourceTexture, uint32_t width, uint32_t height,
-            const WlcEffectsPass* passes, uint32_t passCount,
+            bool sourceIsRenderTarget, const WlcEffectsPass* passes, uint32_t passCount,
             void* targetUserData,
             bool (*acquireTarget)(void*, uint32_t, uint32_t, WlcEffectsTarget*),
             void (*releaseTarget)(void*, const WlcEffectsTarget&),

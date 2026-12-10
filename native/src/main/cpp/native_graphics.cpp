@@ -26,7 +26,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.1-effects-orientation-build1";
+constexpr char kVersion[] = "0.36.2-effects-origin-contract-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -253,11 +253,14 @@ bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
 }
 
 bool drawTextureOnSession(RenderSession* session, WlcBackendTextureHandle texture,
-                          const WlcTextureSampling& sampling) {
+                          const WlcTextureSampling& sampling, bool isRenderTarget) {
     const int32_t width = platformWidth(session);
     const int32_t height = platformHeight(session);
     if (width <= 0 || height <= 0) { setLastError("Render surface has invalid dimensions"); return false; }
-    if (!session->renderer->drawTexture(texture, sampling, width, height)) {
+    const bool drawn = isRenderTarget
+            ? session->renderer->drawRenderTargetTexture(texture, sampling, width, height)
+            : session->renderer->drawTexture(texture, sampling, width, height);
+    if (!drawn) {
         return false;
     }
     if (platformSwapBuffers(session) == false) {
@@ -1010,7 +1013,8 @@ extern "C" bool wlc_graphics_internal_execute_effects(
     };
     const WlcEffectsExecutionResult result = session->renderer->executeEffects(
             source->second.backendTexture, source->second.width, source->second.height,
-            passes, passCount, session, acquireEffectsTarget, releaseEffectsTarget,
+            source->second.isRenderTarget, passes, passCount, session,
+            acquireEffectsTarget, releaseEffectsTarget,
             target, 0, parentWidth, parentHeight);
     if (result.status != WlcEffectsResult::Success
             || result.outputTexture != target.texture) {
@@ -1109,7 +1113,8 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_texture_draw(WlcSessionId id, WlcT
     auto it = session->resources.textures.find(handle);
     if (it == session->resources.textures.end() || !it->second.width) { setLastError("Unknown or empty independent texture handle"); return false; }
     if (platformMakeCurrent(session) == false) { setPlatformError(session, "Platform make-current during texture draw failed"); return false; }
-    return drawTextureOnSession(session, it->second.backendTexture, it->second.sampling);
+    return drawTextureOnSession(session, it->second.backendTexture,
+            it->second.sampling, it->second.isRenderTarget);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_frame_begin(

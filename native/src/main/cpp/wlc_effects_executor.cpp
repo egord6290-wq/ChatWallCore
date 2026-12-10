@@ -121,6 +121,7 @@ WlcEffectsExecutionResult wlc_effects_execute(
 
     bool executionStarted = false;
     uint64_t inputTexture = execution.sourceTexture;
+    bool inputIsRenderTarget = execution.sourceIsRenderTarget;
     bool passesSucceeded = true;
     for (uint32_t i = 0; i < execution.passCount; ++i) {
         const WlcEffectsTarget& output = i + 1 == execution.passCount
@@ -128,13 +129,15 @@ WlcEffectsExecutionResult wlc_effects_execute(
         const WlcEffectsPass& pass = execution.passes[i];
         const WlcEffectsTarget* auxiliary = scratch + chainScratchCount;
         executionStarted = true;
-        if (!context.executePass(context.userData, pass, inputTexture, output,
-                                 auxiliary, pass.auxiliaryTargetCount)) {
+        if (!context.executePass(context.userData, pass, inputTexture,
+                                 inputIsRenderTarget, output, auxiliary,
+                                 pass.auxiliaryTargetCount)) {
             result.status = WlcEffectsResult::PassExecutionFailed;
             passesSucceeded = false;
             break;
         }
         inputTexture = output.texture;
+        inputIsRenderTarget = true;
         ++result.completedPasses;
     }
 
