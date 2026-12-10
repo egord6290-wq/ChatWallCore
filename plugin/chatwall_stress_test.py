@@ -22,8 +22,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.4.0-visual-verify-build1"
-__build_marker__ = "20261211-stress-visual-verify-001"
+__version__ = "0.5.1-surface-recreation-fix-build1"
+__build_marker__ = "20261211-stress-surface-recreate-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -65,21 +65,22 @@ _DismissListener = _J("android.content.DialogInterface$OnDismissListener")
 
 
 class _TextureCallbacks(dynamic_proxy(_TextureListener)):
-    def __init__(self, session):
+    def __init__(self, session, generation):
         super().__init__()
         self.session = session
+        self.generation = int(generation)
 
     def onSurfaceTextureAvailable(self, surface_texture, width, height):
-        self.session.on_surface_available(surface_texture, width, height)
+        self.session.on_surface_available(surface_texture, width, height, self.generation)
 
     def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
-        self.session.on_surface_size_changed(width, height)
+        self.session.on_surface_size_changed(width, height, self.generation)
 
     def onSurfaceTextureDestroyed(self, surface_texture):
-        return self.session.on_surface_destroyed()
+        return self.session.on_surface_destroyed(self.generation)
 
     def onSurfaceTextureUpdated(self, surface_texture):
-        self.session.on_surface_updated()
+        self.session.on_surface_updated(self.generation)
 
 
 class _ButtonClick(dynamic_proxy(_ClickListener)):
@@ -122,7 +123,10 @@ class StressTestSession(object):
         self.lock = threading.RLock()
         self.ops = queue.Queue()
         self.click_callbacks = []
-        self.texture_callbacks = _TextureCallbacks(self)
+        self.view_generation = 1
+        self.texture_callback_refs = []
+        self.texture_callbacks = _TextureCallbacks(self, self.view_generation)
+        self.texture_callback_refs.append(self.texture_callbacks)
         self.dismiss_callback = _DialogDismiss(self)
         self.report_lines = []
         self.cleanup_errors = []
@@ -132,6 +136,16 @@ class StressTestSession(object):
         self.texture_stress_active = False
         self.lifecycle_stress_queued = False
         self.lifecycle_stress_active = False
+        self.surface_texture_stress_queued = False
+        self.surface_texture_stress_active = False
+        self.surface_recreation_waiting = False
+        self.surface_recreation_event = None
+        self.surface_recreation_dimensions = None
+        self.surface_recreation_old_generation = None
+        self.surface_recreation_destroyed_event = None
+        self.activity = None
+        self.texture_parent = None
+        self.texture_layout_params = None
         self.visual_event = threading.Event()
         self.visual_armed = False
         self.visual_expected = None
@@ -275,13 +289,29 @@ class StressTestSession(object):
         canvas.drawRect(width * 0.84, height * 0.84, width * 0.96, height * 0.96, paint)
         return bitmap
 
-    def on_surface_available(self, surface_texture, width, height):
+    def on_surface_available(self, surface_texture, width, height, generation):
         with self.lock:
+            if int(generation) != self.view_generation:
+                self.log("SURFACE", "Ignoring stale TextureView available callback; generation=%d current=%d" % (int(generation), self.view_generation))
+                return
             self.surface_texture = surface_texture
-        self.log("SURFACE", "Surface available: %dx%d" % (int(width), int(height)))
+            waiting = self.surface_recreation_waiting
+            event = self.surface_recreation_event
+            if waiting:
+                self.surface_recreation_waiting = False
+                self.surface_recreation_dimensions = (int(width), int(height))
+        self.log("SURFACE", "Surface available: %dx%d generation=%d" % (int(width), int(height), int(generation)))
+        if waiting:
+            self.log("LIFECYCLE", "New TextureView SurfaceTexture became available.")
+            if event is not None:
+                event.set()
+            return
         self.enqueue(self._attach_and_smoke, surface_texture, int(width), int(height))
 
-    def on_surface_size_changed(self, width, height):
+    def on_surface_size_changed(self, width, height, generation):
+        with self.lock:
+            if int(generation) != self.view_generation:
+                return
         self.log("SURFACE", "Surface size changed: %dx%d" % (int(width), int(height)))
         self.enqueue(self._run_frame, "surface-size-change")
 
@@ -307,7 +337,7 @@ class StressTestSession(object):
             for y in range(4)
         ]
 
-    def _arm_visual_verification(self, expected_bitmap, cycle):
+    def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle"):
         expected = self._visual_sample_grid(expected_bitmap)
         with self.lock:
             self.visual_event.clear()
@@ -315,11 +345,11 @@ class StressTestSession(object):
             self.visual_cycle = int(cycle)
             self.visual_result = None
             self.visual_armed = True
-        self.log("VISUAL", "Armed TextureView pixel verification for lifecycle cycle %d." % int(cycle))
+        self.log("VISUAL", "Armed TextureView pixel verification: suite=%s cycle=%d generation=%d." % (str(visual_label), int(cycle), self.view_generation))
 
-    def on_surface_updated(self):
+    def on_surface_updated(self, generation):
         with self.lock:
-            if not self.visual_armed:
+            if int(generation) != self.view_generation or not self.visual_armed:
                 return
             self.visual_armed = False
             event = self.visual_event
@@ -372,23 +402,23 @@ class StressTestSession(object):
         else:
             self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
 
-    def _wait_visual_verification(self, cycle, timeout_seconds=3.0):
+    def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):
         if not self.visual_event.wait(float(timeout_seconds)):
             with self.lock:
                 self.visual_armed = False
                 self.visual_expected = None
             detail = "TextureView did not report a new frame within %.1f seconds." % float(timeout_seconds)
-            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
+            self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
             raise RuntimeError(detail)
         with self.lock:
             result = self.visual_result
             self.visual_expected = None
         if not result or not result.get("passed"):
             detail = str(result) if result else "TextureView callback returned no verification result."
-            self.report("FAIL", "VISUAL FAIL: lifecycle cycle %d: %s" % (int(cycle), detail))
-            raise RuntimeError("Visual verification failed for lifecycle cycle %d: %s" % (int(cycle), detail))
-        self.report("PASS", "VISUAL PASS: lifecycle cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
-            int(cycle), result["matches"], result["unique_colors"],
+            self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
+            raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
+        self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
+            str(visual_label), int(cycle), result["matches"], result["unique_colors"],
         ))
 
     def request_texture_stress(self):
@@ -403,8 +433,9 @@ class StressTestSession(object):
             if self.texture_stress_queued or self.texture_stress_active:
                 self.log("TEXTURE", "Texture Stress request ignored: suite is already queued/running.")
                 return
-            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
-                self.log("TEXTURE", "Texture Stress request ignored: Lifecycle Stress is active.")
+            if (self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
+                self.log("TEXTURE", "Texture Stress request ignored: another lifecycle suite is active.")
                 return
             self.texture_stress_queued = True
             self.ops.put((self._run_texture_stress, ()))
@@ -421,8 +452,9 @@ class StressTestSession(object):
             if self.texture_stress_queued or self.texture_stress_active:
                 self.log("LIFECYCLE", "Lifecycle Stress request ignored: Texture Stress is active.")
                 return
-            if self.lifecycle_stress_queued or self.lifecycle_stress_active:
-                self.log("LIFECYCLE", "Lifecycle Stress request ignored: suite is already queued/running.")
+            if (self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
+                self.log("LIFECYCLE", "Lifecycle Stress request ignored: another lifecycle suite is queued/running.")
                 return
             if self.surface_texture is None:
                 self.log("LIFECYCLE", "Lifecycle Stress unavailable: TextureView SurfaceTexture is absent.")
@@ -486,20 +518,171 @@ class StressTestSession(object):
             with self.lock:
                 self.lifecycle_stress_active = False
 
-    def on_surface_destroyed(self):
-        self.log("LIFECYCLE", "TextureView Surface destroyed callback")
-        completed = threading.Event()
+    def request_surface_texture_recreation_stress(self):
         with self.lock:
+            if self.closed:
+                self.log("LIFECYCLE", "SurfaceTexture Recreation request ignored: run is closing.")
+                return
+            if not self.ready or self.session_id <= 0 or self.renderer_id <= 0:
+                self.log("LIFECYCLE", "SurfaceTexture Recreation unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if (self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active):
+                self.log("LIFECYCLE", "SurfaceTexture Recreation ignored: another stress suite is queued/running.")
+                return
+            if self.surface_texture is None or self.texture_view is None:
+                self.log("LIFECYCLE", "SurfaceTexture Recreation unavailable: TextureView/SurfaceTexture is absent.")
+                return
+            self.surface_texture_stress_queued = True
+            self.ops.put((self._run_surface_texture_recreation_stress, ()))
+
+    def _replace_texture_view_worker(self, previous_surface_texture, cycle):
+        available = threading.Event()
+        destroyed = threading.Event()
+        ui_error = []
+        with self.lock:
+            self.surface_recreation_waiting = True
+            self.surface_recreation_event = available
+            self.surface_recreation_dimensions = None
+            self.surface_recreation_destroyed_event = destroyed
+            old_view = self.texture_view
+            self.surface_recreation_old_generation = self.view_generation
+            self.view_generation += 1
+            generation = self.view_generation
+
+        def replace_view():
+            try:
+                parent = self.texture_parent
+                if parent is None or old_view.getParent() is None:
+                    raise RuntimeError("Old TextureView is detached from its diagnostic container.")
+                layout_params = old_view.getLayoutParams()
+                parent.removeView(old_view)
+                TextureView = _J("android.view.TextureView")
+                new_view = TextureView(self.activity)
+                new_view.setOpaque(True)
+                callbacks = _TextureCallbacks(self, generation)
+                self.texture_callback_refs.append(callbacks)
+                self.texture_callbacks = callbacks
+                self.texture_view = new_view
+                new_view.setSurfaceTextureListener(callbacks)
+                parent.addView(new_view, layout_params)
+                self.log("LIFECYCLE", "Replaced TextureView instance for recreation cycle %d." % int(cycle))
+            except Exception as error:
+                ui_error.append(str(error))
+                available.set()
+
+        run_on_ui_thread(replace_view)
+        if not available.wait(8.0):
+            with self.lock:
+                self.surface_recreation_waiting = False
+                self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
+            raise RuntimeError("New TextureView did not produce SurfaceTexture within 8 seconds.")
+        if ui_error:
+            with self.lock:
+                self.surface_recreation_waiting = False
+                self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
+            raise RuntimeError("TextureView replacement failed: " + ui_error[0])
+        if not destroyed.wait(8.0):
+            with self.lock:
+                self.surface_recreation_waiting = False
+                self.surface_recreation_event = None
+                self.surface_recreation_destroyed_event = None
+                self.surface_recreation_old_generation = None
+            raise RuntimeError("Old TextureView did not report SurfaceTexture destruction within 8 seconds.")
+        with self.lock:
+            new_surface_texture = self.surface_texture
+            dimensions = self.surface_recreation_dimensions
+            self.surface_recreation_event = None
+            self.surface_recreation_destroyed_event = None
+            self.surface_recreation_old_generation = None
+        if new_surface_texture is None or dimensions is None:
+            raise RuntimeError("TextureView recreation callback completed without a SurfaceTexture.")
+        try:
+            same_object = bool(previous_surface_texture.equals(new_surface_texture))
+        except Exception:
+            same_object = previous_surface_texture is new_surface_texture
+        if same_object:
+            raise RuntimeError("TextureView recreation returned the previous SurfaceTexture object.")
+        self.report("PASS", "cycle %d created a distinct SurfaceTexture; generation=%d size=%dx%d" % (
+            int(cycle), generation, int(dimensions[0]), int(dimensions[1]),
+        ))
+        return new_surface_texture, dimensions
+
+    def _run_surface_texture_recreation_stress(self):
+        with self.lock:
+            self.surface_texture_stress_queued = False
+            if self.closed:
+                return
+            self.surface_texture_stress_active = True
+        if "SurfaceTexture Recreation Stress" not in self.suites_run:
+            self.suites_run.append("SurfaceTexture Recreation Stress")
+        renderer = self.renderer_id
+        completed = 0
+        self.log("STAGE", "SurfaceTexture Recreation Stress started: cycles=3; replace TextureView and SurfaceTexture; retain Renderer.")
+        self.set_status("SurfaceTexture Recreation Stress · пересоздание TextureView")
+        try:
+            for cycle in range(1, 4):
+                if self.closed:
+                    raise RuntimeError("SurfaceTexture Recreation Stress cancelled by window close.")
+                previous_surface_texture = self.surface_texture
+                if previous_surface_texture is None:
+                    raise RuntimeError("Current SurfaceTexture is unavailable before recreation cycle %d." % cycle)
+                self.log("LIFECYCLE", "Recreation cycle %d/3: detach Engine session %d before replacing TextureView." % (cycle, self.session_id))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0:
+                    raise RuntimeError("Engine detach invariant failed before TextureView recreation cycle %d." % cycle)
+                new_surface_texture, dimensions = self._replace_texture_view_worker(previous_surface_texture, cycle)
+                if self.renderer_id != renderer:
+                    raise RuntimeError("Renderer changed during TextureView recreation cycle %d." % cycle)
+                self._attach_and_smoke(
+                    new_surface_texture, dimensions[0], dimensions[1],
+                    "textureview-recreate-%d" % cycle,
+                    visual_cycle=cycle,
+                    visual_label="SurfaceTexture recreation",
+                )
+                if self.renderer_id != renderer or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("Engine reattach invariant failed after TextureView recreation cycle %d." % cycle)
+                completed += 1
+                self.report("PASS", "SurfaceTexture recreation cycle %d/3 completed; renderer=%d session=%d" % (cycle, self.renderer_id, self.session_id))
+            self.report("PASS", "SurfaceTexture Recreation Stress completed: recreated=%d renderer_recreated=0" % completed)
+            self.set_status("SurfaceTexture Recreation Stress завершён · Renderer сохранён")
+        except Exception as error:
+            self.report("FAIL", "SurfaceTexture Recreation Stress failed: " + str(error))
+            self.set_status("SurfaceTexture Recreation Stress: ошибка — " + str(error))
+            raise
+        finally:
+            with self.lock:
+                self.surface_texture_stress_active = False
+
+    def on_surface_destroyed(self, generation):
+        with self.lock:
+            if int(generation) != self.view_generation:
+                if int(generation) == self.surface_recreation_old_generation:
+                    self.log("LIFECYCLE", "Old TextureView SurfaceTexture destruction confirmed; generation=%d" % int(generation))
+                    destroyed_event = self.surface_recreation_destroyed_event
+                    if destroyed_event is not None:
+                        destroyed_event.set()
+                else:
+                    self.log("LIFECYCLE", "Ignoring stale TextureView destroy callback; generation=%d current=%d" % (int(generation), self.view_generation))
+                return True
+            self.log("LIFECYCLE", "TextureView Surface destroyed callback; generation=%d" % int(generation))
             self.surface_texture = None
             closing = self.closed
-            if not closing:
+            needs_detach = self.session_id > 0 or self.surface is not None or self.texture_id > 0
+            completed = threading.Event()
+            if not closing and needs_detach:
                 self.ops.put((self._detach_surface_worker, (completed,)))
-        if not closing:
-            if not completed.wait(5.0):
-                self.log("WARN", "Surface detach did not finish within 5 seconds.")
+        if not closing and needs_detach and not completed.wait(5.0):
+            self.log("WARN", "Surface detach did not finish within 5 seconds.")
         return True
 
-    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None):
+    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None, visual_label="lifecycle"):
         if self.closed:
             return
         Surface = _J("android.view.Surface")
@@ -561,10 +744,10 @@ class StressTestSession(object):
             self.ready = True
             self.set_status("Engine подключён · Surface готов · запускаю кадр")
             if visual_cycle is not None:
-                self._arm_visual_verification(self.bitmap, visual_cycle)
+                self._arm_visual_verification(self.bitmap, visual_cycle, visual_label)
             self._run_frame(reason)
             if visual_cycle is not None:
-                self._wait_visual_verification(visual_cycle)
+                self._wait_visual_verification(visual_cycle, visual_label=visual_label)
         except Exception:
             with self.lock:
                 self.visual_armed = False
@@ -1181,17 +1364,27 @@ class ChatWallStressTestPlugin(BasePlugin):
             lifecycle_callback = _ButtonClick(session.request_lifecycle_stress)
             session.click_callbacks.append(lifecycle_callback)
             lifecycle_stress.setOnClickListener(lifecycle_callback)
+            surface_recreate = Button(activity)
+            surface_recreate.setText(String("SurfaceTexture Stress"))
+            surface_recreate.setAllCaps(False)
+            surface_recreate_callback = _ButtonClick(session.request_surface_texture_recreation_stress)
+            session.click_callbacks.append(surface_recreate_callback)
+            surface_recreate.setOnClickListener(surface_recreate_callback)
             controls.addView(rerun, LayoutParams(0, -2, 1.0))
             controls.addView(texture_stress, LayoutParams(0, -2, 1.0))
             controls.addView(lifecycle_stress, LayoutParams(0, -2, 1.0))
+            controls.addView(surface_recreate, LayoutParams(0, -2, 1.0))
 
             texture_view = TextureView(activity)
             texture_view.setOpaque(True)
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
             session.texture_view = texture_view
+            session.activity = activity
+            session.texture_parent = root
+            session.texture_layout_params = LayoutParams(-1, 0, 1.0)
 
             root.addView(controls, LayoutParams(-1, -2))
-            root.addView(texture_view, LayoutParams(-1, 0, 1.0))
+            root.addView(texture_view, session.texture_layout_params)
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
             dialog.setOnDismissListener(session.dismiss_callback)
