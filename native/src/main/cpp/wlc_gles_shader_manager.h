@@ -68,6 +68,8 @@ public:
     bool initialize(WlcGlesShaderProfile profile, uint64_t contextGeneration) noexcept;
     bool resolve(const WlcGlesShaderDesc& desc, WlcGlesShaderHandle* output) noexcept;
     bool bind(WlcGlesShaderHandle handle) noexcept;
+    void unbind() noexcept;
+    bool contextIsLost() const noexcept;
     bool getProgramObject(WlcGlesShaderHandle handle, GLuint* output) noexcept;
     bool getAttributeLocation(WlcGlesShaderHandle handle, const char* name,
                               GLint* output) noexcept;
