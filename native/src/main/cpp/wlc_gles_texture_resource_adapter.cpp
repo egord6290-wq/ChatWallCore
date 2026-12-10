@@ -33,10 +33,7 @@ bool wlc_gles_texture_resource_create_batch(
         const WlcGlesTextureResourceContext& context,
         uint32_t count,
         GLuint* output,
-        GLint minFilter,
-        GLint magFilter,
-        GLint wrapS,
-        GLint wrapT,
+        const WlcTextureSampling& sampling,
         const char* errorOperation) {
     if (output == nullptr || count == 0) {
         setError(context, "GLES texture-resource adapter received an invalid batch");
@@ -53,7 +50,7 @@ bool wlc_gles_texture_resource_create_batch(
     }
 
     for (uint32_t i = 0; i < count; ++i) {
-        output[i] = wlc_gles_texture_create(minFilter, magFilter, wrapS, wrapT);
+        output[i] = wlc_gles_texture_create(sampling);
         if (output[i] == 0) {
             deleteCreated(output, count);
             setError(context,
@@ -129,10 +126,7 @@ bool wlc_gles_texture_resource_upload(
 bool wlc_gles_texture_resource_apply_sampling(
         const WlcGlesTextureResourceContext& context,
         GLuint texture,
-        GLint minFilter,
-        GLint magFilter,
-        GLint wrapS,
-        GLint wrapT,
+        const WlcTextureSampling& sampling,
         const char* invalidDescriptorError,
         const char* glErrorOperation) {
     if (texture == 0) {
@@ -145,8 +139,7 @@ bool wlc_gles_texture_resource_apply_sampling(
     }
 
     wlc_gles_texture_bind(GL_TEXTURE_2D, texture);
-    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, minFilter, magFilter,
-                                         wrapS, wrapT)) {
+    if (!wlc_gles_texture_apply_sampling(GL_TEXTURE_2D, sampling)) {
         setError(context, invalidDescriptorError);
         return false;
     }
