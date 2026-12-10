@@ -245,7 +245,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - `wlc_gles_texture_pipeline_adapter.h/.cpp` owns creation and teardown of the session's standard textured-quad shader program, its required attribute/uniform locations, the static quad VBO, and the default texture object.
 - The adapter preserves the existing vertex data/layout, shader sources and mask/channel/blend behavior. It reports shader diagnostics through narrow callbacks and validates the completed pipeline before publishing it as ready.
 - Pipeline object handles and locations are grouped in `WlcGlesTexturePipeline`; the graphics session remains the lifecycle owner and destroys the bundle while its EGL context is current.
-- `WlcGlesRendererSession` owns the pipeline and invokes it through backend draw operations. The core retains session/thread checks, public resource registries, and platform activation; the legacy RGBA preview still calls the compatibility helper.
+- `WlcGlesRendererSession` owns the pipeline and invokes it through backend draw operations. Graphics Core retains session/thread checks, public resource registries, and platform activation; legacy RGBA preview upload and presentation also enter through the neutral backend contract.
 - Partial initialization is cleaned up transactionally. No public C ABI, JNI, Consumer, shader semantics, or rendering backend changes.
 
 
