@@ -1093,6 +1093,10 @@ bool wlc_graphics_internal_unregister_custom_shader(
         setLastError("Custom shader release requires an idle owning render session");
         return false;
     }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during custom shader release failed");
+        return false;
+    }
     WlcCustomShaderBackend* customBackend = customShaderBackend(session);
     if (customBackend == nullptr || !customBackend->unregisterCustomShader(shaderId)) {
         setLastError("Custom shader descriptor release failed");
