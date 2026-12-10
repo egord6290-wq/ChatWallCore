@@ -17,6 +17,8 @@ struct Trace {
     bool makeCurrentSucceeds = true;
     bool rendererInitializeSucceeds = true;
     bool factoryReturnsNull = false;
+    uint32_t makeCurrentCalls = 0;
+    uint32_t failMakeCurrentOnCall = 0;
     uint32_t platformDestroyCount = 0;
     uint32_t rendererShutdownCount = 0;
     uint32_t rendererDestructorCount = 0;
@@ -30,7 +32,10 @@ void record(const char* event) {
 
 bool platformMakeCurrent(void*) {
     record("make_current");
-    return gTrace != nullptr && gTrace->makeCurrentSucceeds;
+    if (gTrace == nullptr || !gTrace->makeCurrentSucceeds) return false;
+    ++gTrace->makeCurrentCalls;
+    return gTrace->failMakeCurrentOnCall == 0
+            || gTrace->makeCurrentCalls != gTrace->failMakeCurrentOnCall;
 }
 
 bool platformSwapBuffers(void*) { return true; }
@@ -165,6 +170,24 @@ int main() {
     WLC_CHECK(success.events[5] == "renderer_shutdown");
     WLC_CHECK(success.events[6] == "backend_destructor");
     WLC_CHECK(success.events[7] == "platform_destroy");
+
+    // If the context is lost before detach, no graphics cleanup is attempted;
+    // the backend destructor remains safe and the platform is still destroyed.
+    Trace contextLost;
+    contextLost.failMakeCurrentOnCall = 2;
+    gTrace = &contextLost;
+    platform = makePlatform(&contextLost);
+    const WlcSessionId contextLostSession = wlc_graphics_internal_attach_platform(
+            &platform, rendererFactory);
+    WLC_CHECK(contextLostSession != 0);
+    WLC_CHECK(wlc_graphics_internal_detach_platform(contextLostSession));
+    WLC_CHECK(contextLost.rendererShutdownCount == 0);
+    WLC_CHECK(contextLost.rendererDestructorCount == 1);
+    WLC_CHECK(contextLost.platformDestroyCount == 1);
+    WLC_CHECK(contextLost.events.size() == 6);
+    WLC_CHECK(contextLost.events[3] == "make_current");
+    WLC_CHECK(contextLost.events[4] == "backend_destructor");
+    WLC_CHECK(contextLost.events[5] == "platform_destroy");
 
     // An incomplete platform is rejected before the renderer factory is called.
     Trace incomplete;
