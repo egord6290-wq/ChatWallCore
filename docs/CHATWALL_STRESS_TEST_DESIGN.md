@@ -165,7 +165,7 @@ Every report records:
 
 Do not label API/Future wall-clock latency as pure GPU execution time. Do not report GPU memory usage, GPU utilization, FPS, or driver-level timings unless those values are actually measured and supplied by a supported Engine diagnostic API. Missing metrics are marked unavailable, never estimated.
 
-Reports are exportable as text and copyable from the plugin UI. A report must distinguish:
+Reports are exportable as text and copyable from the plugin UI. The EGL Recovery profiles also produce a compact summary that can be copied independently of the verbose log. It must include completed probes, probe frames, total frames, context-loss events, Surface-loss events, recovery attempts, successful recoveries, failed recoveries, suite status, context-loss validation status, and elapsed time. A run with zero observed context-loss events must show `EGL_CONTEXT_LOST validation: NOT_EXERCISED`, even when every probe passes. A report must distinguish:
 - test assertion failure;
 - Engine API rejection;
 - Surface/context lifecycle interruption;
