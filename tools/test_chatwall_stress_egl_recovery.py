@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Static regression guards for ChatWallStressTest EGL loss recovery probe."""
+import argparse
+import ast
+from pathlib import Path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    args = parser.parse_args()
+    source = args.source.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(args.source))
+
+    constants = {}
+    session = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    try:
+                        constants[target.id] = ast.literal_eval(node.value)
+                    except Exception:
+                        pass
+        if isinstance(node, ast.ClassDef) and node.name == "StressTestSession":
+            session = node
+    assert session is not None, "StressTestSession is missing"
+
+    expected = {
+        "_EGL_RECOVERY_PROBES": 120,
+        "_EGL_RECOVERY_INTERVAL_SECONDS": 1.0,
+        "_EGL_RECOVERY_MAX_DURATION_SECONDS": 180,
+        "_EGL_RECOVERY_MAX_RECOVERIES": 4,
+        "_EGL_SESSION_READY": 0,
+        "_EGL_SESSION_SURFACE_LOST": 1,
+        "_EGL_SESSION_CONTEXT_LOST": 2,
+        "_EGL_SESSION_UNKNOWN": 3,
+    }
+    for name, value in expected.items():
+        assert constants.get(name) == value, "%s must remain %r" % (name, value)
+
+    methods = {
+        node.name: node for node in session.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    for name in (
+        "_read_egl_session_state",
+        "_recover_egl_session",
+        "request_egl_recovery_stress",
+        "_run_egl_recovery_stress",
+    ):
+        assert name in methods, "missing EGL recovery method: " + name
+
+    required_api = next(
+        node.value for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_REQUIRED_API"
+                for target in node.targets)
+    )
+    required_api_values = ast.literal_eval(required_api)
+    assert "session_state" not in required_api_values
+    assert "recover_surface" not in required_api_values
+
+    request = ast.get_source_segment(source, methods["request_egl_recovery_stress"])
+    for token in (
+        'self.api.get("session_state")',
+        'self.api.get("recover_surface")',
+        "self.egl_recovery_queued",
+        "self.egl_recovery_active",
+        "self.ops.put((self._run_egl_recovery_stress, ()))",
+    ):
+        assert token in request, "EGL recovery request guard missing: " + token
+
+    recover = ast.get_source_segment(source, methods["_recover_egl_session"])
+    order = (
+        "previous_texture = self.texture_id",
+        "self.texture_id = 0",
+        '"recover_surface"',
+        '"create_texture"',
+        '"upload_bitmap"',
+        "self._read_egl_session_state()",
+        'self._run_frame("egl-recovery-%d" % recovery_index)',
+        'self._wait_visual_verification(',
+    )
+    positions = [recover.index(token) for token in order]
+    assert positions == sorted(positions), "recovery must discard stale handles, reattach, re-upload CPU Bitmap, then present"
+    assert "delete_texture" not in recover, "lost-context texture handles must never be deleted through the lost session"
+    assert "surface.isValid()" in recover
+    assert "self.bitmap" in recover
+
+    run = methods["_run_egl_recovery_stress"]
+    run_source = ast.get_source_segment(source, run)
+    for token in (
+        "range(1, _EGL_RECOVERY_PROBES + 1)",
+        "_EGL_RECOVERY_MAX_DURATION_SECONDS",
+        "_EGL_SESSION_SURFACE_LOST",
+        "_EGL_SESSION_CONTEXT_LOST",
+        "recover_if_lost",
+        "No EGL_CONTEXT_LOST event was observed",
+        "time.sleep(_EGL_RECOVERY_INTERVAL_SECONDS)",
+        "self.egl_recovery_active = False",
+    ):
+        assert token in run_source, "bounded recovery probe invariant missing: " + token
+    assert not any(isinstance(node, ast.While) for node in ast.walk(run)), (
+        "EGL recovery probe must use a bounded loop"
+    )
+    assert "synthetic EGL/GL context loss is injected" in run_source
+
+    for name in (
+        "request_texture_stress",
+        "request_effects_stress",
+        "request_multiconsumer_stress",
+        "request_soak_stress",
+        "request_lifecycle_stress",
+        "request_lifecycle_soak",
+        "request_surface_texture_recreation_stress",
+    ):
+        method_source = ast.get_source_segment(source, methods[name])
+        assert "self.egl_recovery_queued or self.egl_recovery_active" in method_source, (
+            "%s must reject concurrent requests during EGL Recovery Stress" % name
+        )
+
+    assert 'EGL Recovery · 120 проверок / 180с' in source
+    assert "GLES20." not in source and "GLES30." not in source
+    assert "libwlc_graphics.so" not in source and "ChatWallCore.dex" not in source
+    print("EGL recovery guards PASS: optional Runtime API handshake, real loss classification, stale-handle discard, CPU Bitmap rebuild, visual presentation, bounded probes, and mutual exclusion.")
+
+
+if __name__ == "__main__":
+    main()
