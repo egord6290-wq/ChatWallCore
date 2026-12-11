@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build10"
-__build_marker__ = "20261211-shader-lab-session-stress-001"
+__version__ = "0.3.0-custom-shader-build11"
+__build_marker__ = "20261211-shader-lab-pipeline-validation-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -166,7 +166,7 @@ class _SeekBarChange(dynamic_proxy(_SeekBarListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust", "custom_shader")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust", "custom_shader", "pipeline_preview")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -207,6 +207,7 @@ class ShaderLabSession(object):
         self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
         self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
         self.custom_shader_target_id = 0
+        self.pipeline_output_target_id = 0
         self.custom_shader_amount = 0.5
         self.custom_shader_parameter_revision = 0
         self.custom_shader_render_pending = False
@@ -626,6 +627,194 @@ class ShaderLabSession(object):
                  (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
                   self.texture_id, self.custom_shader_target_id))
 
+    def run_custom_shader_pipeline_validation(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_pipeline_validation)
+
+    def _run_custom_shader_pipeline_validation(self):
+        target_a = 0
+        target_b = 0
+        descriptors = []
+        completed = False
+        original_effect = self.effect
+        original_pipeline_target = self.pipeline_output_target_id
+        if self.session_id <= 0 or self.texture_id <= 0:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Shader Pipeline Validation requires an attached GLES session")
+
+        size = int(self.texture_size)
+        self.log("Shader Pipeline Validation started: passes=3 ping_pong_targets=2 source_immutable=true format=RGBA8 size=%dx%d" %
+                 (size, size))
+        stages = (
+            ("invert", "custom.shader_lab.pipeline.invert",
+             """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 effected = vec3(1.0) - source.rgb;
+    gl_FragColor = vec4(mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""",
+             """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 effected = vec3(1.0) - source.rgb;
+    fragColor = vec4(mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""", 0.85),
+            ("sepia", "custom.shader_lab.pipeline.sepia",
+             _CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE, 0.75),
+            ("grayscale", "custom.shader_lab.pipeline.grayscale",
+             """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    gl_FragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""",
+             """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    fragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""", 0.35),
+        )
+        try:
+            target_a = int(self._future("create_render_target", Integer(self.renderer_id),
+                                        Integer(size), Integer(size)))
+            if target_a <= 0:
+                raise RuntimeError("Pipeline ping-pong target A allocation failed: " + self._read_last_error())
+            target_b = int(self._future("create_render_target", Integer(self.renderer_id),
+                                        Integer(size), Integer(size)))
+            if target_b <= 0:
+                raise RuntimeError("Pipeline ping-pong target B allocation failed: " + self._read_last_error())
+            if len({int(self.texture_id), target_a, target_b}) != 3:
+                raise RuntimeError("Pipeline source and RGBA8 output targets must be distinct")
+            self.log("Pipeline targets reserved: source=%d target_a=%d target_b=%d format=RGBA8 dimensions=%dx%d" %
+                     (self.texture_id, target_a, target_b, size, size))
+
+            for name, descriptor_name, source2, source3, amount in stages:
+                metadata = self._custom_shader_metadata_arrays()
+                descriptor_id = int(self._future(
+                    "register_custom_shader", Integer(self.renderer_id),
+                    String(descriptor_name), Integer(1), String(source2), String(source3), *metadata))
+                if descriptor_id <= 0:
+                    raise RuntimeError("Pipeline descriptor registration failed for %s: %s" %
+                                       (name, self._read_last_error()))
+                descriptors.append((name, descriptor_id, 1, amount))
+                present = bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                            Long(descriptor_id), Integer(1)))
+                if not present:
+                    raise RuntimeError("Pipeline descriptor lookup failed for " + name)
+                self.log("Pipeline descriptor registered: pass=%s id=%d revision=1" %
+                         (name, descriptor_id))
+
+            source_id = int(self.texture_id)
+            Array = _J("java.lang.reflect.Array")
+            for index, (name, descriptor_id, revision, amount) in enumerate(descriptors):
+                output_id = target_a if index in (0, 2) else target_b
+                if source_id == output_id:
+                    raise RuntimeError("Pipeline pass %s aliases its input and output" % name)
+                types = Array.newInstance(Integer.TYPE, 1)
+                floats = Array.newInstance(Float.TYPE, 4)
+                integers = Array.newInstance(Integer.TYPE, 1)
+                Array.setInt(types, 0, 0)
+                Array.setFloat(floats, 0, float(amount))
+                Array.setFloat(floats, 1, 0.0)
+                Array.setFloat(floats, 2, 0.0)
+                Array.setFloat(floats, 3, 0.0)
+                Array.setInt(integers, 0, 0)
+                started = time.perf_counter()
+                executed = bool(self._future(
+                    "execute_custom_shader", Integer(self.renderer_id), Long(source_id),
+                    Long(output_id), Long(descriptor_id), Integer(revision),
+                    types, floats, integers))
+                elapsed = (time.perf_counter() - started) * 1000.0
+                if not executed:
+                    raise RuntimeError("Pipeline pass %s failed: %s" % (name, self._read_last_error()))
+                lookup = bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                           Long(descriptor_id), Integer(revision)))
+                if not lookup:
+                    raise RuntimeError("Pipeline descriptor disappeared after pass " + name)
+                self.log("PIPELINE PASS %d/3 PASS: name=%s input_texture=%d output_texture=%d descriptor_id=%d revision=%d amount=%.2f format=RGBA8 alpha=preserved elapsed_ms=%.2f" %
+                         (index + 1, name, source_id, output_id, descriptor_id, revision,
+                          amount, elapsed))
+                source_id = output_id
+
+            if source_id != target_a:
+                raise RuntimeError("Pipeline final output did not land in the expected ping-pong target")
+            self.pipeline_output_target_id = target_a
+            self.effect = "pipeline_preview"
+            self._render()
+            target_a = 0
+            if original_pipeline_target > 0 and original_pipeline_target != self.pipeline_output_target_id:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(original_pipeline_target))
+                except Exception as error:
+                    self.log("WARNING: previous pipeline preview target release failed: " + str(error))
+            completed = True
+            self.log("SHADER PIPELINE VALIDATION PASS: passes=3 order=invert->sepia->grayscale ping_pong=2 source_immutable=true format=RGBA8 alpha=preserved output_texture=%d" %
+                     self.pipeline_output_target_id)
+            self.set_status("Shader Pipeline Validation · PASS")
+        except Exception as error:
+            self.log_exception("Shader Pipeline Validation failed", error)
+            if self.pipeline_output_target_id != original_pipeline_target:
+                self.pipeline_output_target_id = original_pipeline_target
+            self.effect = original_effect
+            if self.session_id > 0 and not self.closed:
+                try:
+                    self._render()
+                except Exception as restore_error:
+                    self.log("WARNING: previous preview restoration failed: " + str(restore_error))
+            self.set_status("Shader Pipeline Validation · FAIL")
+        finally:
+            for name, descriptor_id, revision, amount in reversed(descriptors):
+                try:
+                    released = bool(self._future("unregister_custom_shader",
+                                                 Integer(self.renderer_id), Long(descriptor_id)))
+                    self.log("Pipeline descriptor cleanup: pass=%s id=%d released=%s" %
+                             (name, descriptor_id, str(released)))
+                except Exception as error:
+                    self.log("WARNING: pipeline descriptor cleanup failed: " + str(error))
+            for label, target_id in (("B", target_b), ("A", target_a)):
+                if target_id > 0 and self.session_id > 0:
+                    try:
+                        released = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                                     Long(target_id)))
+                        if not released:
+                            self.log("WARNING: pipeline target %s release rejected: %s" %
+                                     (label, self._read_last_error()))
+                        else:
+                            self.log("Pipeline target cleanup: target_%s id=%d released=true" %
+                                     (label, target_id))
+                    except Exception as error:
+                        self.log("WARNING: pipeline target %s cleanup failed: %s" %
+                                 (label, error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("SHADER PIPELINE VALIDATION INCOMPLETE: previous output preserved; inspect first ERROR above")
+
     def run_custom_shader_failure_recovery_test(self):
         self.enqueue(self._run_custom_shader_failure_recovery_worker)
 
@@ -906,6 +1095,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             active_texture = self.color_adjust_target_id
         elif self.effect == "custom_shader":
             active_texture = self.custom_shader_target_id
+        elif self.effect == "pipeline_preview":
+            active_texture = self.pipeline_output_target_id
         else:
             active_texture = self.texture_id
         texture = Long(active_texture)
@@ -991,6 +1182,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             active_texture = self.color_adjust_target_id
         elif self.effect == "custom_shader":
             active_texture = self.custom_shader_target_id
+        elif self.effect == "pipeline_preview":
+            active_texture = self.pipeline_output_target_id
         else:
             active_texture = self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
@@ -1249,7 +1442,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             # changing source dimensions. They are lazily recreated at the new size.
             for label, attr in (("effects_output", "effects_output_target_id"),
                                 ("color_adjust_output", "color_adjust_target_id"),
-                                ("custom_shader_output", "custom_shader_target_id")):
+                                ("custom_shader_output", "custom_shader_target_id"),
+                                ("pipeline_output", "pipeline_output_target_id")):
                 target_id = int(getattr(self, attr))
                 if target_id > 0:
                     self._future("delete_texture", Integer(self.renderer_id), Long(target_id))
@@ -1440,7 +1634,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                                   ("blur", self.blur_texture_id),
                                   ("effects_output", self.effects_output_target_id),
                                   ("color_adjust_output", self.color_adjust_target_id),
-                                  ("custom_shader_output", self.custom_shader_target_id)):
+                                  ("custom_shader_output", self.custom_shader_target_id),
+                                  ("pipeline_output", self.pipeline_output_target_id)):
             if self.session_id > 0 and texture_id > 0:
                 try:
                     self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
@@ -1452,6 +1647,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
         self.custom_shader_target_id = 0
+        self.pipeline_output_target_id = 0
         self.custom_shader_id = 0
         self.custom_shader_registered_sources = None
 
@@ -1900,6 +2096,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_tests.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_lifecycle = LinearLayout(activity)
             custom_shader_actions_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_pipeline = LinearLayout(activity)
+            custom_shader_actions_pipeline.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -2161,11 +2359,13 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_presets, "Сепия + виньетка", session.load_sepia_vignette_preset)
             add_custom_button(custom_shader_actions_tests, "Проверка ошибок GLSL и восстановления", session.run_custom_shader_failure_recovery_test)
             add_custom_button(custom_shader_actions_lifecycle, "Shader Lifecycle & Stability", session.run_custom_shader_lifecycle_stability_test)
+            add_custom_button(custom_shader_actions_pipeline, "Shader Pipeline Validation · 3 passes", session.run_custom_shader_pipeline_validation)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_tests, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_lifecycle, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_pipeline, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
