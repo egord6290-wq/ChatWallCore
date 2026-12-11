@@ -41,6 +41,7 @@ jobs:
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
           assert '__version__ = "0.3.0-custom-shader-build3"' in plugin
+          assert '__build_marker__ = "20261211-shader-lab-gaussian-radius-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
