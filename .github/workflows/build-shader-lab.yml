@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build15"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-002"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build16"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-window-stability-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -127,6 +127,8 @@ jobs:
           assert 'def run_custom_shader_pipeline_resize_soak(self):' in plugin
           assert 'def _run_custom_shader_pipeline_resize_soak_worker(self):' in plugin
           assert 'def _resize_texture_view_width_worker(self, fraction):' in plugin
+          assert 'self.dialog_window_width = 0' in plugin
+          assert 'Dialog width locked for Surface resize tests:' in plugin
           assert 'PIPELINE SURFACE RESIZE' in plugin
           assert 'PIPELINE SOAK CYCLE' in plugin
           assert 'SHADER PIPELINE RESIZE & SOAK PASS:' in plugin
