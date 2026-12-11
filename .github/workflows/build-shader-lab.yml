@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build5"' in plugin
-          assert '__build_marker__ = "20261211-shader-lab-texture-scale-benchmark-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build6"' in plugin
+          assert '__build_marker__ = "20261211-shader-lab-upload-lifecycle-benchmark-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -76,6 +76,14 @@ jobs:
           assert 'blur_seekbar.setMax(23)' in plugin
           assert "radius = max(1, min(24, int(radius)))" in plugin
           assert "def benchmark_texture_size(self, size):" in plugin
+          assert "def benchmark_upload_lifecycle(self, size):" in plugin
+          assert "def _run_upload_lifecycle_benchmark(self, size):" in plugin
+          assert "first_upload_ms=" in plugin
+          assert "repeated_upload_avg_ms=" in plugin
+          assert "render_target_create_avg_ms=" in plugin
+          assert "render_target_delete_avg_ms=" in plugin
+          assert "same_texture_id=" in plugin
+          assert "for lifecycle_size in (256, 512, 1024, 2048):" in plugin
           assert "def _run_texture_size_benchmark(self, size):" in plugin
           assert "time.perf_counter()" in plugin
           assert "samples=3" in plugin
@@ -108,7 +116,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build5
+          name: ChatWallShaderLab-0.3.0-custom-shader-build6
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
