@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build6"
-__build_marker__ = "20261211-shader-lab-upload-lifecycle-benchmark-001"
+__version__ = "0.3.0-custom-shader-build7"
+__build_marker__ = "20261211-shader-lab-gpu-resource-reuse-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -915,6 +915,76 @@ class ShaderLabSession(object):
             with self.lock:
                 self.texture_benchmark_running = False
 
+    def benchmark_gpu_resource_reuse(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.ops.put((self._run_gpu_resource_reuse_benchmark, ()))
+        self.set_status("GPU resource reuse benchmark · запуск")
+
+    def _run_gpu_resource_reuse_benchmark(self):
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("GPU resource reuse benchmark requires an attached Engine Surface")
+            size = int(self.texture_size)
+            self.log("GPU resource reuse benchmark begin: size=%dx%d source_texture_id=%d cycles=3 effects=2 bitmap_uploads=0" %
+                     (size, size, self.texture_id))
+
+            if self.effects_output_target_id <= 0:
+                self.effects_output_target_id = int(self._future(
+                    "create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if self.effects_output_target_id <= 0:
+                    raise RuntimeError("Reuse benchmark effects target allocation failed: " + self._read_last_error())
+                self.log("GPU reuse target allocated: role=effects id=%d size=%dx%d" %
+                         (self.effects_output_target_id, size, size))
+            if self.color_adjust_target_id <= 0:
+                self.color_adjust_target_id = int(self._future(
+                    "create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if self.color_adjust_target_id <= 0:
+                    raise RuntimeError("Reuse benchmark color target allocation failed: " + self._read_last_error())
+                self.log("GPU reuse target allocated: role=color_adjust id=%d size=%dx%d" %
+                         (self.color_adjust_target_id, size, size))
+
+            effects_id = int(self.effects_output_target_id)
+            color_id = int(self.color_adjust_target_id)
+            effects_samples = []
+            color_samples = []
+            for cycle in range(1, 4):
+                started = time.perf_counter()
+                self._prepare_effects_chain()
+                elapsed = (time.perf_counter() - started) * 1000.0
+                effects_samples.append(elapsed)
+                self.log("GPU reuse cycle %d/3: effect=effects_chain target_id=%d elapsed_ms=%.2f" %
+                         (cycle, self.effects_output_target_id, elapsed))
+
+                started = time.perf_counter()
+                self._prepare_color_adjust()
+                elapsed = (time.perf_counter() - started) * 1000.0
+                color_samples.append(elapsed)
+                self.log("GPU reuse cycle %d/3: effect=color_adjust target_id=%d elapsed_ms=%.2f" %
+                         (cycle, self.color_adjust_target_id, elapsed))
+
+                if self.effects_output_target_id != effects_id or self.color_adjust_target_id != color_id:
+                    raise RuntimeError("GPU Render Target identity changed during reuse benchmark")
+
+            average = lambda values: sum(values) / float(len(values))
+            self.log("GPU resource reuse summary: size=%dx%d source_texture_id=%d effects_target_id=%d color_target_id=%d effects_avg_ms=%.2f effects_min_ms=%.2f effects_max_ms=%.2f color_adjust_avg_ms=%.2f color_adjust_min_ms=%.2f color_adjust_max_ms=%.2f target_reallocations=0 bitmap_uploads=0 cycles=3" %
+                     (size, size, self.texture_id, effects_id, color_id,
+                      average(effects_samples), min(effects_samples), max(effects_samples),
+                      average(color_samples), min(color_samples), max(color_samples)))
+            with self.lock:
+                self.effect = "effects_chain"
+            self._render()
+            self.set_status("GPU resource reuse · готово · targets reused")
+        except Exception as error:
+            self.log("ERROR: GPU resource reuse benchmark failed: " + str(error))
+            self.set_status("GPU resource reuse · ошибка")
+            raise
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
+
     def _run_texture_size_benchmark(self, size):
         old_bitmap = self.bitmap
         new_bitmap = None
@@ -1528,6 +1598,18 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 lifecycle_button.setOnClickListener(lifecycle_callback)
                 lifecycle_row.addView(lifecycle_button, LayoutParams(0, -2, 1.0))
             controls.addView(lifecycle_row, LayoutParams(-1, -2))
+
+            reuse_row = LinearLayout(activity)
+            reuse_row.setOrientation(LinearLayout.HORIZONTAL)
+            reuse_button = Button(activity)
+            reuse_button.setText(String("Проверить повторное использование GPU-ресурсов"))
+            reuse_button.setTextSize(11)
+            reuse_button.setAllCaps(False)
+            reuse_callback = _ButtonClick(session.benchmark_gpu_resource_reuse)
+            session.click_callbacks.append(reuse_callback)
+            reuse_button.setOnClickListener(reuse_callback)
+            reuse_row.addView(reuse_button, LayoutParams(-1, -2))
+            controls.addView(reuse_row, LayoutParams(-1, -2))
 
             blur_heading = TextView(activity)
             blur_heading.setText(String("Gaussian Blur · радиус размытия"))
