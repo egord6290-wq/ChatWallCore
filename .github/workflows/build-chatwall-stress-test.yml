@@ -73,7 +73,8 @@ jobs:
           assert 'expected_grid' in plugin and 'observed_grid' in plugin
           assert 'CONTEXT_RECREATE completed' in plugin
           assert 'def _recover_egl_session(self, recovery_index, state):' in plugin
-          assert 'EGL_RECOVERY_SUMMARY profile=%s suite=%s probes=%d/%d' in plugin
+          assert 'EGL_RECOVERY_SUMMARY profile=%s suite=%s checks=%d/%d' in plugin
+          assert 'Failures: %d' in plugin
           assert 'def _copy_summary(self, context):' in plugin
           assert 'Краткая сводка' in plugin
           assert 'QUICK SUMMARY' in plugin
