@@ -109,6 +109,7 @@ jobs:
           assert 'custom.shader_lab.user' in plugin
           assert 'def run_custom_shader_failure_recovery_test(self):' in plugin
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
+          assert 'self.surface_texture = None' in plugin
           assert 'SHADER LIFECYCLE & STABILITY PASS:' in plugin
           assert 'Lifecycle Surface cycle' in plugin
           assert 'session_recreations = 3' in plugin
