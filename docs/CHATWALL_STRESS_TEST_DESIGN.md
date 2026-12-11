@@ -111,7 +111,7 @@ The first version must use conservative, explicit limits. It must not allocate u
 - Manually reopen the diagnostic UI for a fresh run and verify a new Engine handshake and independent run report; closing/reopening the dialog itself is a device-level lifecycle assertion, not an automated self-close loop.
 - StressTest plugin unload while a run is active.
 - Engine unavailable/replaced between runs.
-- Context recreation only when the host/device naturally provides a supported lifecycle event; do not mislabel ordinary Surface recreation as proven EGL context loss.
+- Do not mislabel ordinary Surface recreation or an explicit renderer teardown/recreation cycle as `EGL_CONTEXT_LOST`; keep driver-backed `CONTEXT_RECREATE` and spontaneous context-loss recovery as separate assertions.
 - Keep the short Lifecycle Stress (three Surface rebinds plus three renderer recreations) as a quick diagnostic.
 - Provide a separate **EGL Context Recreate** mode with three cycles: confirm detach, destroy the run-owned renderer, create a fresh renderer, attach the same still-valid Android SurfaceTexture (which creates a new native EGL backend/context through the real device driver), upload a new calibration texture, and verify a presented frame plus TextureView pixels. Display per-cycle progress and report this as `CONTEXT_RECREATE`, never `EGL_CONTEXT_LOST`.
 - This mode validates ordinary driver-backed EGL context destruction/recreation and resource reinitialization. It does not inject a context loss and does not prove recovery from a spontaneous driver reset; that remains the separate passive EGL Loss Recovery Stress suite.
