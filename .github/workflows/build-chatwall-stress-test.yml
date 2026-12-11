@@ -2,13 +2,14 @@ name: Build ChatWall Stress Test
 
 on:
   push:
-    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1 ]
+    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1, plugin/chatwall-stress-test-egl-recovery-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
       - 'tools/test_chatwall_stress_reference.py'
       - 'tools/test_chatwall_stress_soak.py'
       - 'tools/test_chatwall_stress_lifecycle.py'
+      - 'tools/test_chatwall_stress_egl_recovery.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
     branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1 ]
@@ -38,20 +39,25 @@ jobs:
         run: python3 tools/test_chatwall_stress_soak.py --source plugin/chatwall_stress_test.py
       - name: Verify renderer, Surface and lifecycle soak guards
         run: python3 tools/test_chatwall_stress_lifecycle.py --source plugin/chatwall_stress_test.py
+      - name: Verify EGL session-loss recovery probe guards
+        run: python3 tools/test_chatwall_stress_egl_recovery.py --source plugin/chatwall_stress_test.py
       - name: Package standalone Stress Test plugin
         run: |
           set -euo pipefail
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.6.9-lifecycle-soak-build1-20261211-stress-lifecycle-soak-001.plugin
+            --output build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build1-20261211-stress-egl-recovery-probe-001.plugin
           python3 -m py_compile build/plugin/ChatWallStressTest-0.6.9-lifecycle-soak-build1-20261211-stress-lifecycle-soak-001.plugin
           python3 - <<'PY'
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallStressTest-0.6.9-lifecycle-soak-build1-20261211-stress-lifecycle-soak-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-lifecycle-soak-001"' in plugin
+          assert '__build_marker__ = "20261211-stress-egl-recovery-probe-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
+          assert 'def request_egl_recovery_stress(self):' in plugin
+          assert 'def _recover_egl_session(self, recovery_index, state):' in plugin
+          assert 'No EGL_CONTEXT_LOST event was observed' in plugin
           assert 'def request_soak_stress(self):' in plugin
           assert 'def _run_soak_stress(self):' in plugin
           assert '_SOAK_ROUNDS = 4' in plugin
