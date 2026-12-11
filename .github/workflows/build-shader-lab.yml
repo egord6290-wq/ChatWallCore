@@ -2,7 +2,7 @@ name: Build ChatWall Shader Lab
 
 on:
   push:
-    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-session-stress-v1 ]
+    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
@@ -114,6 +114,8 @@ jobs:
           assert 'def _run_shader_session_stress_worker(self):' in plugin
           assert 'SHADER SESSION STRESS PASS:' in plugin
           assert 'worker_threads_stopped=true' in plugin
+          assert 'self.renderer_destroyed = True' in plugin
+          assert 'self.surface_detached = True' in plugin
           assert 'Shader Session Stress · 5 полных циклов открытия/закрытия окна' in plugin
           assert 'SHADER LIFECYCLE & STABILITY PASS:' in plugin
           assert 'Lifecycle Surface cycle' in plugin
