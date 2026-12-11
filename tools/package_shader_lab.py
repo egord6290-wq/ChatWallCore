@@ -7,7 +7,7 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build1"',
+    '__version__ = "0.3.0-custom-shader-build2"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -46,6 +46,11 @@ REQUIRED = (
     "def _custom_shader_metadata_arrays(self):",
     "def _prepare_custom_shader(self):",
     "def set_custom_shader_amount(self, amount):",
+    "_CUSTOM_SEPIA_GLES2_SOURCE",
+    "_CUSTOM_SEPIA_GLES3_SOURCE",
+    "def load_sepia_vignette_preset(self):",
+    "1.0 - smoothstep(0.20, 0.72, distanceFromCenter)",
+    "Сепия + виньетка",
     "Custom GLSL · пользовательский фрагментный шейдер",
     "GLSL ES 1.00 · GLES 2.0",
     "GLSL ES 3.00 · GLES 3.0",
