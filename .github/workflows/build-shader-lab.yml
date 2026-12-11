@@ -111,7 +111,7 @@ jobs:
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
           assert 'SHADER LIFECYCLE & STABILITY PASS:' in plugin
           assert 'Lifecycle Surface cycle' in plugin
-          assert 'surface_recreations=3' in plugin
+          assert 'session_recreations = 3' in plugin
           assert 'Shader Lifecycle & Stability' in plugin
           assert 'EXPECTED shader compile failure observed:' in plugin
           assert 'EXPECTED descriptor rejection observed:' in plugin
