@@ -157,6 +157,11 @@ jobs:
           assert 'MULTI-PASS SHADER COMPOSITION PASS:' in plugin
           assert 'MULTI-PASS STAGE REPLACEMENT PASS:' in plugin
           assert 'MULTI-PASS FAILURE ISOLATION PASS:' in plugin
+          assert 'source_id = output_id' in plugin
+          assert 'if source_id == output_id:' in plugin
+          assert 'descriptors.remove(old_middle)' in plugin
+          assert 'fail_at=1' in plugin
+          assert 'last_good_preview' in plugin
           assert 'Multi-Pass Shader Composition' in plugin
           assert 'PIPELINE SURFACE RESIZE' in plugin
           assert 'PIPELINE SOAK CYCLE' in plugin
