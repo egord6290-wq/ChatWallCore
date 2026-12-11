@@ -44,7 +44,7 @@ for method in (
 assert "-DWLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS=ON" in test_workflow
 assert "EglTestFaultController.java" in test_workflow
 assert "native-test-hooks.jar" in test_workflow
-assert "ChatWallNativeTest-0.34.0-egl-context-loss-test-build1" in test_workflow
+assert "ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001" in test_workflow
 assert "nativeResetForRun" in test_workflow
 assert "isAvailable" in java
 assert 'String("isAvailable")' in template

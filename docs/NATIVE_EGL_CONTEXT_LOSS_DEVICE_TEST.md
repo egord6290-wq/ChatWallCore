@@ -35,6 +35,6 @@ It does not prove that the device GPU driver itself was reset, that a physical G
 
 ## Running
 
-Install the artifact named ChatWallNativeTest-0.34.0-egl-context-loss-test-build1. Open the plugin settings and run the separate "Контролируемый EGL_CONTEXT_LOST recovery test" entry. The existing full EGL Surface test and all its GPU regression stages remain available and unchanged.
+Install the artifact named ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001. Open the plugin settings and run the separate "Контролируемый EGL_CONTEXT_LOST recovery test" entry. The existing full EGL Surface test and all its GPU regression stages remain available and unchanged.
 
 The test-only library has a unique extraction directory derived from the plugin version so an older mapped shared library cannot be mistaken for the current build.

@@ -175,15 +175,15 @@ jobs:
           python3 tools/package_native_test_plugin.py \
             --dex build/dex/classes.dex \
             --native-zip build/native-test-libs.zip \
-            --output build/plugin/ChatWallNativeTest.plugin
-          python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
-          grep -q '0.34.0-egl-context-loss-test-build1' build/plugin/ChatWallNativeTest.plugin
-          grep -q '20261212-native-egl-context-loss-test-001' build/plugin/ChatWallNativeTest.plugin
-          grep -q 'Контролируемый EGL_CONTEXT_LOST recovery test' build/plugin/ChatWallNativeTest.plugin
-          grep -q 'Запустить EGL Surface test' build/plugin/ChatWallNativeTest.plugin
+            --output build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
+          python3 -m py_compile build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
+          grep -q '0.34.0-egl-context-loss-test-build1' build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
+          grep -q '20261212-native-egl-context-loss-test-001' build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
+          grep -q 'Контролируемый EGL_CONTEXT_LOST recovery test' build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
+          grep -q 'Запустить EGL Surface test' build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.34.0-egl-context-loss-test-build1
-          path: build/plugin/ChatWallNativeTest.plugin
+          name: ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001
+          path: build/plugin/ChatWallNativeTest-0.34.0-egl-context-loss-test-build1-20261212-native-egl-context-loss-test-001.plugin
           if-no-files-found: error
           retention-days: 30
