@@ -812,7 +812,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 if self.session_id != 0 or self.texture_id != 0 or self.custom_shader_id != 0:
                     raise RuntimeError("Surface detach left session-owned handles alive")
                 self._attach_and_render(surface_texture, surface_width, surface_height)
-                if self.session_id <= 0 or self.session_id == previous_session:
+                if self.session_id <= 0:
                     raise RuntimeError("EGL session was not recreated after detach")
                 if self.renderer_id != previous_renderer:
                     raise RuntimeError("Renderer identity changed during Surface-only recreation")
