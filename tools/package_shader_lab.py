@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build18"',
-    '__build_marker__ = "20261212-shader-lab-parameter-coalescing-001"',
+    '__version__ = "0.3.0-custom-shader-build19"',
+    '__build_marker__ = "20261212-shader-lab-surface-resize-reattach-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -46,6 +46,12 @@ REQUIRED = (
     "update_status=False",
     "ShaderLabParameterProducer",
     "Custom Shader Parameter Stress · 33 updates",
+    "def run_custom_shader_surface_resize_reattach_test(self):",
+    "def _run_custom_shader_surface_resize_reattach_test(self):",
+    "CUSTOM SHADER SURFACE RESIZE & REATTACH PASS:",
+    "SURFACE DETACH PASS:",
+    "SURFACE REATTACH PASS:",
+    "Shader Surface Resize & Reattach",
     "def _run_custom_shader_pipeline_resize_soak_worker(self):",
     "def _resize_texture_view_width_worker(self, fraction):",
     "self.dialog_window_width = 0",
