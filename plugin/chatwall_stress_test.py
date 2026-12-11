@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.0-egl-recovery-probe-build2"
-__build_marker__ = "20261211-stress-egl-recovery-probe-002"
+__version__ = "0.7.0-egl-recovery-probe-build3"
+__build_marker__ = "20261211-stress-egl-recovery-probe-003"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -266,7 +266,7 @@ class StressTestSession(object):
         filled = int((completed * 20) / total)
         bar = "[" + ("#" * filled) + ("." * (20 - filled)) + "]"
         value = (
-            "EGL LOSS RECOVERY · %s\\n%s %d/%d · %d%%\\n"
+            "EGL LOSS RECOVERY · %s\n%s %d/%d · %d%%\n"
             "Кадры: %d · Потери контекста: %d · Потери Surface: %d · Восстановления: %d"
         ) % (
             str(state), bar, completed, total, percent,
