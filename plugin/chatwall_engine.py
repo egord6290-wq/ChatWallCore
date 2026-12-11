@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.0-resource-pool-diagnostics-build1"
+__version__ = "0.44.0-resource-pool-diagnostics-build2"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3046,7 +3046,7 @@ class ChatWallEngineDiagnostics(object):
                         generation, renderer_id, "nativeTextureStats",
                         (Integer(renderer_id),), (INT_CLASS,),
                     ))
-                    self.log("GPU texture stats: " + stats)
+                    self.log("Renderer-owned Bitmap preview texture stats (outside ResourceManager independent-handle accounting): " + stats)
                     if "allocations=2" not in stats or "updates=1" not in stats or "size=256x256" not in stats:
                         raise RuntimeError("Texture reuse counters mismatch; expected allocations=2 updates=1 size=256x256, got: " + stats)
                     self._status = (
