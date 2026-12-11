@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build18"
-__build_marker__ = "20261212-shader-lab-parameter-coalescing-001"
+__version__ = "0.3.0-custom-shader-build19"
+__build_marker__ = "20261212-shader-lab-surface-resize-reattach-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1289,6 +1289,168 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if not completed:
                 self.log("SHADER LIFECYCLE & STABILITY INCOMPLETE: inspect the first ERROR above")
 
+    def run_custom_shader_surface_resize_reattach_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_surface_resize_reattach_test)
+
+    def _run_custom_shader_surface_resize_reattach_test(self):
+        if self.session_id <= 0 or self.texture_id <= 0 or self.surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Surface Resize & Reattach requires an attached TextureView Surface")
+
+        surface_texture = self.surface_texture
+        original_width = int(self.surface_width)
+        original_height = int(self.surface_height)
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_effect = self.effect
+        original_shader_was_registered = self.custom_shader_id > 0
+        initial_session_id = int(self.session_id)
+        initial_renderer_id = int(self.renderer_id)
+        initial_revision = int(self.custom_shader_revision)
+        completed = False
+        resize_count = 0
+
+        self.log("Custom Shader Surface Resize & Reattach started: initial_session=%d renderer_id=%d surface=%dx%d" %
+                 (initial_session_id, initial_renderer_id, original_width, original_height))
+        try:
+            with self.lock:
+                self.pipeline_resize_soak_active = True
+                self.effect = "custom_shader"
+                self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
+                self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
+                self.custom_shader_amount = 0.41
+
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("Unable to register baseline custom shader")
+            self._render()
+            baseline_shader_id = int(self.custom_shader_id)
+            baseline_revision = int(self.custom_shader_revision)
+            baseline_target_id = int(self.custom_shader_target_id)
+            if baseline_shader_id <= 0 or baseline_target_id <= 0:
+                raise RuntimeError("Baseline custom shader resources were not created")
+            if self.custom_shader_last_executed_amount is None or abs(
+                    float(self.custom_shader_last_executed_amount) - 0.41) > 0.0001:
+                raise RuntimeError("Baseline shader parameter was not applied")
+
+            for fraction, label in ((0.72, "before-detach"), (0.88, "before-detach")):
+                width, height = self._resize_texture_view_width_worker(fraction)
+                self._render()
+                resize_count += 1
+                if self.custom_shader_id != baseline_shader_id or self.custom_shader_revision != baseline_revision:
+                    raise RuntimeError("Shader descriptor changed during a simple Surface resize")
+                if self.custom_shader_last_executed_amount is None or abs(
+                        float(self.custom_shader_last_executed_amount) - 0.41) > 0.0001:
+                    raise RuntimeError("Shader amount changed during Surface resize")
+                self.log("SURFACE RESIZE %d PASS: phase=%s size=%dx%d shader_id=%d revision=%d amount=%.2f" %
+                         (resize_count, label, width, height, self.custom_shader_id,
+                          self.custom_shader_revision, self.custom_shader_last_executed_amount))
+
+            previous_session = int(self.session_id)
+            previous_shader_id = int(self.custom_shader_id)
+            previous_revision = int(self.custom_shader_revision)
+            self.log("SURFACE DETACH BEGIN: active_shader_id=%d revision=%d session_id=%d" %
+                     (previous_shader_id, previous_revision, previous_session))
+            self._detach_surface_worker()
+            if (self.session_id != 0 or self.texture_id != 0 or self.custom_shader_id != 0
+                    or self.custom_shader_target_id != 0):
+                raise RuntimeError("Surface detach did not release all session-owned GPU handles")
+            self.log("SURFACE DETACH PASS: old_session=%d texture_handles_cleared=true shader_descriptor_cleared=true" %
+                     previous_session)
+
+            with self.lock:
+                self.effect = "custom_shader"
+                self.custom_shader_amount = 0.41
+            self._attach_and_render(surface_texture, int(self.surface_width or original_width),
+                                    int(self.surface_height or original_height))
+            if self.session_id <= 0 or self.session_id == previous_session:
+                raise RuntimeError("A fresh Engine session was not created after Surface reattach")
+            if self.renderer_id != initial_renderer_id:
+                raise RuntimeError("Renderer identity changed during Surface-only reattach")
+            if self.custom_shader_id <= 0 or self.custom_shader_revision <= previous_revision:
+                raise RuntimeError("Custom shader descriptor was not re-registered at a new revision")
+            if self.custom_shader_target_id <= 0:
+                raise RuntimeError("Custom shader output target was not recreated")
+            if self.custom_shader_last_executed_amount is None or abs(
+                    float(self.custom_shader_last_executed_amount) - 0.41) > 0.0001:
+                raise RuntimeError("Custom shader parameter was not restored after reattach")
+            self.log("SURFACE REATTACH PASS: old_session=%d new_session=%d renderer_id=%d old_shader=%d new_shader=%d revision=%d amount=%.2f output_target=%d" %
+                     (previous_session, self.session_id, self.renderer_id,
+                      previous_shader_id, self.custom_shader_id,
+                      self.custom_shader_revision, self.custom_shader_last_executed_amount,
+                      self.custom_shader_target_id))
+
+            width, height = self._resize_texture_view_width_worker(0.64)
+            self._render()
+            resize_count += 1
+            if self.custom_shader_last_executed_amount is None or abs(
+                    float(self.custom_shader_last_executed_amount) - 0.41) > 0.0001:
+                raise RuntimeError("Shader parameter was lost after post-reattach resize")
+            self.log("SURFACE RESIZE %d PASS: phase=after-reattach size=%dx%d shader_id=%d revision=%d amount=%.2f" %
+                     (resize_count, width, height, self.custom_shader_id,
+                      self.custom_shader_revision, self.custom_shader_last_executed_amount))
+
+            with self.lock:
+                self.custom_shader_amount = 0.73
+                self.effect = "custom_shader"
+                self._schedule_custom_shader_render_locked()
+            self._render_custom_shader_latest()
+            if self.custom_shader_last_executed_amount is None or abs(
+                    float(self.custom_shader_last_executed_amount) - 0.73) > 0.0001:
+                raise RuntimeError("New parameter update failed after Surface reattach")
+            with self.lock:
+                pending = bool(self.custom_shader_render_pending)
+            if pending:
+                raise RuntimeError("Custom shader render remained pending after reattach update")
+
+            width, height = self._resize_texture_view_width_worker(1.0)
+            self._render()
+            resize_count += 1
+            if width != original_width or height != original_height:
+                raise RuntimeError("TextureView Surface dimensions were not restored to their original size")
+            completed = True
+            self.log("CUSTOM SHADER SURFACE RESIZE & REATTACH PASS: surface_resizes=%d detach_reattach=1 renderer_stable=true session_recreated=true shader_reregistered=true parameter_preserved=true post_reattach_update=0.73 pending=false final_surface=%dx%d" %
+                     (resize_count, width, height))
+            self.set_status("Shader Surface Resize & Reattach · PASS")
+        finally:
+            try:
+                if self.session_id <= 0 and not self.closed:
+                    self._attach_and_render(surface_texture, original_width, original_height)
+                if self.custom_shader_id > 0:
+                    self._unregister_custom_shader_worker()
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+                if self.session_id > 0:
+                    if original_effect == "custom_shader" or original_shader_was_registered:
+                        self._register_custom_shader_worker()
+                    if original_effect == "pipeline_preview":
+                        self._run_custom_shader_pipeline_validation(release_busy=False)
+                    else:
+                        self._render()
+            except Exception as cleanup_error:
+                self.log("WARNING: Surface Resize & Reattach state restoration failed: " + str(cleanup_error))
+            if self.session_id > 0 and not self.closed and int(self.surface_width) != original_width:
+                try:
+                    self._resize_texture_view_width_worker(1.0)
+                    self._render()
+                except Exception as cleanup_error:
+                    self.log("WARNING: Surface size restoration failed: " + str(cleanup_error))
+            with self.lock:
+                self.pipeline_resize_soak_active = False
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("CUSTOM SHADER SURFACE RESIZE & REATTACH INCOMPLETE: inspect the first ERROR above")
+
     def run_custom_shader_parameter_stress_test(self):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
@@ -2478,6 +2640,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_pipeline.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_parameter_stress = LinearLayout(activity)
             custom_shader_actions_parameter_stress.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_surface_lifecycle = LinearLayout(activity)
+            custom_shader_actions_surface_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -2743,6 +2907,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
+            add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
@@ -2750,6 +2915,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_controls.addView(custom_shader_actions_lifecycle, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_pipeline, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_parameter_stress, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_surface_lifecycle, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
