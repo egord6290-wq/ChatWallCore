@@ -2,14 +2,14 @@ name: Build ChatWall Shader Lab
 
 on:
   push:
-    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1 ]
+    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-session-stress-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
       - 'native/SHADER_SYSTEM_DESIGN.md'
       - '.github/workflows/build-shader-lab.yml'
   pull_request:
-    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1 ]
+    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build9"' in plugin
-          assert '__build_marker__ = "20261211-shader-lab-lifecycle-stability-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build10"' in plugin
+          assert '__build_marker__ = "20261211-shader-lab-session-stress-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -110,6 +110,11 @@ jobs:
           assert 'def run_custom_shader_failure_recovery_test(self):' in plugin
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
           assert 'self.surface_texture = None' in plugin
+          assert 'def run_shader_session_stress_test(self):' in plugin
+          assert 'def _run_shader_session_stress_worker(self):' in plugin
+          assert 'SHADER SESSION STRESS PASS:' in plugin
+          assert 'worker_threads_stopped=true' in plugin
+          assert 'Shader Session Stress · 5 полных циклов открытия/закрытия окна' in plugin
           assert 'SHADER LIFECYCLE & STABILITY PASS:' in plugin
           assert 'Lifecycle Surface cycle' in plugin
           assert 'session_recreations = 3' in plugin
@@ -133,7 +138,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build9
+          name: ChatWallShaderLab-0.3.0-custom-shader-build10
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
