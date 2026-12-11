@@ -134,7 +134,10 @@ jobs:
           set -euo pipefail
           gradle --no-daemon clean jar
           mkdir -p build/dex
-          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.27.0.jar
+          jar_path="$(find build/libs -maxdepth 1 -type f -name 'ChatWallCore-*.jar' -print -quit)"
+          test -n "$jar_path"
+          test -s "$jar_path"
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex "$jar_path"
           test -s build/dex/classes.dex
       - name: Download ABI libraries
         uses: actions/download-artifact@v4

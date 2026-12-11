@@ -794,9 +794,28 @@ class _NativeStillWall:
             new_session = int(self._future(
                 "recover_surface", Integer(self.renderer_id), surface) or 0)
             if new_session <= 0:
-                self._attached = False
+                # A zero result can mean either detach failed (old terminal session
+                # is still owned) or the new attach failed (renderer now has no
+                # session). Query the serialized renderer state before changing
+                # Python's ownership flag so a later recovery attempt stays possible.
+                try:
+                    remaining_state = int(self._future(
+                        "session_state", Integer(self.renderer_id)))
+                except Exception as state_error:
+                    remaining_state = -1
+                    self._diag("recovery-state-query-error", error=str(state_error))
+                # On a query error, fail closed: retain ownership and let a
+                # later recovery attempt retry rather than issuing a duplicate attach.
+                still_attached = remaining_state in (1, 2) or remaining_state < 0
+                self._attached = still_attached
+                if still_attached:
+                    self._attached_surface = surface
+                else:
+                    self._attached_surface = None
                 self.wallpaper_texture = self.overlay_texture = 0
-                self._diag("recovery-attach-failed", failure=state_name)
+                self._diag("recovery-attach-failed", failure=state_name,
+                           remaining_state=remaining_state,
+                           retryable=still_attached)
                 return False
             # GPU handles belong to the old EGL context. Keep the CPU Bitmap cache,
             # but force all GPU resources to be recreated in the new session.

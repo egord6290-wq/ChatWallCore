@@ -162,7 +162,7 @@ jobs:
             --host-module plugin/native_chat_surface.py \
             --output build/plugin/ChatLiveWallpapers.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapers.plugin
-          grep -q '9.9.35-gles-context-loss-build40' build/plugin/ChatLiveWallpapers.plugin
+          grep -q '9.9.36-egl-recovery-ownership-build41' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallCorePlugins/1' build/plugin/ChatLiveWallpapers.plugin
           grep -q 'ChatWallEngine не подключён' build/plugin/ChatLiveWallpapers.plugin
           python3 - <<'PY'
@@ -179,7 +179,7 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapers-9.9.35-gles-context-loss-build40
+          name: ChatLiveWallpapers-9.9.36-egl-recovery-ownership-build41
           path: build/plugin/ChatLiveWallpapers.plugin
           if-no-files-found: error
           retention-days: 30
