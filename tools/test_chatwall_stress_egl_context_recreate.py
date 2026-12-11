@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Static regression guards for real-driver EGL context recreation mode."""
+import argparse
+import ast
+from pathlib import Path
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    args = parser.parse_args()
+    source = args.source.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(args.source))
+    constants = {}
+    session = None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    try:
+                        constants[target.id] = ast.literal_eval(node.value)
+                    except Exception:
+                        pass
+        if isinstance(node, ast.ClassDef) and node.name == "StressTestSession":
+            session = node
+    assert session is not None
+    assert constants.get("_EGL_CONTEXT_RECREATE_CYCLES") == 3
+    assert constants.get("_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS") == 90
+    methods = {n.name: n for n in session.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for name in ("_check_egl_context_recreate", "request_egl_context_recreate", "_run_egl_context_recreate"):
+        assert name in methods, "missing method: " + name
+    request = ast.get_source_segment(source, methods["request_egl_context_recreate"])
+    for token in ("self.ready", "self.surface_texture is None", "self.egl_context_recreate_queued",
+                  "self.egl_context_recreate_active", "self.ops.put((self._run_egl_context_recreate, ()))"):
+        assert token in request, "request guard missing: " + token
+    run = ast.get_source_segment(source, methods["_run_egl_context_recreate"])
+    order = ("self._detach_surface_worker()", 'self._invoke("destroy_renderer"',
+             'self._invoke("create_renderer")', "self._attach_and_smoke(",
+             "self._read_egl_session_state()", "CONTEXT_RECREATE completed")
+    assert [run.index(x) for x in order] == sorted(run.index(x) for x in order)
+    for token in ("_EGL_CONTEXT_RECREATE_CYCLES", "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS",
+                  "original_surface_texture", "self.surface_detach_confirmed", "visual_cycle=40 + cycle",
+                  'self.report("CANCELLED"', 'self.report("FAIL"',
+                  "does NOT simulate or validate recovery from EGL_CONTEXT_LOST", "self.set_status("):
+        assert token in run, "safety/progress contract missing: " + token
+    assert "recover_surface" not in run
+    assert "GLES20." not in source and "GLES30." not in source
+    assert "libwlc_graphics.so" not in source and "ChatWallCore.dex" not in source
+    assert 'EGL Context Recreate · 3 цикла' in source
+    print("EGL context recreation guards PASS: bounded real-driver lifecycle, visual verification, progress, cancellation, and explicit distinction from EGL_CONTEXT_LOST.")
+
+
+if __name__ == "__main__":
+    main()
