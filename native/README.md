@@ -231,3 +231,8 @@ ctest --test-dir build/native-core-host --output-on-failure
 ```
 
 These fake-renderer tests cover Core integration and do not replace Android device validation of EGL, Surface, JNI, or real GPU execution.
+
+
+## Resource-pool runtime diagnostics (native core 0.36.4)
+
+The existing read-only session and per-texture statistics expose live ResourceManager state: active texture count/bytes, active render-target count/bytes, cached render-target count/bytes, total committed bytes, the 128 MiB session budget, the four-entry/32 MiB pool limits, backend allocations, exact-size reuse hits, pool misses, and cache rejections. Pool misses are counted when no exact-size cached target is available; rejections count targets that cannot be retained because an entry/byte limit is reached or cache insertion fails. These counters do not change resource ownership or the public C ABI.
