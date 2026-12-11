@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.0-custom-shader-runtime-api-build2"
+__version__ = "0.44.0-resource-pool-diagnostics-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1610,6 +1610,7 @@ class ChatWallEngineDiagnostics(object):
                 (Integer(renderer_id), Long(reused)), (INT_CLASS, LONG_CLASS)))
             if "rt_reuses=1" not in stats or "rt_pool_count=0" not in stats:
                 raise RuntimeError("Exact-size render-target reuse was not observed: " + stats)
+            self.log("ResourceManager snapshot after exact-size reuse: " + stats)
 
             frame_began = bool(self._surface_future(generation, renderer_id, "nativeFrameBegin",
                 (Integer(renderer_id), Float(0.02), Float(0.03), Float(0.05), Float(1.0)),
@@ -1661,6 +1662,7 @@ class ChatWallEngineDiagnostics(object):
                     or "rt_pool_bytes=" + str(expected_pool_bytes) not in after_rejection
                     or "rt_active_bytes=" + str(expected_active_bytes) not in after_rejection):
                 raise RuntimeError("Rejected allocation changed shared GPU budget accounting: " + after_rejection)
+            self.log("ResourceManager snapshot at GPU budget limit: " + after_rejection)
             self.log("Успех: общий лимит 128 MiB учитывает активный FBO (49 MiB) и FBO-пул (16 MiB); запрос ещё 64 MiB отклонён до GPU-аллокации, статистика не изменилась.")
             delete(budget_texture)
 
@@ -1672,6 +1674,7 @@ class ChatWallEngineDiagnostics(object):
                 (Integer(renderer_id), Long(probe)), (INT_CLASS, LONG_CLASS)))
             if "rt_pool_count=4" not in stats or "rt_pool_bytes=" not in stats:
                 raise RuntimeError("Render-target pool bound was not enforced: " + stats)
+            self.log("ResourceManager snapshot after bounded-pool test: " + stats)
             delete(probe)
             self.log("Успех: FBO переиспользуется без повторной GPU-аллокации; пул ограничен 4 буферами / 32 MiB, статистика учитывает активные и кэшированные render targets.")
             self._status = "Успех: render-target pooling, exact-size reuse and bounded GPU memory cache."
