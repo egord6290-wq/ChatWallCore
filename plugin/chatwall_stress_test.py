@@ -2054,13 +2054,15 @@ class StressTestSession(object):
                 "context_loss_validation": context_loss_validation,
                 "elapsed_seconds": elapsed,
                 "failure_message": failure_message,
+                "failures": 1 if suite_status == "FAIL" else 0,
             }
             self.egl_recovery_summaries.append(summary)
-            self.report("SUMMARY", "EGL_RECOVERY_SUMMARY profile=%s suite=%s probes=%d/%d probe_frames=%d total_frames=%d context_losses=%d surface_losses=%d recovery_attempts=%d recovery_successes=%d recovery_failures=%d context_loss_validation=%s elapsed=%.2fs" % (
+            self.report("SUMMARY", "EGL_RECOVERY_SUMMARY profile=%s suite=%s checks=%d/%d probe_frames=%d total_frames=%d context_losses=%d surface_losses=%d recovery_attempts=%d recovery_successes=%d recovery_failures=%d failures=%d context_loss_validation=%s elapsed=%.2fs" % (
                 profile_label, suite_status, probes_completed, probe_limit,
                 probe_frames_presented, frames_presented, context_losses,
                 surface_losses, recovery_attempts, recovery_successes,
-                recovery_failures, context_loss_validation, elapsed,
+                recovery_failures, 1 if suite_status == "FAIL" else 0,
+                context_loss_validation, elapsed,
             ))
             with self.lock:
                 self.egl_recovery_active = False
@@ -2740,7 +2742,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             for item in summaries:
                 summary_lines.extend((
                     "Profile: %s | Suite: %s" % (item["profile"], item["suite_status"]),
-                    "Probes: %d/%d | Probe frames: %d | Total frames: %d" % (
+                    "Checks: %d/%d | Probe frames: %d | Total frames: %d" % (
                         item["probes_completed"], item["probe_limit"],
                         item["probe_frames_presented"], item["frames_presented"],
                     ),
@@ -2751,6 +2753,7 @@ class ChatWallStressTestPlugin(BasePlugin):
                         item["recovery_attempts"], item["recovery_successes"],
                         item["recovery_failures"],
                     ),
+                    "Failures: %d" % item["failures"],
                     "EGL_CONTEXT_LOST validation: %s | Elapsed: %.2fs" % (
                         item["context_loss_validation"], item["elapsed_seconds"],
                     ),
