@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build13"
-__build_marker__ = "20261212-shader-lab-pipeline-recovery-002"
+__version__ = "0.3.0-custom-shader-build14"
+__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -210,6 +210,10 @@ class ShaderLabSession(object):
         self.pipeline_output_target_id = 0
         self.pipeline_last_cleanup_ok = True
         self.pipeline_injected_failure_observed = False
+        self.pipeline_resize_soak_active = False
+        self.surface_resize_event = threading.Event()
+        self.surface_size_revision = 0
+        self.surface_resize_error = None
         self.custom_shader_amount = 0.5
         self.custom_shader_parameter_revision = 0
         self.custom_shader_render_pending = False
@@ -329,7 +333,14 @@ class ShaderLabSession(object):
 
     def on_surface_size_changed(self, width, height):
         self.log("Surface size changed: %dx%d" % (int(width), int(height)))
-        self.enqueue(self._render)
+        with self.lock:
+            self.surface_width = int(width)
+            self.surface_height = int(height)
+            self.surface_size_revision += 1
+            resize_test_active = self.pipeline_resize_soak_active
+            self.surface_resize_event.set()
+        if not resize_test_active:
+            self.enqueue(self._render)
 
     def on_surface_destroyed(self):
         self.log("Surface destroyed callback")
@@ -629,6 +640,125 @@ class ShaderLabSession(object):
                  (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
                   self.texture_id, self.custom_shader_target_id))
 
+    def _resize_texture_view_width_worker(self, fraction):
+        if self.texture_view is None:
+            raise RuntimeError("Pipeline resize soak requires an attached TextureView")
+        fraction = float(fraction)
+        if fraction <= 0.0 or fraction > 1.0:
+            raise ValueError("TextureView width fraction must be in (0, 1]")
+        previous_revision = int(self.surface_size_revision)
+        self.surface_resize_error = None
+        self.surface_resize_event.clear()
+
+        def apply_resize():
+            try:
+                view = self.texture_view
+                if view is None:
+                    raise RuntimeError("TextureView disappeared during resize")
+                parent = view.getParent()
+                parent_width = int(parent.getWidth()) if parent is not None else int(view.getWidth())
+                if parent_width <= 0:
+                    raise RuntimeError("TextureView parent has no measured width")
+                params = view.getLayoutParams()
+                params.width = -1 if fraction >= 0.999 else max(1, int(parent_width * fraction))
+                view.setLayoutParams(params)
+            except Exception as error:
+                self.surface_resize_error = str(error)
+                self.surface_resize_event.set()
+
+        run_on_ui_thread(apply_resize)
+        if not self.surface_resize_event.wait(5.0):
+            raise RuntimeError("Timed out waiting for TextureView Surface size callback")
+        if self.surface_resize_error:
+            raise RuntimeError("TextureView resize request failed: " + self.surface_resize_error)
+        if int(self.surface_size_revision) <= previous_revision:
+            raise RuntimeError("TextureView resize did not produce a new Surface size callback")
+        return int(self.surface_width), int(self.surface_height)
+
+    def run_custom_shader_pipeline_resize_soak(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_pipeline_resize_soak_worker)
+
+    def _run_custom_shader_pipeline_resize_soak_worker(self):
+        cycles = 12
+        resize_plan = {
+            3: 0.72,
+            6: 0.88,
+            9: 0.64,
+            12: 1.0,
+        }
+        completed = 0
+        resize_count = 0
+        started = time.perf_counter()
+        original_width = int(self.surface_width)
+        original_height = int(self.surface_height)
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0 or self.texture_view is None:
+                raise RuntimeError("Pipeline Resize & Soak requires an attached GLES Surface")
+            with self.lock:
+                self.pipeline_resize_soak_active = True
+            self.log("Shader Pipeline Resize & Soak started: cycles=%d passes=%d planned_surface_resizes=%d" %
+                     (cycles, cycles * 3, len(resize_plan)))
+
+            for cycle in range(1, cycles + 1):
+                if cycle in resize_plan:
+                    previous_width = int(self.surface_width)
+                    width, height = self._resize_texture_view_width_worker(resize_plan[cycle])
+                    if width == previous_width:
+                        raise RuntimeError("Surface width did not change at resize cycle %d: width=%d" %
+                                           (cycle, width))
+                    resize_count += 1
+                    self.log("PIPELINE SURFACE RESIZE %d/%d PASS: cycle=%d width=%d height=%d revision=%d" %
+                             (resize_count, len(resize_plan), cycle, width, height,
+                              self.surface_size_revision))
+                    # The callback suppresses its ordinary queued render while
+                    # this worker owns the test; present synchronously here.
+                    self._render()
+
+                previous_preview = int(self.pipeline_output_target_id)
+                if not self._run_custom_shader_pipeline_validation(release_busy=False):
+                    raise RuntimeError("Pipeline validation failed during soak cycle %d" % cycle)
+                current_preview = int(self.pipeline_output_target_id)
+                if current_preview <= 0 or current_preview == previous_preview:
+                    raise RuntimeError("Soak cycle %d did not replace the previous preview target" % cycle)
+                if not self.pipeline_last_cleanup_ok:
+                    raise RuntimeError("Descriptor/temporary/previous-preview cleanup failed at cycle %d" % cycle)
+                completed += 1
+                self.log("PIPELINE SOAK CYCLE %d/%d PASS: passes=3 previous_preview=%d new_preview=%d cleanup_ok=true" %
+                         (cycle, cycles, previous_preview, current_preview))
+
+            if completed != cycles or resize_count != len(resize_plan):
+                raise RuntimeError("Pipeline soak ended with incomplete cycle or resize counts")
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            self.log("SHADER PIPELINE RESIZE & SOAK PASS: cycles=%d passes=%d surface_resizes=%d preview_replacements=%d cleanup_ok=true elapsed_ms=%.2f final_surface=%dx%d" %
+                     (completed, completed * 3, resize_count, completed, elapsed_ms,
+                      self.surface_width, self.surface_height))
+            self.set_status("Pipeline Resize & Soak · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Shader Pipeline Resize & Soak FAILED", error)
+            self.set_status("Pipeline Resize & Soak · FAIL")
+        finally:
+            # Restore the TextureView to its original match-parent width before
+            # allowing the normal size callback to enqueue a render.
+            if self.texture_view is not None and self.session_id > 0:
+                try:
+                    self._resize_texture_view_width_worker(1.0)
+                except Exception as error:
+                    self.log("WARNING: TextureView width restore failed: " + str(error))
+            with self.lock:
+                self.pipeline_resize_soak_active = False
+                self.texture_benchmark_running = False
+            if self.session_id > 0 and not self.closed:
+                try:
+                    self._render()
+                except Exception as error:
+                    self.log("WARNING: final post-soak frame failed: " + str(error))
+            self.log("Pipeline Resize & Soak cleanup: original_surface=%dx%d current_surface=%dx%d completed_cycles=%d" %
+                     (original_width, original_height, self.surface_width, self.surface_height, completed))
+
     def run_custom_shader_pipeline_validation(self):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
@@ -792,8 +922,17 @@ void main() {
             target_a = 0
             if original_pipeline_target > 0 and original_pipeline_target != self.pipeline_output_target_id:
                 try:
-                    self._future("delete_texture", Integer(self.renderer_id), Long(original_pipeline_target))
+                    previous_released = bool(self._future(
+                        "delete_texture", Integer(self.renderer_id), Long(original_pipeline_target)))
+                    if not previous_released:
+                        cleanup_ok = False
+                        self.log("WARNING: previous pipeline preview target release rejected: id=%d error=%s" %
+                                 (original_pipeline_target, self._read_last_error()))
+                    else:
+                        self.log("Pipeline previous preview cleanup: id=%d released=true" %
+                                 original_pipeline_target)
                 except Exception as error:
+                    cleanup_ok = False
                     self.log("WARNING: previous pipeline preview target release failed: " + str(error))
             completed = True
             self.log("SHADER PIPELINE VALIDATION PASS: passes=3 order=invert->sepia->grayscale ping_pong=2 source_immutable=true format=RGBA8 alpha=preserved output_texture=%d" %
@@ -2442,6 +2581,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_lifecycle, "Shader Lifecycle & Stability", session.run_custom_shader_lifecycle_stability_test)
             add_custom_button(custom_shader_actions_pipeline, "Shader Pipeline Validation · 3 passes", session.run_custom_shader_pipeline_validation)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
+            add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
