@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build8"
-__build_marker__ = "20261211-shader-lab-failure-recovery-001"
+__version__ = "0.3.0-custom-shader-build9"
+__build_marker__ = "20261211-shader-lab-lifecycle-stability-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -212,6 +212,9 @@ class ShaderLabSession(object):
         self.custom_shader_value_label = None
         self.custom_editor_dialog = None
         self.surface = None
+        self.surface_texture = None
+        self.surface_width = 0
+        self.surface_height = 0
         self.bitmap = None
         self.texture_view = None
         self.status_view = None
@@ -331,6 +334,9 @@ class ShaderLabSession(object):
             self.worker.join(5.0)
         else:
             completed.wait(5.0)
+        self.surface_texture = None
+        self.surface_width = 0
+        self.surface_height = 0
         return True
 
     def _attach_and_render(self, surface_texture, width, height):
@@ -339,6 +345,9 @@ class ShaderLabSession(object):
         self.log("Attaching renderer to Surface")
         if self.session_id > 0 or self.surface is not None:
             self._detach_surface_worker()
+        self.surface_texture = surface_texture
+        self.surface_width = int(width)
+        self.surface_height = int(height)
         Surface = _J("android.view.Surface")
         surface = Surface(surface_texture)
         try:
@@ -715,6 +724,135 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         self._render()
         self.log("FAILURE & RECOVERY PASS: compile failure, missing-uniform rejection, revision recovery, queued-render cancellation, unregister and normal rendering")
         self.set_status("Shader Failure & Recovery · PASS")
+
+    def run_custom_shader_lifecycle_stability_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_lifecycle_stability_test)
+
+    def _run_custom_shader_lifecycle_stability_test(self):
+        if self.session_id <= 0 or self.texture_id <= 0 or self.surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Lifecycle test requires an attached TextureView Surface")
+
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_effect = self.effect
+        surface_texture = self.surface_texture
+        surface_width = int(self.surface_width)
+        surface_height = int(self.surface_height)
+        initial_session_id = int(self.session_id)
+        cycles = 5
+        session_recreations = 3
+        revisions = []
+        completed = False
+
+        self.log("Shader Lifecycle & Stability test started: registrations=%d surface_recreations=%d" %
+                 (cycles, session_recreations))
+        try:
+            with self.lock:
+                self.effect = "normal"
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+
+            # Alternate two known-good programs. Every registration is followed
+            # by multiple live parameter values, a draw, and an explicit release.
+            presets = (
+                (_CUSTOM_GLES2_SOURCE, _CUSTOM_GLES3_SOURCE, "invert"),
+                (_CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE, "sepia_vignette"),
+            )
+            parameter_values = (0.0, 0.35, 0.70, 1.0)
+            for cycle in range(1, cycles + 1):
+                source2, source3, preset_name = presets[(cycle - 1) % len(presets)]
+                self.custom_shader_gles2_source = source2
+                self.custom_shader_gles3_source = source3
+                self.custom_shader_amount = 0.5
+                with self.lock:
+                    self.effect = "custom_shader"
+                self._register_custom_shader_worker()
+                shader_id = int(self.custom_shader_id)
+                revision = int(self.custom_shader_revision)
+                revisions.append(revision)
+                for amount in parameter_values:
+                    self.custom_shader_amount = amount
+                    self._prepare_custom_shader()
+                    self._render()
+                self._unregister_custom_shader_worker()
+                still_present = bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id),
+                    Long(shader_id), Integer(revision)))
+                if still_present:
+                    raise RuntimeError("Unregistered shader remained discoverable: id=%d revision=%d" %
+                                       (shader_id, revision))
+                self.log("Lifecycle shader cycle %d/%d PASS: preset=%s id=%d revision=%d parameter_updates=%d unregister_lookup=absent" %
+                         (cycle, cycles, preset_name, shader_id, revision, len(parameter_values)))
+
+            # Keep a valid descriptor active while repeatedly detaching and
+            # recreating the EGL Surface session on the same live TextureView.
+            self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
+            self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
+            self.custom_shader_amount = 0.5
+            with self.lock:
+                self.effect = "custom_shader"
+            self._register_custom_shader_worker()
+            self._prepare_custom_shader()
+            self._render()
+
+            for cycle in range(1, session_recreations + 1):
+                previous_session = int(self.session_id)
+                previous_renderer = int(self.renderer_id)
+                self.log("Lifecycle Surface cycle %d/%d: detaching active shader id=%d revision=%d session_id=%d" %
+                         (cycle, session_recreations, self.custom_shader_id,
+                          self.custom_shader_revision, previous_session))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.texture_id != 0 or self.custom_shader_id != 0:
+                    raise RuntimeError("Surface detach left session-owned handles alive")
+                self._attach_and_render(surface_texture, surface_width, surface_height)
+                if self.session_id <= 0 or self.session_id == previous_session:
+                    raise RuntimeError("EGL session was not recreated after detach")
+                if self.renderer_id != previous_renderer:
+                    raise RuntimeError("Renderer identity changed during Surface-only recreation")
+                if self.effect != "custom_shader":
+                    raise RuntimeError("Custom shader mode was not preserved across Surface recreation")
+                self._prepare_custom_shader()
+                self._render()
+                self.log("Lifecycle Surface cycle %d/%d PASS: old_session=%d new_session=%d renderer_id=%d shader_revision=%d" %
+                         (cycle, session_recreations, previous_session,
+                          self.session_id, self.renderer_id, self.custom_shader_revision))
+
+            completed = True
+            self.log("SHADER LIFECYCLE & STABILITY PASS: registrations=%d revisions=%s parameter_updates_per_registration=%d surface_recreations=%d initial_session=%d final_session=%d renderer_id=%d" %
+                     (cycles, ",".join(str(value) for value in revisions),
+                      len(parameter_values), session_recreations, initial_session_id,
+                      self.session_id, self.renderer_id))
+            self.set_status("Shader Lifecycle & Stability · PASS")
+        finally:
+            # Restore the user's pre-test shader/effect even if a diagnostic
+            # assertion fails. Never leave a temporary descriptor registered.
+            try:
+                if self.session_id <= 0 and surface_texture is not None and not self.closed:
+                    self._attach_and_render(surface_texture, surface_width, surface_height)
+                if self.custom_shader_id > 0:
+                    self._unregister_custom_shader_worker()
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+                if self.session_id > 0 and original_effect == "custom_shader":
+                    self._register_custom_shader_worker()
+                if self.session_id > 0:
+                    self._render()
+            except Exception as cleanup_error:
+                self.log("WARNING: lifecycle test state restoration failed: " + str(cleanup_error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("SHADER LIFECYCLE & STABILITY INCOMPLETE: inspect the first ERROR above")
 
     def _schedule_custom_shader_render_locked(self):
         self.custom_shader_parameter_revision += 1
@@ -1615,6 +1753,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_presets.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_tests = LinearLayout(activity)
             custom_shader_actions_tests.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_lifecycle = LinearLayout(activity)
+            custom_shader_actions_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -1875,10 +2015,12 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_secondary, "Снять регистрацию", session.unregister_custom_shader)
             add_custom_button(custom_shader_actions_presets, "Сепия + виньетка", session.load_sepia_vignette_preset)
             add_custom_button(custom_shader_actions_tests, "Проверка ошибок GLSL и восстановления", session.run_custom_shader_failure_recovery_test)
+            add_custom_button(custom_shader_actions_lifecycle, "Shader Lifecycle & Stability", session.run_custom_shader_lifecycle_stability_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_tests, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_lifecycle, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
