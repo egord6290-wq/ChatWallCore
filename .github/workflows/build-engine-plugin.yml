@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -97,18 +97,22 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
-          grep -q '0.44.0-resource-pool-diagnostics-build2' build/plugin/ChatWallEngine.plugin
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine.plugin
-          grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine.plugin
+          grep -q '0.44.1-resource-pool-soak-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '20261212-resource-pool-soak-001' build/plugin/ChatWallEngine.plugin
+          python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
+          grep -q 'Render Target Pool Soak · 120 циклов' build/plugin/ChatWallEngine.plugin
+          grep -q 'RENDER_TARGET_POOL_SOAK PASS:' build/plugin/ChatWallEngine.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.0-resource-pool-diagnostics-build2
-          path: build/plugin/ChatWallEngine.plugin
+          name: ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001
+          path: build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           if-no-files-found: error
           retention-days: 30
