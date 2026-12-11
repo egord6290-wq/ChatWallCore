@@ -2407,29 +2407,22 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
         captured = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try:
-            pixel_copy = Class.forName(String("android.view.PixelCopy"))
-            listener_type = Class.forName(
-                String("android.view.PixelCopy$OnPixelCopyFinishedListener")
-            )
-            surface_view_type = Class.forName(String("android.view.SurfaceView"))
-            bitmap_type = Class.forName(String("android.graphics.Bitmap"))
-            handler_type = Class.forName(String("android.os.Handler"))
-            request = pixel_copy.getMethod(
-                String("request"), surface_view_type, bitmap_type,
-                listener_type, handler_type
-            )
-            success_code = int(pixel_copy.getField(String("SUCCESS")).getInt(None))
+            # Resolve PixelCopy only when this Android 8+ test is requested;
+            # the rest of NativeTest remains loadable on older Android releases.
+            from android.view import PixelCopy
+
+            success_code = int(PixelCopy.SUCCESS)
             completed = threading.Event()
             result = {"code": -1}
 
-            class CopyListener(dynamic_proxy(listener_type)):
+            class CopyListener(dynamic_proxy(PixelCopy.OnPixelCopyFinishedListener)):
                 def onPixelCopyFinished(self, copy_result):
                     result["code"] = int(copy_result)
                     completed.set()
 
             listener = CopyListener()
-            request.invoke(
-                None, view, captured, listener, Handler(Looper.getMainLooper())
+            PixelCopy.request(
+                view, captured, listener, Handler(Looper.getMainLooper())
             )
             if not completed.wait(8.0):
                 raise RuntimeError("PixelCopy timed out while sampling the EGL Surface")
