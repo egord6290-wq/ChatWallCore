@@ -42,10 +42,10 @@ jobs:
           cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --config Release --parallel 2
           test -s build/native/libwlc_graphics.so
-          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build1'
+          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build2'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.4-resource-pool-diagnostics-build1-${{ matrix.abi }}
+          name: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -81,13 +81,13 @@ jobs:
       - name: Download native ABI libraries
         uses: actions/download-artifact@v4
         with:
-          pattern: ChatWallNative-0.36.4-resource-pool-diagnostics-build1-*
+          pattern: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-*
           path: build/native-download
       - name: Assemble native ABI bundle
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-download/ChatWallNative-0.36.4-resource-pool-diagnostics-build1-$abi/libwlc_graphics.so"
+            source="build/native-download/ChatWallNative-0.36.4-resource-pool-diagnostics-build2-$abi/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
@@ -100,7 +100,7 @@ jobs:
           python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine.plugin
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
-          grep -q '0.44.0-resource-pool-diagnostics-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.44.0-resource-pool-diagnostics-build2' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine.plugin
@@ -108,7 +108,7 @@ jobs:
           grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.0-resource-pool-diagnostics-build1
+          name: ChatWallEngine-0.44.0-resource-pool-diagnostics-build2
           path: build/plugin/ChatWallEngine.plugin
           if-no-files-found: error
           retention-days: 30
