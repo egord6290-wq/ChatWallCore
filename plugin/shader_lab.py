@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build2"
+__version__ = "0.3.0-custom-shader-build3"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -178,6 +178,11 @@ class ShaderLabSession(object):
         self.texture_id = 0
         self.blur_texture_id = 0
         self.blur_ready = False
+        self.blur_radius = 8
+        self.blur_revision = 0
+        self.blur_render_pending = False
+        self.blur_seekbar = None
+        self.blur_value_label = None
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
         self.color_adjust_preset = "neutral"
@@ -366,19 +371,21 @@ class ShaderLabSession(object):
             if self.blur_texture_id <= 0:
                 raise RuntimeError("Gaussian blur test texture allocation failed")
             self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
-        # Restore the original pixels before each first attempt. If a previous
-        # blur operation failed part-way through, a retry must not blur its output.
+        # Always restore the original calibration image before changing radius.
+        # blur_texture operates in-place and runs the Engine's separable GPU passes;
+        # uploading the source prevents cumulative blur across slider updates.
         uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
                                      Long(self.blur_texture_id), self.bitmap))
         if not uploaded:
             raise RuntimeError("Gaussian blur source upload failed: " + self._read_last_error())
+        radius = int(self.blur_radius)
         blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
-                                    Long(self.blur_texture_id), Integer(16)))
+                                    Long(self.blur_texture_id), Integer(radius)))
         if not blurred:
             raise RuntimeError("Gaussian blur failed: " + self._read_last_error())
         self.blur_ready = True
-        self.log("Gaussian blur completed: texture_id=%d radius=16 (two separable iterations)" %
-                 self.blur_texture_id)
+        self.log("Gaussian blur completed: texture_id=%d radius=%d passes=separable-engine" %
+                 (self.blur_texture_id, radius))
 
     def _prepare_effects_chain(self):
         if self.effects_output_target_id <= 0:
@@ -730,6 +737,43 @@ class ShaderLabSession(object):
         self.log("Frame presented; effect=%s; texture_id=%d" % (
             self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
+
+    def _schedule_blur_render_locked(self):
+        self.blur_revision += 1
+        self.blur_ready = False
+        if not self.blur_render_pending:
+            self.blur_render_pending = True
+            self.ops.put((self._render_blur_latest, ()))
+
+    def _render_blur_latest(self):
+        # Coalesce rapid radius changes so the render worker only processes the
+        # latest requested radius rather than building a backlog of GPU passes.
+        while True:
+            with self.lock:
+                if self.closed or self.effect != "gaussian_blur":
+                    self.blur_render_pending = False
+                    return
+                revision = self.blur_revision
+            try:
+                self._render()
+            except Exception:
+                with self.lock:
+                    self.blur_render_pending = False
+                raise
+            with self.lock:
+                if self.closed or self.effect != "gaussian_blur" or revision == self.blur_revision:
+                    self.blur_render_pending = False
+                    return
+
+    def set_gaussian_blur_radius(self, radius):
+        radius = max(1, min(32, int(radius)))
+        with self.lock:
+            if self.closed:
+                return
+            self.blur_radius = radius
+            self.effect = "gaussian_blur"
+            self._schedule_blur_render_locked()
+        self.set_status("Gaussian Blur · radius %d" % radius)
 
     def _schedule_color_adjust_render_locked(self):
         self.color_adjust_revision += 1
@@ -1186,6 +1230,40 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
+
+            blur_heading = TextView(activity)
+            blur_heading.setText(String("Gaussian Blur · радиус размытия"))
+            blur_heading.setTextSize(13)
+            blur_heading.setPadding(0, 8, 0, 2)
+            controls.addView(blur_heading, LayoutParams(-1, -2))
+
+            blur_row = LinearLayout(activity)
+            blur_row.setOrientation(LinearLayout.HORIZONTAL)
+            blur_row.setPadding(0, dp(1), 0, dp(1))
+            blur_label = TextView(activity)
+            blur_label.setText(String("Radius"))
+            blur_label.setTextSize(12)
+            blur_label.setGravity(16)
+            blur_row.addView(blur_label, LayoutParams(dp(92), dp(40)))
+            blur_seekbar = SeekBar(activity)
+            blur_seekbar.setMax(31)
+            blur_seekbar.setProgress(7)
+            blur_row.addView(blur_seekbar, LayoutParams(0, dp(40), 1.0))
+            blur_value = TextView(activity)
+            blur_value.setTextSize(12)
+            blur_value.setGravity(17)
+            blur_value.setText(String("8"))
+            blur_row.addView(blur_value, LayoutParams(dp(48), dp(40)))
+            def on_blur_radius(progress):
+                radius = int(progress) + 1
+                blur_value.setText(String(str(radius)))
+                session.set_gaussian_blur_radius(radius)
+            blur_callback = _SeekBarChange(on_blur_radius)
+            session.seek_callbacks.append(blur_callback)
+            blur_seekbar.setOnSeekBarChangeListener(blur_callback)
+            session.blur_seekbar = blur_seekbar
+            session.blur_value_label = blur_value
+            controls.addView(blur_row, LayoutParams(-1, -2))
             def add_color_preset_button(label, preset):
                 button = Button(activity)
                 button.setText(String(label))
@@ -1401,7 +1479,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain, Color Adjust и пользовательские GLSL ES 1.00/3.00 с параметром amount. Требуется ChatWallEngine с Custom Shader Runtime API.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur с радиусом 1–32, Effects chain, Color Adjust и пользовательские GLSL ES 1.00/3.00 с параметром amount. Требуется ChatWallEngine с Custom Shader Runtime API.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
