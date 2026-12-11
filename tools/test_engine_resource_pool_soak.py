@@ -36,7 +36,8 @@ def main():
 
     soak = ast.get_source_segment(source, methods["_run_render_target_pool_soak_test"])
     assert "cycles = 120" in soak
-    assert "expected_reuses = (cycle - 1) * 4" in soak
+    assert "expected_reuses = cycle * 4" in soak
+    assert 'final_values["rt_reuses"] != (cycles - 1) * 4' in soak
     assert "pressure_cycles = cycles // 10" in soak
     assert "stable_sizes" in soak and "pressure_sizes" in soak
     assert "rt_allocations" in soak and "rt_reuses" in soak
