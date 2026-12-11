@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.2-egl-visual-sync-build1"
-__build_marker__ = "20261211-stress-egl-visual-sync-001"
+__version__ = "0.7.3-egl-recovery-extended-build1"
+__build_marker__ = "20261211-stress-egl-recovery-extended-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -43,6 +43,8 @@ _EGL_RECOVERY_PROBES = 120
 _EGL_RECOVERY_INTERVAL_SECONDS = 1.0
 _EGL_RECOVERY_MAX_DURATION_SECONDS = 180
 _EGL_RECOVERY_MAX_RECOVERIES = 4
+_EGL_RECOVERY_EXTENDED_PROBES = 600
+_EGL_RECOVERY_EXTENDED_MAX_DURATION_SECONDS = 660
 _EGL_CONTEXT_RECREATE_CYCLES = 3
 _EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS = 90
 _EGL_SESSION_READY = 0
@@ -1840,6 +1842,18 @@ class StressTestSession(object):
         return loss_name
 
     def request_egl_recovery_stress(self):
+        self._queue_egl_recovery_stress(
+            _EGL_RECOVERY_PROBES, _EGL_RECOVERY_MAX_DURATION_SECONDS, "standard",
+        )
+
+    def request_egl_recovery_extended_stress(self):
+        self._queue_egl_recovery_stress(
+            _EGL_RECOVERY_EXTENDED_PROBES,
+            _EGL_RECOVERY_EXTENDED_MAX_DURATION_SECONDS,
+            "extended",
+        )
+
+    def _queue_egl_recovery_stress(self, probes, max_duration, profile):
         with self.lock:
             if self.egl_recovery_queued or self.egl_recovery_active:
                 self.log("EGL_RECOVERY", "EGL Recovery Stress ignored: suite is already queued/running.")
@@ -1869,9 +1883,14 @@ class StressTestSession(object):
                 self.set_status("EGL Recovery недоступен · Surface невалидна")
                 return
             self.egl_recovery_queued = True
-            self.ops.put((self._run_egl_recovery_stress, ()))
+            self.ops.put((self._run_egl_recovery_stress, (int(probes), int(max_duration), str(profile))))
 
-    def _run_egl_recovery_stress(self):
+    def _run_egl_recovery_stress(self, probe_limit=_EGL_RECOVERY_PROBES,
+                                 duration_limit=_EGL_RECOVERY_MAX_DURATION_SECONDS,
+                                 profile="standard"):
+        probe_limit = max(1, int(probe_limit))
+        duration_limit = max(1, int(duration_limit))
+        profile_label = "EGL Loss Recovery Extended" if str(profile) == "extended" else "EGL Loss Recovery Stress"
         with self.lock:
             self.egl_recovery_queued = False
             if self.closed:
@@ -1879,11 +1898,11 @@ class StressTestSession(object):
             self.egl_recovery_active = True
             self.egl_recovery_started_at = time.time()
 
-        if "EGL Loss Recovery Stress" not in self.suites_run:
-            self.suites_run.append("EGL Loss Recovery Stress")
-        self.log("STAGE", "EGL Loss Recovery Stress started: probes=%d interval=%.1fs max_duration=%ds max_recoveries=%d" % (
-            _EGL_RECOVERY_PROBES, _EGL_RECOVERY_INTERVAL_SECONDS,
-            _EGL_RECOVERY_MAX_DURATION_SECONDS, _EGL_RECOVERY_MAX_RECOVERIES,
+        if profile_label not in self.suites_run:
+            self.suites_run.append(profile_label)
+        self.log("STAGE", "%s started: probes=%d interval=%.1fs max_duration=%ds max_recoveries=%d" % (
+            profile_label, probe_limit, _EGL_RECOVERY_INTERVAL_SECONDS,
+            duration_limit, _EGL_RECOVERY_MAX_RECOVERIES,
         ))
         self.report("INFO", "Passive event-driven test: no synthetic EGL/GL context loss is injected. Only Engine-reported terminal session states count.")
         self.report("MANUAL", "Keep the diagnostic window open. A Surface detach/recreate alone is not counted as EGL_CONTEXT_LOST.")
@@ -1893,7 +1912,7 @@ class StressTestSession(object):
         surface_losses = 0
         recoveries = 0
         started = self.egl_recovery_started_at
-        self.set_egl_progress(0, _EGL_RECOVERY_PROBES, 0, 0, 0, 0, "STARTING · ожидание событий Engine")
+        self.set_egl_progress(0, probe_limit, 0, 0, 0, 0, "STARTING · ожидание событий Engine")
 
         def recover_if_lost(state, stage):
             nonlocal context_losses, surface_losses, recoveries, frames_presented
@@ -1904,27 +1923,27 @@ class StressTestSession(object):
             else:
                 raise RuntimeError("Unexpected recovery state %d at %s." % (state, stage))
             recoveries += 1
-            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+            self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                   context_losses, surface_losses, recoveries, "RECOVERING · " + ("EGL_CONTEXT_LOST" if state == _EGL_SESSION_CONTEXT_LOST else "EGL_SURFACE_LOST"))
             loss_name = self._recover_egl_session(recoveries, state)
             frames_presented += 1
             self.report("PASS", "Recovery event %d: %s recovered at %s." % (
                 recoveries, loss_name, stage,
             ))
-            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+            self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                   context_losses, surface_losses, recoveries, "READY · восстановление завершено")
             if recoveries > _EGL_RECOVERY_MAX_RECOVERIES:
                 raise RuntimeError("Recovery event ceiling exceeded (%d); last event was recovered before stopping." % _EGL_RECOVERY_MAX_RECOVERIES)
 
         try:
-            for probe_index in range(1, _EGL_RECOVERY_PROBES + 1):
+            for probe_index in range(1, probe_limit + 1):
                 if self.closed:
                     raise RuntimeError("EGL Recovery Stress cancelled by window close.")
                 elapsed = time.time() - started
-                if elapsed >= _EGL_RECOVERY_MAX_DURATION_SECONDS:
+                if elapsed >= duration_limit:
                     break
 
-                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                       context_losses, surface_losses, recoveries,
                                       "CHECKING · проверка сессии перед кадром")
                 state = self._read_egl_session_state()
@@ -1953,21 +1972,21 @@ class StressTestSession(object):
                     raise RuntimeError("Frame failed while Engine session remained READY: " + str(frame_error))
 
                 probes_completed += 1
-                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                       context_losses, surface_losses, recoveries, "READY · кадр успешно представлен")
                 if probes_completed % 20 == 0:
                     self.report("PASS", "EGL probe checkpoint %d/%d; frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d." % (
-                        probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                        probes_completed, probe_limit, frames_presented,
                         context_losses, surface_losses, recoveries,
                     ))
-                if probe_index < _EGL_RECOVERY_PROBES:
+                if probe_index < probe_limit:
                     if self.closed:
                         raise RuntimeError("EGL Recovery Stress cancelled before cooldown.")
                     time.sleep(_EGL_RECOVERY_INTERVAL_SECONDS)
 
             elapsed = time.time() - started
             self.report("INFO", "EGL Recovery probe summary: probes=%d/%d frames_presented=%d context_loss_events=%d surface_loss_events=%d recoveries=%d elapsed=%.2fs." % (
-                probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                probes_completed, probe_limit, frames_presented,
                 context_losses, surface_losses, recoveries, elapsed,
             ))
             if context_losses > 0:
@@ -1978,20 +1997,20 @@ class StressTestSession(object):
                 self.report("INFO", "Surface-loss events were tracked separately (%d); they are not counted as EGL context-loss events." % surface_losses)
             if recoveries == 0:
                 self.report("PASS", "All observed Engine session states remained READY and %d probe frames were presented." % frames_presented)
-            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+            self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                   context_losses, surface_losses, recoveries,
                                   "COMPLETED · NOT EXERCISED" if context_losses == 0 else "COMPLETED · RECOVERY PASS")
-            self.log("STAGE", "EGL Loss Recovery Stress completed; only real Engine-reported loss events were counted.")
+            self.log("STAGE", "%s completed; only real Engine-reported loss events were counted." % profile_label)
         except Exception as error:
             if self.closed and "cancelled" in str(error).lower():
                 elapsed = time.time() - started
                 self.report("CANCELLED", "Window closed by user; probes=%d/%d frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d elapsed=%.2fs." % (
-                    probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                    probes_completed, probe_limit, frames_presented,
                     context_losses, surface_losses, recoveries, elapsed,
                 ))
                 self.log("STAGE", "EGL Loss Recovery Stress cancelled by window close; this is not an Engine failure.")
             else:
-                self.report("FAIL", "EGL Loss Recovery Stress failed: " + str(error))
+                self.report("FAIL", profile_label + " failed: " + str(error))
                 self.set_status("EGL Recovery Stress: ошибка — " + str(error))
                 raise
         finally:
@@ -2989,6 +3008,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             egl_recovery_stress.setOnClickListener(egl_recovery_callback)
             egl_recovery_controls.addView(egl_recovery_stress, LayoutParams(-1, -2))
 
+            egl_recovery_extended_controls = LinearLayout(activity)
+            egl_recovery_extended_controls.setOrientation(LinearLayout.HORIZONTAL)
+            egl_recovery_extended = Button(activity)
+            egl_recovery_extended.setText(String("EGL Recovery Extended · 10 мин"))
+            egl_recovery_extended.setAllCaps(False)
+            egl_recovery_extended_callback = _ButtonClick(session.request_egl_recovery_extended_stress)
+            session.click_callbacks.append(egl_recovery_extended_callback)
+            egl_recovery_extended.setOnClickListener(egl_recovery_extended_callback)
+            egl_recovery_extended_controls.addView(egl_recovery_extended, LayoutParams(-1, -2))
+
             root.addView(controls, LayoutParams(-1, -2))
 
             context_recreate_controls = LinearLayout(activity)
@@ -3004,6 +3033,7 @@ class ChatWallStressTestPlugin(BasePlugin):
             root.addView(context_recreate_controls, LayoutParams(-1, -2))
             root.addView(lifecycle_soak_controls, LayoutParams(-1, -2))
             root.addView(egl_recovery_controls, LayoutParams(-1, -2))
+            root.addView(egl_recovery_extended_controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
             root.addView(soak_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)

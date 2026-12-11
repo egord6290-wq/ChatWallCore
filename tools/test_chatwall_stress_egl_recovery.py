@@ -31,6 +31,8 @@ def main() -> None:
         "_EGL_RECOVERY_INTERVAL_SECONDS": 1.0,
         "_EGL_RECOVERY_MAX_DURATION_SECONDS": 180,
         "_EGL_RECOVERY_MAX_RECOVERIES": 4,
+        "_EGL_RECOVERY_EXTENDED_PROBES": 600,
+        "_EGL_RECOVERY_EXTENDED_MAX_DURATION_SECONDS": 660,
         "_EGL_SESSION_READY": 0,
         "_EGL_SESSION_SURFACE_LOST": 1,
         "_EGL_SESSION_CONTEXT_LOST": 2,
@@ -47,6 +49,8 @@ def main() -> None:
         "_read_egl_session_state",
         "_recover_egl_session",
         "request_egl_recovery_stress",
+        "request_egl_recovery_extended_stress",
+        "_queue_egl_recovery_stress",
         "_run_egl_recovery_stress",
     ):
         assert name in methods, "missing EGL recovery method: " + name
@@ -62,14 +66,18 @@ def main() -> None:
     assert "recover_surface" not in required_api_values
 
     request = ast.get_source_segment(source, methods["request_egl_recovery_stress"])
+    assert "_EGL_RECOVERY_PROBES" in request and '"standard"' in request
+    extended_request = ast.get_source_segment(source, methods["request_egl_recovery_extended_stress"])
+    assert "_EGL_RECOVERY_EXTENDED_PROBES" in extended_request and '"extended"' in extended_request
+    queue = ast.get_source_segment(source, methods["_queue_egl_recovery_stress"])
     for token in (
         'self.api.get("session_state")',
         'self.api.get("recover_surface")',
         "self.egl_recovery_queued",
         "self.egl_recovery_active",
-        "self.ops.put((self._run_egl_recovery_stress, ()))",
+        "int(probes), int(max_duration), str(profile)",
     ):
-        assert token in request, "EGL recovery request guard missing: " + token
+        assert token in queue, "EGL recovery request guard missing: " + token
 
     recover = ast.get_source_segment(source, methods["_recover_egl_session"])
     order = (
@@ -98,8 +106,8 @@ def main() -> None:
     run = methods["_run_egl_recovery_stress"]
     run_source = ast.get_source_segment(source, run)
     for token in (
-        "range(1, _EGL_RECOVERY_PROBES + 1)",
-        "_EGL_RECOVERY_MAX_DURATION_SECONDS",
+        "range(1, probe_limit + 1)",
+        "duration_limit",
         "_EGL_SESSION_SURFACE_LOST",
         "_EGL_SESSION_CONTEXT_LOST",
         "recover_if_lost",
@@ -117,7 +125,7 @@ def main() -> None:
         assert token in progress, "live EGL progress indicator missing: " + token
     for token in ("self.set_egl_progress(0,", "self.set_egl_progress(probes_completed,", "COMPLETED · NOT EXERCISED", "Window closed by user", "self.report(\"CANCELLED\""):
         assert token in run_source, "EGL progress/cancellation behavior missing: " + token
-    assert "self.report(\"FAIL\", \"EGL Loss Recovery Stress failed:" in run_source
+    assert 'self.report("FAIL", profile_label + " failed: " + str(error))' in run_source
 
     for name in (
         "request_texture_stress",
@@ -134,6 +142,8 @@ def main() -> None:
         )
 
     assert 'EGL Recovery · 120 проверок / 180с' in source
+    assert 'EGL Recovery Extended · 10 мин' in source
+    assert 'EGL Loss Recovery Extended' in source
     assert 'EGL LOSS RECOVERY' in source
     assert "GLES20." not in source and "GLES30." not in source
     assert "libwlc_graphics.so" not in source and "ChatWallCore.dex" not in source
