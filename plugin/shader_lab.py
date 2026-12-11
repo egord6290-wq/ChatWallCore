@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build22"
-__build_marker__ = "20261212-shader-lab-multipass-composition-002"
+__version__ = "0.3.0-custom-shader-build23"
+__build_marker__ = "20261212-shader-lab-multipass-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1728,6 +1728,51 @@ void main() {
                 self.texture_benchmark_running = False
             if not completed:
                 self.log("MULTI-PASS SHADER COMPOSITION INCOMPLETE: inspect the first ERROR above")
+        return bool(completed and cleanup_ok)
+
+    def run_custom_shader_multipass_soak_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multipass_soak_test)
+
+    def _run_custom_shader_multipass_soak_test(self):
+        cycles = 12
+        completed = 0
+        started = time.perf_counter()
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Multi-Pass Composition Soak requires an attached GLES session")
+            self.log("MULTI-PASS COMPOSITION SOAK STARTED: cycles=%d stages=3 replacement=true failure_probe=true recovery=true" % cycles)
+            for cycle in range(1, cycles + 1):
+                with self.lock:
+                    if self.closed:
+                        raise RuntimeError("Shader Lab session closed during Multi-Pass Soak")
+                    self.texture_benchmark_running = True
+                self.log("MULTI-PASS SOAK CYCLE %d/%d START" % (cycle, cycles))
+                passed = self._run_custom_shader_multipass_composition_test()
+                if not passed:
+                    raise RuntimeError("Composition lifecycle failed during soak cycle %d" % cycle)
+                if not self.pipeline_last_cleanup_ok:
+                    raise RuntimeError("Composition cleanup failed during soak cycle %d" % cycle)
+                completed += 1
+                self.log("MULTI-PASS SOAK CYCLE %d/%d PASS: valid_stage_executions=9 expected_failures=1 replacement=true recovery=true cleanup_ok=true retained_preview=%d" %
+                         (cycle, cycles, int(self.pipeline_output_target_id)))
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            self.log("MULTI-PASS SHADER COMPOSITION SOAK PASS: cycles=%d valid_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d cleanup_ok=true elapsed_ms=%.2f final_preview=%d" %
+                     (completed, completed * 9, completed, completed, completed,
+                      elapsed_ms, int(self.pipeline_output_target_id)))
+            self.set_status("Multi-Pass Composition Soak · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Multi-Pass Shader Composition Soak FAILED", error)
+            self.set_status("Multi-Pass Composition Soak · FAIL")
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
+            if completed != cycles:
+                self.log("MULTI-PASS SHADER COMPOSITION SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
+                         (completed, cycles))
 
     def run_custom_shader_multi_descriptor_test(self):
         with self.lock:
@@ -3161,6 +3206,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_surface_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_multi_descriptor = LinearLayout(activity)
             custom_shader_actions_multi_descriptor.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_multipass_soak = LinearLayout(activity)
+            custom_shader_actions_multipass_soak.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -3426,6 +3473,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
+            add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
@@ -3437,6 +3485,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_controls.addView(custom_shader_actions_pipeline, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_parameter_stress, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_surface_lifecycle, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_multipass_soak, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_multi_descriptor, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
