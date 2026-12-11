@@ -78,7 +78,7 @@ def main() -> None:
         '"recover_surface"',
         '"create_texture"',
         '"upload_bitmap"',
-        "self._read_egl_session_state()",
+        "recovered_state = self._read_egl_session_state()",
         'self._run_frame("egl-recovery-%d" % recovery_index)',
         'self._wait_visual_verification(',
     )
