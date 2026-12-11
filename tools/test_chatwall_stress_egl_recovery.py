@@ -113,7 +113,7 @@ def main() -> None:
     )
     assert "synthetic EGL/GL context loss is injected" in run_source
     progress = ast.get_source_segment(source, methods["set_egl_progress"])
-    for token in ("completed, total", "frames:", "context_losses", "surface_losses", "recoveries", "self.set_status(value)"):
+    for token in ("completed, total", "Кадры:", "context_losses", "surface_losses", "recoveries", "self.set_status(value)"):
         assert token in progress, "live EGL progress indicator missing: " + token
     for token in ("self.set_egl_progress(0,", "self.set_egl_progress(probes_completed,", "COMPLETED · NOT EXERCISED", "Window closed by user", "self.report(\"CANCELLED\""):
         assert token in run_source, "EGL progress/cancellation behavior missing: " + token
