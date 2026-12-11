@@ -1621,7 +1621,7 @@ void main() {
                 return source_id
 
             def publish_preview(candidate_id, label):
-                nonlocal retained_preview
+                nonlocal retained_preview, last_good_preview, last_good_effect
                 previous_id = int(self.pipeline_output_target_id)
                 previous_effect = self.effect
                 self.pipeline_output_target_id = int(candidate_id)
