@@ -269,6 +269,7 @@ int main() {
     WLC_CHECK(std::strstr(resourceStats, "rt_active_count=1") != nullptr);
     WLC_CHECK(std::strstr(resourceStats, "rt_active_render_target_bytes=16384") != nullptr);
     WLC_CHECK(std::strstr(resourceStats, "gpu_committed_bytes=16384") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "resource_scope=independent_handles_and_render_targets") != nullptr);
     WLC_CHECK(wlc_graphics_frame_begin(textureSession, 0, 0, 0, 0));
     WLC_CHECK(wlc_graphics_render_target_begin(textureSession, reusedTarget, 0, 0, 0, 0));
     WLC_CHECK(textureTrace.lastBeginFramebuffer != 0);
