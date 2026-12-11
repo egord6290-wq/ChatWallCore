@@ -209,6 +209,7 @@ class StressTestSession(object):
         self.egl_recovery_queued = False
         self.egl_recovery_active = False
         self.egl_recovery_started_at = 0.0
+        self.egl_recovery_summaries = []
         self.egl_context_recreate_queued = False
         self.egl_context_recreate_active = False
         self.egl_context_recreate_started_at = 0.0
@@ -1911,11 +1912,18 @@ class StressTestSession(object):
         context_losses = 0
         surface_losses = 0
         recoveries = 0
+        recovery_attempts = 0
+        recovery_successes = 0
+        recovery_failures = 0
+        probe_frames_presented = 0
+        suite_status = "RUNNING"
+        failure_message = ""
         started = self.egl_recovery_started_at
         self.set_egl_progress(0, probe_limit, 0, 0, 0, 0, "STARTING · ожидание событий Engine")
 
         def recover_if_lost(state, stage):
             nonlocal context_losses, surface_losses, recoveries, frames_presented
+            nonlocal recovery_attempts, recovery_successes, recovery_failures
             if state == _EGL_SESSION_CONTEXT_LOST:
                 context_losses += 1
             elif state == _EGL_SESSION_SURFACE_LOST:
@@ -1923,9 +1931,15 @@ class StressTestSession(object):
             else:
                 raise RuntimeError("Unexpected recovery state %d at %s." % (state, stage))
             recoveries += 1
+            recovery_attempts += 1
             self.set_egl_progress(probes_completed, probe_limit, frames_presented,
                                   context_losses, surface_losses, recoveries, "RECOVERING · " + ("EGL_CONTEXT_LOST" if state == _EGL_SESSION_CONTEXT_LOST else "EGL_SURFACE_LOST"))
-            loss_name = self._recover_egl_session(recoveries, state)
+            try:
+                loss_name = self._recover_egl_session(recoveries, state)
+            except Exception:
+                recovery_failures += 1
+                raise
+            recovery_successes += 1
             frames_presented += 1
             self.report("PASS", "Recovery event %d: %s recovered at %s." % (
                 recoveries, loss_name, stage,
@@ -1958,6 +1972,7 @@ class StressTestSession(object):
                 try:
                     self._run_frame("egl-recovery-probe-%d" % probe_index)
                     frames_presented += 1
+                    probe_frames_presented += 1
                 except Exception as error:
                     frame_error = error
 
@@ -1985,6 +2000,7 @@ class StressTestSession(object):
                     time.sleep(_EGL_RECOVERY_INTERVAL_SECONDS)
 
             elapsed = time.time() - started
+            suite_status = "PASS"
             self.report("INFO", "EGL Recovery probe summary: probes=%d/%d frames_presented=%d context_loss_events=%d surface_loss_events=%d recoveries=%d elapsed=%.2fs." % (
                 probes_completed, probe_limit, frames_presented,
                 context_losses, surface_losses, recoveries, elapsed,
@@ -2003,6 +2019,8 @@ class StressTestSession(object):
             self.log("STAGE", "%s completed; only real Engine-reported loss events were counted." % profile_label)
         except Exception as error:
             if self.closed and "cancelled" in str(error).lower():
+                suite_status = "CANCELLED"
+                failure_message = str(error)
                 elapsed = time.time() - started
                 self.report("CANCELLED", "Window closed by user; probes=%d/%d frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d elapsed=%.2fs." % (
                     probes_completed, probe_limit, frames_presented,
@@ -2010,10 +2028,40 @@ class StressTestSession(object):
                 ))
                 self.log("STAGE", "EGL Loss Recovery Stress cancelled by window close; this is not an Engine failure.")
             else:
+                suite_status = "FAIL"
+                failure_message = str(error)
                 self.report("FAIL", profile_label + " failed: " + str(error))
                 self.set_status("EGL Recovery Stress: ошибка — " + str(error))
                 raise
         finally:
+            elapsed = time.time() - started
+            context_loss_validation = (
+                "NOT_EXERCISED" if context_losses == 0 else
+                "PASS" if recovery_failures == 0 else "FAIL"
+            )
+            summary = {
+                "profile": profile_label,
+                "suite_status": suite_status,
+                "probes_completed": probes_completed,
+                "probe_limit": probe_limit,
+                "probe_frames_presented": probe_frames_presented,
+                "frames_presented": frames_presented,
+                "context_losses": context_losses,
+                "surface_losses": surface_losses,
+                "recovery_attempts": recovery_attempts,
+                "recovery_successes": recovery_successes,
+                "recovery_failures": recovery_failures,
+                "context_loss_validation": context_loss_validation,
+                "elapsed_seconds": elapsed,
+                "failure_message": failure_message,
+            }
+            self.egl_recovery_summaries.append(summary)
+            self.report("SUMMARY", "EGL_RECOVERY_SUMMARY profile=%s suite=%s probes=%d/%d probe_frames=%d total_frames=%d context_losses=%d surface_losses=%d recovery_attempts=%d recovery_successes=%d recovery_failures=%d context_loss_validation=%s elapsed=%.2fs" % (
+                profile_label, suite_status, probes_completed, probe_limit,
+                probe_frames_presented, frames_presented, context_losses,
+                surface_losses, recovery_attempts, recovery_successes,
+                recovery_failures, context_loss_validation, elapsed,
+            ))
             with self.lock:
                 self.egl_recovery_active = False
 
@@ -2637,6 +2685,7 @@ class ChatWallStressTestPlugin(BasePlugin):
         self._logs_dialog = None
         self._logs_listeners = []
         self._last_report = ""
+        self._last_summary = ""
         self._last_run_id = None
 
     def log(self, message):
@@ -2685,8 +2734,35 @@ class ChatWallStressTestPlugin(BasePlugin):
             "Cleanup: " + ("complete" if session.shutdown_complete else "pending until test window closes"),
             "",
         ] + list(session.report_lines)
-        report = "\n".join(lines)
+        summaries = list(session.egl_recovery_summaries)
+        summary_lines = ["QUICK SUMMARY"]
+        if summaries:
+            for item in summaries:
+                summary_lines.extend((
+                    "Profile: %s | Suite: %s" % (item["profile"], item["suite_status"]),
+                    "Probes: %d/%d | Probe frames: %d | Total frames: %d" % (
+                        item["probes_completed"], item["probe_limit"],
+                        item["probe_frames_presented"], item["frames_presented"],
+                    ),
+                    "Context losses: %d | Surface losses: %d" % (
+                        item["context_losses"], item["surface_losses"],
+                    ),
+                    "Recovery attempts: %d | Successful: %d | Failed: %d" % (
+                        item["recovery_attempts"], item["recovery_successes"],
+                        item["recovery_failures"],
+                    ),
+                    "EGL_CONTEXT_LOST validation: %s | Elapsed: %.2fs" % (
+                        item["context_loss_validation"], item["elapsed_seconds"],
+                    ),
+                ))
+                if item["failure_message"]:
+                    summary_lines.append("Failure: " + str(item["failure_message"]))
+        else:
+            summary_lines.append("EGL Recovery: not run in this session.")
+        summary = "\n".join(summary_lines)
+        report = "\n".join(lines[:11] + [""] + summary_lines + [""] + list(session.report_lines))
         with self._log_lock:
+            self._last_summary = summary
             self._last_report = report
             self._last_run_id = session.run_id
         self.log_event(session.run_id, "REPORT", "Run report finalized.")
@@ -2731,6 +2807,13 @@ class ChatWallStressTestPlugin(BasePlugin):
         with self._log_lock:
             content = self._last_report
         self._copy_text(context, "ChatWallStressTest report", content)
+
+    def _copy_summary(self, context):
+        with self._log_lock:
+            content = self._last_summary
+        if not content:
+            content = "ChatWallStressTest: краткая сводка ещё не сформирована."
+        self._copy_text(context, "ChatWallStressTest summary", content)
 
     def _save_logs(self):
         try:
@@ -2786,18 +2869,26 @@ class ChatWallStressTestPlugin(BasePlugin):
         buttons = LinearLayout(context)
         buttons.setOrientation(LinearLayout.HORIZONTAL)
         copy_button = Button(context)
-        copy_button.setText(String("Копировать"))
+        copy_button.setText(String("Копировать логи"))
         copy_button.setAllCaps(False)
         save_button = Button(context)
         save_button.setText(String("Сохранить .log"))
         save_button.setAllCaps(False)
+        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
+        buttons.addView(save_button, LayoutParams(0, -2, 1.0))
+        root.addView(buttons, LayoutParams(-1, -2))
+
+        summary_buttons = LinearLayout(context)
+        summary_buttons.setOrientation(LinearLayout.HORIZONTAL)
+        summary_button = Button(context)
+        summary_button.setText(String("Краткая сводка"))
+        summary_button.setAllCaps(False)
         close_button = Button(context)
         close_button.setText(String("Закрыть"))
         close_button.setAllCaps(False)
-        buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
-        buttons.addView(save_button, LayoutParams(0, -2, 1.0))
-        buttons.addView(close_button, LayoutParams(0, -2, 1.0))
-        root.addView(buttons, LayoutParams(-1, -2))
+        summary_buttons.addView(summary_button, LayoutParams(0, -2, 1.0))
+        summary_buttons.addView(close_button, LayoutParams(0, -2, 1.0))
+        root.addView(summary_buttons, LayoutParams(-1, -2))
 
         plugin = self
 
@@ -2811,14 +2902,19 @@ class ChatWallStressTestPlugin(BasePlugin):
                 if path:
                     plugin.log("LOGS: file saved to app-private storage: " + path)
 
+        class SummaryClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, view):
+                plugin._copy_summary(context)
+
         class CloseClick(dynamic_proxy(_ClickListener)):
             def onClick(self, view):
                 dialog.dismiss()
 
-        listeners = [CopyClick(), SaveClick(), CloseClick()]
+        listeners = [CopyClick(), SaveClick(), SummaryClick(), CloseClick()]
         copy_button.setOnClickListener(listeners[0])
         save_button.setOnClickListener(listeners[1])
-        close_button.setOnClickListener(listeners[2])
+        summary_button.setOnClickListener(listeners[2])
+        close_button.setOnClickListener(listeners[3])
         dialog.setContentView(root)
         dialog.show()
         window = dialog.getWindow()
