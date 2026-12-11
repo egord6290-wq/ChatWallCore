@@ -250,6 +250,57 @@ int main() {
     CHECK(lost.surfaceDestroyCount == 1 && lost.contextDestroyCount == 1);
     CHECK(lostWindow.references == 1 && lost.windowReleaseCount == 1);
 
+    // Controlled host recovery cycle: inject EGL_CONTEXT_LOST through the test-only
+    // EGL stub, detach the terminal session, then attach a fresh session to the same
+    // still-valid Android window and verify that rendering resumes.
+    Trace recovery;
+    g = &recovery;
+    ANativeWindow recoveryWindow{640, 480, 1};
+    WlcGraphicsPlatform recoveryPlatform{};
+    CHECK(wlc_android_egl_platform_create(&recoveryWindow, &recoveryPlatform,
+                                           error, sizeof(error)));
+    const WlcSessionId preLossSession =
+            wlc_graphics_internal_attach_platform(&recoveryPlatform, createRenderer);
+    CHECK(preLossSession != 0);
+    CHECK(wlc_graphics_internal_session_state(preLossSession)
+            == WLC_GRAPHICS_SESSION_READY);
+    recovery.makeCurrentSucceeds = false;
+    recovery.error = EGL_CONTEXT_LOST;
+    CHECK(!wlc_graphics_render_clear(preLossSession, 0.1f, 0.2f, 0.3f, 1.0f));
+    CHECK(wlc_graphics_internal_session_state(preLossSession)
+            == WLC_GRAPHICS_SESSION_CONTEXT_LOST);
+    CHECK(!wlc_graphics_render_clear(preLossSession, 0.1f, 0.2f, 0.3f, 1.0f));
+    CHECK(wlc_graphics_internal_detach_platform(preLossSession));
+    CHECK(recovery.rendererShutdownCount == 0
+            && recovery.rendererDestructorCount == 1);
+    CHECK(recoveryWindow.references == 1 && recovery.windowReleaseCount == 1);
+
+    // Re-enable the fake platform only for the newly created EGL session.
+    recovery.makeCurrentSucceeds = true;
+    WlcGraphicsPlatform recoveredPlatform{};
+    CHECK(wlc_android_egl_platform_create(&recoveryWindow, &recoveredPlatform,
+                                           error, sizeof(error)));
+    const WlcSessionId recoveredSession =
+            wlc_graphics_internal_attach_platform(&recoveredPlatform, createRenderer);
+    CHECK(recoveredSession != 0 && recoveredSession != preLossSession);
+    CHECK(wlc_graphics_internal_session_state(recoveredSession)
+            == WLC_GRAPHICS_SESSION_READY);
+    CHECK(wlc_graphics_render_clear(recoveredSession, 0.1f, 0.2f, 0.3f, 1.0f));
+    CHECK(recovery.rendererInitializeCount == 2);
+    CHECK(recovery.rendererShutdownCount == 0
+            && recovery.rendererDestructorCount == 1);
+    CHECK(recoveryWindow.references == 2);
+    CHECK(wlc_graphics_internal_detach_platform(recoveredSession));
+    CHECK(wlc_graphics_active_session_count() == 0);
+    CHECK(recovery.rendererShutdownCount == 1
+            && recovery.rendererDestructorCount == 2);
+    CHECK(recovery.surfaceDestroyCount == 2
+            && recovery.contextDestroyCount == 2
+            && recovery.terminateCount == 2);
+    CHECK(recovery.windowAcquireCount == 2
+            && recovery.windowReleaseCount == 2
+            && recoveryWindow.references == 1);
+
     // EGL_BAD_SURFACE is classified separately and is also terminal.
     Trace surfaceLost;
     g = &surfaceLost;
