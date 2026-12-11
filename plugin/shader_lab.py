@@ -1468,6 +1468,9 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
 
     def _shutdown_worker(self):
         self._detach_surface_worker()
+        self.surface_texture = None
+        self.surface_width = 0
+        self.surface_height = 0
         if self.renderer_id > 0:
             try:
                 self._invoke("destroy_renderer", Integer(self.renderer_id))
