@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build15"',
-    '__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-002"',
+    '__version__ = "0.3.0-custom-shader-build16"',
+    '__build_marker__ = "20261212-shader-lab-window-stability-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -40,6 +40,8 @@ REQUIRED = (
     "def run_custom_shader_pipeline_resize_soak(self):",
     "def _run_custom_shader_pipeline_resize_soak_worker(self):",
     "def _resize_texture_view_width_worker(self, fraction):",
+    "self.dialog_window_width = 0",
+    "Dialog width locked for Surface resize tests:",
     "pipeline_resize_soak_active",
     "surface_resize_event",
     "surface_size_revision",
