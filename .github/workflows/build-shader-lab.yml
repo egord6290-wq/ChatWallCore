@@ -112,7 +112,7 @@ jobs:
           assert 'self.surface_texture = None' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
           assert 'def run_custom_shader_pipeline_validation(self):' in plugin
-          assert 'def _run_custom_shader_pipeline_validation(self):' in plugin
+          assert 'def _run_custom_shader_pipeline_validation(self, inject_failure=False, release_busy=True):' in plugin
           assert 'custom.shader_lab.pipeline.invert' in plugin
           assert 'custom.shader_lab.pipeline.sepia' in plugin
           assert 'custom.shader_lab.pipeline.grayscale' in plugin
