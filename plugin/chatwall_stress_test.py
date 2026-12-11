@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.0-egl-recovery-probe-build1"
-__build_marker__ = "20261211-stress-egl-recovery-probe-001"
+__version__ = "0.7.0-egl-recovery-probe-build2"
+__build_marker__ = "20261211-stress-egl-recovery-probe-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1618,11 +1618,23 @@ class StressTestSession(object):
             "recover_surface", Integer(self.renderer_id), surface
         ))
         if recovered_session <= 0:
-            # recover_surface detaches the terminal session before attempting the
-            # replacement attach. A zero result means there is no usable session.
-            self.session_id = 0
-            self.surface_detach_confirmed = True
-            raise RuntimeError("Engine recover_surface returned no replacement session for %s." % loss_name)
+            # A zero result is ambiguous: detach may have failed, or detach may
+            # have succeeded and the replacement attach may have failed. Confirm
+            # that the Engine no longer owns a native session before releasing
+            # the Android Surface during final cleanup.
+            post_failure_state = None
+            try:
+                post_failure_state = self._read_egl_session_state()
+            except Exception as state_error:
+                self.log("CLEANUP_WARN", "Could not confirm session state after recover_surface failure: " + str(state_error))
+            if post_failure_state == _EGL_SESSION_UNKNOWN:
+                self.session_id = 0
+                self.surface_detach_confirmed = True
+            else:
+                self.log("CLEANUP_WARN", "recover_surface failed without confirmed detach; retaining Surface until cleanup can prove release.")
+            raise RuntimeError("Engine recover_surface returned no replacement session for %s; post-failure state=%s." % (
+                loss_name, str(post_failure_state),
+            ))
 
         self.session_id = recovered_session
         self.surface_detach_confirmed = False
