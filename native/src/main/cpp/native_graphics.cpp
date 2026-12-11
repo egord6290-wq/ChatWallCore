@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.4-custom-shader-runtime-api-build2";
+constexpr char kVersion[] = "0.36.4-resource-pool-diagnostics-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -1723,10 +1723,29 @@ extern "C" bool wlc_graphics_internal_session_stats(
     std::lock_guard<std::mutex> lock(gSessionsMutex);
     RenderSession* session = findSessionLocked(id);
     if (session == nullptr) return false;
-    std::snprintf(output, capacity, "allocations=%llu updates=%llu size=%ux%u",
+    uint64_t activeRenderTargetBytes = 0;
+    for (const auto& entry : session->resources.textures) {
+        if (entry.second.isRenderTarget) activeRenderTargetBytes += entry.second.bytes;
+    }
+    const uint64_t committedBytes = session->resources.textureBytes
+            + session->resources.renderTargetPoolBytes;
+    std::snprintf(output, capacity,
+            "allocations=%llu updates=%llu size=%ux%u active_texture_count=%llu active_texture_bytes=%llu rt_active_count=%llu rt_active_render_target_bytes=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_misses=%llu rt_pool_rejections=%llu rt_pool_count=%llu rt_pool_bytes=%llu gpu_committed_bytes=%llu gpu_budget_bytes=%llu rt_pool_entry_limit=4 rt_pool_budget_bytes=33554432",
             static_cast<unsigned long long>(session->textureAllocations),
             static_cast<unsigned long long>(session->textureUpdates),
-            session->textureWidth, session->textureHeight);
+            session->textureWidth, session->textureHeight,
+            static_cast<unsigned long long>(session->resources.textures.size()),
+            static_cast<unsigned long long>(session->resources.textureBytes),
+            static_cast<unsigned long long>(session->resources.renderTargets.size()),
+            static_cast<unsigned long long>(activeRenderTargetBytes),
+            static_cast<unsigned long long>(session->resources.renderTargetAllocations),
+            static_cast<unsigned long long>(session->resources.renderTargetReuses),
+            static_cast<unsigned long long>(session->resources.renderTargetPoolMisses),
+            static_cast<unsigned long long>(session->resources.renderTargetPoolRejections),
+            static_cast<unsigned long long>(session->resources.renderTargetPool.size()),
+            static_cast<unsigned long long>(session->resources.renderTargetPoolBytes),
+            static_cast<unsigned long long>(committedBytes),
+            static_cast<unsigned long long>(kMaxSessionTextureBytes));
     return true;
 }
 extern "C" bool wlc_graphics_internal_texture_stats(
@@ -1741,16 +1760,30 @@ extern "C" bool wlc_graphics_internal_texture_stats(
     const char* formatName = texture.format == WLC_PIXEL_FORMAT_RGBA8 ? "RGBA8"
             : texture.format == WLC_PIXEL_FORMAT_RGB8 ? "RGB8"
             : texture.format == WLC_PIXEL_FORMAT_R8 ? "R8" : "RG8";
+    uint64_t activeRenderTargetBytes = 0;
+    for (const auto& entry : session->resources.textures) {
+        if (entry.second.isRenderTarget) activeRenderTargetBytes += entry.second.bytes;
+    }
+    const uint64_t committedBytes = session->resources.textureBytes
+            + session->resources.renderTargetPoolBytes;
     std::snprintf(output, capacity,
-            "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_count=%llu rt_pool_bytes=%llu rt_active_bytes=%llu",
+            "texture=%llu size=%ux%u format=%s bytes=%llu allocations=%llu updates=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_misses=%llu rt_pool_rejections=%llu rt_pool_count=%llu rt_pool_bytes=%llu rt_active_count=%llu rt_active_render_target_bytes=%llu rt_active_bytes=%llu active_texture_count=%llu active_texture_bytes=%llu gpu_committed_bytes=%llu gpu_budget_bytes=%llu rt_pool_entry_limit=4 rt_pool_budget_bytes=33554432",
             static_cast<unsigned long long>(handle), texture.width, texture.height, formatName,
             static_cast<unsigned long long>(texture.bytes),
             static_cast<unsigned long long>(texture.allocations),
             static_cast<unsigned long long>(texture.updates),
             static_cast<unsigned long long>(session->resources.renderTargetAllocations),
             static_cast<unsigned long long>(session->resources.renderTargetReuses),
+            static_cast<unsigned long long>(session->resources.renderTargetPoolMisses),
+            static_cast<unsigned long long>(session->resources.renderTargetPoolRejections),
             static_cast<unsigned long long>(session->resources.renderTargetPool.size()),
             static_cast<unsigned long long>(session->resources.renderTargetPoolBytes),
-            static_cast<unsigned long long>(session->resources.textureBytes));
+            static_cast<unsigned long long>(session->resources.renderTargets.size()),
+            static_cast<unsigned long long>(activeRenderTargetBytes),
+            static_cast<unsigned long long>(session->resources.textureBytes),
+            static_cast<unsigned long long>(session->resources.textures.size()),
+            static_cast<unsigned long long>(session->resources.textureBytes),
+            static_cast<unsigned long long>(committedBytes),
+            static_cast<unsigned long long>(kMaxSessionTextureBytes));
     return true;
 }
