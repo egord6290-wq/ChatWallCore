@@ -754,10 +754,20 @@ void main() {
                 if inject_failure and index == 1:
                     self.log("Injecting deterministic pass-2 rejection: descriptor_id=0 (Engine argument validation; no GL work expected)")
                 started = time.perf_counter()
-                executed = bool(self._future(
-                    "execute_custom_shader", Integer(self.renderer_id), Long(source_id),
-                    Long(output_id), Long(execution_descriptor_id), Integer(revision),
-                    types, floats, integers))
+                try:
+                    executed = bool(self._future(
+                        "execute_custom_shader", Integer(self.renderer_id), Long(source_id),
+                        Long(output_id), Long(execution_descriptor_id), Integer(revision),
+                        types, floats, integers))
+                except Exception as error:
+                    elapsed = (time.perf_counter() - started) * 1000.0
+                    error_text = str(error)
+                    if (inject_failure and index == 1 and
+                            ("InvocationTargetException" in error_text or
+                             "Invalid custom shader execution or parameter snapshot" in error_text)):
+                        self.pipeline_injected_failure_observed = True
+                        self.log("EXPECTED PIPELINE FAILURE observed at pass 2: Engine rejected invalid descriptor via Java exception: " + error_text)
+                    raise
                 elapsed = (time.perf_counter() - started) * 1000.0
                 if not executed:
                     failure_message = self._read_last_error()
@@ -790,7 +800,7 @@ void main() {
                      self.pipeline_output_target_id)
             self.set_status("Shader Pipeline Validation · PASS")
         except Exception as error:
-            self.log_exception("Shader Pipeline Validation failed", error)
+            self.plugin.log_exception("Shader Pipeline Validation failed", error)
             if self.pipeline_output_target_id != original_pipeline_target:
                 self.pipeline_output_target_id = original_pipeline_target
             self.effect = original_effect
@@ -880,7 +890,7 @@ void main() {
             self.log("SHADER PIPELINE FAILURE & RECOVERY PASS: injected_pass2_failure=true old_preview_preserved=true recovery_passes=3 new_preview_texture_id=%d old_preview_texture_id=%d cleanup_ok=true" % (recovered_id, baseline_id))
             self.set_status("Pipeline Failure & Recovery · PASS")
         except Exception as error:
-            self.log_exception("Shader Pipeline Failure & Recovery FAILED", error)
+            self.plugin.log_exception("Shader Pipeline Failure & Recovery FAILED", error)
             self.set_status("Pipeline Failure & Recovery · FAIL")
         finally:
             with self.lock:
