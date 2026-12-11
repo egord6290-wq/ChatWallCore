@@ -58,7 +58,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallStressTest-0.7.1-egl-context-recreate-build1-20261211-stress-egl-context-recreate-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-egl-recovery-probe-003"' in plugin
+          assert '__version__ = "0.7.1-egl-context-recreate-build1"' in plugin
+          assert '__build_marker__ = "20261211-stress-egl-context-recreate-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def request_egl_recovery_stress(self):' in plugin
           assert 'def request_egl_context_recreate(self):' in plugin
