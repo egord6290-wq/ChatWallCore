@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build17"
-__build_marker__ = "20261212-shader-lab-window-stability-002"
+__version__ = "0.3.0-custom-shader-build18"
+__build_marker__ = "20261212-shader-lab-parameter-coalescing-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -228,6 +228,8 @@ class ShaderLabSession(object):
         self.custom_shader_amount = 0.5
         self.custom_shader_parameter_revision = 0
         self.custom_shader_render_pending = False
+        self.custom_shader_execution_count = 0
+        self.custom_shader_last_executed_amount = None
         self.custom_shader_seekbar = None
         self.custom_shader_value_label = None
         self.custom_editor_dialog = None
@@ -631,12 +633,14 @@ class ShaderLabSession(object):
         if self.custom_shader_id <= 0:
             if not self._register_custom_shader_worker():
                 raise RuntimeError("Custom GLSL registration did not complete")
+        with self.lock:
+            amount = float(self.custom_shader_amount)
         Array = _J("java.lang.reflect.Array")
         types = Array.newInstance(Integer.TYPE, 1)
         floats = Array.newInstance(Float.TYPE, 4)
         integers = Array.newInstance(Integer.TYPE, 1)
         Array.setInt(types, 0, 0)
-        Array.setFloat(floats, 0, float(self.custom_shader_amount))
+        Array.setFloat(floats, 0, amount)
         Array.setFloat(floats, 1, 0.0)
         Array.setFloat(floats, 2, 0.0)
         Array.setFloat(floats, 3, 0.0)
@@ -647,8 +651,11 @@ class ShaderLabSession(object):
             Integer(self.custom_shader_revision), types, floats, integers))
         if not executed:
             raise RuntimeError("Custom GLSL execution failed: " + self._read_last_error())
+        with self.lock:
+            self.custom_shader_execution_count += 1
+            self.custom_shader_last_executed_amount = amount
         self.log("Custom GLSL pass completed: id=%d revision=%d amount=%.2f source=%d output=%d" %
-                 (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
+                 (self.custom_shader_id, self.custom_shader_revision, amount,
                   self.texture_id, self.custom_shader_target_id))
 
     def _resize_texture_view_width_worker(self, fraction):
@@ -1282,6 +1289,144 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if not completed:
                 self.log("SHADER LIFECYCLE & STABILITY INCOMPLETE: inspect the first ERROR above")
 
+    def run_custom_shader_parameter_stress_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_parameter_stress_test)
+
+    def _run_custom_shader_parameter_stress_test(self):
+        if self.session_id <= 0 or self.texture_id <= 0 or self.surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Parameter stress test requires an attached TextureView Surface")
+
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_effect = self.effect
+        original_was_registered = self.custom_shader_id > 0
+        update_count = 32
+        final_amount = 0.37
+        producer_started = threading.Event()
+        producer_done = threading.Event()
+        producer_errors = []
+        producer = None
+        completed = False
+        execution_start = int(self.custom_shader_execution_count)
+        revision_start = int(self.custom_shader_parameter_revision)
+
+        self.log("Custom Shader Parameter Coalescing Stress started: updates=%d final_amount=%.2f" %
+                 (update_count + 1, final_amount))
+        try:
+            with self.lock:
+                self.effect = "normal"
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+
+            self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
+            self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
+            self.custom_shader_amount = 0.5
+            with self.lock:
+                self.effect = "custom_shader"
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("Parameter stress shader registration failed")
+
+            # Establish a known-good active descriptor and output before updates.
+            self._render()
+            execution_start = int(self.custom_shader_execution_count)
+            revision_start = int(self.custom_shader_parameter_revision)
+
+            def produce_parameter_updates():
+                try:
+                    for index in range(update_count):
+                        amount = float((index * 17) % 101) / 100.0
+                        self.set_custom_shader_amount(amount, update_status=False)
+                        if index == 0:
+                            producer_started.set()
+                        time.sleep(0.001)
+                    self.set_custom_shader_amount(final_amount, update_status=False)
+                    producer_started.set()
+                except Exception as error:
+                    producer_errors.append(error)
+                finally:
+                    producer_done.set()
+
+            producer = threading.Thread(
+                target=produce_parameter_updates,
+                name="ShaderLabParameterProducer",
+                daemon=True)
+            producer.start()
+            if not producer_started.wait(2.0):
+                raise RuntimeError("Parameter producer did not start")
+
+            # Run the same coalescing worker while updates arrive concurrently.
+            self._render_custom_shader_latest()
+            if not producer_done.wait(5.0):
+                raise RuntimeError("Parameter producer did not finish")
+            producer.join(1.0)
+            if producer_errors:
+                raise RuntimeError("Parameter producer failed: " + str(producer_errors[0]))
+
+            # A final update may have landed just after the render loop observed
+            # a stable revision. Drain it before validating the final snapshot.
+            with self.lock:
+                needs_final_render = (
+                    self.custom_shader_render_pending
+                    or self.custom_shader_last_executed_amount is None
+                    or abs(float(self.custom_shader_last_executed_amount) - final_amount) > 0.0001)
+            if needs_final_render:
+                self._render_custom_shader_latest()
+
+            with self.lock:
+                revision_delta = int(self.custom_shader_parameter_revision) - revision_start
+                execution_delta = int(self.custom_shader_execution_count) - execution_start
+                last_amount = self.custom_shader_last_executed_amount
+                pending = bool(self.custom_shader_render_pending)
+            expected_updates = update_count + 1
+            if revision_delta != expected_updates:
+                raise RuntimeError("Parameter revision mismatch: expected=%d actual=%d" %
+                                   (expected_updates, revision_delta))
+            if last_amount is None or abs(float(last_amount) - final_amount) > 0.0001:
+                raise RuntimeError("Latest parameter was not rendered: expected=%.2f actual=%s" %
+                                   (final_amount, str(last_amount)))
+            if execution_delta < 1 or pending:
+                raise RuntimeError("Coalesced render worker did not settle: executions=%d pending=%s" %
+                                   (execution_delta, str(pending)))
+
+            completed = True
+            self.log("CUSTOM SHADER PARAMETER COALESCING PASS: requested_updates=%d revisions=%d render_executions=%d coalesced_updates=%d final_amount=%.2f pending=%s" %
+                     (expected_updates, revision_delta, execution_delta,
+                      max(0, expected_updates - execution_delta), float(last_amount), str(pending)))
+            self.set_status("Custom Shader Parameter Stress · PASS")
+        finally:
+            if producer is not None:
+                producer.join(5.0)
+                if producer.is_alive():
+                    self.log("WARNING: parameter producer did not stop before cleanup")
+            try:
+                with self.lock:
+                    self.effect = "normal"
+                self._render_custom_shader_latest()
+                if self.custom_shader_id > 0:
+                    self._unregister_custom_shader_worker()
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+                if self.session_id > 0 and (original_was_registered or original_effect == "custom_shader"):
+                    self._register_custom_shader_worker()
+                if self.session_id > 0:
+                    self._render()
+            except Exception as cleanup_error:
+                self.log("WARNING: parameter stress state restoration failed: " + str(cleanup_error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("CUSTOM SHADER PARAMETER COALESCING INCOMPLETE: inspect the first ERROR above")
+
     def _schedule_custom_shader_render_locked(self):
         self.custom_shader_parameter_revision += 1
         if not self.custom_shader_render_pending:
@@ -1307,7 +1452,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                     self.custom_shader_render_pending = False
                     return
 
-    def set_custom_shader_amount(self, amount):
+    def set_custom_shader_amount(self, amount, update_status=True):
         amount = max(0.0, min(1.0, float(amount)))
         with self.lock:
             if self.closed:
@@ -1315,7 +1460,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             self.custom_shader_amount = amount
             self.effect = "custom_shader"
             self._schedule_custom_shader_render_locked()
-        self.set_status("Custom GLSL · amount %.2f" % amount)
+        if update_status:
+            self.set_status("Custom GLSL · amount %.2f" % amount)
 
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
@@ -2330,6 +2476,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_pipeline = LinearLayout(activity)
             custom_shader_actions_pipeline.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_parameter_stress = LinearLayout(activity)
+            custom_shader_actions_parameter_stress.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -2594,12 +2742,14 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Shader Pipeline Validation · 3 passes", session.run_custom_shader_pipeline_validation)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
+            add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_tests, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_lifecycle, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_pipeline, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_parameter_stress, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
