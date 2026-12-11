@@ -106,6 +106,16 @@ def main() -> None:
     run = methods["_run_egl_recovery_stress"]
     run_source = ast.get_source_segment(source, run)
     for token in (
+        "recovery_attempts = 0",
+        "recovery_successes = 0",
+        "recovery_failures = 0",
+        "probe_frames_presented = 0",
+        "recovery_attempts += 1",
+        "recovery_successes += 1",
+        "recovery_failures += 1",
+        "self.egl_recovery_summaries.append(summary)",
+        '"EGL_RECOVERY_SUMMARY profile=%s suite=%s probes=%d/%d',
+        "context_loss_validation",
         "range(1, probe_limit + 1)",
         "duration_limit",
         "_EGL_SESSION_SURFACE_LOST",
@@ -141,6 +151,8 @@ def main() -> None:
             "%s must reject concurrent requests during EGL Recovery Stress" % name
         )
 
+    for token in ("QUICK SUMMARY", "def _copy_summary(self, context):", "Краткая сводка", "_last_summary"):
+        assert token in source, "compact summary/copy action missing: " + token
     assert 'EGL Recovery · 120 проверок / 180с' in source
     assert 'EGL Recovery Extended · 10 мин' in source
     assert 'EGL Loss Recovery Extended' in source
