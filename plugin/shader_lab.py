@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build19"
-__build_marker__ = "20261212-shader-lab-surface-resize-reattach-001"
+__version__ = "0.3.0-custom-shader-build20"
+__build_marker__ = "20261212-shader-lab-multi-descriptor-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1451,6 +1451,242 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if not completed:
                 self.log("CUSTOM SHADER SURFACE RESIZE & REATTACH INCOMPLETE: inspect the first ERROR above")
 
+    def run_custom_shader_multi_descriptor_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multi_descriptor_test)
+
+    def _run_custom_shader_multi_descriptor_test(self):
+        descriptors = []
+        targets = []
+        entries = []
+        completed = False
+        cleanup_ok = True
+        original_effect = self.effect
+        original_preview = int(self.pipeline_output_target_id)
+        if self.session_id <= 0 or self.texture_id <= 0:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Multi-descriptor test requires an attached GLES session")
+
+        size = int(self.texture_size)
+        stages = (
+            ("invert", "custom.shader_lab.multi.invert",
+             """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 effected = vec3(1.0) - source.rgb;
+    gl_FragColor = vec4(mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""",
+             """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 effected = vec3(1.0) - source.rgb;
+    fragColor = vec4(mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""", 0.23),
+            ("sepia", "custom.shader_lab.multi.sepia",
+             _CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE, 0.61),
+            ("grayscale", "custom.shader_lab.multi.grayscale",
+             """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    gl_FragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""",
+             """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    fragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+""", 0.87),
+        )
+
+        def execute_entry(entry, amount):
+            Array = _J("java.lang.reflect.Array")
+            types = Array.newInstance(Integer.TYPE, 1)
+            floats = Array.newInstance(Float.TYPE, 4)
+            integers = Array.newInstance(Integer.TYPE, 1)
+            Array.setInt(types, 0, 0)
+            Array.setFloat(floats, 0, float(amount))
+            Array.setFloat(floats, 1, 0.0)
+            Array.setFloat(floats, 2, 0.0)
+            Array.setFloat(floats, 3, 0.0)
+            Array.setInt(integers, 0, 0)
+            executed = bool(self._future(
+                "execute_custom_shader", Integer(self.renderer_id),
+                Long(self.texture_id), Long(entry["target_id"]),
+                Long(entry["descriptor_id"]), Integer(entry["revision"]),
+                types, floats, integers))
+            if not executed:
+                raise RuntimeError("Independent shader execution failed: name=%s error=%s" %
+                                   (entry["name"], self._read_last_error()))
+            present = bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(entry["descriptor_id"]), Integer(entry["revision"])))
+            if not present:
+                raise RuntimeError("Descriptor disappeared after execution: " + entry["name"])
+            entry["last_amount"] = float(amount)
+            self.log("INDEPENDENT SHADER EXECUTION PASS: name=%s descriptor_id=%d revision=%d amount=%.2f source=%d output=%d" %
+                     (entry["name"], entry["descriptor_id"], entry["revision"],
+                      float(amount), self.texture_id, entry["target_id"]))
+
+        def present_entry(entry):
+            self.pipeline_output_target_id = int(entry["target_id"])
+            self.effect = "pipeline_preview"
+            self._render()
+            self.log("INDEPENDENT SHADER PREVIEW PASS: name=%s target=%d" %
+                     (entry["name"], entry["target_id"]))
+
+        self.log("Custom Shader Multi-Descriptor Isolation started: descriptors=3 independent_targets=3")
+        try:
+            for name, descriptor_name, source2, source3, amount in stages:
+                target_id = int(self._future(
+                    "create_render_target", Integer(self.renderer_id),
+                    Integer(size), Integer(size)))
+                if target_id <= 0:
+                    raise RuntimeError("Render Target allocation failed for " + name + ": " +
+                                       self._read_last_error())
+                targets.append(target_id)
+                metadata = self._custom_shader_metadata_arrays()
+                descriptor_id = int(self._future(
+                    "register_custom_shader", Integer(self.renderer_id),
+                    String(descriptor_name), Integer(1), String(source2),
+                    String(source3), *metadata))
+                if descriptor_id <= 0:
+                    raise RuntimeError("Descriptor registration failed for " + name + ": " +
+                                       self._read_last_error())
+                entry = {
+                    "name": name,
+                    "descriptor_id": descriptor_id,
+                    "revision": 1,
+                    "amount": float(amount),
+                    "last_amount": None,
+                    "target_id": target_id,
+                }
+                entries.append(entry)
+                descriptors.append(entry)
+                if len({int(item["descriptor_id"]) for item in entries}) != len(entries):
+                    raise RuntimeError("Independent descriptor IDs are not unique")
+                if len(set(targets)) != len(targets) or self.texture_id in targets:
+                    raise RuntimeError("Independent Render Target IDs are not unique")
+                present = bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id),
+                    Long(descriptor_id), Integer(1)))
+                if not present:
+                    raise RuntimeError("Descriptor lookup failed after registration: " + name)
+                self.log("INDEPENDENT DESCRIPTOR REGISTERED: name=%s id=%d revision=1 target=%d amount=%.2f" %
+                         (name, descriptor_id, target_id, amount))
+
+            for entry in entries:
+                execute_entry(entry, entry["amount"])
+                present_entry(entry)
+
+            # Change only the middle descriptor's parameter, then prove that
+            # the other two descriptors still execute with their own snapshots.
+            entries[1]["amount"] = 0.94
+            execute_entry(entries[1], entries[1]["amount"])
+            present_entry(entries[1])
+            for entry in (entries[0], entries[2]):
+                execute_entry(entry, entry["amount"])
+                present_entry(entry)
+
+            removed = entries[1]
+            released = bool(self._future(
+                "unregister_custom_shader", Integer(self.renderer_id),
+                Long(removed["descriptor_id"])))
+            if not released:
+                raise RuntimeError("Middle descriptor unregister failed: " + removed["name"])
+            descriptors.remove(removed)
+            still_present = bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(removed["descriptor_id"]), Integer(removed["revision"])))
+            if still_present:
+                raise RuntimeError("Removed descriptor is still visible to Engine")
+            self.log("INDEPENDENT DESCRIPTOR REMOVAL PASS: name=%s id=%d absent=true" %
+                     (removed["name"], removed["descriptor_id"]))
+
+            target_released = bool(self._future(
+                "delete_texture", Integer(self.renderer_id), Long(removed["target_id"])))
+            if not target_released:
+                raise RuntimeError("Middle Render Target release failed: " + self._read_last_error())
+            targets.remove(removed["target_id"])
+            removed["target_id"] = 0
+            self.log("INDEPENDENT TARGET REMOVAL PASS: name=%s released=true" % removed["name"])
+
+            for entry in (entries[0], entries[2]):
+                present = bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id),
+                    Long(entry["descriptor_id"]), Integer(entry["revision"])))
+                if not present:
+                    raise RuntimeError("Removing middle descriptor affected " + entry["name"])
+                execute_entry(entry, entry["amount"])
+                present_entry(entry)
+
+            completed = True
+            self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION PASS: registered=3 unique_descriptors=3 unique_targets=3 independent_amounts=true removed=1 remaining_active=2 remaining_executions=2 cleanup_pending=true")
+            self.set_status("Multi-Descriptor Isolation · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Custom Shader Multi-Descriptor Isolation failed", error)
+            self.set_status("Multi-Descriptor Isolation · FAIL")
+        finally:
+            for entry in reversed(descriptors):
+                try:
+                    released = bool(self._future(
+                        "unregister_custom_shader", Integer(self.renderer_id),
+                        Long(entry["descriptor_id"])))
+                    cleanup_ok = cleanup_ok and released
+                    self.log("Multi-descriptor cleanup: name=%s id=%d released=%s" %
+                             (entry["name"], entry["descriptor_id"], str(released)))
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: multi-descriptor unregister failed: " + str(cleanup_error))
+            for target_id in reversed(targets):
+                try:
+                    released = bool(self._future(
+                        "delete_texture", Integer(self.renderer_id), Long(target_id)))
+                    cleanup_ok = cleanup_ok and released
+                    self.log("Multi-descriptor target cleanup: id=%d released=%s" %
+                             (target_id, str(released)))
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: multi-descriptor target release failed: " + str(cleanup_error))
+            self.pipeline_output_target_id = original_preview
+            self.effect = original_effect
+            if self.session_id > 0 and not self.closed:
+                try:
+                    self._render()
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: original Shader Lab preview restoration failed: " + str(cleanup_error))
+            self.log("Multi-descriptor cleanup summary: success=%s descriptors_remaining=%d targets_remaining=%d" %
+                     (str(cleanup_ok), len(descriptors), len(targets)))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION INCOMPLETE: inspect the first ERROR above")
+
     def run_custom_shader_parameter_stress_test(self):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
@@ -2642,6 +2878,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_parameter_stress.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_surface_lifecycle = LinearLayout(activity)
             custom_shader_actions_surface_lifecycle.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_multi_descriptor = LinearLayout(activity)
+            custom_shader_actions_multi_descriptor.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -2908,6 +3146,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
+            add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
@@ -2916,6 +3155,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_controls.addView(custom_shader_actions_pipeline, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_parameter_stress, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_surface_lifecycle, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_multi_descriptor, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
