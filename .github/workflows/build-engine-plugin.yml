@@ -111,10 +111,13 @@ jobs:
           grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
-          grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
+          (cd build/plugin && sha256sum ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin > ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001
-          path: build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+          path: |
+            build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
+            build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
