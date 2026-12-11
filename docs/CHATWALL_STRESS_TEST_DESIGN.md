@@ -124,9 +124,9 @@ The first version must use conservative, explicit limits. It must not allocate u
 The standalone StressTest may exercise the Engine's existing recovery contract only through the Runtime API methods `session_state` and `recover_surface`. These methods are optional for compatibility: when absent, this one suite reports UNSUPPORTED while all existing suites remain available.
 
 - The probe is event-driven and passive: it never injects a synthetic EGL/GL failure, calls EGL/GLES directly, or manipulates Engine internals.
-- It runs at most 120 frame probes, with a one-second interval and a 180-second hard duration limit. At most four recovery events are admitted before the suite stops.
+- It runs at most 120 frame probes, with a one-second interval and a 180-second probe-admission limit. An in-flight recovery and cleanup may finish afterward. At most four recovery events are admitted before the suite stops.
 - Only Engine-reported terminal states count. `SESSION_CONTEXT_LOST` and `SESSION_SURFACE_LOST` are counted separately; a normal Surface detach/rebind is not an EGL context-loss event.
-- Recovery is attempted only while the same Android Surface remains valid. The Engine recreates the session; StressTest discards the old GPU texture handle without issuing deletion against the lost context, retains the CPU calibration Bitmap, creates a new texture, uploads the Bitmap, and verifies a presented frame visually.
+- Recovery is attempted only while the same Android Surface remains valid. The Engine recreates the session; StressTest discards the old GPU texture handle without issuing deletion against the lost context, retains the CPU calibration Bitmap, creates a new texture, uploads the Bitmap, and verifies a presented frame visually. If recovery returns no session, StressTest checks the Engine state before considering the Surface detached; otherwise it retains the Surface for conservative cleanup.
 - A run with no `EGL_CONTEXT_LOST` event reports NOT_EXERCISED for context-loss recovery. Passing ordinary frames or a Surface-loss recovery does not prove context-loss recovery.
 - If the required optional Runtime API methods are unavailable, the suite is unsupported rather than preventing Smoke, Texture, Effects, Lifecycle, Multi-consumer, or Soak tests.
 
