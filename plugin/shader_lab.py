@@ -4,6 +4,7 @@ import datetime
 import queue
 import sys
 import threading
+import time
 import traceback
 
 from android_utils import run_on_ui_thread
@@ -19,10 +20,78 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.2-color-adjust-sliders-build1"
+__version__ = "0.3.0-custom-shader-build7"
+__build_marker__ = "20261211-shader-lab-gpu-resource-reuse-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
+
+
+_CUSTOM_SHADER_ID = "custom.shader_lab.user"
+_CUSTOM_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 inverted = vec3(1.0) - source.rgb;
+    gl_FragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+_CUSTOM_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 inverted = vec3(1.0) - source.rgb;
+    fragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+
+_CUSTOM_SEPIA_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 sepia = vec3(
+        gray * 1.20 + 0.08,
+        gray * 1.00 + 0.04,
+        gray * 0.75
+    );
+    float distanceFromCenter = distance(vTexCoord, vec2(0.5));
+    float vignette = 1.0 - smoothstep(0.20, 0.72, distanceFromCenter);
+    vec3 effected = sepia * vignette;
+    vec3 result = mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0));
+    gl_FragColor = vec4(clamp(result, 0.0, 1.0), source.a);
+}
+"""
+
+_CUSTOM_SEPIA_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 sepia = vec3(
+        gray * 1.20 + 0.08,
+        gray * 1.00 + 0.04,
+        gray * 0.75
+    );
+    float distanceFromCenter = distance(vTexCoord, vec2(0.5));
+    float vignette = 1.0 - smoothstep(0.20, 0.72, distanceFromCenter);
+    vec3 effected = sepia * vignette;
+    vec3 result = mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0));
+    fragColor = vec4(clamp(result, 0.0, 1.0), source.a);
+}
+"""
 
 
 _JC = {}
@@ -97,7 +166,7 @@ class _SeekBarChange(dynamic_proxy(_SeekBarListener)):
 class ShaderLabSession(object):
     """Owns only its UI, render worker, renderer handle, and test texture."""
 
-    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust")
+    EFFECTS = ("normal", "tint", "grayscale", "red_alpha", "alpha_preview", "gaussian_blur", "effects_chain", "color_adjust", "custom_shader")
 
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
@@ -111,6 +180,13 @@ class ShaderLabSession(object):
         self.texture_id = 0
         self.blur_texture_id = 0
         self.blur_ready = False
+        self.blur_radius = 8
+        self.blur_revision = 0
+        self.blur_render_pending = False
+        self.texture_size = 256
+        self.texture_benchmark_running = False
+        self.blur_seekbar = None
+        self.blur_value_label = None
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
         self.color_adjust_preset = "neutral"
@@ -123,6 +199,18 @@ class ShaderLabSession(object):
         self.color_adjust_render_pending = False
         self.color_adjust_seekbars = {}
         self.color_adjust_value_labels = {}
+        self.custom_shader_id = 0
+        self.custom_shader_revision = 0
+        self.custom_shader_registered_sources = None
+        self.custom_shader_gles2_source = _CUSTOM_GLES2_SOURCE
+        self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
+        self.custom_shader_target_id = 0
+        self.custom_shader_amount = 0.5
+        self.custom_shader_parameter_revision = 0
+        self.custom_shader_render_pending = False
+        self.custom_shader_seekbar = None
+        self.custom_shader_value_label = None
+        self.custom_editor_dialog = None
         self.surface = None
         self.bitmap = None
         self.texture_view = None
@@ -185,38 +273,42 @@ class ShaderLabSession(object):
             raise RuntimeError("Engine returned no Future for " + name)
         return future.get()
 
-    def _make_test_bitmap(self):
+    def _make_test_bitmap(self, size):
+        size = int(size)
         Bitmap = _J("android.graphics.Bitmap")
         Config = _J("android.graphics.Bitmap$Config")
         Canvas = _J("android.graphics.Canvas")
         Paint = _J("android.graphics.Paint")
-        bitmap = Bitmap.createBitmap(256, 256, Config.ARGB_8888)
+        bitmap = Bitmap.createBitmap(size, size, Config.ARGB_8888)
         canvas = Canvas(bitmap)
         paint = Paint()
+        tile = float(size) / 8.0
 
-        # Fixed asymmetric calibration pattern: every tile has its own color,
-        # with dark separators and orientation markers. Generated once per
-        # session and reused for every effect switch.
+        # The same asymmetric 8x8 calibration pattern is scaled to each target
+        # size, keeping the visual workload equivalent across resolutions.
         for y in range(8):
             for x in range(8):
                 red = 32 + ((x * 29 + y * 11) % 192)
                 green = 32 + ((x * 13 + y * 37) % 192)
                 blue = 32 + ((x * 47 + y * 7) % 192)
                 paint.setARGB(255, red, green, blue)
-                canvas.drawRect(float(x * 32), float(y * 32),
-                                float((x + 1) * 32), float((y + 1) * 32), paint)
+                canvas.drawRect(float(x * tile), float(y * tile),
+                                float((x + 1) * tile), float((y + 1) * tile), paint)
 
         paint.setARGB(255, 18, 18, 18)
+        line = max(1.0, float(size) / 256.0)
         for edge in range(9):
-            pos = float(edge * 32)
-            canvas.drawRect(pos - 1.0, 0.0, pos + 1.0, 256.0, paint)
-            canvas.drawRect(0.0, pos - 1.0, 256.0, pos + 1.0, paint)
+            pos = float(edge) * tile
+            canvas.drawRect(pos - line, 0.0, pos + line, float(size), paint)
+            canvas.drawRect(0.0, pos - line, float(size), pos + line, paint)
 
-        # Orientation markers: white at top-left, black at bottom-right.
+        marker = float(size) * (12.0 / 256.0)
+        inset = float(size) * (5.0 / 256.0)
         paint.setARGB(255, 255, 255, 255)
-        canvas.drawRect(5.0, 5.0, 17.0, 17.0, paint)
+        canvas.drawRect(inset, inset, inset + marker, inset + marker, paint)
         paint.setARGB(255, 0, 0, 0)
-        canvas.drawRect(239.0, 239.0, 251.0, 251.0, paint)
+        canvas.drawRect(float(size) - inset - marker, float(size) - inset - marker,
+                        float(size) - inset, float(size) - inset, paint)
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
@@ -260,12 +352,12 @@ class ShaderLabSession(object):
             if self.texture_id <= 0:
                 raise RuntimeError("GPU texture allocation failed")
             if self.bitmap is None:
-                self.bitmap = self._make_test_bitmap()
+                self.bitmap = self._make_test_bitmap(self.texture_size)
             uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
                                          Long(self.texture_id), self.bitmap))
             if not uploaded:
                 raise RuntimeError("Test texture upload failed")
-            self.log("Test texture uploaded: texture_id=%d size=256x256 pattern=calibration-8x8-v2" % self.texture_id)
+            self.log("Test texture uploaded: texture_id=%d size=%dx%d pattern=calibration-8x8-v3" % (self.texture_id, self.texture_size, self.texture_size))
             self.set_status("GLES готов. Активный эффект: " + self.effect)
             self._render()
         except Exception:
@@ -287,24 +379,26 @@ class ShaderLabSession(object):
             if self.blur_texture_id <= 0:
                 raise RuntimeError("Gaussian blur test texture allocation failed")
             self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
-        # Restore the original pixels before each first attempt. If a previous
-        # blur operation failed part-way through, a retry must not blur its output.
+        # Always restore the original calibration image before changing radius.
+        # blur_texture operates in-place and runs the Engine's separable GPU passes;
+        # uploading the source prevents cumulative blur across slider updates.
         uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
                                      Long(self.blur_texture_id), self.bitmap))
         if not uploaded:
             raise RuntimeError("Gaussian blur source upload failed: " + self._read_last_error())
+        radius = int(self.blur_radius)
         blurred = bool(self._future("blur_texture", Integer(self.renderer_id),
-                                    Long(self.blur_texture_id), Integer(16)))
+                                    Long(self.blur_texture_id), Integer(radius)))
         if not blurred:
             raise RuntimeError("Gaussian blur failed: " + self._read_last_error())
         self.blur_ready = True
-        self.log("Gaussian blur completed: texture_id=%d radius=16 (two separable iterations)" %
-                 self.blur_texture_id)
+        self.log("Gaussian blur completed: texture_id=%d radius=%d passes=separable-engine" %
+                 (self.blur_texture_id, radius))
 
     def _prepare_effects_chain(self):
         if self.effects_output_target_id <= 0:
             self.effects_output_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
             if self.effects_output_target_id <= 0:
                 raise RuntimeError("Effects output Render Target allocation failed")
             self.log("Effects output target allocated: texture_id=" + str(
@@ -332,7 +426,7 @@ class ShaderLabSession(object):
     def _prepare_color_adjust(self):
         if self.color_adjust_target_id <= 0:
             self.color_adjust_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
             if self.color_adjust_target_id <= 0:
                 raise RuntimeError("Color Adjust output Render Target allocation failed")
             self.log("Color Adjust output target allocated: texture_id=" + str(
@@ -359,6 +453,198 @@ class ShaderLabSession(object):
                  (preset, values[0], values[1], values[2],
                   self.texture_id, self.color_adjust_target_id))
 
+    def _custom_shader_metadata_arrays(self):
+        Array = _J("java.lang.reflect.Array")
+        names = Array.newInstance(_J("java.lang.String"), 1)
+        types = Array.newInstance(Integer.TYPE, 1)
+        defaults = Array.newInstance(Float.TYPE, 4)
+        minimums = Array.newInstance(Float.TYPE, 4)
+        maximums = Array.newInstance(Float.TYPE, 4)
+        integer_defaults = Array.newInstance(Integer.TYPE, 1)
+        integer_minimums = Array.newInstance(Integer.TYPE, 1)
+        integer_maximums = Array.newInstance(Integer.TYPE, 1)
+        flags = Array.newInstance(Integer.TYPE, 1)
+        Array.set(names, 0, String("amount"))
+        Array.setInt(types, 0, 0)  # Float
+        Array.setFloat(defaults, 0, 0.5)
+        Array.setFloat(minimums, 0, 0.0)
+        Array.setFloat(maximums, 0, 1.0)
+        Array.setInt(integer_defaults, 0, 0)
+        Array.setInt(integer_minimums, 0, 0)
+        Array.setInt(integer_maximums, 0, 0)
+        Array.setInt(flags, 0, 3)  # Inclusive float minimum and maximum.
+        return (names, types, defaults, minimums, maximums,
+                integer_defaults, integer_minimums, integer_maximums, flags)
+
+    def _register_custom_shader_worker(self):
+        if self.closed or self.session_id <= 0:
+            return False
+        sources = (str(self.custom_shader_gles2_source), str(self.custom_shader_gles3_source))
+        if self.custom_shader_id > 0 and sources == self.custom_shader_registered_sources:
+            if bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                 Long(self.custom_shader_id), Integer(self.custom_shader_revision))):
+                return True
+            self.custom_shader_id = 0
+            self.custom_shader_registered_sources = None
+
+        metadata = self._custom_shader_metadata_arrays()
+        revision = self.custom_shader_revision + 1
+        registered_id = int(self._future(
+            "register_custom_shader", Integer(self.renderer_id), String(_CUSTOM_SHADER_ID),
+            Integer(revision), String(sources[0]), String(sources[1]), *metadata))
+        if registered_id <= 0:
+            raise RuntimeError("Custom GLSL registration failed: " + self._read_last_error())
+        if not bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                 Long(registered_id), Integer(revision))):
+            try:
+                self._future("unregister_custom_shader", Integer(self.renderer_id), Long(registered_id))
+            except Exception:
+                pass
+            raise RuntimeError("Custom GLSL registration lookup failed: " + self._read_last_error())
+
+        old_id = self.custom_shader_id
+        self.custom_shader_id = registered_id
+        self.custom_shader_revision = revision
+        self.custom_shader_registered_sources = sources
+        if old_id > 0 and old_id != registered_id:
+            if not bool(self._future("unregister_custom_shader", Integer(self.renderer_id), Long(old_id))):
+                self.log("WARNING: previous custom shader descriptor could not be released")
+        self.log("Custom GLSL registered: id=%d revision=%d parameters=1 profile=GLES2+GLES3" %
+                 (registered_id, revision))
+        self.set_status("Custom GLSL зарегистрирован · revision " + str(revision))
+        return True
+
+    def load_sepia_vignette_preset(self):
+        self.log("Custom GLSL preset selected: sepia_vignette")
+        self.set_custom_shader_sources(_CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE)
+        with self.lock:
+            self.custom_shader_amount = 1.0
+        if self.custom_shader_seekbar is not None:
+            self.custom_shader_seekbar.setProgress(100)
+        if self.custom_shader_value_label is not None:
+            self.custom_shader_value_label.setText(String("1.00"))
+        self.set_custom_shader_amount(1.0)
+
+    def set_custom_shader_sources(self, gles2_source, gles3_source):
+        source2 = str(gles2_source).strip()
+        source3 = str(gles3_source).strip()
+        if not source2 or not source3:
+            raise ValueError("Оба GLSL-профиля должны содержать исходный код")
+        if len(source2.encode("utf-8")) > 32768 or len(source3.encode("utf-8")) > 32768:
+            raise ValueError("Размер каждого GLSL-профиля не должен превышать 32 KiB")
+        with self.lock:
+            if self.closed:
+                return
+            self.custom_shader_gles2_source = source2
+            self.custom_shader_gles3_source = source3
+            self.effect = "custom_shader"
+        self.enqueue(self._register_custom_shader_worker)
+        self.select_effect("custom_shader")
+        self.log("Custom GLSL source updated from editor")
+
+    def check_custom_shader(self):
+        def check():
+            if self.custom_shader_id <= 0:
+                self.set_status("Custom GLSL ещё не зарегистрирован")
+                return
+            present = bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(self.custom_shader_id), Integer(self.custom_shader_revision)))
+            self.log("Custom GLSL lookup: id=%d revision=%d present=%s" %
+                     (self.custom_shader_id, self.custom_shader_revision, str(present)))
+            self.set_status("Custom GLSL · " + ("зарегистрирован" if present else "не найден"))
+        self.enqueue(check)
+
+    def unregister_custom_shader(self):
+        with self.lock:
+            if self.closed:
+                return
+            self.effect = "normal"
+        self.enqueue(self._unregister_custom_shader_worker)
+        self.enqueue(self._render)
+
+    def _unregister_custom_shader_worker(self):
+        shader_id = self.custom_shader_id
+        if shader_id <= 0 or self.session_id <= 0:
+            self.custom_shader_id = 0
+            self.custom_shader_registered_sources = None
+            self.set_status("Custom GLSL не зарегистрирован")
+            return
+        released = bool(self._future(
+            "unregister_custom_shader", Integer(self.renderer_id), Long(shader_id)))
+        if not released:
+            raise RuntimeError("Custom GLSL unregister failed: " + self._read_last_error())
+        self.log("Custom GLSL unregistered: id=" + str(shader_id))
+        self.custom_shader_id = 0
+        self.custom_shader_registered_sources = None
+        self.set_status("Custom GLSL регистрация снята")
+
+    def _prepare_custom_shader(self):
+        if self.custom_shader_target_id <= 0:
+            self.custom_shader_target_id = int(self._future(
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
+            if self.custom_shader_target_id <= 0:
+                raise RuntimeError("Custom GLSL output Render Target allocation failed")
+            self.log("Custom GLSL output target allocated: texture_id=" + str(
+                self.custom_shader_target_id))
+        if self.custom_shader_id <= 0:
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("Custom GLSL registration did not complete")
+        Array = _J("java.lang.reflect.Array")
+        types = Array.newInstance(Integer.TYPE, 1)
+        floats = Array.newInstance(Float.TYPE, 4)
+        integers = Array.newInstance(Integer.TYPE, 1)
+        Array.setInt(types, 0, 0)
+        Array.setFloat(floats, 0, float(self.custom_shader_amount))
+        Array.setFloat(floats, 1, 0.0)
+        Array.setFloat(floats, 2, 0.0)
+        Array.setFloat(floats, 3, 0.0)
+        Array.setInt(integers, 0, 0)
+        executed = bool(self._future(
+            "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+            Long(self.custom_shader_target_id), Long(self.custom_shader_id),
+            Integer(self.custom_shader_revision), types, floats, integers))
+        if not executed:
+            raise RuntimeError("Custom GLSL execution failed: " + self._read_last_error())
+        self.log("Custom GLSL pass completed: id=%d revision=%d amount=%.2f source=%d output=%d" %
+                 (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
+                  self.texture_id, self.custom_shader_target_id))
+
+    def _schedule_custom_shader_render_locked(self):
+        self.custom_shader_parameter_revision += 1
+        if not self.custom_shader_render_pending:
+            self.custom_shader_render_pending = True
+            self.ops.put((self._render_custom_shader_latest, ()))
+
+    def _render_custom_shader_latest(self):
+        while True:
+            with self.lock:
+                if self.closed or self.effect != "custom_shader":
+                    self.custom_shader_render_pending = False
+                    return
+                revision = self.custom_shader_parameter_revision
+            try:
+                self._render()
+            except Exception:
+                with self.lock:
+                    self.custom_shader_render_pending = False
+                raise
+            with self.lock:
+                if (self.closed or self.effect != "custom_shader"
+                        or revision == self.custom_shader_parameter_revision):
+                    self.custom_shader_render_pending = False
+                    return
+
+    def set_custom_shader_amount(self, amount):
+        amount = max(0.0, min(1.0, float(amount)))
+        with self.lock:
+            if self.closed:
+                return
+            self.custom_shader_amount = amount
+            self.effect = "custom_shader"
+            self._schedule_custom_shader_render_locked()
+        self.set_status("Custom GLSL · amount %.2f" % amount)
+
     def _draw_effect(self):
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur":
@@ -367,6 +653,8 @@ class ShaderLabSession(object):
             active_texture = self.effects_output_target_id
         elif self.effect == "color_adjust":
             active_texture = self.color_adjust_target_id
+        elif self.effect == "custom_shader":
+            active_texture = self.custom_shader_target_id
         else:
             active_texture = self.texture_id
         texture = Long(active_texture)
@@ -415,8 +703,8 @@ class ShaderLabSession(object):
         if self.closed or self.session_id <= 0 or self.texture_id <= 0:
             self.log("Render skipped: session/texture is not ready")
             return
-        self.log("Render begin; effect=%s; texture_id=%d; pattern=calibration-8x8-v2" % (
-            self.effect, self.texture_id))
+        self.log("Render begin; effect=%s; texture_id=%d; size=%dx%d; pattern=calibration-8x8-v3" % (
+            self.effect, self.texture_id, self.texture_size, self.texture_size))
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur" and not self.blur_ready:
             self._prepare_blur_effect()
@@ -424,6 +712,8 @@ class ShaderLabSession(object):
             self._prepare_effects_chain()
         if self.effect == "color_adjust":
             self._prepare_color_adjust()
+        if self.effect == "custom_shader":
+            self._prepare_custom_shader()
         begun = bool(self._future("frame_begin", renderer,
                                   Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
         if not begun:
@@ -448,11 +738,343 @@ class ShaderLabSession(object):
             active_texture = self.effects_output_target_id
         elif self.effect == "color_adjust":
             active_texture = self.color_adjust_target_id
+        elif self.effect == "custom_shader":
+            active_texture = self.custom_shader_target_id
         else:
             active_texture = self.texture_id
         self.log("Frame presented; effect=%s; texture_id=%d" % (
             self.effect, active_texture))
         self.set_status("GLES · " + self.effect + " · frame presented")
+
+    def _schedule_blur_render_locked(self):
+        self.blur_revision += 1
+        self.blur_ready = False
+        if not self.blur_render_pending:
+            self.blur_render_pending = True
+            self.ops.put((self._render_blur_latest, ()))
+
+    def _render_blur_latest(self):
+        # Coalesce rapid radius changes so the render worker only processes the
+        # latest requested radius rather than building a backlog of GPU passes.
+        while True:
+            with self.lock:
+                if self.closed or self.effect != "gaussian_blur":
+                    self.blur_render_pending = False
+                    return
+                revision = self.blur_revision
+            try:
+                self._render()
+            except Exception:
+                with self.lock:
+                    self.blur_render_pending = False
+                raise
+            with self.lock:
+                if self.closed or self.effect != "gaussian_blur" or revision == self.blur_revision:
+                    self.blur_render_pending = False
+                    return
+
+    def set_gaussian_blur_radius(self, radius):
+        radius = max(1, min(24, int(radius)))
+        with self.lock:
+            if self.closed:
+                return
+            self.blur_radius = radius
+            self.effect = "gaussian_blur"
+            self._schedule_blur_render_locked()
+        self.set_status("Gaussian Blur · radius %d" % radius)
+
+    def benchmark_texture_size(self, size):
+        size = int(size)
+        if size not in (256, 512, 1024, 2048):
+            return
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.effect = "gaussian_blur"
+            self.blur_radius = 8
+            self.blur_ready = False
+            self.ops.put((self._run_texture_size_benchmark, (size,)))
+        self.set_status("Texture benchmark · %d×%d · подготовка" % (size, size))
+
+    def benchmark_upload_lifecycle(self, size):
+        size = int(size)
+        if size not in (256, 512, 1024, 2048):
+            return
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.ops.put((self._run_upload_lifecycle_benchmark, (size,)))
+        self.set_status("Upload / RenderTarget benchmark · %d×%d" % (size, size))
+
+    def _run_upload_lifecycle_benchmark(self, size):
+        bitmap = None
+        probe_texture_id = 0
+        target_id = 0
+        bitmap_create_ms = 0.0
+        texture_create_ms = 0.0
+        first_upload_ms = 0.0
+        repeated_upload_samples = []
+        target_create_samples = []
+        target_delete_samples = []
+        try:
+            if self.session_id <= 0:
+                raise RuntimeError("Upload lifecycle benchmark requires an attached Engine Surface")
+            byte_count = int(size) * int(size) * 4
+            self.log("Upload lifecycle benchmark begin: size=%dx%d rgba_bytes=%d repeated_uploads=3 render_target_cycles=3" %
+                     (size, size, byte_count))
+
+            started = time.perf_counter()
+            bitmap = self._make_test_bitmap(size)
+            bitmap_create_ms = (time.perf_counter() - started) * 1000.0
+            self.log("Upload lifecycle bitmap created: size=%dx%d bytes=%d bitmap_create_ms=%.2f" %
+                     (size, size, byte_count, bitmap_create_ms))
+
+            started = time.perf_counter()
+            probe_texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+            texture_create_ms = (time.perf_counter() - started) * 1000.0
+            if probe_texture_id <= 0:
+                raise RuntimeError("Probe texture allocation failed")
+            self.log("Upload lifecycle texture handle created: texture_id=%d create_ms=%.2f" %
+                     (probe_texture_id, texture_create_ms))
+
+            started = time.perf_counter()
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(probe_texture_id), bitmap))
+            first_upload_ms = (time.perf_counter() - started) * 1000.0
+            if not uploaded:
+                raise RuntimeError("First Bitmap upload failed: " + self._read_last_error())
+            self.log("Upload lifecycle first upload: texture_id=%d upload_ms=%.2f" %
+                     (probe_texture_id, first_upload_ms))
+
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                             Long(probe_texture_id), bitmap))
+                elapsed = (time.perf_counter() - started) * 1000.0
+                if not uploaded:
+                    raise RuntimeError("Repeated Bitmap upload failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                repeated_upload_samples.append(elapsed)
+                self.log("Upload lifecycle repeated upload %d/3: same_texture_id=%d upload_ms=%.2f" %
+                         (sample, probe_texture_id, elapsed))
+
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                target_id = int(self._future("create_render_target", Integer(self.renderer_id),
+                                             Integer(size), Integer(size)))
+                created = (time.perf_counter() - started) * 1000.0
+                if target_id <= 0:
+                    raise RuntimeError("Render Target creation failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                target_create_samples.append(created)
+
+                started = time.perf_counter()
+                deleted = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                            Long(target_id)))
+                deleted_ms = (time.perf_counter() - started) * 1000.0
+                if not deleted:
+                    raise RuntimeError("Render Target deletion failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                target_delete_samples.append(deleted_ms)
+                self.log("Upload lifecycle RenderTarget %d/3: size=%dx%d create_ms=%.2f delete_ms=%.2f" %
+                         (sample, size, size, created, deleted_ms))
+                target_id = 0
+
+            average = lambda values: sum(values) / float(len(values))
+            self.log("Upload lifecycle summary: size=%dx%d bitmap_create_ms=%.2f texture_handle_create_ms=%.2f first_upload_ms=%.2f repeated_upload_avg_ms=%.2f repeated_upload_min_ms=%.2f repeated_upload_max_ms=%.2f render_target_create_avg_ms=%.2f render_target_create_min_ms=%.2f render_target_create_max_ms=%.2f render_target_delete_avg_ms=%.2f render_target_delete_min_ms=%.2f render_target_delete_max_ms=%.2f" %
+                     (size, size, bitmap_create_ms, texture_create_ms, first_upload_ms,
+                      average(repeated_upload_samples), min(repeated_upload_samples),
+                      max(repeated_upload_samples), average(target_create_samples),
+                      min(target_create_samples), max(target_create_samples),
+                      average(target_delete_samples), min(target_delete_samples),
+                      max(target_delete_samples)))
+            self.set_status("Upload lifecycle %d×%d · готово" % (size, size))
+        except Exception as error:
+            self.log("ERROR: upload lifecycle benchmark failed for %dx%d: %s" %
+                     (size, size, error))
+            self.set_status("Upload lifecycle error · %d×%d" % (size, size))
+            raise
+        finally:
+            if target_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(target_id))
+                except Exception as cleanup_error:
+                    self.log("WARNING: RenderTarget cleanup failed: " + str(cleanup_error))
+            if probe_texture_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(probe_texture_id))
+                except Exception as cleanup_error:
+                    self.log("WARNING: probe texture cleanup failed: " + str(cleanup_error))
+            if bitmap is not None:
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+            with self.lock:
+                self.texture_benchmark_running = False
+
+    def benchmark_gpu_resource_reuse(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.ops.put((self._run_gpu_resource_reuse_benchmark, ()))
+        self.set_status("GPU resource reuse benchmark · запуск")
+
+    def _run_gpu_resource_reuse_benchmark(self):
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("GPU resource reuse benchmark requires an attached Engine Surface")
+            size = int(self.texture_size)
+            self.log("GPU resource reuse benchmark begin: size=%dx%d source_texture_id=%d cycles=3 effects=2 bitmap_uploads=0" %
+                     (size, size, self.texture_id))
+
+            if self.effects_output_target_id <= 0:
+                self.effects_output_target_id = int(self._future(
+                    "create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if self.effects_output_target_id <= 0:
+                    raise RuntimeError("Reuse benchmark effects target allocation failed: " + self._read_last_error())
+                self.log("GPU reuse target allocated: role=effects id=%d size=%dx%d" %
+                         (self.effects_output_target_id, size, size))
+            if self.color_adjust_target_id <= 0:
+                self.color_adjust_target_id = int(self._future(
+                    "create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if self.color_adjust_target_id <= 0:
+                    raise RuntimeError("Reuse benchmark color target allocation failed: " + self._read_last_error())
+                self.log("GPU reuse target allocated: role=color_adjust id=%d size=%dx%d" %
+                         (self.color_adjust_target_id, size, size))
+
+            effects_id = int(self.effects_output_target_id)
+            color_id = int(self.color_adjust_target_id)
+            effects_samples = []
+            color_samples = []
+            for cycle in range(1, 4):
+                started = time.perf_counter()
+                self._prepare_effects_chain()
+                elapsed = (time.perf_counter() - started) * 1000.0
+                effects_samples.append(elapsed)
+                self.log("GPU reuse cycle %d/3: effect=effects_chain target_id=%d elapsed_ms=%.2f" %
+                         (cycle, self.effects_output_target_id, elapsed))
+
+                started = time.perf_counter()
+                self._prepare_color_adjust()
+                elapsed = (time.perf_counter() - started) * 1000.0
+                color_samples.append(elapsed)
+                self.log("GPU reuse cycle %d/3: effect=color_adjust target_id=%d elapsed_ms=%.2f" %
+                         (cycle, self.color_adjust_target_id, elapsed))
+
+                if self.effects_output_target_id != effects_id or self.color_adjust_target_id != color_id:
+                    raise RuntimeError("GPU Render Target identity changed during reuse benchmark")
+
+            average = lambda values: sum(values) / float(len(values))
+            self.log("GPU resource reuse summary: size=%dx%d source_texture_id=%d effects_target_id=%d color_target_id=%d effects_avg_ms=%.2f effects_min_ms=%.2f effects_max_ms=%.2f color_adjust_avg_ms=%.2f color_adjust_min_ms=%.2f color_adjust_max_ms=%.2f target_reallocations=0 bitmap_uploads=0 cycles=3" %
+                     (size, size, self.texture_id, effects_id, color_id,
+                      average(effects_samples), min(effects_samples), max(effects_samples),
+                      average(color_samples), min(color_samples), max(color_samples)))
+            with self.lock:
+                self.effect = "effects_chain"
+            self._render()
+            self.set_status("GPU resource reuse · готово · targets reused")
+        except Exception as error:
+            self.log("ERROR: GPU resource reuse benchmark failed: " + str(error))
+            self.set_status("GPU resource reuse · ошибка")
+            raise
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
+
+    def _run_texture_size_benchmark(self, size):
+        old_bitmap = self.bitmap
+        new_bitmap = None
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Texture benchmark requires an attached Engine Surface")
+            self.log("Texture benchmark begin: size=%dx%d radius=8 samples=3" % (size, size))
+            new_bitmap = self._make_test_bitmap(size)
+
+            # Existing size-dependent Render Targets must not be reused after
+            # changing source dimensions. They are lazily recreated at the new size.
+            for label, attr in (("effects_output", "effects_output_target_id"),
+                                ("color_adjust_output", "color_adjust_target_id"),
+                                ("custom_shader_output", "custom_shader_target_id")):
+                target_id = int(getattr(self, attr))
+                if target_id > 0:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(target_id))
+                    setattr(self, attr, 0)
+                    self.log("Texture benchmark released old target: %s id=%d" % (label, target_id))
+
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(self.texture_id), new_bitmap))
+            if not uploaded:
+                raise RuntimeError("Benchmark source texture upload failed: " + self._read_last_error())
+            self.bitmap = new_bitmap
+            self.texture_size = size
+            new_bitmap = None
+            self.blur_ready = False
+            if old_bitmap is not None:
+                try:
+                    old_bitmap.recycle()
+                except Exception:
+                    pass
+
+            if self.blur_texture_id <= 0:
+                self.blur_texture_id = int(self._future(
+                    "create_texture", Integer(self.renderer_id)))
+                if self.blur_texture_id <= 0:
+                    raise RuntimeError("Benchmark blur texture allocation failed")
+                self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
+
+            upload_samples = []
+            blur_samples = []
+            total_samples = []
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                source_uploaded = bool(self._future(
+                    "upload_bitmap", Integer(self.renderer_id),
+                    Long(self.blur_texture_id), self.bitmap))
+                upload_finished = time.perf_counter()
+                if not source_uploaded:
+                    raise RuntimeError("Benchmark upload failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                blurred = bool(self._future(
+                    "blur_texture", Integer(self.renderer_id),
+                    Long(self.blur_texture_id), Integer(8)))
+                blur_finished = time.perf_counter()
+                if not blurred:
+                    raise RuntimeError("Benchmark blur failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                upload_ms = (upload_finished - started) * 1000.0
+                blur_ms = (blur_finished - upload_finished) * 1000.0
+                total_ms = (blur_finished - started) * 1000.0
+                upload_samples.append(upload_ms)
+                blur_samples.append(blur_ms)
+                total_samples.append(total_ms)
+                self.log("Texture benchmark sample %d/3: size=%dx%d radius=8 upload_ms=%.2f blur_ms=%.2f total_ms=%.2f" %
+                         (sample, size, size, upload_ms, blur_ms, total_ms))
+
+            self.blur_ready = True
+            self._render()
+            average = lambda values: sum(values) / float(len(values))
+            self.log("Texture benchmark summary: size=%dx%d radius=8 samples=3 upload_avg_ms=%.2f upload_min_ms=%.2f upload_max_ms=%.2f blur_avg_ms=%.2f blur_min_ms=%.2f blur_max_ms=%.2f total_avg_ms=%.2f" %
+                     (size, size, average(upload_samples), min(upload_samples), max(upload_samples),
+                      average(blur_samples), min(blur_samples), max(blur_samples), average(total_samples)))
+            self.set_status("Benchmark %d×%d · blur avg %.1f ms" %
+                            (size, size, average(blur_samples)))
+        except Exception as error:
+            self.blur_ready = False
+            self.log("ERROR: texture benchmark failed for %dx%d: %s" % (size, size, error))
+            self.set_status("Texture benchmark error · %d×%d" % (size, size))
+            raise
+        finally:
+            if new_bitmap is not None:
+                try:
+                    new_bitmap.recycle()
+                except Exception:
+                    pass
+            with self.lock:
+                self.texture_benchmark_running = False
 
     def _schedule_color_adjust_render_locked(self):
         self.color_adjust_revision += 1
@@ -558,10 +1180,16 @@ class ShaderLabSession(object):
         self.enqueue(self._render)
 
     def _delete_texture_worker(self):
+        if self.custom_shader_id > 0 and self.session_id > 0:
+            try:
+                self._unregister_custom_shader_worker()
+            except Exception as error:
+                self.log("custom shader release warning: " + str(error))
         for label, texture_id in (("source", self.texture_id),
                                   ("blur", self.blur_texture_id),
                                   ("effects_output", self.effects_output_target_id),
-                                  ("color_adjust_output", self.color_adjust_target_id)):
+                                  ("color_adjust_output", self.color_adjust_target_id),
+                                  ("custom_shader_output", self.custom_shader_target_id)):
             if self.session_id > 0 and texture_id > 0:
                 try:
                     self._future("delete_texture", Integer(self.renderer_id), Long(texture_id))
@@ -572,6 +1200,9 @@ class ShaderLabSession(object):
         self.blur_ready = False
         self.effects_output_target_id = 0
         self.color_adjust_target_id = 0
+        self.custom_shader_target_id = 0
+        self.custom_shader_id = 0
+        self.custom_shader_registered_sources = None
 
     def _detach_surface_worker(self, completed=None):
         try:
@@ -607,6 +1238,13 @@ class ShaderLabSession(object):
             self.bitmap = None
 
     def close(self):
+        editor = self.custom_editor_dialog
+        self.custom_editor_dialog = None
+        if editor is not None:
+            try:
+                run_on_ui_thread(editor.dismiss)
+            except Exception:
+                pass
         with self.lock:
             if self.closed:
                 return
@@ -810,7 +1448,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
         api = runtime.get("native_api")
         required = ("create_renderer", "attach_surface", "create_texture", "create_render_target",
                     "upload_bitmap", "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
-                    "blur_texture", "execute_effects", "frame_end", "delete_texture",
+                    "blur_texture", "execute_effects", "register_custom_shader", "has_custom_shader",
+                    "unregister_custom_shader", "execute_custom_shader", "frame_end", "delete_texture",
                     "detach_surface", "destroy_renderer")
         if not isinstance(api, dict):
             raise RuntimeError("Engine native API недоступен")
@@ -839,6 +1478,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Button = _J("android.widget.Button")
             TextView = _J("android.widget.TextView")
             SeekBar = _J("android.widget.SeekBar")
+            EditText = _J("android.widget.EditText")
+            ScrollView = _J("android.widget.ScrollView")
             TextureView = _J("android.view.TextureView")
             LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
 
@@ -858,6 +1499,14 @@ class ChatWallShaderLabPlugin(BasePlugin):
             chain_controls.setOrientation(LinearLayout.HORIZONTAL)
             color_adjust_controls = LinearLayout(activity)
             color_adjust_controls.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_controls = LinearLayout(activity)
+            custom_shader_controls.setOrientation(LinearLayout.VERTICAL)
+            custom_shader_actions_primary = LinearLayout(activity)
+            custom_shader_actions_primary.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_secondary = LinearLayout(activity)
+            custom_shader_actions_secondary.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_presets = LinearLayout(activity)
+            custom_shader_actions_presets.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -882,6 +1531,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "Alpha Preview", "alpha_preview")
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
+
+
             def add_color_preset_button(label, preset):
                 button = Button(activity)
                 button.setText(String(label))
@@ -907,6 +1558,92 @@ class ChatWallShaderLabPlugin(BasePlugin):
             density = float(activity.getResources().getDisplayMetrics().density)
             def dp(value):
                 return int(value * density + 0.5)
+
+            benchmark_heading = TextView(activity)
+            benchmark_heading.setText(String("Texture Scale Benchmark · Gaussian Blur radius 8"))
+            benchmark_heading.setTextSize(13)
+            benchmark_heading.setPadding(0, dp(8), 0, dp(2))
+            controls.addView(benchmark_heading, LayoutParams(-1, -2))
+
+            benchmark_row = LinearLayout(activity)
+            benchmark_row.setOrientation(LinearLayout.HORIZONTAL)
+            for benchmark_size in (256, 512, 1024, 2048):
+                benchmark_button = Button(activity)
+                benchmark_button.setText(String(str(benchmark_size)))
+                benchmark_button.setTextSize(11)
+                benchmark_button.setAllCaps(False)
+                benchmark_callback = _ButtonClick(
+                    lambda selected=benchmark_size: session.benchmark_texture_size(selected))
+                session.click_callbacks.append(benchmark_callback)
+                benchmark_button.setOnClickListener(benchmark_callback)
+                benchmark_row.addView(benchmark_button, LayoutParams(0, -2, 1.0))
+            controls.addView(benchmark_row, LayoutParams(-1, -2))
+
+            lifecycle_heading = TextView(activity)
+            lifecycle_heading.setText(String("Upload / RenderTarget Lifecycle Benchmark"))
+            lifecycle_heading.setTextSize(13)
+            lifecycle_heading.setPadding(0, dp(6), 0, dp(2))
+            controls.addView(lifecycle_heading, LayoutParams(-1, -2))
+
+            lifecycle_row = LinearLayout(activity)
+            lifecycle_row.setOrientation(LinearLayout.HORIZONTAL)
+            for lifecycle_size in (256, 512, 1024, 2048):
+                lifecycle_button = Button(activity)
+                lifecycle_button.setText(String(str(lifecycle_size)))
+                lifecycle_button.setTextSize(11)
+                lifecycle_button.setAllCaps(False)
+                lifecycle_callback = _ButtonClick(
+                    lambda selected=lifecycle_size: session.benchmark_upload_lifecycle(selected))
+                session.click_callbacks.append(lifecycle_callback)
+                lifecycle_button.setOnClickListener(lifecycle_callback)
+                lifecycle_row.addView(lifecycle_button, LayoutParams(0, -2, 1.0))
+            controls.addView(lifecycle_row, LayoutParams(-1, -2))
+
+            reuse_row = LinearLayout(activity)
+            reuse_row.setOrientation(LinearLayout.HORIZONTAL)
+            reuse_button = Button(activity)
+            reuse_button.setText(String("Проверить повторное использование GPU-ресурсов"))
+            reuse_button.setTextSize(11)
+            reuse_button.setAllCaps(False)
+            reuse_callback = _ButtonClick(session.benchmark_gpu_resource_reuse)
+            session.click_callbacks.append(reuse_callback)
+            reuse_button.setOnClickListener(reuse_callback)
+            reuse_row.addView(reuse_button, LayoutParams(-1, -2))
+            controls.addView(reuse_row, LayoutParams(-1, -2))
+
+            blur_heading = TextView(activity)
+            blur_heading.setText(String("Gaussian Blur · радиус размытия"))
+            blur_heading.setTextSize(13)
+            blur_heading.setPadding(0, 8, 0, 2)
+            controls.addView(blur_heading, LayoutParams(-1, -2))
+
+            blur_row = LinearLayout(activity)
+            blur_row.setOrientation(LinearLayout.HORIZONTAL)
+            blur_row.setPadding(0, dp(1), 0, dp(1))
+            blur_label = TextView(activity)
+            blur_label.setText(String("Radius"))
+            blur_label.setTextSize(12)
+            blur_label.setGravity(16)
+            blur_row.addView(blur_label, LayoutParams(dp(92), dp(40)))
+            blur_seekbar = SeekBar(activity)
+            blur_seekbar.setMax(23)
+            blur_seekbar.setProgress(7)
+            blur_row.addView(blur_seekbar, LayoutParams(0, dp(40), 1.0))
+            blur_value = TextView(activity)
+            blur_value.setTextSize(12)
+            blur_value.setGravity(17)
+            blur_value.setText(String("8"))
+            blur_row.addView(blur_value, LayoutParams(dp(48), dp(40)))
+            def on_blur_radius(progress):
+                radius = int(progress) + 1
+                blur_value.setText(String(str(radius)))
+                session.set_gaussian_blur_radius(radius)
+            blur_callback = _SeekBarChange(on_blur_radius)
+            session.seek_callbacks.append(blur_callback)
+            blur_seekbar.setOnSeekBarChangeListener(blur_callback)
+            session.blur_seekbar = blur_seekbar
+            session.blur_value_label = blur_value
+            controls.addView(blur_row, LayoutParams(-1, -2))
 
             def add_color_adjust_slider(name, title, initial_progress):
                 row = LinearLayout(activity)
@@ -949,6 +1686,118 @@ class ChatWallShaderLabPlugin(BasePlugin):
             controls.addView(secondary_controls, LayoutParams(-1, -2))
             controls.addView(chain_controls, LayoutParams(-1, -2))
             controls.addView(color_adjust_controls, LayoutParams(-1, -2))
+            custom_shader_heading = TextView(activity)
+            custom_shader_heading.setText(String("Custom GLSL · пользовательский фрагментный шейдер"))
+            custom_shader_heading.setTextSize(13)
+            custom_shader_heading.setPadding(0, 8, 0, 2)
+            controls.addView(custom_shader_heading, LayoutParams(-1, -2))
+
+            def add_custom_button(parent, label, callback_fn):
+                button = Button(activity)
+                button.setText(String(label))
+                button.setTextSize(12)
+                button.setAllCaps(False)
+                callback = _ButtonClick(callback_fn)
+                session.click_callbacks.append(callback)
+                button.setOnClickListener(callback)
+                parent.addView(button, LayoutParams(0, -2, 1.0))
+
+            def open_custom_editor():
+                editor = Dialog(activity)
+                editor.setTitle(String("Custom GLSL · редактор"))
+                editor_root = LinearLayout(activity)
+                editor_root.setOrientation(LinearLayout.VERTICAL)
+                editor_root.setPadding(dp(12), dp(10), dp(12), dp(10))
+                editor_scroll = ScrollView(activity)
+                editor_content = LinearLayout(activity)
+                editor_content.setOrientation(LinearLayout.VERTICAL)
+                contract_note = TextView(activity)
+                contract_note.setText(String(
+                    "Сохраняй интерфейс v1: uniform sampler2D uTexture и "
+                    "uniform float uParam_amount. Vertex shader и координаты принадлежат Engine."
+                ))
+                contract_note.setTextSize(12)
+                editor_content.addView(contract_note, LayoutParams(-1, -2))
+
+                label2 = TextView(activity)
+                label2.setText(String("GLSL ES 1.00 · GLES 2.0"))
+                editor_content.addView(label2, LayoutParams(-1, -2))
+                source2 = EditText(activity)
+                source2.setSingleLine(False)
+                source2.setMinLines(7)
+                source2.setGravity(48)
+                source2.setText(String(session.custom_shader_gles2_source))
+                editor_content.addView(source2, LayoutParams(-1, dp(190)))
+
+                label3 = TextView(activity)
+                label3.setText(String("GLSL ES 3.00 · GLES 3.0"))
+                editor_content.addView(label3, LayoutParams(-1, -2))
+                source3 = EditText(activity)
+                source3.setSingleLine(False)
+                source3.setMinLines(7)
+                source3.setGravity(48)
+                source3.setText(String(session.custom_shader_gles3_source))
+                editor_content.addView(source3, LayoutParams(-1, dp(190)))
+                editor_scroll.addView(editor_content)
+                editor_root.addView(editor_scroll, LayoutParams(-1, 0, 1.0))
+
+                register_button = Button(activity)
+                register_button.setText(String("Зарегистрировать GLSL"))
+                register_button.setAllCaps(False)
+                def save_sources():
+                    try:
+                        session.set_custom_shader_sources(
+                            str(source2.getText().toString()),
+                            str(source3.getText().toString()))
+                        editor.dismiss()
+                    except Exception as error:
+                        self.log_exception("Custom GLSL editor validation failed", error)
+                        session.set_status("Ошибка GLSL: " + str(error))
+                register_callback = _ButtonClick(save_sources)
+                session.click_callbacks.append(register_callback)
+                register_button.setOnClickListener(register_callback)
+                editor_root.addView(register_button, LayoutParams(-1, -2))
+                editor.setContentView(editor_root)
+                session.custom_editor_dialog = editor
+                editor.show()
+
+            add_custom_button(custom_shader_actions_primary, "Редактор GLSL", open_custom_editor)
+            add_custom_button(custom_shader_actions_primary, "Запустить", lambda: session.select_effect("custom_shader"))
+            add_custom_button(custom_shader_actions_secondary, "Проверить", session.check_custom_shader)
+            add_custom_button(custom_shader_actions_secondary, "Снять регистрацию", session.unregister_custom_shader)
+            add_custom_button(custom_shader_actions_presets, "Сепия + виньетка", session.load_sepia_vignette_preset)
+            custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
+            controls.addView(custom_shader_controls, LayoutParams(-1, -2))
+
+            custom_parameter_row = LinearLayout(activity)
+            custom_parameter_row.setOrientation(LinearLayout.HORIZONTAL)
+            custom_parameter_label = TextView(activity)
+            custom_parameter_label.setText(String("amount"))
+            custom_parameter_label.setTextSize(12)
+            custom_parameter_label.setGravity(16)
+            custom_parameter_row.addView(custom_parameter_label, LayoutParams(dp(92), dp(40)))
+            custom_parameter_seekbar = SeekBar(activity)
+            custom_parameter_seekbar.setMax(100)
+            custom_parameter_seekbar.setProgress(50)
+            custom_parameter_row.addView(custom_parameter_seekbar, LayoutParams(0, dp(40), 1.0))
+            custom_parameter_value = TextView(activity)
+            custom_parameter_value.setTextSize(12)
+            custom_parameter_value.setGravity(17)
+            custom_parameter_value.setText(String("0.50"))
+            custom_parameter_row.addView(custom_parameter_value, LayoutParams(dp(48), dp(40)))
+            def on_custom_amount(progress):
+                amount = float(progress) / 100.0
+                custom_parameter_value.setText(String("%.2f" % amount))
+                session.set_custom_shader_amount(amount)
+            custom_parameter_callback = _SeekBarChange(on_custom_amount)
+            session.seek_callbacks.append(custom_parameter_callback)
+            custom_parameter_seekbar.setOnSeekBarChangeListener(custom_parameter_callback)
+            session.custom_shader_seekbar = custom_parameter_seekbar
+            session.custom_shader_value_label = custom_parameter_value
+            controls.addView(custom_parameter_row, LayoutParams(-1, -2))
+
             add_color_adjust_slider("brightness", "Яркость", 100)
             add_color_adjust_slider("contrast", "Контраст", 100)
             add_color_adjust_slider("saturation", "Насыщенность", 100)
@@ -958,7 +1807,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
             texture_view.setSurfaceTextureListener(session.texture_callbacks)
             session.texture_view = texture_view
 
-            root.addView(controls, LayoutParams(-1, -2))
+            controls_scroll = ScrollView(activity)
+            controls_scroll.setFillViewport(False)
+            controls_scroll.addView(controls)
+            root.addView(controls_scroll, LayoutParams(-1, dp(360)))
             root.addView(texture_view, LayoutParams(-1, 0, 1.0))
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
@@ -982,7 +1834,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             Header(text="ChatWall Shader Lab"),
             Text(
                 text="Открыть изолированную GPU-песочницу",
-                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur, Effects chain, четыре пресета и ручные слайдеры яркости, контраста и насыщенности. Требуется ChatWallEngine с Effects API Color Adjust.",
+                subtext="Обычный вывод, оттенок, каналы, Gaussian Blur с радиусом 1–24, Effects chain, Color Adjust и пользовательские GLSL ES 1.00/3.00 с параметром amount. Требуется ChatWallEngine с Custom Shader Runtime API.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
             ),
             Divider(),
