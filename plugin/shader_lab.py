@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build14"
-__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-001"
+__version__ = "0.3.0-custom-shader-build15"
+__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -743,7 +743,8 @@ class ShaderLabSession(object):
         finally:
             # Restore the TextureView to its original match-parent width before
             # allowing the normal size callback to enqueue a render.
-            if self.texture_view is not None and self.session_id > 0:
+            if (self.texture_view is not None and self.session_id > 0 and
+                    int(self.surface_width) != original_width):
                 try:
                     self._resize_texture_view_width_worker(1.0)
                 except Exception as error:
