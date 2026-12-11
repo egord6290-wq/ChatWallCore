@@ -38,7 +38,7 @@ def main() -> None:
     assert "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS" in check
     assert "self.egl_context_recreate_started_at" in check
     guard = ast.get_source_segment(source, methods["_run_egl_recovery_api_guard"])
-    for token in ('self._future("recover_surface", Integer(self.renderer_id), surface)',
+    for token in ("recovered_session = int(self._future(", '"recover_surface", Integer(self.renderer_id), surface',
                   "before_state != _EGL_SESSION_READY", "recovered_session > 0",
                   "self.session_id != original_session", "self.texture_id != original_texture",
                   'self._run_frame("egl-recovery-api-guard")',
