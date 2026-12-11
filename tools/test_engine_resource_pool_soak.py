@@ -26,6 +26,7 @@ def main():
     }
     required_methods = (
         "create_settings",
+        "_update_diagnostic_overlay",
         "_open_surface_test",
         "_surface_created",
         "_run_render_target_pool_test",
@@ -47,6 +48,22 @@ def main():
     assert "RENDER_TARGET_POOL_SOAK PASS:" in soak
     assert "finally:" in soak and "nativeDeleteTexture" in soak
 
+    overlay = ast.get_source_segment(source, methods["_update_diagnostic_overlay"])
+    assert "run_on_ui_thread" in overlay
+    assert "setText" in overlay and "setBackgroundColor" in overlay
+    assert '"success"' in overlay and '"error"' in overlay
+
+    opener = ast.get_source_segment(source, methods["_open_surface_test"])
+    assert "if self._pool_soak_diagnostics:" in opener
+    assert "root.addView(status_view, status_params)" in opener
+    assert "FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)" in opener
+    assert "SurfaceView без UI-оверлеев" in opener
+
+    soak = ast.get_source_segment(source, methods["_run_render_target_pool_soak_test"])
+    assert "_update_diagnostic_overlay" in soak
+    assert '"█" * filled' in soak and '"░" * (20 - filled)' in soak
+    assert '"success")' in soak
+
     settings = ast.get_source_segment(source, methods["create_settings"])
     assert "Быстрая проверка EGL (автозакрытие)" in settings
     assert "Расширенная GPU-регрессия (долгая)" in settings
@@ -62,8 +79,8 @@ def main():
     assert "elif self._extended_diagnostics:" in worker
     assert "self._run_render_target_pool_test(renderer_id, generation)" in worker
 
-    assert '__version__ = "0.44.1-resource-pool-soak-build1"' in source
-    assert '__build_marker__ = "20261212-resource-pool-soak-001"' in source
+    assert '__version__ = "0.44.2-resource-pool-soak-visual-status-build1"' in source
+    assert '__build_marker__ = "20261212-resource-pool-soak-ui-001"' in source
     print("Engine Render Target Pool Soak static guards: PASS")
 
 
