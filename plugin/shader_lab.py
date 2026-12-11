@@ -177,6 +177,8 @@ class ShaderLabSession(object):
         if self.renderer_id <= 0:
             raise RuntimeError("ChatWallEngine could not create a renderer")
         self.session_id = 0
+        self.surface_detached = False
+        self.renderer_destroyed = False
         self.texture_id = 0
         self.blur_texture_id = 0
         self.blur_ready = False
@@ -1459,6 +1461,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if self.session_id > 0:
                 try:
                     self._future("detach_surface", Integer(self.renderer_id))
+                    self.surface_detached = True
                 finally:
                     self.session_id = 0
             if self.surface is not None:
@@ -1484,6 +1487,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 renderer_id = self.renderer_id
                 try:
                     self._invoke("destroy_renderer", Integer(renderer_id))
+                    self.renderer_destroyed = True
                     self.log("Renderer destroyed: renderer_id=" + str(renderer_id))
                 except Exception as error:
                     self.log("renderer destroy warning: " + str(error))
@@ -1689,6 +1693,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self.log("Shader Lab plugin loaded; version " + str(__version__))
 
     def on_plugin_unload(self):
+        self._session_stress_cancel.set()
         session = self.session
         self.session = None
         if session is not None:
@@ -1790,6 +1795,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
                     raise RuntimeError("Shader Lab render worker remained alive after dialog close")
                 if session.renderer_id != 0 or session.session_id != 0:
                     raise RuntimeError("Renderer or EGL Surface remained active after dialog close")
+                if not session.renderer_destroyed or not session.surface_detached:
+                    raise RuntimeError("Engine did not confirm renderer destruction and EGL detach")
                 if session.texture_id != 0 or session.custom_shader_id != 0:
                     raise RuntimeError("Shader or texture handles remained in the closed session")
                 if not session.worker_stopped.is_set():
