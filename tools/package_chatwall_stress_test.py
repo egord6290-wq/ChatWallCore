@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.7.0-egl-recovery-probe-build1"',
-    '__build_marker__ = "20261211-stress-egl-recovery-probe-001"',
+    '__version__ = "0.7.0-egl-recovery-probe-build2"',
+    '__build_marker__ = "20261211-stress-egl-recovery-probe-002"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
