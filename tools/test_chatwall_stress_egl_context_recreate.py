@@ -27,7 +27,7 @@ def main() -> None:
     assert constants.get("_EGL_CONTEXT_RECREATE_CYCLES") == 3
     assert constants.get("_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS") == 90
     methods = {n.name: n for n in session.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-    for name in ("_check_egl_context_recreate", "request_egl_context_recreate", "_run_egl_context_recreate"):
+    for name in ("_check_egl_context_recreate", "request_egl_context_recreate", "_run_egl_context_recreate", "_run_egl_recovery_api_guard"):
         assert name in methods, "missing method: " + name
     request = ast.get_source_segment(source, methods["request_egl_context_recreate"])
     for token in ("self.ready", "self.surface_texture is None", "self.egl_context_recreate_queued",
@@ -37,6 +37,15 @@ def main() -> None:
     check = ast.get_source_segment(source, methods["_check_egl_context_recreate"])
     assert "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS" in check
     assert "self.egl_context_recreate_started_at" in check
+    guard = ast.get_source_segment(source, methods["_run_egl_recovery_api_guard"])
+    for token in ('self._future("recover_surface", Integer(self.renderer_id), surface)',
+                  "before_state != _EGL_SESSION_READY", "recovered_session > 0",
+                  "self.session_id != original_session", "self.texture_id != original_texture",
+                  'self._run_frame("egl-recovery-api-guard")',
+                  "self._wait_visual_verification(39", "EGL_RECOVERY_API_GUARD",
+                  "Positive recovery from SESSION_SURFACE_LOST/SESSION_CONTEXT_LOST remains NOT_EXERCISED"):
+        assert token in guard, "recovery API guard contract missing: " + token
+    assert run.index("self._run_egl_recovery_api_guard()") < run.index("for cycle in range(1, _EGL_CONTEXT_RECREATE_CYCLES + 1)")
     order = ("self._detach_surface_worker()", 'self._invoke("destroy_renderer"',
              'self._invoke("create_renderer")', "self._attach_and_smoke(",
              "self._read_egl_session_state()", "CONTEXT_RECREATE completed")
