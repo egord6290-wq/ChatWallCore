@@ -1541,9 +1541,6 @@ void main() {
 """
         try:
             self.log("Multi-Pass Shader Composition started: stages=3 ping_pong_targets=2 replacement=middle_stage failure_probe=pass2")
-            if self.custom_shader_id > 0:
-                self._unregister_custom_shader_worker()
-
             def register_stage(name, stable_name, source2, source3, amount):
                 metadata = self._custom_shader_metadata_arrays()
                 descriptor_id = int(self._future(
@@ -1657,10 +1654,13 @@ void main() {
             replacement = register_stage("sepia_replacement", "custom.shader_lab.composition.sepia.replacement",
                                          replacement_gles2, replacement_gles3, 0.68)
             stages[1] = replacement
-            self.log("COMPOSITION STAGE REPLACED: old_descriptor=%d new_descriptor=%d stage_index=2 old_absent=%s new_present=true" %
-                     (old_middle["id"], replacement["id"],
-                      str(not bool(self._future("has_custom_shader", Integer(self.renderer_id),
-                                                Long(old_middle["id"]), Integer(old_middle["revision"]))))))
+            old_middle_absent = not bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(old_middle["id"]), Integer(old_middle["revision"])))
+            if not old_middle_absent:
+                raise RuntimeError("Removed middle-stage descriptor is still discoverable")
+            self.log("COMPOSITION STAGE REPLACED: old_descriptor=%d new_descriptor=%d stage_index=2 old_absent=true new_present=true" %
+                     (old_middle["id"], replacement["id"]))
             replaced_output = execute_composition("after-stage-replacement")
             if replaced_output is None:
                 raise RuntimeError("Composition failed after middle-stage replacement")
