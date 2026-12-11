@@ -1680,8 +1680,6 @@ void main() {
             if recovered_output is None:
                 raise RuntimeError("Valid composition did not recover after the rejected stage")
             publish_preview(recovered_output, "recovery")
-            self.log("MULTI-PASS SHADER COMPOSITION PASS: baseline=3/3 replacement=3/3 failure_rejected=true recovery=3/3 preview_preserved=true ping_pong=true")
-            self.set_status("Multi-Pass Shader Composition · PASS")
             completed = True
         except Exception as error:
             self.plugin.log_exception("Multi-Pass Shader Composition FAILED", error)
@@ -1721,7 +1719,10 @@ void main() {
             self.pipeline_last_cleanup_ok = cleanup_ok
             self.log("MULTI-PASS COMPOSITION CLEANUP: success=%s descriptors=%d transient_targets=%d retained_preview=%d" %
                      (str(cleanup_ok), len(descriptors), len(targets), retained_preview))
-            if not cleanup_ok:
+            if completed and cleanup_ok:
+                self.log("MULTI-PASS SHADER COMPOSITION PASS: baseline=3/3 replacement=3/3 failure_rejected=true recovery=3/3 preview_preserved=true ping_pong=true cleanup_ok=true")
+                self.set_status("Multi-Pass Shader Composition · PASS")
+            elif not cleanup_ok:
                 self.set_status("Multi-Pass Shader Composition · CLEANUP WARNING")
             with self.lock:
                 self.texture_benchmark_running = False
