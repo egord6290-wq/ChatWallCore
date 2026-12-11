@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 group = 'com.chatwallcore'
-version = '0.28.0-custom-shader-runtime-api-build1'
+version = '0.28.0-custom-shader-runtime-api-build2'
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
