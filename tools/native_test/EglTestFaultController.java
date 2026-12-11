@@ -9,6 +9,14 @@ public final class EglTestFaultController {
     private EglTestFaultController() {
     }
 
+    public static boolean isAvailable() {
+        try {
+            return nativeResetForRun();
+        } catch (UnsatisfiedLinkError unavailable) {
+            return false;
+        }
+    }
+
     public static native boolean nativeResetForRun();
     public static native boolean nativeArmNextContextLoss();
     public static native int nativeInjectedContextLossCount();

@@ -46,6 +46,8 @@ assert "EglTestFaultController.java" in test_workflow
 assert "native-test-hooks.jar" in test_workflow
 assert "ChatWallNativeTest-0.34.0-egl-context-loss-test-build1" in test_workflow
 assert "nativeResetForRun" in test_workflow
+assert "isAvailable" in java
+assert 'String("isAvailable")' in template
 
 assert "Контролируемый EGL_CONTEXT_LOST recovery test" in template
 assert "nativeArmNextContextLoss" in template

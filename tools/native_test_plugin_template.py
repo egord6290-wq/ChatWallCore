@@ -325,10 +325,10 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 self._egl_test_controller_class = self._dex_loader.loadClass(
                     String("com.chatwallcore.EglTestFaultController")
                 )
-                reset_method = self._egl_test_controller_class.getDeclaredMethod(
-                    String("nativeResetForRun")
+                availability_method = self._egl_test_controller_class.getDeclaredMethod(
+                    String("isAvailable")
                 )
-                self._egl_test_hooks_available = bool(reset_method.invoke(None))
+                self._egl_test_hooks_available = bool(availability_method.invoke(None))
                 self.log(
                     "Controlled EGL_CONTEXT_LOST hook: "
                     + ("AVAILABLE" if self._egl_test_hooks_available else "UNAVAILABLE")
