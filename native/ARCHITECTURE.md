@@ -264,6 +264,7 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 
 
 ### Android/EGL platform integration host coverage
+- A controlled recovery-cycle case injects `EGL_CONTEXT_LOST` only through the host EGL stub, verifies that the terminal session rejects further rendering and is detached without GLES shutdown, then creates a fresh session against the same still-valid fake window and verifies a successful frame plus balanced EGL/window cleanup. This validates Engine-side classification, teardown, and reattachment orchestration; it does not simulate or validate an actual Android driver reset.
 - `android_egl_platform_integration_smoke` compiles the production Android EGL platform adapter, EGL backend, and Graphics Core session lifecycle against isolated host declarations for EGL and `ANativeWindow`. It drives the real platform callbacks through Graphics Core attach/detach with a fake renderer and verifies context-current ordering, renderer initialization/shutdown/destruction before EGL surface/context/display teardown, native-window acquire/release balance, dimensions, buffer swap, ES3-to-ES2 context fallback, and rollback when window-surface creation fails.
 - EGL and native-window calls are deterministic host stubs. This validates the production adapter boundary and resource-ordering contract, not Android's actual EGL driver, Surface lifecycle callbacks, context-loss behavior, rendered output, GPU synchronization, or performance. Device validation remains separate.
 
