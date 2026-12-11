@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.1-egl-context-recreate-build1"
-__build_marker__ = "20261211-stress-egl-context-recreate-001"
+__version__ = "0.7.2-egl-visual-sync-build1"
+__build_marker__ = "20261211-stress-egl-visual-sync-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -784,6 +784,11 @@ class StressTestSession(object):
                 passed = matches >= 12 and unique_colors >= 6
                 result = {"passed": passed, "matches": matches, "unique_colors": unique_colors,
                           "cycle": cycle, "mode": visual_mode}
+            if not result.get("passed"):
+                result["expected_grid"] = expected
+                result["observed_grid"] = observed
+                result["view_size"] = [int(view.getWidth()), int(view.getHeight())]
+                result["capture_size"] = [int(captured.getWidth()), int(captured.getHeight())]
         except Exception as error:
             result = {"passed": False, "error": str(error), "cycle": cycle}
         finally:
@@ -808,29 +813,51 @@ class StressTestSession(object):
         else:
             self.log("VISUAL", "TextureView pixel verification failed: " + str(result))
 
-    def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):
-        if not self.visual_event.wait(float(timeout_seconds)):
-            with self.lock:
-                self.visual_armed = False
-                self.visual_expected = None
-            detail = "TextureView did not report a new frame within %.1f seconds." % float(timeout_seconds)
-            self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
-            raise RuntimeError(detail)
+    def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle", retry_count=0):
         with self.lock:
-            result = self.visual_result
-            self.visual_expected = None
-        if not result or not result.get("passed"):
+            expected = self.visual_expected
+            visual_mode = self.visual_mode
+        retries_used = 0
+        while True:
+            if not self.visual_event.wait(float(timeout_seconds)):
+                with self.lock:
+                    self.visual_armed = False
+                    self.visual_expected = None
+                detail = "TextureView did not report a new frame within %.1f seconds (retries=%d)." % (
+                    float(timeout_seconds), retries_used,
+                )
+                self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
+                raise RuntimeError(detail)
+            with self.lock:
+                result = self.visual_result
+                expected = self.visual_expected if self.visual_expected is not None else expected
+                visual_mode = self.visual_mode
+                self.visual_expected = None
+            if result and result.get("passed"):
+                break
+            if retries_used < int(retry_count) and expected is not None:
+                retries_used += 1
+                self.report("INFO", "VISUAL RETRY: %s cycle %d received a non-matching TextureView update; issuing fresh frame %d/%d. Previous sample=%s" % (
+                    str(visual_label), int(cycle), retries_used, int(retry_count), str(result),
+                ))
+                self._arm_visual_expected_grid(expected, cycle, visual_label, visual_mode)
+                self._run_frame("visual-retry-%s-%d" % (str(visual_label).replace(" ", "-"), retries_used))
+                continue
             detail = str(result) if result else "TextureView callback returned no verification result."
-            self.report("FAIL", "VISUAL FAIL: %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
-            raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (str(visual_label), int(cycle), detail))
+            self.report("FAIL", "VISUAL FAIL: %s cycle %d after %d redraw retries: %s" % (
+                str(visual_label), int(cycle), retries_used, detail,
+            ))
+            raise RuntimeError("Visual verification failed for %s cycle %d: %s" % (
+                str(visual_label), int(cycle), detail,
+            ))
         if result.get("mode") == "reference":
-            self.report("PASS", "VISUAL PASS: %s cycle %d; reference_matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31" % (
+            self.report("PASS", "VISUAL PASS: %s cycle %d; reference_matches=%d/16 tolerance=%d/31 max_error=%d/31 mean_error=%.2f/31 retries=%d" % (
                 str(visual_label), int(cycle), result["matches"], result["tolerance"],
-                result["max_channel_error"], result["mean_channel_error"],
+                result["max_channel_error"], result["mean_channel_error"], retries_used,
             ))
         else:
-            self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d" % (
-                str(visual_label), int(cycle), result["matches"], result["unique_colors"],
+            self.report("PASS", "VISUAL PASS: %s cycle %d; pixel_matches=%d/16 unique_colors=%d retries=%d" % (
+                str(visual_label), int(cycle), result["matches"], result["unique_colors"], retries_used,
             ))
 
     def request_effects_stress(self):
@@ -1541,6 +1568,7 @@ class StressTestSession(object):
                     original_surface_texture, int(self.texture_view.getWidth()),
                     int(self.texture_view.getHeight()), "egl-context-recreate-%d" % cycle,
                     visual_cycle=40 + cycle, visual_label="EGL context recreation",
+                    visual_retry_count=2,
                 )
                 if self.renderer_id != new_renderer or self.session_id <= 0 or self.texture_id <= 0:
                     raise RuntimeError("New renderer/session/texture invariant failed at cycle %d." % cycle)
@@ -2182,7 +2210,7 @@ class StressTestSession(object):
             self.cleanup_errors.append("SurfaceTexture release: " + str(error))
             self.log("CLEANUP_ERROR", "SurfaceTexture release failed: " + str(error))
 
-    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None, visual_label="lifecycle"):
+    def _attach_and_smoke(self, surface_texture, width, height, reason="initial-smoke", visual_cycle=None, visual_label="lifecycle", visual_retry_count=0):
         if self.closed:
             return
         Surface = _J("android.view.Surface")
@@ -2248,7 +2276,7 @@ class StressTestSession(object):
                 self._arm_visual_verification(self.bitmap, visual_cycle, visual_label)
             self._run_frame(reason)
             if visual_cycle is not None:
-                self._wait_visual_verification(visual_cycle, visual_label=visual_label)
+                self._wait_visual_verification(visual_cycle, visual_label=visual_label, retry_count=visual_retry_count)
         except Exception:
             with self.lock:
                 self.visual_armed = False

@@ -47,6 +47,9 @@ def main() -> None:
                   "does NOT simulate or validate recovery from EGL_CONTEXT_LOST", "self.set_status("):
         assert token in run, "safety/progress contract missing: " + token
     assert "recover_surface" not in run
+    assert "visual_retry_count=2" in run
+    assert "retry_count=visual_retry_count" in source
+    assert "expected_grid" in source and "observed_grid" in source
     assert "GLES20." not in source and "GLES30." not in source
     assert "libwlc_graphics.so" not in source and "ChatWallCore.dex" not in source
     assert 'EGL Context Recreate · 3 цикла' in source
