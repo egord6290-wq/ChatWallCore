@@ -19,7 +19,7 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build1"
+__version__ = "0.3.0-custom-shader-build2"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -46,6 +46,48 @@ void main() {
     vec4 source = texture(uTexture, vTexCoord);
     vec3 inverted = vec3(1.0) - source.rgb;
     fragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+
+_CUSTOM_SEPIA_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 sepia = vec3(
+        gray * 1.20 + 0.08,
+        gray * 1.00 + 0.04,
+        gray * 0.75
+    );
+    float distanceFromCenter = distance(vTexCoord, vec2(0.5));
+    float vignette = 1.0 - smoothstep(0.20, 0.72, distanceFromCenter);
+    vec3 effected = sepia * vignette;
+    vec3 result = mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0));
+    gl_FragColor = vec4(clamp(result, 0.0, 1.0), source.a);
+}
+"""
+
+_CUSTOM_SEPIA_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 sepia = vec3(
+        gray * 1.20 + 0.08,
+        gray * 1.00 + 0.04,
+        gray * 0.75
+    );
+    float distanceFromCenter = distance(vTexCoord, vec2(0.5));
+    float vignette = 1.0 - smoothstep(0.20, 0.72, distanceFromCenter);
+    vec3 effected = sepia * vignette;
+    vec3 result = mix(source.rgb, effected, clamp(uParam_amount, 0.0, 1.0));
+    fragColor = vec4(clamp(result, 0.0, 1.0), source.a);
 }
 """
 
@@ -456,6 +498,17 @@ class ShaderLabSession(object):
                  (registered_id, revision))
         self.set_status("Custom GLSL зарегистрирован · revision " + str(revision))
         return True
+
+    def load_sepia_vignette_preset(self):
+        self.log("Custom GLSL preset selected: sepia_vignette")
+        self.set_custom_shader_sources(_CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE)
+        with self.lock:
+            self.custom_shader_amount = 1.0
+        if self.custom_shader_seekbar is not None:
+            self.custom_shader_seekbar.setProgress(100)
+        if self.custom_shader_value_label is not None:
+            self.custom_shader_value_label.setText(String("1.00"))
+        self.set_custom_shader_amount(1.0)
 
     def set_custom_shader_sources(self, gles2_source, gles3_source):
         source2 = str(gles2_source).strip()
@@ -1107,6 +1160,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_primary.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_secondary = LinearLayout(activity)
             custom_shader_actions_secondary.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_presets = LinearLayout(activity)
+            custom_shader_actions_presets.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -1277,8 +1332,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_primary, "Запустить", lambda: session.select_effect("custom_shader"))
             add_custom_button(custom_shader_actions_secondary, "Проверить", session.check_custom_shader)
             add_custom_button(custom_shader_actions_secondary, "Снять регистрацию", session.unregister_custom_shader)
+            add_custom_button(custom_shader_actions_presets, "Сепия + виньетка", session.load_sepia_vignette_preset)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
