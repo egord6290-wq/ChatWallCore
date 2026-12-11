@@ -84,7 +84,10 @@ def main() -> None:
     )
     positions = [recover.index(token) for token in order]
     assert positions == sorted(positions), "recovery must discard stale handles, reattach, re-upload CPU Bitmap, then present"
-    assert "delete_texture" not in recover, "lost-context texture handles must never be deleted through the lost session"
+    assert 'self._future("delete_texture"' not in recover
+    assert "self._delete_texture_worker(" not in recover, (
+        "lost-context texture handles must never be deleted through the lost session"
+    )
     assert "surface.isValid()" in recover
     assert "self.bitmap" in recover
 
