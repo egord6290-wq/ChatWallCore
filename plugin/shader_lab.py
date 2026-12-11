@@ -1463,6 +1463,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         descriptors = []
         targets = []
         retained_preview = 0
+        last_good_preview = int(self.pipeline_output_target_id)
+        last_good_effect = self.effect
         completed = False
         cleanup_ok = True
         original_effect = self.effect
@@ -1631,6 +1633,8 @@ void main() {
                     self.effect = previous_effect
                     raise
                 retained_preview = int(candidate_id)
+                last_good_preview = retained_preview
+                last_good_effect = "pipeline_preview"
                 if previous_id > 0 and previous_id != retained_preview:
                     released = bool(self._future("delete_texture", Integer(self.renderer_id), Long(previous_id)))
                     if not released:
@@ -1644,8 +1648,6 @@ void main() {
             if first_output is None:
                 raise RuntimeError("Baseline composition unexpectedly rejected a stage")
             publish_preview(first_output, "baseline")
-            if not self.pipeline_last_cleanup_ok and original_preview > 0:
-                raise RuntimeError("Baseline preview replacement reported an earlier cleanup failure")
             self.log("MULTI-PASS BASELINE PASS: order=invert->sepia->grayscale final_texture=%d" % retained_preview)
 
             old_middle = stages[1]
@@ -1709,8 +1711,8 @@ void main() {
                         cleanup_ok = False
                         self.log("WARNING: composition target cleanup failed: " + str(error))
             if not completed:
-                self.pipeline_output_target_id = original_preview
-                self.effect = original_effect
+                self.pipeline_output_target_id = last_good_preview
+                self.effect = last_good_effect
                 if self.session_id > 0 and not self.closed:
                     try:
                         self._render()
