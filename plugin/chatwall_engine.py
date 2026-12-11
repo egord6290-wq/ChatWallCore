@@ -1568,7 +1568,6 @@ class ChatWallEngineDiagnostics(object):
                                     pool_count, pool_bytes, expected_allocations,
                                     expected_reuses, expected_misses, expected_rejections)
 
-                expected_reuses = (cycle - 1) * 4
                 if pressure:
                     # The two pressure targets are intentionally rejected by the full four-entry cache.
                     if released_pressure != 2:
@@ -1578,6 +1577,7 @@ class ChatWallEngineDiagnostics(object):
                 assert_snapshot(values, cycle, "cycle-complete", 0, 0, 4, stable_bytes,
                                 expected_allocations, expected_reuses, expected_misses,
                                 expected_rejections)
+                expected_reuses = cycle * 4
 
                 if cycle % 10 == 0 or cycle == 1 or cycle == cycles:
                     elapsed = time.monotonic() - started
