@@ -68,7 +68,7 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.7.5-egl-runtime-bridge-build1-20261212-stress-egl-runtime-bridge-001.plugin
+            --output build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin
           python3 -m py_compile build/plugin/ChatWallStressTest-0.7.5-egl-runtime-bridge-build1-20261212-stress-egl-runtime-bridge-001.plugin
           python3 - <<'PY'
           from pathlib import Path
@@ -83,6 +83,8 @@ jobs:
           assert 'EGL Recovery Extended · 10 мин' in plugin
           assert 'def request_egl_context_recreate(self):' in plugin
           assert 'def _run_egl_context_recreate(self):' in plugin
+          assert 'def _run_egl_recovery_api_guard(self):' in plugin
+          assert 'EGL_RECOVERY_API_GUARD' in plugin
           assert '_EGL_CONTEXT_RECREATE_CYCLES = 3' in plugin
           assert 'EGL Context Recreate · 3 цикла' in plugin
           assert 'visual_retry_count=2' in plugin
