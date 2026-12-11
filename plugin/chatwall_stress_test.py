@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.9-lifecycle-soak-build1"
-__build_marker__ = "20261211-stress-lifecycle-soak-001"
+__version__ = "0.7.0-egl-recovery-probe-build3"
+__build_marker__ = "20261211-stress-egl-recovery-probe-003"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -39,6 +39,14 @@ _LIFECYCLE_SOAK_ROUNDS = 12
 _LIFECYCLE_SOAK_INTERVAL_SECONDS = 1.0
 _LIFECYCLE_SOAK_MAX_DURATION_SECONDS = 180
 _LIFECYCLE_SOAK_MAX_LATENCY_SAMPLES = 512
+_EGL_RECOVERY_PROBES = 120
+_EGL_RECOVERY_INTERVAL_SECONDS = 1.0
+_EGL_RECOVERY_MAX_DURATION_SECONDS = 180
+_EGL_RECOVERY_MAX_RECOVERIES = 4
+_EGL_SESSION_READY = 0
+_EGL_SESSION_SURFACE_LOST = 1
+_EGL_SESSION_CONTEXT_LOST = 2
+_EGL_SESSION_UNKNOWN = 3
 _EFFECTS_STRESS_CYCLES = 2
 _SOAK_ROUNDS = 4
 _SOAK_INTERVAL_SECONDS = 2.0
@@ -194,6 +202,9 @@ class StressTestSession(object):
         self.soak_render_targets_deleted = 0
         self.soak_effect_chains = 0
         self.soak_effect_passes = 0
+        self.egl_recovery_queued = False
+        self.egl_recovery_active = False
+        self.egl_recovery_started_at = 0.0
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -247,6 +258,21 @@ class StressTestSession(object):
             run_on_ui_thread(update)
         except Exception:
             pass
+
+    def set_egl_progress(self, completed, total, frames, context_losses, surface_losses, recoveries, state):
+        total = max(1, int(total))
+        completed = max(0, min(int(completed), total))
+        percent = int((completed * 100) / total)
+        filled = int((completed * 20) / total)
+        bar = "[" + ("#" * filled) + ("." * (20 - filled)) + "]"
+        value = (
+            "EGL LOSS RECOVERY · %s\n%s %d/%d · %d%%\n"
+            "Кадры: %d · Потери контекста: %d · Потери Surface: %d · Восстановления: %d"
+        ) % (
+            str(state), bar, completed, total, percent,
+            int(frames), int(context_losses), int(surface_losses), int(recoveries),
+        )
+        self.set_status(value)
 
     def enqueue(self, function, *args):
         with self.lock:
@@ -804,6 +830,9 @@ class StressTestSession(object):
 
     def request_effects_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_effects_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_effects_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
@@ -976,6 +1005,9 @@ class StressTestSession(object):
 
     def request_multiconsumer_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_multiconsumer_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.closed:
                 self.log("INTEGRATION", "Multi-consumer request ignored: run is closing.")
                 return
@@ -1070,6 +1102,9 @@ class StressTestSession(object):
 
     def request_soak_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_soak_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.closed:
                 self.log("SOAK", "Soak Stress request ignored: run is closing.")
                 return
@@ -1224,6 +1259,9 @@ class StressTestSession(object):
 
     def request_texture_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_texture_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_texture_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
@@ -1251,6 +1289,9 @@ class StressTestSession(object):
 
     def request_lifecycle_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_lifecycle_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_lifecycle_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
@@ -1406,6 +1447,9 @@ class StressTestSession(object):
 
     def request_lifecycle_soak(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_lifecycle_soak: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.closed:
                 self.log("LIFECYCLE", "Lifecycle Soak request ignored: run is closing.")
                 return
@@ -1549,8 +1593,261 @@ class StressTestSession(object):
             with self.lock:
                 self.lifecycle_soak_active = False
 
+
+    def _read_egl_session_state(self):
+        state = int(self._future("session_state", Integer(self.renderer_id)))
+        self.log("EGL_RECOVERY", "Engine session state=%d" % state)
+        return state
+
+    def _recover_egl_session(self, recovery_index, state):
+        if state == _EGL_SESSION_CONTEXT_LOST:
+            loss_name = "context-lost"
+        elif state == _EGL_SESSION_SURFACE_LOST:
+            loss_name = "surface-lost"
+        else:
+            raise RuntimeError("Recovery requested for non-terminal Engine session state %d." % state)
+
+        surface = self.surface
+        if surface is None or not bool(surface.isValid()):
+            raise RuntimeError(
+                "Engine reported %s, but the diagnostic Android Surface is no longer valid; "
+                "same-Surface recovery is not possible." % loss_name
+            )
+        if self.renderer_id <= 0 or self.session_id <= 0:
+            raise RuntimeError("Cannot recover %s without the current renderer/session." % loss_name)
+        if self.bitmap is None:
+            raise RuntimeError("CPU calibration Bitmap is unavailable for GPU resource rebuild.")
+
+        previous_session = self.session_id
+        previous_texture = self.texture_id
+        # The old texture belongs to the lost context. Never issue delete_texture
+        # against a terminal session; discard the handle and retain only CPU Bitmap.
+        self.texture_id = 0
+        self.ready = False
+        self.report("INFO", "Observed real Engine %s state; attempting recovery on the same valid Surface." % loss_name)
+        self.log("EGL_RECOVERY", "Recovering renderer=%d old_session=%d stale_texture=%d" % (
+            self.renderer_id, previous_session, previous_texture,
+        ))
+
+        recovered_session = int(self._future(
+            "recover_surface", Integer(self.renderer_id), surface
+        ))
+        if recovered_session <= 0:
+            # A zero result is ambiguous: detach may have failed, or detach may
+            # have succeeded and the replacement attach may have failed. Confirm
+            # that the Engine no longer owns a native session before releasing
+            # the Android Surface during final cleanup.
+            post_failure_state = None
+            try:
+                post_failure_state = self._read_egl_session_state()
+            except Exception as state_error:
+                self.log("CLEANUP_WARN", "Could not confirm session state after recover_surface failure: " + str(state_error))
+            if post_failure_state == _EGL_SESSION_UNKNOWN:
+                self.session_id = 0
+                self.surface_detach_confirmed = True
+            else:
+                self.log("CLEANUP_WARN", "recover_surface failed without confirmed detach; retaining Surface until cleanup can prove release.")
+            raise RuntimeError("Engine recover_surface returned no replacement session for %s; post-failure state=%s." % (
+                loss_name, str(post_failure_state),
+            ))
+
+        self.session_id = recovered_session
+        self.surface_detach_confirmed = False
+        texture = int(self._future("create_texture", Integer(self.renderer_id)))
+        if texture <= 0:
+            raise RuntimeError("GPU texture recreation failed after %s: %s" % (
+                loss_name, self._native_error(),
+            ))
+        self.texture_id = texture
+        uploaded = bool(self._future(
+            "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap,
+        ))
+        if not uploaded:
+            raise RuntimeError("CPU Bitmap re-upload failed after %s: %s" % (
+                loss_name, self._native_error(),
+            ))
+
+        recovered_state = self._read_egl_session_state()
+        if recovered_state != _EGL_SESSION_READY:
+            raise RuntimeError("Replacement session did not return to READY; state=%d." % recovered_state)
+
+        self.ready = True
+        self._arm_visual_verification(
+            self.bitmap, recovery_index, "EGL recovery",
+        )
+        self._run_frame("egl-recovery-%d" % recovery_index)
+        self._wait_visual_verification(
+            recovery_index, visual_label="EGL recovery",
+        )
+        self.report("PASS", "Recovered %s: session %d -> %d; stale texture %d discarded; new texture %d uploaded and presented." % (
+            loss_name, previous_session, recovered_session, previous_texture, texture,
+        ))
+        return loss_name
+
+    def request_egl_recovery_stress(self):
+        with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "EGL Recovery Stress ignored: suite is already queued/running.")
+                return
+            if self.closed:
+                self.log("EGL_RECOVERY", "EGL Recovery Stress ignored: run is closing.")
+                return
+            if not self.ready or self.renderer_id <= 0 or self.session_id <= 0 or self.surface is None:
+                self.log("EGL_RECOVERY", "EGL Recovery Stress unavailable: complete the initial Smoke first.")
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            if self.api.get("session_state") is None or self.api.get("recover_surface") is None:
+                self.report("UNSUPPORTED", "Installed ChatWallEngine Runtime API does not expose session_state/recover_surface; existing suites remain available.")
+                self.set_status("EGL Recovery недоступен · обнови Engine")
+                return
+            if (self.texture_stress_queued or self.texture_stress_active
+                    or self.lifecycle_stress_queued or self.lifecycle_stress_active
+                    or self.lifecycle_soak_queued or self.lifecycle_soak_active
+                    or self.surface_texture_stress_queued or self.surface_texture_stress_active
+                    or self.effects_stress_queued or self.effects_stress_active
+                    or self.multiconsumer_stress_queued or self.multiconsumer_stress_active
+                    or self.soak_stress_queued or self.soak_stress_active):
+                self.log("EGL_RECOVERY", "EGL Recovery Stress ignored: another stress suite is queued/running.")
+                return
+            if not bool(self.surface.isValid()):
+                self.report("UNSUPPORTED", "Diagnostic Surface is invalid; EGL Recovery Stress requires a live Surface.")
+                self.set_status("EGL Recovery недоступен · Surface невалидна")
+                return
+            self.egl_recovery_queued = True
+            self.ops.put((self._run_egl_recovery_stress, ()))
+
+    def _run_egl_recovery_stress(self):
+        with self.lock:
+            self.egl_recovery_queued = False
+            if self.closed:
+                return
+            self.egl_recovery_active = True
+            self.egl_recovery_started_at = time.time()
+
+        if "EGL Loss Recovery Stress" not in self.suites_run:
+            self.suites_run.append("EGL Loss Recovery Stress")
+        self.log("STAGE", "EGL Loss Recovery Stress started: probes=%d interval=%.1fs max_duration=%ds max_recoveries=%d" % (
+            _EGL_RECOVERY_PROBES, _EGL_RECOVERY_INTERVAL_SECONDS,
+            _EGL_RECOVERY_MAX_DURATION_SECONDS, _EGL_RECOVERY_MAX_RECOVERIES,
+        ))
+        self.report("INFO", "Passive event-driven test: no synthetic EGL/GL context loss is injected. Only Engine-reported terminal session states count.")
+        self.report("MANUAL", "Keep the diagnostic window open. A Surface detach/recreate alone is not counted as EGL_CONTEXT_LOST.")
+        probes_completed = 0
+        frames_presented = 0
+        context_losses = 0
+        surface_losses = 0
+        recoveries = 0
+        started = self.egl_recovery_started_at
+        self.set_egl_progress(0, _EGL_RECOVERY_PROBES, 0, 0, 0, 0, "STARTING · ожидание событий Engine")
+
+        def recover_if_lost(state, stage):
+            nonlocal context_losses, surface_losses, recoveries, frames_presented
+            if state == _EGL_SESSION_CONTEXT_LOST:
+                context_losses += 1
+            elif state == _EGL_SESSION_SURFACE_LOST:
+                surface_losses += 1
+            else:
+                raise RuntimeError("Unexpected recovery state %d at %s." % (state, stage))
+            recoveries += 1
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries, "RECOVERING · " + ("EGL_CONTEXT_LOST" if state == _EGL_SESSION_CONTEXT_LOST else "EGL_SURFACE_LOST"))
+            loss_name = self._recover_egl_session(recoveries, state)
+            frames_presented += 1
+            self.report("PASS", "Recovery event %d: %s recovered at %s." % (
+                recoveries, loss_name, stage,
+            ))
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries, "READY · восстановление завершено")
+            if recoveries > _EGL_RECOVERY_MAX_RECOVERIES:
+                raise RuntimeError("Recovery event ceiling exceeded (%d); last event was recovered before stopping." % _EGL_RECOVERY_MAX_RECOVERIES)
+
+        try:
+            for probe_index in range(1, _EGL_RECOVERY_PROBES + 1):
+                if self.closed:
+                    raise RuntimeError("EGL Recovery Stress cancelled by window close.")
+                elapsed = time.time() - started
+                if elapsed >= _EGL_RECOVERY_MAX_DURATION_SECONDS:
+                    break
+
+                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                      context_losses, surface_losses, recoveries,
+                                      "CHECKING · проверка сессии перед кадром")
+                state = self._read_egl_session_state()
+                if state in (_EGL_SESSION_SURFACE_LOST, _EGL_SESSION_CONTEXT_LOST):
+                    recover_if_lost(state, "pre-frame probe %d" % probe_index)
+                elif state != _EGL_SESSION_READY:
+                    raise RuntimeError("Engine returned unknown session state %d before probe %d." % (
+                        state, probe_index,
+                    ))
+
+                frame_error = None
+                try:
+                    self._run_frame("egl-recovery-probe-%d" % probe_index)
+                    frames_presented += 1
+                except Exception as error:
+                    frame_error = error
+
+                state = self._read_egl_session_state()
+                if state in (_EGL_SESSION_SURFACE_LOST, _EGL_SESSION_CONTEXT_LOST):
+                    recover_if_lost(state, "post-frame probe %d" % probe_index)
+                elif state != _EGL_SESSION_READY:
+                    raise RuntimeError("Engine returned unknown session state %d after probe %d." % (
+                        state, probe_index,
+                    ))
+                elif frame_error is not None:
+                    raise RuntimeError("Frame failed while Engine session remained READY: " + str(frame_error))
+
+                probes_completed += 1
+                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                      context_losses, surface_losses, recoveries, "READY · кадр успешно представлен")
+                if probes_completed % 20 == 0:
+                    self.report("PASS", "EGL probe checkpoint %d/%d; frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d." % (
+                        probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                        context_losses, surface_losses, recoveries,
+                    ))
+                if probe_index < _EGL_RECOVERY_PROBES:
+                    if self.closed:
+                        raise RuntimeError("EGL Recovery Stress cancelled before cooldown.")
+                    time.sleep(_EGL_RECOVERY_INTERVAL_SECONDS)
+
+            elapsed = time.time() - started
+            self.report("INFO", "EGL Recovery probe summary: probes=%d/%d frames_presented=%d context_loss_events=%d surface_loss_events=%d recoveries=%d elapsed=%.2fs." % (
+                probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                context_losses, surface_losses, recoveries, elapsed,
+            ))
+            if context_losses > 0:
+                self.report("PASS", "Real EGL context-loss recovery observed and validated: %d event(s)." % context_losses)
+            else:
+                self.report("NOT_EXERCISED", "No EGL_CONTEXT_LOST event was observed. Recovery behavior is NOT validated by this run.")
+            if surface_losses > 0:
+                self.report("INFO", "Surface-loss events were tracked separately (%d); they are not counted as EGL context-loss events." % surface_losses)
+            if recoveries == 0:
+                self.report("PASS", "All observed Engine session states remained READY and %d probe frames were presented." % frames_presented)
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries,
+                                  "COMPLETED · NOT EXERCISED" if context_losses == 0 else "COMPLETED · RECOVERY PASS")
+            self.log("STAGE", "EGL Loss Recovery Stress completed; only real Engine-reported loss events were counted.")
+        except Exception as error:
+            if self.closed and "cancelled" in str(error).lower():
+                elapsed = time.time() - started
+                self.report("CANCELLED", "Window closed by user; probes=%d/%d frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d elapsed=%.2fs." % (
+                    probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                    context_losses, surface_losses, recoveries, elapsed,
+                ))
+                self.log("STAGE", "EGL Loss Recovery Stress cancelled by window close; this is not an Engine failure.")
+            else:
+                self.report("FAIL", "EGL Loss Recovery Stress failed: " + str(error))
+                self.set_status("EGL Recovery Stress: ошибка — " + str(error))
+                raise
+        finally:
+            with self.lock:
+                self.egl_recovery_active = False
+
     def request_surface_texture_recreation_stress(self):
         with self.lock:
+            if self.egl_recovery_queued or self.egl_recovery_active:
+                self.log("EGL_RECOVERY", "request_surface_texture_recreation_stress: request ignored while EGL Recovery Stress is queued/running.")
+                return
             if self.soak_stress_queued or self.soak_stress_active or self.lifecycle_soak_queued or self.lifecycle_soak_active:
                 self.log("SOAK", "request_surface_texture_recreation_stress: request ignored while Combined Soak Stress is queued/running.")
                 return
@@ -2527,8 +2824,19 @@ class ChatWallStressTestPlugin(BasePlugin):
             session.texture_parent = root
             session.texture_layout_params = LayoutParams(-1, 0, 1.0)
 
+            egl_recovery_controls = LinearLayout(activity)
+            egl_recovery_controls.setOrientation(LinearLayout.HORIZONTAL)
+            egl_recovery_stress = Button(activity)
+            egl_recovery_stress.setText(String("EGL Recovery · 120 проверок / 180с"))
+            egl_recovery_stress.setAllCaps(False)
+            egl_recovery_callback = _ButtonClick(session.request_egl_recovery_stress)
+            session.click_callbacks.append(egl_recovery_callback)
+            egl_recovery_stress.setOnClickListener(egl_recovery_callback)
+            egl_recovery_controls.addView(egl_recovery_stress, LayoutParams(-1, -2))
+
             root.addView(controls, LayoutParams(-1, -2))
             root.addView(lifecycle_soak_controls, LayoutParams(-1, -2))
+            root.addView(egl_recovery_controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
             root.addView(soak_controls, LayoutParams(-1, -2))
             root.addView(texture_view, session.texture_layout_params)

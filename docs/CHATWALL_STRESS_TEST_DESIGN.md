@@ -117,6 +117,20 @@ The first version must use conservative, explicit limits. It must not allocate u
 - Verify every reattach with a calibration upload, presented frame, and TextureView pixel check. Record completed rebinds, renderer recreations, visual checks, elapsed time, and Engine API/Future wall-time distribution.
 - Preserve the existing SurfaceTexture Recreation Stress as a separate TextureView/SurfaceTexture replacement test; Lifecycle Soak does not replace that suite.
 - Lifecycle Soak does not force EGL context loss and cannot prove Engine-global/native/GPU leak freedom because those counters are not exposed through the public Runtime API.
+- EGL Loss Recovery Stress passively observes Engine-reported terminal states; no observed EGL_CONTEXT_LOST event is reported as NOT_EXERCISED, never as a recovery pass.
+
+### 4. EGL session-loss recovery probe
+
+The standalone StressTest may exercise the Engine's existing recovery contract only through the Runtime API methods `session_state` and `recover_surface`. These methods are optional for compatibility: when absent, this one suite reports UNSUPPORTED while all existing suites remain available.
+
+- The probe is event-driven and passive: it never injects a synthetic EGL/GL failure, calls EGL/GLES directly, or manipulates Engine internals.
+- It runs at most 120 frame probes, with a one-second interval and a 180-second probe-admission limit. An in-flight recovery and cleanup may finish afterward. At most four recovery events are admitted before the suite stops.
+- Only Engine-reported terminal states count. `SESSION_CONTEXT_LOST` and `SESSION_SURFACE_LOST` are counted separately; a normal Surface detach/rebind is not an EGL context-loss event.
+- Recovery is attempted only while the same Android Surface remains valid. The Engine recreates the session; StressTest discards the old GPU texture handle without issuing deletion against the lost context, retains the CPU calibration Bitmap, creates a new texture, uploads the Bitmap, and verifies a presented frame visually. If recovery returns no session, StressTest checks the Engine state before considering the Surface detached; otherwise it retains the Surface for conservative cleanup.
+- A run with no `EGL_CONTEXT_LOST` event reports NOT_EXERCISED for context-loss recovery. Passing ordinary frames or a Surface-loss recovery does not prove context-loss recovery. The diagnostic window displays live probe count, percentage, frame count, context/Surface losses, recovery count, and current state. Closing the window reports CANCELLED rather than an Engine failure.
+- If the required optional Runtime API methods are unavailable, the suite is unsupported rather than preventing Smoke, Texture, Effects, Lifecycle, Multi-consumer, or Soak tests.
+
+This suite does not replace the Engine's Quick EGL diagnostic or Extended GPU Regression. It changes no Engine, Native Core, Consumer, public C ABI, or JNI source.
 
 ### 5. Plugin integration
 
@@ -177,6 +191,7 @@ CI should verify:
 - standalone artifact has no embedded DEX/native payload;
 - all suites and cancellation/cleanup entry points are present;
 - duration, iteration, and resource ceilings are enforced;
+- EGL recovery probing uses optional Runtime API methods, never synthesizes context loss, and reports unobserved context loss as NOT_EXERCISED;
 - Engine API method names and compatibility checks match the declared contract;
 - existing Engine Quick EGL and Extended GPU Regression controls remain untouched and present in the Engine artifact.
 
