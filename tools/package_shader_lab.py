@@ -41,6 +41,8 @@ REQUIRED = (
     "surface_ready = threading.Event()",
     "shutdown_complete = threading.Event()",
     "worker_stopped = threading.Event()",
+    "self.renderer_destroyed = True",
+    "self.surface_detached = True",
     "SHADER SESSION STRESS PASS:",
     "Shader Session Stress · 5 полных циклов открытия/закрытия окна",
     "def _run_custom_shader_failure_recovery_worker(self):",
