@@ -949,7 +949,7 @@ class ChatWallEngineDiagnostics(object):
                 status_view = None
                 if self._pool_soak_diagnostics:
                     status_view = TextView(context)
-                    status_view.setText(String("RENDER TARGET POOL SOAK\\nПодготовка EGL Surface…"))
+                    status_view.setText(String("RENDER TARGET POOL SOAK\nПодготовка EGL Surface…"))
                     status_view.setTextSize(14)
                     status_view.setTextColor(-1)
                     status_view.setGravity(Gravity.CENTER_VERTICAL)
@@ -992,7 +992,7 @@ class ChatWallEngineDiagnostics(object):
                 self._diagnostic_status_view = status_view
                 self._dialog = dialog
                 if status_view is not None:
-                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nПодготовка EGL Surface…", "running")
+                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nПодготовка EGL Surface…", "running")
                     self.log("Диагностическое окно открыто: fullscreen GLES SurfaceView + отдельная Android status panel.")
                 else:
                     self.log("Диагностическое окно открыто: fullscreen SurfaceView без UI-оверлеев.")
@@ -1506,7 +1506,7 @@ class ChatWallEngineDiagnostics(object):
         sentinel = 0
         started = time.monotonic()
         self.log("Render Target Pool Soak: cycles=120; four stable exact-size targets per cycle; every tenth cycle adds two pressure targets; no unbounded allocations.")
-        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nПодготовка ресурсов…", "running")
+        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nПодготовка ресурсов…", "running")
         self.log("Pool soak limits: entries=4, pool_budget=33554432, session_budget=134217728; expected stable cache bytes=" + str(stable_bytes))
 
         def read_stats(handle):
@@ -1637,11 +1637,11 @@ class ChatWallEngineDiagnostics(object):
                     filled = (cycle * 20) // cycles
                     bar = "█" * filled + "░" * (20 - filled)
                     percent = (cycle * 100) // cycles
-                    overlay = ("RENDER TARGET POOL SOAK\\n" + bar + " " + str(percent) + "%"
-                               + "\\nЦикл " + str(cycle) + "/" + str(cycles)
+                    overlay = ("RENDER TARGET POOL SOAK\n" + bar + " " + str(percent) + "%"
+                               + "\nЦикл " + str(cycle) + "/" + str(cycles)
                                + " · Pool " + str(values["rt_pool_count"]) + "/4"
                                + " · " + str(values["rt_pool_bytes"] // 1024) + " KiB"
-                               + "\\nReuse " + str(values["rt_reuses"])
+                               + "\nReuse " + str(values["rt_reuses"])
                                + " · Reject " + str(values["rt_pool_rejections"]))
                     self._update_diagnostic_overlay(overlay, "running")
                     self.log("POOL SOAK PROGRESS: cycle=" + str(cycle) + "/" + str(cycles)
@@ -1673,7 +1673,7 @@ class ChatWallEngineDiagnostics(object):
                      + " elapsed=" + ("%.2f" % elapsed) + "s")
             self._status = "Успех: Render Target Pool Soak — 120 циклов; повторное использование, bounded cache и учёт памяти стабильны."
             self.log(self._status)
-            self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nPASS · 120/120 циклов\\n476 reuse · 24 ожидаемых отказа\\nПул: 4/4 · 348 KiB · GPU память стабильна", "success")
+            self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nPASS · 120/120 циклов\n476 reuse · 24 ожидаемых отказа\nПул: 4/4 · 348 KiB · GPU память стабильна", "success")
         finally:
             for entry in list(handles):
                 try:
@@ -3369,7 +3369,7 @@ class ChatWallEngineDiagnostics(object):
                     self.log(self._status)
             except _SurfaceTestCancelled as cancellation:
                 if self._pool_soak_diagnostics:
-                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nОТМЕНЕНО\\nSurface уничтожен или окно закрыто", "cancelled")
+                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nОТМЕНЕНО\nSurface уничтожен или окно закрыто", "cancelled")
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
                     + str(cancellation)
@@ -3391,7 +3391,7 @@ class ChatWallEngineDiagnostics(object):
                 else:
                     self._status = "EGL test failed: " + str(exception)
                     if self._pool_soak_diagnostics:
-                        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nFAIL\\n" + str(exception)[:180], "error")
+                        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nFAIL\n" + str(exception)[:180], "error")
                     self.log_exception("Surface attach/render failed", exception)
             finally:
                 with self._lock:
