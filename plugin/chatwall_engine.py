@@ -1535,6 +1535,8 @@ class ChatWallEngineDiagnostics(object):
                 if pressure:
                     for width, height in pressure_sizes:
                         cycle_entries.append(create_target(width, height))
+                    expected_allocations += 2
+                    expected_misses += 2
 
                 active_bytes = sum(entry[3] for entry in cycle_entries)
                 expected_active_count = len(cycle_entries)
@@ -1568,8 +1570,6 @@ class ChatWallEngineDiagnostics(object):
 
                 expected_reuses = cycle * 4
                 if pressure:
-                    expected_allocations += 2
-                    expected_misses += 2
                     # The two pressure targets are intentionally rejected by the full four-entry cache.
                     if released_pressure != 2:
                         raise RuntimeError("Pool soak pressure cycle did not release both extra targets")
