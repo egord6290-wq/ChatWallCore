@@ -40,7 +40,7 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build2"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build3"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -71,6 +71,11 @@ jobs:
           assert '"saturation": (0.0, 1.0, 1.65)' in plugin
           assert '"Gaussian Blur"' in plugin
           assert '"gaussian_blur"' in plugin
+          assert 'def set_gaussian_blur_radius(self, radius):' in plugin
+          assert 'blur_seekbar.setMax(31)' in plugin
+          assert 'blur_seekbar.setProgress(7)' in plugin
+          assert 'def _render_blur_latest(self):' in plugin
+          assert 'passes=separable-engine' in plugin
           assert "calibration-8x8-v2" in plugin
           assert '"register_custom_shader"' in plugin
           assert '"has_custom_shader"' in plugin
@@ -92,7 +97,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build2
+          name: ChatWallShaderLab-0.3.0-custom-shader-build3
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
