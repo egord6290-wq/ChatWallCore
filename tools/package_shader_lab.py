@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build3"',
-    '__build_marker__ = "20261211-shader-lab-gaussian-radius-001"',
+    '__version__ = "0.3.0-custom-shader-build4"',
+    '__build_marker__ = "20261211-shader-lab-gaussian-radius-fix-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -23,9 +23,10 @@ REQUIRED = (
     "def _schedule_blur_render_locked(self):",
     "def _render_blur_latest(self):",
     "def set_gaussian_blur_radius(self, radius):",
+    "radius = max(1, min(24, int(radius)))",
     "Integer(radius)",
     "passes=separable-engine",
-    'blur_seekbar.setMax(31)',
+    'blur_seekbar.setMax(23)',
     'blur_seekbar.setProgress(7)',
     'Gaussian Blur · радиус размытия',
     "def _prepare_color_adjust(self):",
