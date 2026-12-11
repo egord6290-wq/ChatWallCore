@@ -103,7 +103,7 @@ REQUIRED = (
     'Old TextureView SurfaceTexture destruction confirmed',
     'def on_surface_updated(self, generation):',
     'def _arm_visual_verification(self, expected_bitmap, cycle, visual_label="lifecycle", visual_mode="match"):',
-    'def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle"):',
+    'def _wait_visual_verification(self, cycle, timeout_seconds=3.0, visual_label="lifecycle", retry_count=0):',
     'VISUAL PASS:',
     'VISUAL FAIL:',
     'Surface rebind cycle',
