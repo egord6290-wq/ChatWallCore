@@ -37,6 +37,8 @@ public:
     uint64_t renderTargetPoolBytes = 0;
     uint64_t renderTargetAllocations = 0;
     uint64_t renderTargetReuses = 0;
+    uint64_t renderTargetPoolMisses = 0;
+    uint64_t renderTargetPoolRejections = 0;
 
     bool can_register(size_t count, size_t limit) const noexcept;
     bool can_fit(uint64_t bytes, uint64_t budget) const noexcept;
