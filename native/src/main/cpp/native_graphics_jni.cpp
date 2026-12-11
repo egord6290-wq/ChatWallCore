@@ -144,7 +144,7 @@ Java_com_chatwallcore_NativeGraphics_nativeRenderRgba(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetTextureStats(
         JNIEnv* env, jclass /* clazz */, jlong id) {
-    char stats[192] = {};
+    char stats[768] = {};
     if (!wlc_graphics_internal_session_stats(
             static_cast<WlcSessionId>(id), stats, sizeof(stats))) {
         return env->NewStringUTF("unavailable");
@@ -636,7 +636,7 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureCount(JNIEnv*, jclass, jlong i
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeTextureResourceStats(
         JNIEnv* env, jclass, jlong id, jlong handle) {
-    char stats[320] = {};
+    char stats[768] = {};
     if (!wlc_graphics_internal_texture_stats(
             static_cast<WlcSessionId>(id), static_cast<WlcTextureId>(handle),
             stats, sizeof(stats))) {
