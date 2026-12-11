@@ -53,7 +53,7 @@ REQUIRED = (
     '"saturation"',
     '"Gaussian Blur"',
     '"gaussian_blur"',
-    "pattern=calibration-8x8-v2",
+    "pattern=calibration-8x8-v3",
     '"Alpha Preview"',
     "Integer(4)",
     'onSurfaceTextureDestroyed',
