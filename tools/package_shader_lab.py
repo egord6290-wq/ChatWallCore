@@ -32,7 +32,7 @@ REQUIRED = (
     "def run_custom_shader_pipeline_failure_recovery(self):",
     "def _run_custom_shader_pipeline_failure_recovery_worker(self):",
     "EXPECTED PIPELINE FAILURE observed at pass 2:",
-    "InvocationTargetException" in error_text,
+    "if (inject_failure and index == 1 and",
     "self.plugin.log_exception(\"Shader Pipeline Validation failed\", error)",
     "self.plugin.log_exception(\"Shader Pipeline Failure & Recovery FAILED\", error)",
     "PIPELINE FAILURE RECOVERY CHECK PASS:",
