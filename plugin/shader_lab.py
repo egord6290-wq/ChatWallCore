@@ -1645,8 +1645,6 @@ void main() {
                 present_entry(entry)
 
             completed = True
-            self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION PASS: registered=3 unique_descriptors=3 unique_targets=3 independent_amounts=true removed=1 remaining_active=2 remaining_executions=2 cleanup_pending=true")
-            self.set_status("Multi-Descriptor Isolation · PASS")
         except Exception as error:
             self.plugin.log_exception("Custom Shader Multi-Descriptor Isolation failed", error)
             self.set_status("Multi-Descriptor Isolation · FAIL")
@@ -1684,8 +1682,13 @@ void main() {
                      (str(cleanup_ok), len(descriptors), len(targets)))
             with self.lock:
                 self.texture_benchmark_running = False
-            if not completed:
-                self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION INCOMPLETE: inspect the first ERROR above")
+            if completed and cleanup_ok:
+                self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION PASS: registered=3 unique_descriptors=3 unique_targets=3 independent_amounts=true removed=1 remaining_active=2 cleanup_ok=true")
+                self.set_status("Multi-Descriptor Isolation · PASS")
+            else:
+                self.log("CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION INCOMPLETE: cleanup_ok=%s inspect the first ERROR above" %
+                         str(cleanup_ok))
+                self.set_status("Multi-Descriptor Isolation · FAIL")
 
     def run_custom_shader_parameter_stress_test(self):
         with self.lock:
