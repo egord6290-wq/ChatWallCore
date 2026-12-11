@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build9"
-__build_marker__ = "20261211-shader-lab-lifecycle-stability-001"
+__version__ = "0.3.0-custom-shader-build10"
+__build_marker__ = "20261211-shader-lab-session-stress-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -220,6 +220,9 @@ class ShaderLabSession(object):
         self.status_view = None
         self.effect = "normal"
         self.closed = False
+        self.surface_ready = threading.Event()
+        self.shutdown_complete = threading.Event()
+        self.worker_stopped = threading.Event()
         self.lock = threading.RLock()
         self.ops = queue.Queue()
         self.worker = threading.Thread(target=self._worker_loop, name="ShaderLabRender", daemon=True)
@@ -255,6 +258,7 @@ class ShaderLabSession(object):
         while True:
             item = self.ops.get()
             if item is None:
+                self.worker_stopped.set()
                 return
             function, args = item
             try:
@@ -369,6 +373,7 @@ class ShaderLabSession(object):
             self.log("Test texture uploaded: texture_id=%d size=%dx%d pattern=calibration-8x8-v3" % (self.texture_id, self.texture_size, self.texture_size))
             self.set_status("GLES готов. Активный эффект: " + self.effect)
             self._render()
+            self.surface_ready.set()
         except Exception:
             try:
                 self._detach_surface_worker()
@@ -1467,22 +1472,31 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 completed.set()
 
     def _shutdown_worker(self):
-        self._detach_surface_worker()
-        self.surface_texture = None
-        self.surface_width = 0
-        self.surface_height = 0
-        if self.renderer_id > 0:
+        try:
             try:
-                self._invoke("destroy_renderer", Integer(self.renderer_id))
+                self._detach_surface_worker()
             except Exception as error:
-                self.log("renderer destroy warning: " + str(error))
-            self.renderer_id = 0
-        if self.bitmap is not None:
-            try:
-                self.bitmap.recycle()
-            except Exception:
-                pass
-            self.bitmap = None
+                self.log("surface detach warning during shutdown: " + str(error))
+            self.surface_texture = None
+            self.surface_width = 0
+            self.surface_height = 0
+            if self.renderer_id > 0:
+                renderer_id = self.renderer_id
+                try:
+                    self._invoke("destroy_renderer", Integer(renderer_id))
+                    self.log("Renderer destroyed: renderer_id=" + str(renderer_id))
+                except Exception as error:
+                    self.log("renderer destroy warning: " + str(error))
+                finally:
+                    self.renderer_id = 0
+            if self.bitmap is not None:
+                try:
+                    self.bitmap.recycle()
+                except Exception:
+                    pass
+                self.bitmap = None
+        finally:
+            self.shutdown_complete.set()
 
     def close(self):
         editor = self.custom_editor_dialog
@@ -1512,6 +1526,9 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self._log_scroll = None
         self._logs_dialog = None
         self._logs_close_listener = None
+        self._session_stress_running = False
+        self._session_stress_lock = threading.RLock()
+        self._session_stress_cancel = threading.Event()
 
     def log(self, message):
         line = datetime.datetime.now().strftime("%H:%M:%S") + " " + str(message)
@@ -1682,6 +1699,124 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 pass
             session.close()
         self.log("Shader Lab plugin unloaded")
+
+    def _session_stress_ui_call(self, callback, timeout=12.0):
+        completed = threading.Event()
+        errors = []
+        def run():
+            try:
+                callback()
+            except Exception as error:
+                errors.append(error)
+            finally:
+                completed.set()
+        run_on_ui_thread(run)
+        if not completed.wait(float(timeout)):
+            raise RuntimeError("UI thread did not complete Shader Lab session stress action")
+        if errors:
+            raise errors[0]
+
+    def run_shader_session_stress_test(self):
+        with self._session_stress_lock:
+            if self._session_stress_running:
+                self.log("Shader Session Stress already running")
+                return
+            self._session_stress_running = True
+            self._session_stress_cancel.clear()
+        self.log("Shader Session Stress started: full_dialog_cycles=5 active_shader_close=true")
+        threading.Thread(target=self._run_shader_session_stress_worker,
+                         name="ShaderLabSessionStress", daemon=True).start()
+
+    def _run_shader_session_stress_worker(self):
+        passed = 0
+        try:
+            active = self.session
+            if active is not None:
+                self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                if not active.shutdown_complete.wait(20.0):
+                    raise RuntimeError("Existing Shader Lab session did not shut down")
+                active.worker.join(10.0)
+                if active.worker.is_alive() or active.renderer_id != 0:
+                    raise RuntimeError("Existing Shader Lab renderer did not stop cleanly")
+
+            for cycle in range(1, 6):
+                if self._session_stress_cancel.is_set():
+                    raise RuntimeError("Shader Session Stress cancelled")
+                self._session_stress_ui_call(self.open_lab)
+                deadline = time.time() + 15.0
+                session = None
+                while time.time() < deadline:
+                    session = self.session
+                    if session is not None:
+                        break
+                    time.sleep(0.05)
+                if session is None:
+                    raise RuntimeError("Shader Lab dialog did not create a session")
+                if not session.surface_ready.wait(20.0):
+                    raise RuntimeError("Shader Lab Surface did not attach and present its initial frame")
+                if session.renderer_id <= 0 or session.session_id <= 0 or session.texture_id <= 0:
+                    raise RuntimeError("Shader Lab session opened without live renderer/Surface/texture")
+                self.log("Shader Session open cycle %d/5 PASS: renderer_id=%d session_id=%d texture_id=%d" % (
+                    cycle, session.renderer_id, session.session_id, session.texture_id))
+
+                shader_ready = threading.Event()
+                shader_errors = []
+                def activate_shader():
+                    try:
+                        if not session._register_custom_shader_worker():
+                            raise RuntimeError("Custom GLSL registration failed during session stress")
+                        session.effect = "custom_shader"
+                        session.custom_shader_amount = 0.65
+                        session._render()
+                        if session.custom_shader_id <= 0:
+                            raise RuntimeError("Active custom shader id is missing")
+                    except Exception as error:
+                        shader_errors.append(error)
+                    finally:
+                        shader_ready.set()
+                session.enqueue(activate_shader)
+                if not shader_ready.wait(12.0):
+                    raise RuntimeError("Active shader setup timed out")
+                if shader_errors:
+                    raise shader_errors[0]
+                self.log("Shader Session active-shader check %d/5 PASS: shader_id=%d revision=%d" % (
+                    cycle, session.custom_shader_id, session.custom_shader_revision))
+
+                self._session_stress_ui_call(lambda: session.dialog.dismiss())
+                if not session.shutdown_complete.wait(20.0):
+                    raise RuntimeError("Shader Lab renderer shutdown timed out")
+                session.worker.join(10.0)
+                if session.worker.is_alive():
+                    raise RuntimeError("Shader Lab render worker remained alive after dialog close")
+                if session.renderer_id != 0 or session.session_id != 0:
+                    raise RuntimeError("Renderer or EGL Surface remained active after dialog close")
+                if session.texture_id != 0 or session.custom_shader_id != 0:
+                    raise RuntimeError("Shader or texture handles remained in the closed session")
+                if not session.worker_stopped.is_set():
+                    raise RuntimeError("Shader Lab render worker did not consume its shutdown sentinel")
+                self.log("Shader Session close cycle %d/5 PASS: renderer_destroyed=true egl_detached=true worker_stopped=true handles_cleared=true" % cycle)
+                passed += 1
+                def clear_closed_session():
+                    if self.session is session:
+                        self.session = None
+                self._session_stress_ui_call(clear_closed_session)
+
+            self.log("SHADER SESSION STRESS PASS: cycles=%d renderer_creations=%d renderer_destroys=%d active_shader_close=true worker_threads_stopped=true" % (
+                passed, passed, passed))
+        except Exception as error:
+            self.log_exception("Shader Session Stress FAILED after %d/5 cycles" % passed, error)
+            self.log("SHADER SESSION STRESS FAIL: completed_cycles=%d" % passed)
+            active = self.session
+            if active is not None and not active.closed:
+                try:
+                    self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                    active.shutdown_complete.wait(20.0)
+                    active.worker.join(10.0)
+                except Exception as cleanup_error:
+                    self.log("Stress cleanup warning: " + str(cleanup_error))
+        finally:
+            with self._session_stress_lock:
+                self._session_stress_running = False
 
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
@@ -2091,6 +2226,12 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 text="Открыть изолированную GPU-песочницу",
                 subtext="Обычный вывод, оттенок, каналы, Gaussian Blur с радиусом 1–24, Effects chain, Color Adjust и пользовательские GLSL ES 1.00/3.00 с параметром amount. Требуется ChatWallEngine с Custom Shader Runtime API.",
                 on_click=lambda *args: run_on_ui_thread(self.open_lab),
+            ),
+            Divider(),
+            Text(
+                text="Shader Session Stress · 5 полных циклов открытия/закрытия окна",
+                subtext="Создание и уничтожение renderer, активный GLSL при закрытии, EGL detach, остановка render worker и очистка handles.",
+                on_click=lambda _: self.run_shader_session_stress_test(),
             ),
             Divider(),
             Text(
