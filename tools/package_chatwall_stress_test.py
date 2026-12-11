@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.7.0-egl-recovery-probe-build3"',
-    '__build_marker__ = "20261211-stress-egl-recovery-probe-003"',
+    '__version__ = "0.7.1-egl-context-recreate-build1"',
+    '__build_marker__ = "20261211-stress-egl-context-recreate-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -20,6 +20,12 @@ REQUIRED = (
     'def _read_egl_session_state(self):',
     'def _recover_egl_session(self, recovery_index, state):',
     'def _run_egl_recovery_stress(self):',
+    '_EGL_CONTEXT_RECREATE_CYCLES = 3',
+    '_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS = 90',
+    'def request_egl_context_recreate(self):',
+    'def _run_egl_context_recreate(self):',
+    'EGL Context Recreate · 3 цикла',
+    'CONTEXT_RECREATE completed',
     'EGL Loss Recovery Stress',
     'No EGL_CONTEXT_LOST event was observed',
     '"attach_surface"',
