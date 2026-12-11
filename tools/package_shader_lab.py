@@ -156,7 +156,7 @@ REQUIRED = (
     '_CUSTOM_SHADER_ID = "custom.shader_lab.user"',
     "def _custom_shader_metadata_arrays(self):",
     "def _prepare_custom_shader(self):",
-    "def set_custom_shader_amount(self, amount):",
+    "def set_custom_shader_amount(self, amount, update_status=True):",
     "_CUSTOM_SEPIA_GLES2_SOURCE",
     "_CUSTOM_SEPIA_GLES3_SOURCE",
     "def load_sepia_vignette_preset(self):",
