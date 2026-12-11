@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build7"
-__build_marker__ = "20261211-shader-lab-gpu-resource-reuse-001"
+__version__ = "0.3.0-custom-shader-build8"
+__build_marker__ = "20261211-shader-lab-failure-recovery-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -609,6 +609,112 @@ class ShaderLabSession(object):
         self.log("Custom GLSL pass completed: id=%d revision=%d amount=%.2f source=%d output=%d" %
                  (self.custom_shader_id, self.custom_shader_revision, self.custom_shader_amount,
                   self.texture_id, self.custom_shader_target_id))
+
+    def run_custom_shader_failure_recovery_test(self):
+        self.enqueue(self._run_custom_shader_failure_recovery_worker)
+
+    def _run_custom_shader_failure_recovery_worker(self):
+        if self.closed or self.session_id <= 0 or self.texture_id <= 0:
+            raise RuntimeError("Failure & Recovery test requires an attached GLES session")
+
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        compile_failure_observed = False
+        missing_uniform_rejected = False
+
+        self.log("Failure & Recovery test started; Engine-owned vertex shader remains unchanged")
+        with self.lock:
+            self.effect = "normal"
+        if self.custom_shader_id > 0:
+            self._unregister_custom_shader_worker()
+
+        invalid_gles2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() { gl_FragColor = vec4(1.0, 0.0, ; }
+"""
+        invalid_gles3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() { fragColor = vec4(1.0, 0.0, ; }
+"""
+        self.custom_shader_gles2_source = invalid_gles2
+        self.custom_shader_gles3_source = invalid_gles3
+        self.custom_shader_amount = 0.5
+        with self.lock:
+            self.effect = "custom_shader"
+        self.log("Failure test: registering syntactically invalid GLES2/GLES3 fragment variants")
+        self._register_custom_shader_worker()
+        try:
+            self._prepare_custom_shader()
+        except Exception as error:
+            compile_failure_observed = True
+            diagnostic = self._read_last_error()
+            self.log("EXPECTED shader compile failure observed: exception=%s diagnostic=%s" %
+                     (str(error), diagnostic))
+        finally:
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+        if not compile_failure_observed:
+            raise RuntimeError("Invalid GLSL unexpectedly compiled; failure test did not trigger")
+
+        missing_gles2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+void main() { gl_FragColor = texture2D(uTexture, vTexCoord); }
+"""
+        missing_gles3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+out vec4 fragColor;
+void main() { fragColor = texture(uTexture, vTexCoord); }
+"""
+        self.custom_shader_gles2_source = missing_gles2
+        self.custom_shader_gles3_source = missing_gles3
+        self.log("Failure test: registering a descriptor missing required uParam_amount")
+        try:
+            self._register_custom_shader_worker()
+        except Exception as error:
+            missing_uniform_rejected = True
+            self.log("EXPECTED descriptor rejection observed: missing required uParam_amount; %s" %
+                     str(error))
+        finally:
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+        if not missing_uniform_rejected:
+            raise RuntimeError("Descriptor without uParam_amount was unexpectedly accepted")
+
+        self.custom_shader_gles2_source = original_sources[0]
+        self.custom_shader_gles3_source = original_sources[1]
+        self.custom_shader_amount = original_amount
+        with self.lock:
+            self.effect = "custom_shader"
+        self.log("Recovery test: registering valid GLSL at a new revision")
+        self._register_custom_shader_worker()
+        recovery_id = self.custom_shader_id
+        recovery_revision = self.custom_shader_revision
+        self._render()
+        self.log("RECOVERY PASS: valid shader rendered after compile/interface failures; id=%d revision=%d" %
+                 (recovery_id, recovery_revision))
+
+        # Queue one parameter render, then supersede it with normal mode and
+        # unregister before the queued render can touch the released descriptor.
+        with self.lock:
+            self.effect = "custom_shader"
+            self._schedule_custom_shader_render_locked()
+            self.effect = "normal"
+        self._render_custom_shader_latest()
+        self.log("Queued custom render safely cancelled before unregister")
+        self._unregister_custom_shader_worker()
+        self._render()
+        self.log("FAILURE & RECOVERY PASS: compile failure, missing-uniform rejection, revision recovery, queued-render cancellation, unregister and normal rendering")
+        self.set_status("Shader Failure & Recovery · PASS")
 
     def _schedule_custom_shader_render_locked(self):
         self.custom_shader_parameter_revision += 1
@@ -1507,6 +1613,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
             custom_shader_actions_secondary.setOrientation(LinearLayout.HORIZONTAL)
             custom_shader_actions_presets = LinearLayout(activity)
             custom_shader_actions_presets.setOrientation(LinearLayout.HORIZONTAL)
+            custom_shader_actions_tests = LinearLayout(activity)
+            custom_shader_actions_tests.setOrientation(LinearLayout.HORIZONTAL)
             session = ShaderLabSession(self, runtime, dialog)
             session.status_view = TextView(activity)
             session.status_view.setTextSize(12)
@@ -1766,9 +1874,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_secondary, "Проверить", session.check_custom_shader)
             add_custom_button(custom_shader_actions_secondary, "Снять регистрацию", session.unregister_custom_shader)
             add_custom_button(custom_shader_actions_presets, "Сепия + виньетка", session.load_sepia_vignette_preset)
+            add_custom_button(custom_shader_actions_tests, "Проверка ошибок GLSL и восстановления", session.run_custom_shader_failure_recovery_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
+            custom_shader_controls.addView(custom_shader_actions_tests, LayoutParams(-1, -2))
             controls.addView(custom_shader_controls, LayoutParams(-1, -2))
 
             custom_parameter_row = LinearLayout(activity)
