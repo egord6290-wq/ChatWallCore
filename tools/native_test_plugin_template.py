@@ -10,7 +10,7 @@ import zipfile
 from android.app import Activity, Dialog
 from android.content import ClipData, DialogInterface, Intent
 from android.graphics import Bitmap
-from android.os import Build
+from android.os import Build, Handler, Looper
 from android.util import Log
 from android.view import Gravity, SurfaceHolder, SurfaceView, View
 from android.widget import FrameLayout
@@ -59,9 +59,10 @@ def get_method(class_name, name, *parameter_types):
 
 __id__ = "chatwall_native_test"
 __name__ = "ChatWall Native Test"
-__description__ = "ChatWall Native 0.33.0-build1: texture binding and sampler state extraction"
+__description__ = "ChatWall Native 0.34.0: isolated EGL context-loss recovery validation"
 __author__ = "@DeathSpank17"
-__version__ = "0.33.0-build1-texture-state"
+__version__ = "0.34.0-egl-context-loss-test-build1"
+BUILD_MARKER = "20261212-native-egl-context-loss-test-001"
 __min_version__ = "13.1.1"
 
 LOG_TAG = __id__
@@ -120,6 +121,9 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._core_loaded = False
         self._core_class = None
         self._dex_loader = None
+        self._egl_test_controller_class = None
+        self._egl_test_hooks_available = False
+        self._surface_test_mode = "full"
         self._supported_abis = []
         self._selected_abi = "unknown"
         self._renderer_id = 0
@@ -284,7 +288,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
 
     def _load_engine(self):
         try:
-            self.log("Plugin build: " + __version__ + " | GLES draw submission extraction | DEX 0.27.0")
+            self.log("Plugin build: " + __version__ + " | marker=" + BUILD_MARKER + " | isolated EGL test hooks")
             dex_data = _read_payload(DEX_BEGIN, DEX_END)
             if not dex_data:
                 raise RuntimeError("Embedded ChatWallCore DEX is missing")
@@ -317,6 +321,24 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     )
 
             version = str(self._call("nativeGraphicsVersion"))
+            try:
+                self._egl_test_controller_class = self._dex_loader.loadClass(
+                    String("com.chatwallcore.EglTestFaultController")
+                )
+                availability_method = self._egl_test_controller_class.getDeclaredMethod(
+                    String("isAvailable")
+                )
+                self._egl_test_hooks_available = bool(availability_method.invoke(None))
+                self.log(
+                    "Controlled EGL_CONTEXT_LOST hook: "
+                    + ("AVAILABLE" if self._egl_test_hooks_available else "UNAVAILABLE")
+                )
+            except Exception as hook_error:
+                self._egl_test_hooks_available = False
+                self.log(
+                    "Controlled EGL_CONTEXT_LOST hook unavailable; "
+                    "existing native diagnostics remain available: " + str(hook_error)
+                )
             self._core_loaded = True
             self._status = "Native core " + version + " загружен. Можно запускать EGL-тест."
             self.log(self._status)
@@ -354,11 +376,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
         self._selected_abi = selected.split("/")[1]
 
         directory = os.path.join(
-            str(context.getFilesDir().getAbsolutePath()), "chatwall_native_test"
+            str(context.getFilesDir().getAbsolutePath()),
+            "chatwall_native_test_" + __version__.replace("/", "_")
         )
         if not os.path.isdir(directory):
             os.makedirs(directory)
-        target = os.path.join(directory, "libwlc_graphics.so")
+        target = os.path.join(directory, "libwlc_graphics_test.so")
         with open(target, "wb") as library_file:
             library_file.write(binary)
         if not os.path.isfile(target) or os.path.getsize(target) != len(binary):
@@ -389,6 +412,11 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 text="Запустить EGL Surface test",
                 icon="msg_settings",
                 on_click=lambda _: self._open_surface_test(),
+            ),
+            Text(
+                text="Контролируемый EGL_CONTEXT_LOST recovery test",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test("egl_context_loss"),
             ),
             Text(
                 text="Просмотр диагностических логов",
@@ -422,7 +450,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
         except Exception:
             pass
 
-    def _open_surface_test(self):
+    def _open_surface_test(self, mode="full"):
         with self._lock:
             current_dialog = self._dialog
         if current_dialog is not None:
@@ -432,9 +460,21 @@ class ChatWallNativeTestPlugin(BasePlugin):
                     return
             except Exception:
                 pass
-        self.log("UI: нажата кнопка запуска EGL Surface test.")
+        with self._lock:
+            self._surface_test_mode = mode
+        if mode == "egl_context_loss":
+            self.log("UI: запущен отдельный controlled EGL_CONTEXT_LOST recovery test.")
+        else:
+            self.log("UI: нажата кнопка запуска EGL Surface test.")
         if not self._core_loaded or self._core_class is None:
             self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
+            self._refresh_status()
+            return
+        if mode == "egl_context_loss" and not self._egl_test_hooks_available:
+            self._status = (
+                "UNSUPPORTED: controlled EGL fault hook is absent from the loaded native library."
+            )
+            self.log(self._status)
             self._refresh_status()
             return
 
@@ -2354,6 +2394,254 @@ class ChatWallNativeTestPlugin(BasePlugin):
                         except Exception:
                             pass
 
+
+    def _capture_surface_pattern(self, generation, renderer_id):
+        self._ensure_surface_test_active(generation, renderer_id)
+        view = self._surface_view
+        if view is None:
+            raise RuntimeError("PixelCopy requires the active diagnostic SurfaceView")
+        width = int(view.getWidth())
+        height = int(view.getHeight())
+        if width < 64 or height < 64:
+            raise RuntimeError("SurfaceView dimensions are too small for visual verification")
+
+        captured = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        try:
+            # Resolve PixelCopy only when this Android 8+ test is requested;
+            # the rest of NativeTest remains loadable on older Android releases.
+            from android.view import PixelCopy
+
+            success_code = int(PixelCopy.SUCCESS)
+            completed = threading.Event()
+            result = {"code": -1}
+
+            class CopyListener(dynamic_proxy(PixelCopy.OnPixelCopyFinishedListener)):
+                def onPixelCopyFinished(self, copy_result):
+                    result["code"] = int(copy_result)
+                    completed.set()
+
+            listener = CopyListener()
+            PixelCopy.request(
+                view, captured, listener, Handler(Looper.getMainLooper())
+            )
+            if not completed.wait(8.0):
+                raise RuntimeError("PixelCopy timed out while sampling the EGL Surface")
+            if result["code"] != success_code:
+                raise RuntimeError(
+                    "PixelCopy failed with result code " + str(result["code"])
+                )
+
+            bright_matches = 0
+            dark_matches = 0
+            matches = 0
+            for row in range(8):
+                for column in range(8):
+                    x = min(width - 1, int((column + 0.5) * width / 8.0))
+                    y = min(height - 1, int((row + 0.5) * height / 8.0))
+                    pixel = int(captured.getPixel(x, y))
+                    red = (pixel >> 16) & 255
+                    green = (pixel >> 8) & 255
+                    blue = pixel & 255
+                    if max(abs(red - 20), abs(green - 190), abs(blue - 220)) <= 48:
+                        bright_matches += 1
+                        matches += 1
+                    elif max(abs(red - 18), abs(green - 26), abs(blue - 38)) <= 48:
+                        dark_matches += 1
+                        matches += 1
+            self.log(
+                "PixelCopy checkerboard: " + str(matches) + "/64 samples; "
+                + "bright=" + str(bright_matches) + "; dark=" + str(dark_matches)
+            )
+            if matches < 56 or bright_matches < 20 or dark_matches < 20:
+                raise RuntimeError(
+                    "PixelCopy visual verification failed: "
+                    + str(matches) + "/64 valid samples"
+                )
+            self._ensure_surface_test_active(generation, renderer_id)
+            return matches
+        finally:
+            captured.recycle()
+
+    def _run_controlled_egl_context_loss_test(
+            self, generation, renderer_id, surface, original_session_id):
+        if not self._egl_test_hooks_available or self._egl_test_controller_class is None:
+            raise RuntimeError(
+                "UNSUPPORTED: this NativeTest library was not built with the "
+                "test-only EGL_CONTEXT_LOST hook"
+            )
+
+        controller = self._egl_test_controller_class
+        bitmap = None
+        try:
+            reset = controller.getDeclaredMethod(String("nativeResetForRun"))
+            if not bool(reset.invoke(None)):
+                raise RuntimeError("Unable to reset the controlled EGL test hook")
+
+            bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
+            self._surface_future(
+                generation, renderer_id, "nativePrepareTestBitmap",
+                (bitmap, Integer(0)), (OBJECT_CLASS, INT_CLASS),
+            )
+            initial_frame = self._surface_future(
+                generation, renderer_id, "nativeRenderBitmap",
+                (Integer(renderer_id), bitmap), (INT_CLASS, OBJECT_CLASS),
+            )
+            if not bool(initial_frame):
+                native_error = str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError"
+                ))
+                raise RuntimeError("Initial Android Bitmap render failed: " + native_error)
+            initial_pixels = self._capture_surface_pattern(generation, renderer_id)
+            self.log(
+                "Baseline PASS: Android EGL/GLES rendered the retained 256x256 Bitmap; "
+                + str(initial_pixels) + "/64 PixelCopy samples matched."
+            )
+
+            arm = controller.getDeclaredMethod(String("nativeArmNextContextLoss"))
+            if not bool(arm.invoke(None)):
+                raise RuntimeError("The one-shot EGL_CONTEXT_LOST hook was already armed")
+            self.log(
+                "Controlled fault armed: next non-null eglMakeCurrent in the Engine "
+                "render thread will return EGL_CONTEXT_LOST exactly once."
+            )
+
+            fault_frame = self._surface_future(
+                generation, renderer_id, "nativeRenderTestFrame",
+                (Integer(renderer_id), Float(0.12), Float(0.18), Float(0.24), Float(1.0)),
+                (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+            )
+            if bool(fault_frame):
+                raise RuntimeError(
+                    "Expected the controlled eglMakeCurrent failure, but render succeeded"
+                )
+
+            injected_count = int(
+                controller.getDeclaredMethod(
+                    String("nativeInjectedContextLossCount")
+                ).invoke(None)
+            )
+            still_armed = bool(
+                controller.getDeclaredMethod(
+                    String("nativeIsContextLossArmed")
+                ).invoke(None)
+            )
+            if injected_count != 1 or still_armed:
+                raise RuntimeError(
+                    "Fault hook did not fire exactly once: count="
+                    + str(injected_count) + "; armed=" + str(still_armed)
+                )
+
+            lost_state = int(self._surface_future(
+                generation, renderer_id, "nativeGetSessionState",
+                (Integer(renderer_id),), (INT_CLASS,),
+            ))
+            if lost_state != 2:
+                raise RuntimeError(
+                    "Engine did not enter SESSION_CONTEXT_LOST; state="
+                    + str(lost_state)
+                )
+            native_error = str(self._surface_future(
+                generation, renderer_id, "nativeGraphicsLastError"
+            ))
+            if "0x300e" not in native_error.lower():
+                raise RuntimeError(
+                    "Engine did not preserve EGL_CONTEXT_LOST in diagnostics: "
+                    + native_error
+                )
+            self.log(
+                "Loss classification PASS: session state=SESSION_CONTEXT_LOST; "
+                + "EGL error=0x300e; injected_count=1."
+            )
+
+            recovered_session_id = int(self._surface_future(
+                generation, renderer_id, "nativeRecoverSurface",
+                (Integer(renderer_id), surface), (INT_CLASS, OBJECT_CLASS),
+            ))
+            if recovered_session_id <= 0 or recovered_session_id == original_session_id:
+                raise RuntimeError(
+                    "recoverSurface did not create a new EGL session: "
+                    + str(recovered_session_id)
+                )
+            ready_state = int(self._surface_future(
+                generation, renderer_id, "nativeGetSessionState",
+                (Integer(renderer_id),), (INT_CLASS,),
+            ))
+            if ready_state != 0:
+                raise RuntimeError(
+                    "Recovered EGL session is not READY; state=" + str(ready_state)
+                )
+            active_sessions = int(self._surface_future(
+                generation, renderer_id, "nativeGraphicsActiveSessionCount"
+            ))
+            if active_sessions != 1:
+                raise RuntimeError(
+                    "Expected exactly one active EGL session after recovery; got "
+                    + str(active_sessions)
+                )
+            self.log(
+                "Recovery PASS: old session=" + str(original_session_id)
+                + "; new session=" + str(recovered_session_id)
+                + "; state=READY; active_sessions=1."
+            )
+
+            reupload = self._surface_future(
+                generation, renderer_id, "nativeRenderBitmap",
+                (Integer(renderer_id), bitmap), (INT_CLASS, OBJECT_CLASS),
+            )
+            if not bool(reupload):
+                native_error = str(self._surface_future(
+                    generation, renderer_id, "nativeGraphicsLastError"
+                ))
+                raise RuntimeError("Bitmap re-upload after recovery failed: " + native_error)
+            recovered_pixels = self._capture_surface_pattern(generation, renderer_id)
+            final_count = int(
+                controller.getDeclaredMethod(
+                    String("nativeInjectedContextLossCount")
+                ).invoke(None)
+            )
+            if final_count != 1:
+                raise RuntimeError(
+                    "The one-shot fault hook fired an unexpected number of times: "
+                    + str(final_count)
+                )
+
+            self._status = (
+                "PASS: Engine recovered from a controlled EGL_CONTEXT_LOST event; "
+                "Bitmap re-upload and PixelCopy verification passed."
+            )
+            self.log(self._status)
+            self.log(
+                "Post-recovery visual verification: "
+                + str(recovered_pixels) + "/64 PixelCopy samples matched."
+            )
+            self.log(
+                "Important: this validates Android EGL/JNI/Engine recovery after a "
+                "test-injected EGL error. It is not a hardware GPU reset test."
+            )
+        finally:
+            if bitmap is not None:
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+            try:
+                controller.getDeclaredMethod(String("nativeResetForRun")).invoke(None)
+            except Exception:
+                pass
+            self._destroy_renderer_async(renderer_id)
+            cleanup = self._cleanup_thread
+            if cleanup is not None and cleanup.is_alive():
+                cleanup.join(10.0)
+            if cleanup is not None and cleanup.is_alive():
+                raise RuntimeError("NativeTest cleanup did not finish within 10 seconds")
+            remaining_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
+            if remaining_sessions != 0:
+                raise RuntimeError(
+                    "EGL cleanup incomplete; active sessions remaining="
+                    + str(remaining_sessions)
+                )
+            self.log("Controlled EGL recovery test cleanup PASS: active_sessions=0.")
+
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
@@ -2369,6 +2657,7 @@ class ChatWallNativeTestPlugin(BasePlugin):
             self._diagnostic_running = True
             self._surface_generation += 1
             generation = self._surface_generation
+            mode = self._surface_test_mode
 
         def attach_and_render():
             renderer_id = 0
@@ -2402,6 +2691,12 @@ class ChatWallNativeTestPlugin(BasePlugin):
                 if session_id <= 0:
                     native_error = str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError"))
                     raise RuntimeError("EGL Surface attach failed: " + native_error)
+
+                if mode == "egl_context_loss":
+                    self._run_controlled_egl_context_loss_test(
+                        generation, renderer_id, surface, session_id
+                    )
+                    return
 
                 self._ensure_surface_test_active(generation, renderer_id)
                 frame = self._surface_future(

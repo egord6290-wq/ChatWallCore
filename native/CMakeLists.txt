@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22.1)
 
 project(wlc_graphics LANGUAGES C CXX)
 
+option(WLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS "Enable one-shot EGL_CONTEXT_LOST injection in the standalone NativeTest build only" OFF)
+
 # Graphics Core is a renderer/platform-neutral build target. It can be
 # configured and linked on a host without Android, EGL, or GLES headers.
 add_library(
@@ -243,6 +245,16 @@ if(ANDROID)
         ${egl-lib}
         ${gles-lib}
     )
+
+    if(WLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS)
+        target_sources(wlc_graphics PRIVATE
+            src/test/android_egl_context_loss_test_hook.cpp
+        )
+        target_link_options(wlc_graphics PRIVATE
+            "-Wl,--wrap=eglMakeCurrent"
+            "-Wl,--wrap=eglGetError"
+        )
+    endif()
 endif()
 
 # Compile the public header as C as well as C++; the object is a build-only
