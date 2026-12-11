@@ -19,8 +19,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build3"
-__build_marker__ = "20261211-shader-lab-gaussian-radius-001"
+__version__ = "0.3.0-custom-shader-build4"
+__build_marker__ = "20261211-shader-lab-gaussian-radius-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -767,7 +767,7 @@ class ShaderLabSession(object):
                     return
 
     def set_gaussian_blur_radius(self, radius):
-        radius = max(1, min(32, int(radius)))
+        radius = max(1, min(24, int(radius)))
         with self.lock:
             if self.closed:
                 return
@@ -1274,7 +1274,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             blur_label.setGravity(16)
             blur_row.addView(blur_label, LayoutParams(dp(92), dp(40)))
             blur_seekbar = SeekBar(activity)
-            blur_seekbar.setMax(31)
+            blur_seekbar.setMax(23)
             blur_seekbar.setProgress(7)
             blur_row.addView(blur_seekbar, LayoutParams(0, dp(40), 1.0))
             blur_value = TextView(activity)
