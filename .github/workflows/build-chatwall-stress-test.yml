@@ -18,6 +18,7 @@ on:
       - 'tools/package_chatwall_stress_test.py'
       - 'tools/test_chatwall_stress_soak.py'
       - 'tools/test_chatwall_stress_lifecycle.py'
+      - 'tools/test_chatwall_stress_egl_recovery.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   workflow_dispatch:
 
