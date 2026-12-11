@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.0-egl-recovery-probe-build3"
-__build_marker__ = "20261211-stress-egl-recovery-probe-003"
+__version__ = "0.7.1-egl-context-recreate-build1"
+__build_marker__ = "20261211-stress-egl-context-recreate-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -43,6 +43,8 @@ _EGL_RECOVERY_PROBES = 120
 _EGL_RECOVERY_INTERVAL_SECONDS = 1.0
 _EGL_RECOVERY_MAX_DURATION_SECONDS = 180
 _EGL_RECOVERY_MAX_RECOVERIES = 4
+_EGL_CONTEXT_RECREATE_CYCLES = 3
+_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS = 90
 _EGL_SESSION_READY = 0
 _EGL_SESSION_SURFACE_LOST = 1
 _EGL_SESSION_CONTEXT_LOST = 2
@@ -205,6 +207,9 @@ class StressTestSession(object):
         self.egl_recovery_queued = False
         self.egl_recovery_active = False
         self.egl_recovery_started_at = 0.0
+        self.egl_context_recreate_queued = False
+        self.egl_context_recreate_active = False
+        self.egl_context_recreate_started_at = 0.0
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -1444,6 +1449,128 @@ class StressTestSession(object):
         with self.lock:
             if self.surface_texture is None:
                 raise RuntimeError("Lifecycle Soak interrupted: diagnostic SurfaceTexture was destroyed.")
+
+
+    def _check_egl_context_recreate(self, stage):
+        if self.closed:
+            raise RuntimeError("EGL Context Recreate cancelled before " + str(stage) + ".")
+        if time.time() - self.egl_context_recreate_started_at >= _EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS:
+            raise RuntimeError("EGL Context Recreate reached its 90-second deadline before " + str(stage) + ".")
+        if not self.plugin.engine_is_current(self.runtime):
+            raise RuntimeError("EGL Context Recreate stopped: active Engine Runtime API instance changed.")
+        with self.lock:
+            if self.surface_texture is None:
+                raise RuntimeError("EGL Context Recreate interrupted: diagnostic SurfaceTexture was destroyed.")
+
+    def request_egl_context_recreate(self):
+        with self.lock:
+            if self.closed:
+                return
+            if not self.ready or self.renderer_id <= 0 or self.session_id <= 0:
+                self.set_status("Сначала дождись завершения Smoke")
+                return
+            flags = (
+                self.texture_stress_queued, self.texture_stress_active,
+                self.lifecycle_stress_queued, self.lifecycle_stress_active,
+                self.lifecycle_soak_queued, self.lifecycle_soak_active,
+                self.surface_texture_stress_queued, self.surface_texture_stress_active,
+                self.effects_stress_queued, self.effects_stress_active,
+                self.multiconsumer_stress_queued, self.multiconsumer_stress_active,
+                self.soak_stress_queued, self.soak_stress_active,
+                self.egl_recovery_queued, self.egl_recovery_active,
+                self.egl_context_recreate_queued, self.egl_context_recreate_active,
+            )
+            if any(flags):
+                self.set_status("Сначала дождись завершения текущего теста")
+                self.log("CONTEXT_RECREATE", "Request ignored: another diagnostic suite is queued/running.")
+                return
+            if self.surface_texture is None:
+                self.set_status("SurfaceTexture недоступна")
+                return
+            self.egl_context_recreate_queued = True
+            self.ops.put((self._run_egl_context_recreate, ()))
+
+    def _run_egl_context_recreate(self):
+        with self.lock:
+            self.egl_context_recreate_queued = False
+            if self.closed:
+                return
+            self.egl_context_recreate_active = True
+            self.egl_context_recreate_started_at = time.time()
+            original_surface_texture = self.surface_texture
+        if "EGL Context Recreate" not in self.suites_run:
+            self.suites_run.append("EGL Context Recreate")
+        completed = 0
+        self.report("INFO", "CONTEXT_RECREATE uses the real Android EGL driver path; no EGL_CONTEXT_LOST is injected or claimed.")
+        self.report("MANUAL", "Keep this diagnostic window open. Each cycle destroys the old renderer and creates a fresh EGL session on the same live SurfaceTexture.")
+        self.set_status("EGL CONTEXT RECREATE\n[.............] 0/%d" % _EGL_CONTEXT_RECREATE_CYCLES)
+        try:
+            for cycle in range(1, _EGL_CONTEXT_RECREATE_CYCLES + 1):
+                self._check_egl_context_recreate("cycle %d" % cycle)
+                if self.surface_texture is not original_surface_texture:
+                    raise RuntimeError("Diagnostic SurfaceTexture changed during cycle %d." % cycle)
+                previous_renderer = self.renderer_id
+                previous_session = self.session_id
+                if previous_renderer <= 0 or previous_session <= 0:
+                    raise RuntimeError("Missing renderer/session before cycle %d." % cycle)
+                self.set_status("EGL CONTEXT RECREATE\n[%s%s] %d/%d\nОтсоединение и уничтожение старого renderer" % (
+                    "#" * (cycle - 1), "." * (_EGL_CONTEXT_RECREATE_CYCLES - cycle + 1),
+                    cycle - 1, _EGL_CONTEXT_RECREATE_CYCLES,
+                ))
+                self.report("CONTEXT_RECREATE", "cycle %d/%d: detach session=%d renderer=%d" % (
+                    cycle, _EGL_CONTEXT_RECREATE_CYCLES, previous_session, previous_renderer,
+                ))
+                self._detach_surface_worker()
+                if self.session_id != 0 or self.surface is not None or self.texture_id != 0 or not self.surface_detach_confirmed:
+                    raise RuntimeError("Old EGL session/resources not fully detached at cycle %d." % cycle)
+                self._check_egl_context_recreate("destroy renderer %d" % cycle)
+                self._invoke("destroy_renderer", Integer(previous_renderer))
+                self.renderer_id = 0
+                self.report("PASS", "CONTEXT_RECREATE cycle %d: renderer %d destroyed after confirmed detach." % (cycle, previous_renderer))
+                self._check_egl_context_recreate("create renderer %d" % cycle)
+                new_renderer = int(self._invoke("create_renderer"))
+                if new_renderer <= 0:
+                    raise RuntimeError("Engine returned invalid renderer at cycle %d." % cycle)
+                self.renderer_id = new_renderer
+                self.report("CONTEXT_RECREATE", "cycle %d: new renderer=%d; attaching same Android SurfaceTexture." % (cycle, new_renderer))
+                self.set_status("EGL CONTEXT RECREATE\n[%s%s] %d/%d\nСоздание EGL context, upload и draw" % (
+                    "#" * (cycle - 1), "." * (_EGL_CONTEXT_RECREATE_CYCLES - cycle + 1),
+                    cycle - 1, _EGL_CONTEXT_RECREATE_CYCLES,
+                ))
+                self._attach_and_smoke(
+                    original_surface_texture, int(self.texture_view.getWidth()),
+                    int(self.texture_view.getHeight()), "egl-context-recreate-%d" % cycle,
+                    visual_cycle=40 + cycle, visual_label="EGL context recreation",
+                )
+                if self.renderer_id != new_renderer or self.session_id <= 0 or self.texture_id <= 0:
+                    raise RuntimeError("New renderer/session/texture invariant failed at cycle %d." % cycle)
+                if self.api.get("session_state") is not None:
+                    state = self._read_egl_session_state()
+                    if state != _EGL_SESSION_READY:
+                        raise RuntimeError("New EGL session is not READY at cycle %d; state=%d." % (cycle, state))
+                completed += 1
+                self.report("PASS", "CONTEXT_RECREATE cycle %d/%d: renderer=%d session=%d texture=%d; calibration frame presented and visually verified." % (
+                    cycle, _EGL_CONTEXT_RECREATE_CYCLES, self.renderer_id, self.session_id, self.texture_id,
+                ))
+                self.set_status("EGL CONTEXT RECREATE\n[%s] %d/%d · %d%%\nRenderer=%d · Session=%d\nКадр выведен и проверен" % (
+                    "#" * cycle + "." * (_EGL_CONTEXT_RECREATE_CYCLES - cycle),
+                    cycle, _EGL_CONTEXT_RECREATE_CYCLES, int(cycle * 100 / _EGL_CONTEXT_RECREATE_CYCLES),
+                    self.renderer_id, self.session_id,
+                ))
+            self.report("PASS", "CONTEXT_RECREATE completed: %d/%d new renderer/EGL session cycles and visual checks passed." % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
+            self.report("INFO", "This validates normal EGL context destruction/recreation through the real Android driver; it does NOT simulate or validate recovery from EGL_CONTEXT_LOST.")
+            self.set_status("EGL CONTEXT RECREATE завершён · %d/%d циклов PASS" % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
+        except Exception as error:
+            if self.closed:
+                self.report("CANCELLED", "EGL Context Recreate cancelled after %d/%d cycles: %s" % (completed, _EGL_CONTEXT_RECREATE_CYCLES, str(error)))
+                self.set_status("EGL Context Recreate отменён · %d/%d" % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
+            else:
+                self.report("FAIL", "EGL Context Recreate failed after %d/%d cycles: %s" % (completed, _EGL_CONTEXT_RECREATE_CYCLES, str(error)))
+                self.set_status("EGL Context Recreate: ошибка — " + str(error))
+                raise
+        finally:
+            with self.lock:
+                self.egl_context_recreate_active = False
 
     def request_lifecycle_soak(self):
         with self.lock:
@@ -2835,6 +2962,18 @@ class ChatWallStressTestPlugin(BasePlugin):
             egl_recovery_controls.addView(egl_recovery_stress, LayoutParams(-1, -2))
 
             root.addView(controls, LayoutParams(-1, -2))
+
+            context_recreate_controls = LinearLayout(activity)
+            context_recreate_controls.setOrientation(LinearLayout.HORIZONTAL)
+            context_recreate = Button(activity)
+            context_recreate.setText(String("EGL Context Recreate · 3 цикла"))
+            context_recreate.setAllCaps(False)
+            context_recreate_callback = _ButtonClick(session.request_egl_context_recreate)
+            session.click_callbacks.append(context_recreate_callback)
+            context_recreate.setOnClickListener(context_recreate_callback)
+            context_recreate_controls.addView(context_recreate, LayoutParams(-1, -2))
+
+            root.addView(context_recreate_controls, LayoutParams(-1, -2))
             root.addView(lifecycle_soak_controls, LayoutParams(-1, -2))
             root.addView(egl_recovery_controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
