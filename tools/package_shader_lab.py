@@ -35,6 +35,7 @@ REQUIRED = (
     "parameter_updates_per_registration",
     "Shader Lifecycle & Stability",
     "self.surface_texture = surface_texture",
+    "self.surface_texture = None",
     "def _run_custom_shader_failure_recovery_worker(self):",
     "EXPECTED shader compile failure observed:",
     "EXPECTED descriptor rejection observed:",
