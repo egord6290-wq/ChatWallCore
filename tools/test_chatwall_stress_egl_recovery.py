@@ -89,6 +89,10 @@ def main() -> None:
         "lost-context texture handles must never be deleted through the lost session"
     )
     assert "surface.isValid()" in recover
+    failure_branch = recover[recover.index("if recovered_session <= 0:"):recover.index("self.session_id = recovered_session")]
+    assert "post_failure_state = self._read_egl_session_state()" in failure_branch
+    assert "if post_failure_state == _EGL_SESSION_UNKNOWN:" in failure_branch
+    assert "recover_surface failed without confirmed detach" in failure_branch
     assert "self.bitmap" in recover
 
     run = methods["_run_egl_recovery_stress"]
