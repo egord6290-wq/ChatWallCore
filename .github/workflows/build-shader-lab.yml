@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build18"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-parameter-coalescing-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build19"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-surface-resize-reattach-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -140,6 +140,12 @@ jobs:
           assert 'update_status=False' in plugin
           assert 'ShaderLabParameterProducer' in plugin
           assert 'Custom Shader Parameter Stress · 33 updates' in plugin
+          assert 'def run_custom_shader_surface_resize_reattach_test(self):' in plugin
+          assert 'def _run_custom_shader_surface_resize_reattach_test(self):' in plugin
+          assert 'CUSTOM SHADER SURFACE RESIZE & REATTACH PASS:' in plugin
+          assert 'SURFACE DETACH PASS:' in plugin
+          assert 'SURFACE REATTACH PASS:' in plugin
+          assert 'Shader Surface Resize & Reattach' in plugin
           assert 'PIPELINE SURFACE RESIZE' in plugin
           assert 'PIPELINE SOAK CYCLE' in plugin
           assert 'SHADER PIPELINE RESIZE & SOAK PASS:' in plugin
