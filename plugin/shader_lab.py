@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build11"
-__build_marker__ = "20261211-shader-lab-pipeline-validation-001"
+__version__ = "0.3.0-custom-shader-build12"
+__build_marker__ = "20261212-shader-lab-pipeline-recovery-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -208,6 +208,8 @@ class ShaderLabSession(object):
         self.custom_shader_gles3_source = _CUSTOM_GLES3_SOURCE
         self.custom_shader_target_id = 0
         self.pipeline_output_target_id = 0
+        self.pipeline_last_cleanup_ok = True
+        self.pipeline_injected_failure_observed = False
         self.custom_shader_amount = 0.5
         self.custom_shader_parameter_revision = 0
         self.custom_shader_render_pending = False
@@ -634,21 +636,25 @@ class ShaderLabSession(object):
             self.texture_benchmark_running = True
         self.enqueue(self._run_custom_shader_pipeline_validation)
 
-    def _run_custom_shader_pipeline_validation(self):
+    def _run_custom_shader_pipeline_validation(self, inject_failure=False, release_busy=True):
         target_a = 0
         target_b = 0
         descriptors = []
         completed = False
+        cleanup_ok = True
+        if inject_failure:
+            self.pipeline_injected_failure_observed = False
         original_effect = self.effect
         original_pipeline_target = self.pipeline_output_target_id
         if self.session_id <= 0 or self.texture_id <= 0:
-            with self.lock:
-                self.texture_benchmark_running = False
+            if release_busy:
+                with self.lock:
+                    self.texture_benchmark_running = False
             raise RuntimeError("Shader Pipeline Validation requires an attached GLES session")
 
         size = int(self.texture_size)
-        self.log("Shader Pipeline Validation started: passes=3 ping_pong_targets=2 source_immutable=true format=RGBA8 size=%dx%d" %
-                 (size, size))
+        self.log("Shader Pipeline Validation started: passes=3 ping_pong_targets=2 source_immutable=true format=RGBA8 size=%dx%d injected_failure=%s" %
+                 (size, size, str(bool(inject_failure))))
         stages = (
             ("invert", "custom.shader_lab.pipeline.invert",
              """precision mediump float;
@@ -744,14 +750,21 @@ void main() {
                 Array.setFloat(floats, 2, 0.0)
                 Array.setFloat(floats, 3, 0.0)
                 Array.setInt(integers, 0, 0)
+                execution_descriptor_id = 0 if inject_failure and index == 1 else descriptor_id
+                if inject_failure and index == 1:
+                    self.log("Injecting deterministic pass-2 rejection: descriptor_id=0 (Engine argument validation; no GL work expected)")
                 started = time.perf_counter()
                 executed = bool(self._future(
                     "execute_custom_shader", Integer(self.renderer_id), Long(source_id),
-                    Long(output_id), Long(descriptor_id), Integer(revision),
+                    Long(output_id), Long(execution_descriptor_id), Integer(revision),
                     types, floats, integers))
                 elapsed = (time.perf_counter() - started) * 1000.0
                 if not executed:
-                    raise RuntimeError("Pipeline pass %s failed: %s" % (name, self._read_last_error()))
+                    failure_message = self._read_last_error()
+                    if inject_failure and index == 1 and "Invalid custom shader Effects arguments" in failure_message:
+                        self.pipeline_injected_failure_observed = True
+                        self.log("EXPECTED PIPELINE FAILURE observed at pass 2: " + failure_message)
+                    raise RuntimeError("Pipeline pass %s failed: %s" % (name, failure_message))
                 lookup = bool(self._future("has_custom_shader", Integer(self.renderer_id),
                                            Long(descriptor_id), Integer(revision)))
                 if not lookup:
@@ -794,7 +807,10 @@ void main() {
                                                  Integer(self.renderer_id), Long(descriptor_id)))
                     self.log("Pipeline descriptor cleanup: pass=%s id=%d released=%s" %
                              (name, descriptor_id, str(released)))
+                    if not released:
+                        cleanup_ok = False
                 except Exception as error:
+                    cleanup_ok = False
                     self.log("WARNING: pipeline descriptor cleanup failed: " + str(error))
             for label, target_id in (("B", target_b), ("A", target_a)):
                 if target_id > 0 and self.session_id > 0:
@@ -802,18 +818,73 @@ void main() {
                         released = bool(self._future("delete_texture", Integer(self.renderer_id),
                                                      Long(target_id)))
                         if not released:
+                            cleanup_ok = False
                             self.log("WARNING: pipeline target %s release rejected: %s" %
                                      (label, self._read_last_error()))
                         else:
                             self.log("Pipeline target cleanup: target_%s id=%d released=true" %
                                      (label, target_id))
                     except Exception as error:
+                        cleanup_ok = False
                         self.log("WARNING: pipeline target %s cleanup failed: %s" %
                                  (label, error))
-            with self.lock:
-                self.texture_benchmark_running = False
+            self.pipeline_last_cleanup_ok = cleanup_ok
+            self.log("Pipeline temporary cleanup summary: success=%s descriptors=%d targets=%d" %
+                     (str(cleanup_ok), len(descriptors), int(target_a > 0) + int(target_b > 0)))
+            if release_busy:
+                with self.lock:
+                    self.texture_benchmark_running = False
             if not completed:
                 self.log("SHADER PIPELINE VALIDATION INCOMPLETE: previous output preserved; inspect first ERROR above")
+        return completed
+
+    def run_custom_shader_pipeline_failure_recovery(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_pipeline_failure_recovery_worker)
+
+    def _run_custom_shader_pipeline_failure_recovery_worker(self):
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Pipeline Failure & Recovery requires an attached GLES session")
+            if self.pipeline_output_target_id <= 0:
+                self.log("Pipeline recovery baseline: no previous preview; creating a valid baseline first")
+                if not self._run_custom_shader_pipeline_validation(release_busy=False):
+                    raise RuntimeError("Unable to create the baseline pipeline preview")
+            else:
+                self.effect = "pipeline_preview"
+                self._render()
+            baseline_id = int(self.pipeline_output_target_id)
+            if baseline_id <= 0 or self.effect != "pipeline_preview":
+                raise RuntimeError("Pipeline recovery baseline preview is not active")
+            self.log("PIPELINE BASELINE READY: preview_texture_id=%d" % baseline_id)
+            failed_run_completed = self._run_custom_shader_pipeline_validation(inject_failure=True, release_busy=False)
+            if failed_run_completed:
+                raise RuntimeError("Injected pass-2 failure unexpectedly completed the pipeline")
+            if not self.pipeline_injected_failure_observed:
+                raise RuntimeError("Engine did not report the expected invalid-argument rejection")
+            if self.pipeline_output_target_id != baseline_id or self.effect != "pipeline_preview":
+                raise RuntimeError("Previous pipeline preview was not preserved after pass-2 failure")
+            if not self.pipeline_last_cleanup_ok:
+                raise RuntimeError("Temporary resources or descriptors were not fully released after failure")
+            self.log("PIPELINE FAILURE RECOVERY CHECK PASS: pass2_rejected=true previous_preview_preserved=true preview_texture_id=%d cleanup_ok=true" % baseline_id)
+            if not self._run_custom_shader_pipeline_validation(release_busy=False):
+                raise RuntimeError("Valid pipeline did not recover after the injected failure")
+            recovered_id = int(self.pipeline_output_target_id)
+            if recovered_id <= 0 or recovered_id == baseline_id or self.effect != "pipeline_preview":
+                raise RuntimeError("Recovered pipeline did not publish a new preview target")
+            if not self.pipeline_last_cleanup_ok:
+                raise RuntimeError("Recovery pipeline cleanup did not complete")
+            self.log("SHADER PIPELINE FAILURE & RECOVERY PASS: injected_pass2_failure=true old_preview_preserved=true recovery_passes=3 new_preview_texture_id=%d old_preview_texture_id=%d cleanup_ok=true" % (recovered_id, baseline_id))
+            self.set_status("Pipeline Failure & Recovery · PASS")
+        except Exception as error:
+            self.log_exception("Shader Pipeline Failure & Recovery FAILED", error)
+            self.set_status("Pipeline Failure & Recovery · FAIL")
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
 
     def run_custom_shader_failure_recovery_test(self):
         self.enqueue(self._run_custom_shader_failure_recovery_worker)
@@ -2360,6 +2431,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_tests, "Проверка ошибок GLSL и восстановления", session.run_custom_shader_failure_recovery_test)
             add_custom_button(custom_shader_actions_lifecycle, "Shader Lifecycle & Stability", session.run_custom_shader_lifecycle_stability_test)
             add_custom_button(custom_shader_actions_pipeline, "Shader Pipeline Validation · 3 passes", session.run_custom_shader_pipeline_validation)
+            add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_presets, LayoutParams(-1, -2))
