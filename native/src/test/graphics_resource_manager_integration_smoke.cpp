@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <new>
 #include <vector>
 
@@ -259,6 +260,15 @@ int main() {
             wlc_graphics_render_target_create(textureSession, 64, 64);
     WLC_CHECK(reusedTarget != 0 && reusedTarget != target);
     WLC_CHECK(textureTrace.renderTargetCreateCalls == targetCreatesBeforeReuse);
+    char resourceStats[768] = {};
+    WLC_CHECK(wlc_graphics_internal_session_stats(textureSession, resourceStats, sizeof(resourceStats)));
+    WLC_CHECK(std::strstr(resourceStats, "rt_allocations=1") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_reuses=1") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_misses=1") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_rejections=0") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_active_count=1") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_active_render_target_bytes=16384") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "gpu_committed_bytes=16384") != nullptr);
     WLC_CHECK(wlc_graphics_frame_begin(textureSession, 0, 0, 0, 0));
     WLC_CHECK(wlc_graphics_render_target_begin(textureSession, reusedTarget, 0, 0, 0, 0));
     WLC_CHECK(textureTrace.lastBeginFramebuffer != 0);
@@ -278,6 +288,12 @@ int main() {
     const uint32_t destroysBeforePoolCap = textureTrace.renderTargetDestroyCalls;
     for (WlcTextureId id : poolTargets) WLC_CHECK(wlc_graphics_texture_delete(textureSession, id));
     WLC_CHECK(textureTrace.renderTargetDestroyCalls == destroysBeforePoolCap + 2);
+    std::memset(resourceStats, 0, sizeof(resourceStats));
+    WLC_CHECK(wlc_graphics_internal_session_stats(textureSession, resourceStats, sizeof(resourceStats)));
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_count=4") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_rejections=2") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_entry_limit=4") != nullptr);
+    WLC_CHECK(std::strstr(resourceStats, "rt_pool_budget_bytes=33554432") != nullptr);
     const uint32_t createsBeforePoolMiss = textureTrace.renderTargetCreateCalls;
     const WlcTextureId poolMiss =
             wlc_graphics_render_target_create(textureSession, 104, 100);
