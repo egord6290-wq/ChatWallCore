@@ -119,6 +119,9 @@ jobs:
           assert 'PIPELINE PASS %d/3 PASS:' in plugin
           assert 'SHADER PIPELINE VALIDATION PASS:' in plugin
           assert 'EXPECTED PIPELINE FAILURE observed at pass 2:' in plugin
+          assert 'InvocationTargetException' in plugin
+          assert 'self.plugin.log_exception("Shader Pipeline Validation failed", error)' in plugin
+          assert 'self.plugin.log_exception("Shader Pipeline Failure & Recovery FAILED", error)' in plugin
           assert 'PIPELINE FAILURE RECOVERY CHECK PASS:' in plugin
           assert 'SHADER PIPELINE FAILURE & RECOVERY PASS:' in plugin
           assert 'Pipeline Failure & Recovery' in plugin
