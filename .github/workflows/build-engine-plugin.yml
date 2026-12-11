@@ -100,11 +100,12 @@ jobs:
           python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           python3 -m py_compile build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
-          grep -q '0.44.1-resource-pool-soak-build1' build/plugin/ChatWallEngine.plugin
-          grep -q '20261212-resource-pool-soak-001' build/plugin/ChatWallEngine.plugin
+          PLUGIN='build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin'
+          grep -q '0.44.1-resource-pool-soak-build1' "$PLUGIN"
+          grep -q '20261212-resource-pool-soak-001' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
-          grep -q 'Render Target Pool Soak · 120 циклов' build/plugin/ChatWallEngine.plugin
-          grep -q 'RENDER_TARGET_POOL_SOAK PASS:' build/plugin/ChatWallEngine.plugin
+          grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
+          grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
           grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
           grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.1-resource-pool-soak-build1-20261212-resource-pool-soak-001.plugin
