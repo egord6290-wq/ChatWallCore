@@ -31,7 +31,7 @@ REQUIRED = (
     "SHADER LIFECYCLE & STABILITY PASS:",
     "Lifecycle shader cycle",
     "Lifecycle Surface cycle",
-    "surface_recreations=3",
+    "session_recreations = 3",
     "parameter_updates_per_registration",
     "Shader Lifecycle & Stability",
     "self.surface_texture = surface_texture",
