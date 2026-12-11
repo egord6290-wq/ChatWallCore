@@ -1,0 +1,115 @@
+name: Build ChatWallEngine standalone
+
+on:
+  push:
+    branches: [ engine/resource-pool-diagnostics-v1 ]
+    paths:
+      - 'native/**'
+      - 'src/main/java/**'
+      - 'plugin/chatwall_engine.py'
+      - 'tools/package_chatwall_engine.py'
+      - '.github/workflows/build-engine-plugin.yml'
+      - 'build.gradle'
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'src/main/java/**'
+      - 'plugin/chatwall_engine.py'
+      - 'tools/package_chatwall_engine.py'
+      - '.github/workflows/build-engine-plugin.yml'
+      - 'build.gradle'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: Build native ${{ matrix.abi }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [ arm64-v8a, armeabi-v7a, x86_64 ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;27.2.12479018 cmake;3.22.1'
+      - name: Configure and build
+        run: |
+          set -euo pipefail
+          cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/native --config Release --parallel 2
+          test -s build/native/libwlc_graphics.so
+          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build1'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallNative-0.36.4-resource-pool-diagnostics-build1-${{ matrix.abi }}
+          path: build/native/libwlc_graphics.so
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    needs: native
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android DEX tools
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "build-tools;35.0.0"
+      - name: Build ChatWallCore DEX
+        run: |
+          set -euo pipefail
+          gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke
+          mkdir -p build/dex
+          JAR="$(find build/libs -maxdepth 1 -name 'ChatWallCore-*.jar' | head -n 1)"
+          test -s "$JAR"
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex "$JAR"
+          test -s build/dex/classes.dex
+      - name: Download native ABI libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ChatWallNative-0.36.4-resource-pool-diagnostics-build1-*
+          path: build/native-download
+      - name: Assemble native ABI bundle
+        run: |
+          set -euo pipefail
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            source="build/native-download/ChatWallNative-0.36.4-resource-pool-diagnostics-build1-$abi/libwlc_graphics.so"
+            test -s "$source"
+            mkdir -p "build/native-bundle/lib/$abi"
+            cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
+          done
+          cd build/native-bundle
+          zip -qr ../chatwall-native-libs.zip lib
+      - name: Package standalone ChatWallEngine plugin
+        run: |
+          set -euo pipefail
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine.plugin
+          grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q '0.44.0-resource-pool-diagnostics-build1' build/plugin/ChatWallEngine.plugin
+          grep -q '0.36.4-resource-pool-diagnostics-build1' build/plugin/ChatWallEngine.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine.plugin
+          grep -q 'Расширенная GPU-регрессия (долгая)' build/plugin/ChatWallEngine.plugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallEngine-0.44.0-resource-pool-diagnostics-build1
+          path: build/plugin/ChatWallEngine.plugin
+          if-no-files-found: error
+          retention-days: 30
