@@ -30,6 +30,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Verify isolated EGL test-hook contract
+        run: python3 tools/test_native_egl_context_loss_test_contract.py
+
       - name: Run host smoke tests including standalone Graphics Core
         run: |
           set -euo pipefail
@@ -104,6 +107,10 @@ jobs:
           test -s build/native/libwlc_graphics.so
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          if grep -q 'Java_com_chatwallcore_EglTestFaultController_' build/native/exports.txt; then
+            echo "Test-only EGL fault injection leaked into the production native library"
+            exit 1
+          fi
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt

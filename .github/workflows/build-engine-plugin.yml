@@ -42,6 +42,12 @@ jobs:
           cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --config Release --parallel 2
           test -s build/native/libwlc_graphics.so
+          LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          if grep -q 'Java_com_chatwallcore_EglTestFaultController_' build/native/exports.txt; then
+            echo "Test-only EGL fault injection leaked into the standalone Engine plugin"
+            exit 1
+          fi
           strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build2'
       - uses: actions/upload-artifact@v4
         with:
@@ -69,6 +75,8 @@ jobs:
           test -x "$SDKMANAGER"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --install "build-tools;35.0.0"
+      - name: Verify isolated EGL test-hook contract
+        run: python3 tools/test_native_egl_context_loss_test_contract.py
       - name: Build ChatWallCore DEX
         run: |
           set -euo pipefail

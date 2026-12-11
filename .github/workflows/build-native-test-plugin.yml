@@ -8,6 +8,8 @@ on:
       - 'src/main/java/**'
       - 'tools/**'
       - 'tools/native_test_plugin_template.py'
+      - 'tools/native_test/**'
+      - 'tools/test_native_egl_context_loss_test_contract.py'
       - 'tools/package_native_test_plugin.py'
       - '.github/workflows/build-native-test-plugin.yml'
       - 'build.gradle'
@@ -16,6 +18,8 @@ on:
       - 'native/**'
       - 'src/main/java/**'
       - 'tools/native_test_plugin_template.py'
+      - 'tools/native_test/**'
+      - 'tools/test_native_egl_context_loss_test_contract.py'
       - 'tools/package_native_test_plugin.py'
       - '.github/workflows/build-native-test-plugin.yml'
       - 'build.gradle'
@@ -38,13 +42,16 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'ndk;27.2.12479018 cmake;3.22.1'
+      - name: Verify isolated EGL test-hook contract
+        run: python3 tools/test_native_egl_context_loss_test_contract.py
       - name: Configure
         run: |
           cmake -S native -B build/native \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI="${{ matrix.abi }}" \
             -DANDROID_PLATFORM=android-23 \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release \
+            -DWLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS=ON
       - name: Build
         run: cmake --build build/native --config Release --parallel 2
       - name: Verify
@@ -57,6 +64,10 @@ jobs:
           fi
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeResetForRun' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeArmNextContextLoss' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeInjectedContextLossCount' build/native/exports.txt
+          grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeIsContextLossArmed' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt
@@ -133,8 +144,14 @@ jobs:
         run: |
           set -euo pipefail
           gradle --no-daemon clean jar
-          mkdir -p build/dex
-          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex build/libs/ChatWallCore-0.27.0.jar
+          JAR="$(find build/libs -maxdepth 1 -name 'ChatWallCore-*.jar' | sort | head -n 1)"
+          test -s "$JAR"
+          mkdir -p build/native-test-classes build/dex
+          javac --release 8 -cp "$JAR" -d build/native-test-classes \
+            tools/native_test/EglTestFaultController.java
+          jar --create --file build/native-test-hooks.jar -C build/native-test-classes .
+          "$ANDROID_HOME/build-tools/35.0.0/d8" --min-api 23 --output build/dex \
+            "$JAR" build/native-test-hooks.jar
           test -s build/dex/classes.dex
       - name: Download ABI libraries
         uses: actions/download-artifact@v4
@@ -161,7 +178,7 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNativeTest-0.33.0-build1-texture-state
+          name: ChatWallNativeTest-0.34.0-egl-context-loss-test-build1
           path: build/plugin/ChatWallNativeTest.plugin
           if-no-files-found: error
           retention-days: 30
