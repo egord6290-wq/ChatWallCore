@@ -9,7 +9,7 @@ namespace {
 constexpr EGLint kEglEs3Bit = 0x0040;
 
 uint32_t classifyEglFailure(EGLint error) {
-    if (error == 0x300E /* EGL_CONTEXT_LOST */ || error == EGL_BAD_CONTEXT) {
+    if (error == 0x300E /* EGL_CONTEXT_LOST */) {
         return WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST;
     }
     if (error == EGL_BAD_SURFACE || error == 0x300B /* EGL_BAD_NATIVE_WINDOW */) {
@@ -37,6 +37,27 @@ bool fail(WlcEglBackend* backend, char* error, uint32_t capacity,
     writeError(backend, error, capacity, operation);
     wlc_egl_backend_destroy(backend);
     return false;
+}
+
+bool failWithRecordedError(WlcEglBackend* backend, char* output, uint32_t capacity,
+                           const char* operation, EGLint error) {
+    if (backend != nullptr) {
+        backend->last_error = static_cast<uint32_t>(error);
+        backend->failure_kind = classifyEglFailure(error);
+    }
+    if (output != nullptr && capacity > 0) {
+        std::snprintf(output, capacity, "%s (EGL error 0x%04x)",
+                      operation == nullptr ? "EGL operation failed" : operation,
+                      static_cast<unsigned int>(error));
+    }
+    wlc_egl_backend_destroy(backend);
+    return false;
+}
+
+bool isTerminalEglFailure(EGLint error) {
+    const uint32_t failure = classifyEglFailure(error);
+    return failure == WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST
+            || failure == WLC_GRAPHICS_PLATFORM_FAILURE_SURFACE_LOST;
 }
 
 }  // namespace
@@ -88,9 +109,17 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
 
     EGLConfig config = nullptr;
     EGLint config_count = 0;
-    const bool has_es3_config =
+    const EGLBoolean es3_choose_succeeded =
         eglChooseConfig(backend->display, es3_attributes, &config, 1,
-                        &config_count) == EGL_TRUE && config_count > 0;
+                        &config_count);
+    const bool has_es3_config = es3_choose_succeeded == EGL_TRUE && config_count > 0;
+    if (es3_choose_succeeded != EGL_TRUE) {
+        const EGLint probe_error = eglGetError();
+        if (isTerminalEglFailure(probe_error)) {
+            return failWithRecordedError(backend, error, error_capacity,
+                    "ES3 EGL config probe reported terminal failure", probe_error);
+        }
+    }
 
     if (has_es3_config) {
         const EGLint es3_context_attributes[] = {
@@ -102,8 +131,12 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
     }
 
     if (backend->context == EGL_NO_CONTEXT) {
-        // A failed ES3 probe must not leak its EGL error into the ES2 path.
-        while (eglGetError() != EGL_SUCCESS) {
+        // Read the failed ES3 probe once. Context/Surface loss is terminal and
+        // must never be converted into an ES2 fallback attempt.
+        const EGLint probe_error = eglGetError();
+        if (isTerminalEglFailure(probe_error)) {
+            return failWithRecordedError(backend, error, error_capacity,
+                    "ES3 EGL context probe reported terminal failure", probe_error);
         }
         config = nullptr;
         config_count = 0;
