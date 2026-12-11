@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build16"
-__build_marker__ = "20261212-shader-lab-window-stability-001"
+__version__ = "0.3.0-custom-shader-build17"
+__build_marker__ = "20261212-shader-lab-window-stability-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -108,6 +108,7 @@ def _J(name):
 _TextureListener = _J("android.view.TextureView$SurfaceTextureListener")
 _ClickListener = _J("android.view.View$OnClickListener")
 _DismissListener = _J("android.content.DialogInterface$OnDismissListener")
+_Runnable = _J("java.lang.Runnable")
 _SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")
 
 
@@ -135,6 +136,15 @@ class _ButtonClick(dynamic_proxy(_ClickListener)):
         self.callback = callback
 
     def onClick(self, view):
+        self.callback()
+
+
+class _PostRunnable(dynamic_proxy(_Runnable)):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def run(self):
         self.callback()
 
 
@@ -2656,7 +2666,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
                             session.log("WARNING: unable to lock dialog width; decor width is zero")
                     except Exception as error:
                         session.log("WARNING: dialog width lock failed: " + str(error))
-                decor.post(lock_dialog_width)
+                decor.post(_PostRunnable(lock_dialog_width))
             self.log("Shader Lab opened; Engine GLES " + str(runtime.get("version", "unknown")))
         except Exception as error:
             if session is not None:
