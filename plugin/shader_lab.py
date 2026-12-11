@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build5"
-__build_marker__ = "20261211-shader-lab-texture-scale-benchmark-001"
+__version__ = "0.3.0-custom-shader-build6"
+__build_marker__ = "20261211-shader-lab-upload-lifecycle-benchmark-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -797,6 +797,124 @@ class ShaderLabSession(object):
             self.ops.put((self._run_texture_size_benchmark, (size,)))
         self.set_status("Texture benchmark · %d×%d · подготовка" % (size, size))
 
+    def benchmark_upload_lifecycle(self, size):
+        size = int(size)
+        if size not in (256, 512, 1024, 2048):
+            return
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.ops.put((self._run_upload_lifecycle_benchmark, (size,)))
+        self.set_status("Upload / RenderTarget benchmark · %d×%d" % (size, size))
+
+    def _run_upload_lifecycle_benchmark(self, size):
+        bitmap = None
+        probe_texture_id = 0
+        target_id = 0
+        bitmap_create_ms = 0.0
+        texture_create_ms = 0.0
+        first_upload_ms = 0.0
+        repeated_upload_samples = []
+        target_create_samples = []
+        target_delete_samples = []
+        try:
+            if self.session_id <= 0:
+                raise RuntimeError("Upload lifecycle benchmark requires an attached Engine Surface")
+            byte_count = int(size) * int(size) * 4
+            self.log("Upload lifecycle benchmark begin: size=%dx%d rgba_bytes=%d repeated_uploads=3 render_target_cycles=3" %
+                     (size, size, byte_count))
+
+            started = time.perf_counter()
+            bitmap = self._make_test_bitmap(size)
+            bitmap_create_ms = (time.perf_counter() - started) * 1000.0
+            self.log("Upload lifecycle bitmap created: size=%dx%d bytes=%d bitmap_create_ms=%.2f" %
+                     (size, size, byte_count, bitmap_create_ms))
+
+            started = time.perf_counter()
+            probe_texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+            texture_create_ms = (time.perf_counter() - started) * 1000.0
+            if probe_texture_id <= 0:
+                raise RuntimeError("Probe texture allocation failed")
+            self.log("Upload lifecycle texture handle created: texture_id=%d create_ms=%.2f" %
+                     (probe_texture_id, texture_create_ms))
+
+            started = time.perf_counter()
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(probe_texture_id), bitmap))
+            first_upload_ms = (time.perf_counter() - started) * 1000.0
+            if not uploaded:
+                raise RuntimeError("First Bitmap upload failed: " + self._read_last_error())
+            self.log("Upload lifecycle first upload: texture_id=%d upload_ms=%.2f" %
+                     (probe_texture_id, first_upload_ms))
+
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                             Long(probe_texture_id), bitmap))
+                elapsed = (time.perf_counter() - started) * 1000.0
+                if not uploaded:
+                    raise RuntimeError("Repeated Bitmap upload failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                repeated_upload_samples.append(elapsed)
+                self.log("Upload lifecycle repeated upload %d/3: same_texture_id=%d upload_ms=%.2f" %
+                         (sample, probe_texture_id, elapsed))
+
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                target_id = int(self._future("create_render_target", Integer(self.renderer_id),
+                                             Integer(size), Integer(size)))
+                created = (time.perf_counter() - started) * 1000.0
+                if target_id <= 0:
+                    raise RuntimeError("Render Target creation failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                target_create_samples.append(created)
+
+                started = time.perf_counter()
+                deleted = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                            Long(target_id)))
+                deleted_ms = (time.perf_counter() - started) * 1000.0
+                if not deleted:
+                    raise RuntimeError("Render Target deletion failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                target_delete_samples.append(deleted_ms)
+                self.log("Upload lifecycle RenderTarget %d/3: size=%dx%d create_ms=%.2f delete_ms=%.2f" %
+                         (sample, size, size, created, deleted_ms))
+                target_id = 0
+
+            average = lambda values: sum(values) / float(len(values))
+            self.log("Upload lifecycle summary: size=%dx%d bitmap_create_ms=%.2f texture_handle_create_ms=%.2f first_upload_ms=%.2f repeated_upload_avg_ms=%.2f repeated_upload_min_ms=%.2f repeated_upload_max_ms=%.2f render_target_create_avg_ms=%.2f render_target_create_min_ms=%.2f render_target_create_max_ms=%.2f render_target_delete_avg_ms=%.2f render_target_delete_min_ms=%.2f render_target_delete_max_ms=%.2f" %
+                     (size, size, bitmap_create_ms, texture_create_ms, first_upload_ms,
+                      average(repeated_upload_samples), min(repeated_upload_samples),
+                      max(repeated_upload_samples), average(target_create_samples),
+                      min(target_create_samples), max(target_create_samples),
+                      average(target_delete_samples), min(target_delete_samples),
+                      max(target_delete_samples)))
+            self.set_status("Upload lifecycle %d×%d · готово" % (size, size))
+        except Exception as error:
+            self.log("ERROR: upload lifecycle benchmark failed for %dx%d: %s" %
+                     (size, size, error))
+            self.set_status("Upload lifecycle error · %d×%d" % (size, size))
+            raise
+        finally:
+            if target_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(target_id))
+                except Exception as cleanup_error:
+                    self.log("WARNING: RenderTarget cleanup failed: " + str(cleanup_error))
+            if probe_texture_id > 0:
+                try:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(probe_texture_id))
+                except Exception as cleanup_error:
+                    self.log("WARNING: probe texture cleanup failed: " + str(cleanup_error))
+            if bitmap is not None:
+                try:
+                    bitmap.recycle()
+                except Exception:
+                    pass
+            with self.lock:
+                self.texture_benchmark_running = False
+
     def _run_texture_size_benchmark(self, size):
         old_bitmap = self.bitmap
         new_bitmap = None
@@ -1390,6 +1508,26 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 benchmark_button.setOnClickListener(benchmark_callback)
                 benchmark_row.addView(benchmark_button, LayoutParams(0, -2, 1.0))
             controls.addView(benchmark_row, LayoutParams(-1, -2))
+
+            lifecycle_heading = TextView(activity)
+            lifecycle_heading.setText(String("Upload / RenderTarget Lifecycle Benchmark"))
+            lifecycle_heading.setTextSize(13)
+            lifecycle_heading.setPadding(0, dp(6), 0, dp(2))
+            controls.addView(lifecycle_heading, LayoutParams(-1, -2))
+
+            lifecycle_row = LinearLayout(activity)
+            lifecycle_row.setOrientation(LinearLayout.HORIZONTAL)
+            for lifecycle_size in (256, 512, 1024, 2048):
+                lifecycle_button = Button(activity)
+                lifecycle_button.setText(String(str(lifecycle_size)))
+                lifecycle_button.setTextSize(11)
+                lifecycle_button.setAllCaps(False)
+                lifecycle_callback = _ButtonClick(
+                    lambda selected=lifecycle_size: session.benchmark_upload_lifecycle(selected))
+                session.click_callbacks.append(lifecycle_callback)
+                lifecycle_button.setOnClickListener(lifecycle_callback)
+                lifecycle_row.addView(lifecycle_button, LayoutParams(0, -2, 1.0))
+            controls.addView(lifecycle_row, LayoutParams(-1, -2))
 
             blur_heading = TextView(activity)
             blur_heading.setText(String("Gaussian Blur · радиус размытия"))
