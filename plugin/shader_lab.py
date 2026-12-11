@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build20"
-__build_marker__ = "20261212-shader-lab-multi-descriptor-001"
+__version__ = "0.3.0-custom-shader-build21"
+__build_marker__ = "20261212-shader-lab-multipass-composition-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1450,6 +1450,281 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.texture_benchmark_running = False
             if not completed:
                 self.log("CUSTOM SHADER SURFACE RESIZE & REATTACH INCOMPLETE: inspect the first ERROR above")
+
+
+    def run_custom_shader_multipass_composition_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multipass_composition_test)
+
+    def _run_custom_shader_multipass_composition_test(self):
+        descriptors = []
+        targets = []
+        retained_preview = 0
+        completed = False
+        cleanup_ok = True
+        original_effect = self.effect
+        original_preview = int(self.pipeline_output_target_id)
+        if self.session_id <= 0 or self.texture_id <= 0:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Multi-Pass Composition requires an attached GLES session")
+
+        size = int(self.texture_size)
+        replacement_gles2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 warm = vec3(source.r * 1.08, source.g * 0.98, source.b * 0.82);
+    gl_FragColor = vec4(mix(source.rgb, clamp(warm, 0.0, 1.0), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        replacement_gles3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 warm = vec3(source.r * 1.08, source.g * 0.98, source.b * 0.82);
+    fragColor = vec4(mix(source.rgb, clamp(warm, 0.0, 1.0), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        invert2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    gl_FragColor = vec4(mix(source.rgb, vec3(1.0) - source.rgb, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        invert3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    fragColor = vec4(mix(source.rgb, vec3(1.0) - source.rgb, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        gray2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    gl_FragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        gray3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    float gray = dot(source.rgb, vec3(0.299, 0.587, 0.114));
+    fragColor = vec4(mix(source.rgb, vec3(gray), clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+        try:
+            self.log("Multi-Pass Shader Composition started: stages=3 ping_pong_targets=2 replacement=middle_stage failure_probe=pass2")
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+
+            def register_stage(name, stable_name, source2, source3, amount):
+                metadata = self._custom_shader_metadata_arrays()
+                descriptor_id = int(self._future(
+                    "register_custom_shader", Integer(self.renderer_id),
+                    String(stable_name), Integer(1), String(source2), String(source3), *metadata))
+                if descriptor_id <= 0:
+                    raise RuntimeError("Composition descriptor registration failed for %s: %s" %
+                                       (name, self._read_last_error()))
+                if not bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                         Long(descriptor_id), Integer(1))):
+                    raise RuntimeError("Composition descriptor lookup failed: " + name)
+                entry = {"name": name, "id": descriptor_id, "revision": 1, "amount": amount}
+                descriptors.append(entry)
+                self.log("COMPOSITION DESCRIPTOR REGISTERED: stage=%s id=%d revision=1" %
+                         (name, descriptor_id))
+                return entry
+
+            stages = [
+                register_stage("invert", "custom.shader_lab.composition.invert", invert2, invert3, 0.85),
+                register_stage("sepia", "custom.shader_lab.composition.sepia", _CUSTOM_SEPIA_GLES2_SOURCE, _CUSTOM_SEPIA_GLES3_SOURCE, 0.72),
+                register_stage("grayscale", "custom.shader_lab.composition.grayscale", gray2, gray3, 0.55),
+            ]
+
+            def execute_composition(label, fail_at=None):
+                target_a = int(self._future("create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if target_a <= 0:
+                    raise RuntimeError(label + ": target A allocation failed: " + self._read_last_error())
+                targets.append(target_a)
+                target_b = int(self._future("create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
+                if target_b <= 0:
+                    raise RuntimeError(label + ": target B allocation failed: " + self._read_last_error())
+                targets.append(target_b)
+                if len({int(self.texture_id), target_a, target_b}) != 3:
+                    raise RuntimeError(label + ": source and ping-pong targets are not unique")
+                source_id = int(self.texture_id)
+                Array = _J("java.lang.reflect.Array")
+                for index, stage in enumerate(stages):
+                    output_id = target_a if index % 2 == 0 else target_b
+                    if source_id == output_id:
+                        raise RuntimeError(label + ": feedback loop detected at stage " + stage["name"])
+                    types = Array.newInstance(Integer.TYPE, 1)
+                    floats = Array.newInstance(Float.TYPE, 4)
+                    integers = Array.newInstance(Integer.TYPE, 1)
+                    Array.setInt(types, 0, 0)
+                    Array.setFloat(floats, 0, float(stage["amount"]))
+                    Array.setFloat(floats, 1, 0.0)
+                    Array.setFloat(floats, 2, 0.0)
+                    Array.setFloat(floats, 3, 0.0)
+                    Array.setInt(integers, 0, 0)
+                    descriptor_id = 0 if fail_at == index else int(stage["id"])
+                    try:
+                        executed = bool(self._future(
+                            "execute_custom_shader", Integer(self.renderer_id), Long(source_id),
+                            Long(output_id), Long(descriptor_id), Integer(stage["revision"]),
+                            types, floats, integers))
+                    except Exception as error:
+                        if fail_at == index:
+                            self.log("EXPECTED COMPOSITION FAILURE: label=%s stage=%d name=%s rejected=%s" %
+                                     (label, index + 1, stage["name"], str(error)))
+                            return None
+                        raise
+                    if not executed:
+                        if fail_at == index:
+                            self.log("EXPECTED COMPOSITION FAILURE: label=%s stage=%d name=%s error=%s" %
+                                     (label, index + 1, stage["name"], self._read_last_error()))
+                            return None
+                        raise RuntimeError(label + ": stage execution failed: " + stage["name"] + " " + self._read_last_error())
+                    if not bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                             Long(stage["id"]), Integer(stage["revision"]))):
+                        raise RuntimeError(label + ": descriptor disappeared during composition")
+                    self.log("COMPOSITION PASS %d/3 PASS: label=%s stage=%s input_texture=%d output_texture=%d descriptor_id=%d amount=%.2f" %
+                             (index + 1, label, stage["name"], source_id, output_id,
+                              stage["id"], stage["amount"]))
+                    source_id = output_id
+                return source_id
+
+            def publish_preview(candidate_id, label):
+                nonlocal retained_preview
+                previous_id = int(self.pipeline_output_target_id)
+                previous_effect = self.effect
+                self.pipeline_output_target_id = int(candidate_id)
+                self.effect = "pipeline_preview"
+                try:
+                    self._render()
+                except Exception:
+                    self.pipeline_output_target_id = previous_id
+                    self.effect = previous_effect
+                    raise
+                retained_preview = int(candidate_id)
+                if previous_id > 0 and previous_id != retained_preview:
+                    released = bool(self._future("delete_texture", Integer(self.renderer_id), Long(previous_id)))
+                    if not released:
+                        raise RuntimeError(label + ": previous preview release failed: " + self._read_last_error())
+                    if previous_id in targets:
+                        targets.remove(previous_id)
+                    self.log("COMPOSITION PREVIOUS PREVIEW RELEASED: id=%d" % previous_id)
+                self.log("COMPOSITION PREVIEW PUBLISHED: label=%s texture_id=%d" % (label, retained_preview))
+
+            first_output = execute_composition("baseline")
+            if first_output is None:
+                raise RuntimeError("Baseline composition unexpectedly rejected a stage")
+            publish_preview(first_output, "baseline")
+            if not self.pipeline_last_cleanup_ok and original_preview > 0:
+                raise RuntimeError("Baseline preview replacement reported an earlier cleanup failure")
+            self.log("MULTI-PASS BASELINE PASS: order=invert->sepia->grayscale final_texture=%d" % retained_preview)
+
+            old_middle = stages[1]
+            if not bool(self._future("unregister_custom_shader", Integer(self.renderer_id), Long(old_middle["id"]))):
+                raise RuntimeError("Middle stage descriptor could not be removed before replacement")
+            descriptors.remove(old_middle)
+            replacement = register_stage("sepia_replacement", "custom.shader_lab.composition.sepia.replacement",
+                                         replacement_gles2, replacement_gles3, 0.68)
+            stages[1] = replacement
+            self.log("COMPOSITION STAGE REPLACED: old_descriptor=%d new_descriptor=%d stage_index=2 old_absent=%s new_present=true" %
+                     (old_middle["id"], replacement["id"],
+                      str(not bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                                Long(old_middle["id"]), Integer(old_middle["revision"]))))))
+            replaced_output = execute_composition("after-stage-replacement")
+            if replaced_output is None:
+                raise RuntimeError("Composition failed after middle-stage replacement")
+            publish_preview(replaced_output, "after-stage-replacement")
+            self.log("MULTI-PASS STAGE REPLACEMENT PASS: stage=2 descriptor_replaced=true downstream_stage_executed=true preview_updated=true")
+
+            previous_valid_preview = int(self.pipeline_output_target_id)
+            failure_output = execute_composition("failure-probe", fail_at=1)
+            if failure_output is not None:
+                raise RuntimeError("Injected invalid descriptor unexpectedly completed composition")
+            if int(self.pipeline_output_target_id) != previous_valid_preview or self.effect != "pipeline_preview":
+                raise RuntimeError("Previous valid preview was not preserved after composition failure")
+            self.log("MULTI-PASS FAILURE ISOLATION PASS: failed_stage=2 previous_preview=%d preserved=true" %
+                     previous_valid_preview)
+
+            recovered_output = execute_composition("recovery")
+            if recovered_output is None:
+                raise RuntimeError("Valid composition did not recover after the rejected stage")
+            publish_preview(recovered_output, "recovery")
+            self.log("MULTI-PASS SHADER COMPOSITION PASS: baseline=3/3 replacement=3/3 failure_rejected=true recovery=3/3 preview_preserved=true ping_pong=true")
+            self.set_status("Multi-Pass Shader Composition · PASS")
+            completed = True
+        except Exception as error:
+            self.plugin.log_exception("Multi-Pass Shader Composition FAILED", error)
+            self.set_status("Multi-Pass Shader Composition · FAIL")
+        finally:
+            for stage in reversed(descriptors):
+                try:
+                    released = bool(self._future("unregister_custom_shader", Integer(self.renderer_id), Long(stage["id"])))
+                    if not released:
+                        cleanup_ok = False
+                    self.log("Composition descriptor cleanup: stage=%s id=%d released=%s" %
+                             (stage["name"], stage["id"], str(released)))
+                except Exception as error:
+                    cleanup_ok = False
+                    self.log("WARNING: composition descriptor cleanup failed: " + str(error))
+            for target_id in list(targets):
+                if target_id > 0 and target_id != retained_preview and self.session_id > 0:
+                    try:
+                        released = bool(self._future("delete_texture", Integer(self.renderer_id), Long(target_id)))
+                        if not released:
+                            cleanup_ok = False
+                            self.log("WARNING: composition target cleanup rejected: id=%d error=%s" %
+                                     (target_id, self._read_last_error()))
+                        else:
+                            self.log("Composition target cleanup: id=%d released=true" % target_id)
+                    except Exception as error:
+                        cleanup_ok = False
+                        self.log("WARNING: composition target cleanup failed: " + str(error))
+            if not completed:
+                self.pipeline_output_target_id = original_preview
+                self.effect = original_effect
+                if self.session_id > 0 and not self.closed:
+                    try:
+                        self._render()
+                    except Exception as error:
+                        self.log("WARNING: composition previous-preview restoration failed: " + str(error))
+            self.pipeline_last_cleanup_ok = cleanup_ok
+            self.log("MULTI-PASS COMPOSITION CLEANUP: success=%s descriptors=%d transient_targets=%d retained_preview=%d" %
+                     (str(cleanup_ok), len(descriptors), len(targets), retained_preview))
+            if not cleanup_ok:
+                self.set_status("Multi-Pass Shader Composition · CLEANUP WARNING")
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("MULTI-PASS SHADER COMPOSITION INCOMPLETE: inspect the first ERROR above")
 
     def run_custom_shader_multi_descriptor_test(self):
         with self.lock:
@@ -3147,6 +3422,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Shader Pipeline Validation · 3 passes", session.run_custom_shader_pipeline_validation)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Failure & Recovery", session.run_custom_shader_pipeline_failure_recovery)
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
+            add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
