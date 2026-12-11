@@ -112,6 +112,12 @@ def main() -> None:
         "EGL recovery probe must use a bounded loop"
     )
     assert "synthetic EGL/GL context loss is injected" in run_source
+    progress = ast.get_source_segment(source, methods["set_egl_progress"])
+    for token in ("completed, total", "frames:", "context_losses", "surface_losses", "recoveries", "self.set_status(value)"):
+        assert token in progress, "live EGL progress indicator missing: " + token
+    for token in ("self.set_egl_progress(0,", "self.set_egl_progress(probes_completed,", "COMPLETED · NOT EXERCISED", "Window closed by user", "self.report(\"CANCELLED\""):
+        assert token in run_source, "EGL progress/cancellation behavior missing: " + token
+    assert "self.report(\"FAIL\", \"EGL Loss Recovery Stress failed:" in run_source
 
     for name in (
         "request_texture_stress",
@@ -128,6 +134,7 @@ def main() -> None:
         )
 
     assert 'EGL Recovery · 120 проверок / 180с' in source
+    assert 'EGL LOSS RECOVERY' in source
     assert "GLES20." not in source and "GLES30." not in source
     assert "libwlc_graphics.so" not in source and "ChatWallCore.dex" not in source
     print("EGL recovery guards PASS: optional Runtime API handshake, real loss classification, stale-handle discard, CPU Bitmap rebuild, visual presentation, bounded probes, and mutual exclusion.")
