@@ -804,7 +804,9 @@ class _NativeStillWall:
                 except Exception as state_error:
                     remaining_state = -1
                     self._diag("recovery-state-query-error", error=str(state_error))
-                still_attached = remaining_state in (1, 2)
+                # On a query error, fail closed: retain ownership and let a
+                # later recovery attempt retry rather than issuing a duplicate attach.
+                still_attached = remaining_state in (1, 2) or remaining_state < 0
                 self._attached = still_attached
                 if still_attached:
                     self._attached_surface = surface
