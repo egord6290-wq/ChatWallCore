@@ -4,6 +4,7 @@ import datetime
 import queue
 import sys
 import threading
+import time
 import traceback
 
 from android_utils import run_on_ui_thread
@@ -19,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build4"
-__build_marker__ = "20261211-shader-lab-gaussian-radius-fix-001"
+__version__ = "0.3.0-custom-shader-build5"
+__build_marker__ = "20261211-shader-lab-texture-scale-benchmark-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -182,6 +183,8 @@ class ShaderLabSession(object):
         self.blur_radius = 8
         self.blur_revision = 0
         self.blur_render_pending = False
+        self.texture_size = 256
+        self.texture_benchmark_running = False
         self.blur_seekbar = None
         self.blur_value_label = None
         self.effects_output_target_id = 0
@@ -270,38 +273,42 @@ class ShaderLabSession(object):
             raise RuntimeError("Engine returned no Future for " + name)
         return future.get()
 
-    def _make_test_bitmap(self):
+    def _make_test_bitmap(self, size):
+        size = int(size)
         Bitmap = _J("android.graphics.Bitmap")
         Config = _J("android.graphics.Bitmap$Config")
         Canvas = _J("android.graphics.Canvas")
         Paint = _J("android.graphics.Paint")
-        bitmap = Bitmap.createBitmap(256, 256, Config.ARGB_8888)
+        bitmap = Bitmap.createBitmap(size, size, Config.ARGB_8888)
         canvas = Canvas(bitmap)
         paint = Paint()
+        tile = float(size) / 8.0
 
-        # Fixed asymmetric calibration pattern: every tile has its own color,
-        # with dark separators and orientation markers. Generated once per
-        # session and reused for every effect switch.
+        # The same asymmetric 8x8 calibration pattern is scaled to each target
+        # size, keeping the visual workload equivalent across resolutions.
         for y in range(8):
             for x in range(8):
                 red = 32 + ((x * 29 + y * 11) % 192)
                 green = 32 + ((x * 13 + y * 37) % 192)
                 blue = 32 + ((x * 47 + y * 7) % 192)
                 paint.setARGB(255, red, green, blue)
-                canvas.drawRect(float(x * 32), float(y * 32),
-                                float((x + 1) * 32), float((y + 1) * 32), paint)
+                canvas.drawRect(float(x * tile), float(y * tile),
+                                float((x + 1) * tile), float((y + 1) * tile), paint)
 
         paint.setARGB(255, 18, 18, 18)
+        line = max(1.0, float(size) / 256.0)
         for edge in range(9):
-            pos = float(edge * 32)
-            canvas.drawRect(pos - 1.0, 0.0, pos + 1.0, 256.0, paint)
-            canvas.drawRect(0.0, pos - 1.0, 256.0, pos + 1.0, paint)
+            pos = float(edge) * tile
+            canvas.drawRect(pos - line, 0.0, pos + line, float(size), paint)
+            canvas.drawRect(0.0, pos - line, float(size), pos + line, paint)
 
-        # Orientation markers: white at top-left, black at bottom-right.
+        marker = float(size) * (12.0 / 256.0)
+        inset = float(size) * (5.0 / 256.0)
         paint.setARGB(255, 255, 255, 255)
-        canvas.drawRect(5.0, 5.0, 17.0, 17.0, paint)
+        canvas.drawRect(inset, inset, inset + marker, inset + marker, paint)
         paint.setARGB(255, 0, 0, 0)
-        canvas.drawRect(239.0, 239.0, 251.0, 251.0, paint)
+        canvas.drawRect(float(size) - inset - marker, float(size) - inset - marker,
+                        float(size) - inset, float(size) - inset, paint)
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
@@ -345,12 +352,12 @@ class ShaderLabSession(object):
             if self.texture_id <= 0:
                 raise RuntimeError("GPU texture allocation failed")
             if self.bitmap is None:
-                self.bitmap = self._make_test_bitmap()
+                self.bitmap = self._make_test_bitmap(self.texture_size)
             uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
                                          Long(self.texture_id), self.bitmap))
             if not uploaded:
                 raise RuntimeError("Test texture upload failed")
-            self.log("Test texture uploaded: texture_id=%d size=256x256 pattern=calibration-8x8-v2" % self.texture_id)
+            self.log("Test texture uploaded: texture_id=%d size=%dx%d pattern=calibration-8x8-v3" % (self.texture_id, self.texture_size, self.texture_size))
             self.set_status("GLES готов. Активный эффект: " + self.effect)
             self._render()
         except Exception:
@@ -391,7 +398,7 @@ class ShaderLabSession(object):
     def _prepare_effects_chain(self):
         if self.effects_output_target_id <= 0:
             self.effects_output_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
             if self.effects_output_target_id <= 0:
                 raise RuntimeError("Effects output Render Target allocation failed")
             self.log("Effects output target allocated: texture_id=" + str(
@@ -419,7 +426,7 @@ class ShaderLabSession(object):
     def _prepare_color_adjust(self):
         if self.color_adjust_target_id <= 0:
             self.color_adjust_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
             if self.color_adjust_target_id <= 0:
                 raise RuntimeError("Color Adjust output Render Target allocation failed")
             self.log("Color Adjust output target allocated: texture_id=" + str(
@@ -575,7 +582,7 @@ class ShaderLabSession(object):
     def _prepare_custom_shader(self):
         if self.custom_shader_target_id <= 0:
             self.custom_shader_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(256), Integer(256)))
+                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
             if self.custom_shader_target_id <= 0:
                 raise RuntimeError("Custom GLSL output Render Target allocation failed")
             self.log("Custom GLSL output target allocated: texture_id=" + str(
@@ -696,8 +703,8 @@ class ShaderLabSession(object):
         if self.closed or self.session_id <= 0 or self.texture_id <= 0:
             self.log("Render skipped: session/texture is not ready")
             return
-        self.log("Render begin; effect=%s; texture_id=%d; pattern=calibration-8x8-v2" % (
-            self.effect, self.texture_id))
+        self.log("Render begin; effect=%s; texture_id=%d; size=%dx%d; pattern=calibration-8x8-v3" % (
+            self.effect, self.texture_id, self.texture_size, self.texture_size))
         renderer = Integer(self.renderer_id)
         if self.effect == "gaussian_blur" and not self.blur_ready:
             self._prepare_blur_effect()
@@ -775,6 +782,111 @@ class ShaderLabSession(object):
             self.effect = "gaussian_blur"
             self._schedule_blur_render_locked()
         self.set_status("Gaussian Blur · radius %d" % radius)
+
+    def benchmark_texture_size(self, size):
+        size = int(size)
+        if size not in (256, 512, 1024, 2048):
+            return
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+            self.effect = "gaussian_blur"
+            self.blur_radius = 8
+            self.blur_ready = False
+            self.ops.put((self._run_texture_size_benchmark, (size,)))
+        self.set_status("Texture benchmark · %d×%d · подготовка" % (size, size))
+
+    def _run_texture_size_benchmark(self, size):
+        old_bitmap = self.bitmap
+        new_bitmap = None
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Texture benchmark requires an attached Engine Surface")
+            self.log("Texture benchmark begin: size=%dx%d radius=8 samples=3" % (size, size))
+            new_bitmap = self._make_test_bitmap(size)
+
+            # Existing size-dependent Render Targets must not be reused after
+            # changing source dimensions. They are lazily recreated at the new size.
+            for label, attr in (("effects_output", "effects_output_target_id"),
+                                ("color_adjust_output", "color_adjust_target_id"),
+                                ("custom_shader_output", "custom_shader_target_id")):
+                target_id = int(getattr(self, attr))
+                if target_id > 0:
+                    self._future("delete_texture", Integer(self.renderer_id), Long(target_id))
+                    setattr(self, attr, 0)
+                    self.log("Texture benchmark released old target: %s id=%d" % (label, target_id))
+
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(self.texture_id), new_bitmap))
+            if not uploaded:
+                raise RuntimeError("Benchmark source texture upload failed: " + self._read_last_error())
+            self.bitmap = new_bitmap
+            self.texture_size = size
+            new_bitmap = None
+            self.blur_ready = False
+            if old_bitmap is not None:
+                try:
+                    old_bitmap.recycle()
+                except Exception:
+                    pass
+
+            if self.blur_texture_id <= 0:
+                self.blur_texture_id = int(self._future(
+                    "create_texture", Integer(self.renderer_id)))
+                if self.blur_texture_id <= 0:
+                    raise RuntimeError("Benchmark blur texture allocation failed")
+                self.log("Gaussian blur texture allocated: texture_id=" + str(self.blur_texture_id))
+
+            upload_samples = []
+            blur_samples = []
+            total_samples = []
+            for sample in range(1, 4):
+                started = time.perf_counter()
+                source_uploaded = bool(self._future(
+                    "upload_bitmap", Integer(self.renderer_id),
+                    Long(self.blur_texture_id), self.bitmap))
+                upload_finished = time.perf_counter()
+                if not source_uploaded:
+                    raise RuntimeError("Benchmark upload failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                blurred = bool(self._future(
+                    "blur_texture", Integer(self.renderer_id),
+                    Long(self.blur_texture_id), Integer(8)))
+                blur_finished = time.perf_counter()
+                if not blurred:
+                    raise RuntimeError("Benchmark blur failed at sample %d: %s" %
+                                       (sample, self._read_last_error()))
+                upload_ms = (upload_finished - started) * 1000.0
+                blur_ms = (blur_finished - upload_finished) * 1000.0
+                total_ms = (blur_finished - started) * 1000.0
+                upload_samples.append(upload_ms)
+                blur_samples.append(blur_ms)
+                total_samples.append(total_ms)
+                self.log("Texture benchmark sample %d/3: size=%dx%d radius=8 upload_ms=%.2f blur_ms=%.2f total_ms=%.2f" %
+                         (sample, size, size, upload_ms, blur_ms, total_ms))
+
+            self.blur_ready = True
+            self._render()
+            average = lambda values: sum(values) / float(len(values))
+            self.log("Texture benchmark summary: size=%dx%d radius=8 samples=3 upload_avg_ms=%.2f upload_min_ms=%.2f upload_max_ms=%.2f blur_avg_ms=%.2f blur_min_ms=%.2f blur_max_ms=%.2f total_avg_ms=%.2f" %
+                     (size, size, average(upload_samples), min(upload_samples), max(upload_samples),
+                      average(blur_samples), min(blur_samples), max(blur_samples), average(total_samples)))
+            self.set_status("Benchmark %d×%d · blur avg %.1f ms" %
+                            (size, size, average(blur_samples)))
+        except Exception as error:
+            self.blur_ready = False
+            self.log("ERROR: texture benchmark failed for %dx%d: %s" % (size, size, error))
+            self.set_status("Texture benchmark error · %d×%d" % (size, size))
+            raise
+        finally:
+            if new_bitmap is not None:
+                try:
+                    new_bitmap.recycle()
+                except Exception:
+                    pass
+            with self.lock:
+                self.texture_benchmark_running = False
 
     def _schedule_color_adjust_render_locked(self):
         self.color_adjust_revision += 1
@@ -1258,6 +1370,26 @@ class ChatWallShaderLabPlugin(BasePlugin):
             density = float(activity.getResources().getDisplayMetrics().density)
             def dp(value):
                 return int(value * density + 0.5)
+
+            benchmark_heading = TextView(activity)
+            benchmark_heading.setText(String("Texture Scale Benchmark · Gaussian Blur radius 8"))
+            benchmark_heading.setTextSize(13)
+            benchmark_heading.setPadding(0, dp(8), 0, dp(2))
+            controls.addView(benchmark_heading, LayoutParams(-1, -2))
+
+            benchmark_row = LinearLayout(activity)
+            benchmark_row.setOrientation(LinearLayout.HORIZONTAL)
+            for benchmark_size in (256, 512, 1024, 2048):
+                benchmark_button = Button(activity)
+                benchmark_button.setText(String(str(benchmark_size)))
+                benchmark_button.setTextSize(11)
+                benchmark_button.setAllCaps(False)
+                benchmark_callback = _ButtonClick(
+                    lambda selected=benchmark_size: session.benchmark_texture_size(selected))
+                session.click_callbacks.append(benchmark_callback)
+                benchmark_button.setOnClickListener(benchmark_callback)
+                benchmark_row.addView(benchmark_button, LayoutParams(0, -2, 1.0))
+            controls.addView(benchmark_row, LayoutParams(-1, -2))
 
             blur_heading = TextView(activity)
             blur_heading.setText(String("Gaussian Blur · радиус размытия"))
