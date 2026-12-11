@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build19"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-surface-resize-reattach-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build20"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-multi-descriptor-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -146,6 +146,13 @@ jobs:
           assert 'SURFACE DETACH PASS:' in plugin
           assert 'SURFACE REATTACH PASS:' in plugin
           assert 'Shader Surface Resize & Reattach' in plugin
+          assert 'def run_custom_shader_multi_descriptor_test(self):' in plugin
+          assert 'def _run_custom_shader_multi_descriptor_test(self):' in plugin
+          assert 'CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION PASS:' in plugin
+          assert 'INDEPENDENT DESCRIPTOR REGISTERED:' in plugin
+          assert 'INDEPENDENT DESCRIPTOR REMOVAL PASS:' in plugin
+          assert 'INDEPENDENT TARGET REMOVAL PASS:' in plugin
+          assert 'Custom Shader Multi-Descriptor Isolation' in plugin
           assert 'PIPELINE SURFACE RESIZE' in plugin
           assert 'PIPELINE SOAK CYCLE' in plugin
           assert 'SHADER PIPELINE RESIZE & SOAK PASS:' in plugin
@@ -186,7 +193,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build19
+          name: ChatWallShaderLab-0.3.0-custom-shader-build20
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
