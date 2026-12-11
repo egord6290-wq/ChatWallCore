@@ -1459,7 +1459,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             self.texture_benchmark_running = True
         self.enqueue(self._run_custom_shader_multipass_composition_test)
 
-    def _run_custom_shader_multipass_composition_test(self):
+    def _run_custom_shader_multipass_composition_test(self, release_busy=True):
         descriptors = []
         targets = []
         retained_preview = 0
@@ -1724,8 +1724,9 @@ void main() {
                 self.set_status("Multi-Pass Shader Composition · PASS")
             elif not cleanup_ok:
                 self.set_status("Multi-Pass Shader Composition · CLEANUP WARNING")
-            with self.lock:
-                self.texture_benchmark_running = False
+            if release_busy:
+                with self.lock:
+                    self.texture_benchmark_running = False
             if not completed:
                 self.log("MULTI-PASS SHADER COMPOSITION INCOMPLETE: inspect the first ERROR above")
         return bool(completed and cleanup_ok)
@@ -1749,9 +1750,8 @@ void main() {
                 with self.lock:
                     if self.closed:
                         raise RuntimeError("Shader Lab session closed during Multi-Pass Soak")
-                    self.texture_benchmark_running = True
                 self.log("MULTI-PASS SOAK CYCLE %d/%d START" % (cycle, cycles))
-                passed = self._run_custom_shader_multipass_composition_test()
+                passed = self._run_custom_shader_multipass_composition_test(release_busy=False)
                 if not passed:
                     raise RuntimeError("Composition lifecycle failed during soak cycle %d" % cycle)
                 if not self.pipeline_last_cleanup_ok:
