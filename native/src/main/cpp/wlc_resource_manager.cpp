@@ -43,6 +43,7 @@ bool ResourceManager::take_pooled_render_target(
         ++renderTargetReuses;
         return true;
     }
+    ++renderTargetPoolMisses;
     return false;
 }
 
@@ -50,10 +51,14 @@ bool ResourceManager::cache_render_target(const RenderTargetPoolEntry& entry,
                                           size_t maxEntries,
                                           uint64_t maxBytes) noexcept {
     if (renderTargetPool.size() >= maxEntries || entry.bytes > maxBytes
-            || renderTargetPoolBytes > maxBytes - entry.bytes) return false;
+            || renderTargetPoolBytes > maxBytes - entry.bytes) {
+        ++renderTargetPoolRejections;
+        return false;
+    }
     try {
         renderTargetPool.push_back(entry);
     } catch (...) {
+        ++renderTargetPoolRejections;
         return false;
     }
     renderTargetPoolBytes += entry.bytes;
