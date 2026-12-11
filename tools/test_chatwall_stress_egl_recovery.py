@@ -116,7 +116,6 @@ def main() -> None:
         "self.egl_recovery_summaries.append(summary)",
         '"EGL_RECOVERY_SUMMARY profile=%s suite=%s checks=%d/%d',
         '"failures": 1 if suite_status == "FAIL" else 0',
-        '"Failures: %d" % item["failures"]',
         "context_loss_validation",
         "range(1, probe_limit + 1)",
         "duration_limit",
@@ -153,7 +152,7 @@ def main() -> None:
             "%s must reject concurrent requests during EGL Recovery Stress" % name
         )
 
-    for token in ("QUICK SUMMARY", "def _copy_summary(self, context):", "Краткая сводка", "_last_summary"):
+    for token in ("QUICK SUMMARY", "def _copy_summary(self, context):", "Краткая сводка", "_last_summary", '"Failures: %d" % item["failures"]'):
         assert token in source, "compact summary/copy action missing: " + token
     assert 'EGL Recovery · 120 проверок / 180с' in source
     assert 'EGL Recovery Extended · 10 мин' in source
