@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Static regression guards for the dedicated Engine Render Target Pool soak mode."""
+import argparse
+import ast
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    args = parser.parse_args()
+    source = args.source.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(args.source))
+
+    diagnostics = None
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "ChatWallEngineDiagnostics":
+            diagnostics = node
+            break
+    assert diagnostics is not None, "ChatWallEngineDiagnostics class missing"
+
+    methods = {
+        node.name: node
+        for node in diagnostics.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    required_methods = (
+        "create_settings",
+        "_open_surface_test",
+        "_surface_created",
+        "_run_render_target_pool_test",
+        "_run_render_target_pool_soak_test",
+    )
+    for name in required_methods:
+        assert name in methods, "required method missing: " + name
+
+    soak = ast.get_source_segment(source, methods["_run_render_target_pool_soak_test"])
+    assert "cycles = 120" in soak
+    assert "expected_reuses = cycle * 4" in soak
+    assert 'final_values["rt_reuses"] != (cycles - 1) * 4' in soak
+    assert "pressure_cycles = cycles // 10" in soak
+    assert "stable_sizes" in soak and "pressure_sizes" in soak
+    assert "rt_allocations" in soak and "rt_reuses" in soak
+    assert "rt_pool_misses" in soak and "rt_pool_rejections" in soak
+    assert "rt_pool_count" in soak and "rt_pool_bytes" in soak
+    assert "rt_active_count" in soak and "gpu_committed_bytes" in soak
+    assert "RENDER_TARGET_POOL_SOAK PASS:" in soak
+    assert "finally:" in soak and "nativeDeleteTexture" in soak
+
+    settings = ast.get_source_segment(source, methods["create_settings"])
+    assert "Быстрая проверка EGL (автозакрытие)" in settings
+    assert "Расширенная GPU-регрессия (долгая)" in settings
+    assert "Render Target Pool Soak · 120 циклов" in settings
+
+    opener = ast.get_source_segment(source, methods["_open_surface_test"])
+    assert "pool_soak=False" in opener
+    assert "self._pool_soak_diagnostics = bool(pool_soak)" in opener
+
+    worker = ast.get_source_segment(source, methods["_surface_created"])
+    assert "if self._pool_soak_diagnostics:" in worker
+    assert "self._run_render_target_pool_soak_test(renderer_id, generation)" in worker
+    assert "elif self._extended_diagnostics:" in worker
+    assert "self._run_render_target_pool_test(renderer_id, generation)" in worker
+
+    assert '__version__ = "0.44.1-resource-pool-soak-build1"' in source
+    assert '__build_marker__ = "20261212-resource-pool-soak-001"' in source
+    print("Engine Render Target Pool Soak static guards: PASS")
+
+
+if __name__ == "__main__":
+    main()

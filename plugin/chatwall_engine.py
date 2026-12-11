@@ -8,6 +8,7 @@ import os
 import sys
 import zipfile
 import threading
+import time
 import traceback
 from android.app import Activity, Dialog
 from android.content import ClipData, DialogInterface, Intent
@@ -42,7 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.0-resource-pool-diagnostics-build2"
+__version__ = "0.44.1-resource-pool-soak-build1"
+__build_marker__ = "20261212-resource-pool-soak-001"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -637,6 +639,7 @@ class ChatWallEngineDiagnostics(object):
         self._selected_image_uri = None
         self._diagnostic_running = False
         self._extended_diagnostics = False
+        self._pool_soak_diagnostics = False
         self._close_listener = None
         self._dismiss_listener = None
         self._layout_report_listener = None
@@ -840,6 +843,11 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_surface_test(True),
             ),
             Text(
+                text="Render Target Pool Soak · 120 циклов",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test(False, pool_soak=True),
+            ),
+            Text(
                 text="Просмотр диагностических логов",
                 icon="msg_info",
                 on_click=lambda _: self._open_logs_from_settings(),
@@ -871,8 +879,9 @@ class ChatWallEngineDiagnostics(object):
         except Exception:
             pass
 
-    def _open_surface_test(self, extended=False):
+    def _open_surface_test(self, extended=False, pool_soak=False):
         self._extended_diagnostics = bool(extended)
+        self._pool_soak_diagnostics = bool(pool_soak)
         with self._lock:
             current_dialog = self._dialog
         if current_dialog is not None:
@@ -882,7 +891,13 @@ class ChatWallEngineDiagnostics(object):
                     return
             except Exception:
                 pass
-        self.log("UI: запуск " + ("расширенной GPU-регрессии." if self._extended_diagnostics else "быстрой EGL-проверки с автозакрытием."))
+        if self._pool_soak_diagnostics:
+            launch_label = "длительного Render Target Pool soak-теста."
+        elif self._extended_diagnostics:
+            launch_label = "расширенной GPU-регрессии."
+        else:
+            launch_label = "быстрой EGL-проверки с автозакрытием."
+        self.log("UI: запуск " + launch_label)
         if not self._core_loaded or self._core_class is None:
             self.log("UI: запуск отменён — native core ещё не загружен или загрузка завершилась ошибкой.")
             self._refresh_status()
@@ -1424,6 +1439,191 @@ class ChatWallEngineDiagnostics(object):
                             (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS))
                     except Exception:
                         break
+
+    def _run_render_target_pool_soak_test(self, renderer_id, generation):
+        cycles = 120
+        stable_sizes = ((128, 96), (160, 96), (192, 128), (256, 144))
+        pressure_sizes = ((80, 80), (88, 88))
+        stable_bytes = sum(width * height * 4 for width, height in stable_sizes)
+        pressure_cycles = cycles // 10
+        expected_allocations = 4
+        expected_reuses = 0
+        expected_misses = 4
+        expected_rejections = 0
+        handles = []
+        sentinel = 0
+        started = time.monotonic()
+        self.log("Render Target Pool Soak: cycles=120; four stable exact-size targets per cycle; every tenth cycle adds two pressure targets; no unbounded allocations.")
+        self.log("Pool soak limits: entries=4, pool_budget=33554432, session_budget=134217728; expected stable cache bytes=" + str(stable_bytes))
+
+        def read_stats(handle):
+            raw = str(self._surface_future(generation, renderer_id, "nativeTextureResourceStats",
+                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)))
+            values = {}
+            for token in raw.split():
+                if "=" not in token:
+                    continue
+                key, value = token.split("=", 1)
+                try:
+                    values[key] = int(value)
+                except Exception:
+                    continue
+            required = ("rt_allocations", "rt_reuses", "rt_pool_misses",
+                        "rt_pool_rejections", "rt_pool_count", "rt_pool_bytes",
+                        "rt_active_count", "rt_active_render_target_bytes",
+                        "rt_active_bytes", "gpu_committed_bytes")
+            missing = [key for key in required if key not in values]
+            if missing:
+                raise RuntimeError("ResourceManager soak statistics missing " + repr(missing) + ": " + raw)
+            return values, raw
+
+        def create_target(width, height):
+            handle = int(self._surface_future(generation, renderer_id, "nativeRenderTargetCreate",
+                (Integer(renderer_id), Integer(width), Integer(height)),
+                (INT_CLASS, INT_CLASS, INT_CLASS)))
+            if handle <= 0:
+                raise RuntimeError("Pool soak target allocation failed at " + str(width) + "x" + str(height)
+                                   + ": " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            entry = (handle, width, height, width * height * 4)
+            handles.append(entry)
+            return entry
+
+        def release_target(entry):
+            handle = entry[0]
+            ok = bool(self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                (Integer(renderer_id), Long(handle)), (INT_CLASS, LONG_CLASS)))
+            if not ok:
+                raise RuntimeError("Pool soak target release failed: "
+                                   + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
+            handles.remove(entry)
+
+        def assert_snapshot(values, cycle, stage, active_count, active_bytes,
+                            pool_count, pool_bytes, allocations, reuses, misses, rejections):
+            expected = {
+                "rt_allocations": allocations,
+                "rt_reuses": reuses,
+                "rt_pool_misses": misses,
+                "rt_pool_rejections": rejections,
+                "rt_pool_count": pool_count,
+                "rt_pool_bytes": pool_bytes,
+                "rt_active_count": active_count,
+                "rt_active_render_target_bytes": active_bytes,
+                "rt_active_bytes": active_bytes,
+                "gpu_committed_bytes": pool_bytes + active_bytes,
+            }
+            mismatches = []
+            for key, value in expected.items():
+                if values.get(key) != value:
+                    mismatches.append(key + "=" + str(values.get(key)) + " (expected " + str(value) + ")")
+            if mismatches:
+                raise RuntimeError("Pool soak accounting mismatch at cycle " + str(cycle)
+                                   + " stage=" + stage + ": " + ", ".join(mismatches))
+
+        try:
+            sentinel = int(self._surface_future(generation, renderer_id, "nativeCreateTexture",
+                (Integer(renderer_id),), (INT_CLASS,)))
+            if sentinel <= 0:
+                raise RuntimeError("Pool soak could not create the read-only statistics sentinel")
+
+            for cycle in range(1, cycles + 1):
+                self._ensure_surface_test_active(generation, renderer_id)
+                cycle_entries = []
+                for width, height in stable_sizes:
+                    cycle_entries.append(create_target(width, height))
+
+                pressure = (cycle % 10 == 0)
+                if pressure:
+                    for width, height in pressure_sizes:
+                        cycle_entries.append(create_target(width, height))
+                    expected_allocations += 2
+                    expected_misses += 2
+
+                active_bytes = sum(entry[3] for entry in cycle_entries)
+                expected_active_count = len(cycle_entries)
+                values, raw = read_stats(sentinel)
+                assert_snapshot(values, cycle, "acquire", expected_active_count, active_bytes,
+                                0, 0, expected_allocations, expected_reuses,
+                                expected_misses, expected_rejections)
+
+                released_stable = 0
+                released_stable_bytes = 0
+                released_pressure = 0
+                for entry in cycle_entries:
+                    release_target(entry)
+                    active_bytes -= entry[3]
+                    if entry[1:3] in stable_sizes:
+                        released_stable += 1
+                        released_stable_bytes += entry[3]
+                        pool_count = released_stable
+                        pool_bytes = released_stable_bytes
+                    else:
+                        released_pressure += 1
+                        pool_count = 4
+                        pool_bytes = stable_bytes
+                        expected_rejections += 1
+
+                    values, raw = read_stats(sentinel)
+                    remaining_count = len(handles)
+                    assert_snapshot(values, cycle, "release", remaining_count, active_bytes,
+                                    pool_count, pool_bytes, expected_allocations,
+                                    expected_reuses, expected_misses, expected_rejections)
+
+                if pressure:
+                    # The two pressure targets are intentionally rejected by the full four-entry cache.
+                    if released_pressure != 2:
+                        raise RuntimeError("Pool soak pressure cycle did not release both extra targets")
+
+                values, raw = read_stats(sentinel)
+                assert_snapshot(values, cycle, "cycle-complete", 0, 0, 4, stable_bytes,
+                                expected_allocations, expected_reuses, expected_misses,
+                                expected_rejections)
+                expected_reuses = cycle * 4
+
+                if cycle % 10 == 0 or cycle == 1 or cycle == cycles:
+                    elapsed = time.monotonic() - started
+                    self.log("POOL SOAK PROGRESS: cycle=" + str(cycle) + "/" + str(cycles)
+                             + " allocations=" + str(values["rt_allocations"])
+                             + " reuses=" + str(values["rt_reuses"])
+                             + " misses=" + str(values["rt_pool_misses"])
+                             + " rejections=" + str(values["rt_pool_rejections"])
+                             + " pool_count=" + str(values["rt_pool_count"])
+                             + " pool_bytes=" + str(values["rt_pool_bytes"])
+                             + " active_count=" + str(values["rt_active_count"])
+                             + " gpu_committed_bytes=" + str(values["gpu_committed_bytes"])
+                             + " elapsed=" + ("%.2f" % elapsed) + "s")
+
+            final_values, final_raw = read_stats(sentinel)
+            elapsed = time.monotonic() - started
+            if (final_values["rt_reuses"] != (cycles - 1) * 4
+                    or final_values["rt_pool_rejections"] != pressure_cycles * 2
+                    or final_values["rt_pool_count"] != 4
+                    or final_values["rt_pool_bytes"] != stable_bytes
+                    or final_values["rt_active_count"] != 0
+                    or final_values["gpu_committed_bytes"] != stable_bytes):
+                raise RuntimeError("Pool soak final invariants failed: " + final_raw)
+            self.log("RENDER_TARGET_POOL_SOAK PASS: cycles=" + str(cycles)
+                     + " stable_reuses=" + str(final_values["rt_reuses"])
+                     + " allocations=" + str(final_values["rt_allocations"])
+                     + " expected_pressure_rejections=" + str(final_values["rt_pool_rejections"])
+                     + " pool_entries=4 pool_bytes=" + str(final_values["rt_pool_bytes"])
+                     + " active_render_targets=0 gpu_committed_bytes=" + str(final_values["gpu_committed_bytes"])
+                     + " elapsed=" + ("%.2f" % elapsed) + "s")
+            self._status = "Успех: Render Target Pool Soak — 120 циклов; повторное использование, bounded cache и учёт памяти стабильны."
+            self.log(self._status)
+        finally:
+            for entry in list(handles):
+                try:
+                    self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                        (Integer(renderer_id), Long(entry[0])), (INT_CLASS, LONG_CLASS))
+                    handles.remove(entry)
+                except Exception:
+                    pass
+            if sentinel > 0:
+                try:
+                    self._surface_future(generation, renderer_id, "nativeDeleteTexture",
+                        (Integer(renderer_id), Long(sentinel)), (INT_CLASS, LONG_CLASS))
+                except Exception:
+                    pass
 
     def _run_gpu_render_target_test(self, renderer_id, generation):
         self.log("GPU render targets: nested RGBA8 FBOs, transparent clears, premultiplied group output and parent-target restoration.")
@@ -3056,7 +3256,13 @@ class ChatWallEngineDiagnostics(object):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
-                if self._extended_diagnostics:
+                if self._pool_soak_diagnostics:
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: dedicated Render Target Pool soak starting.")
+                    self._run_render_target_pool_soak_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic worker: Render Target Pool soak completed.")
+                elif self._extended_diagnostics:
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: explicit pixel format tests starting.")
                     self._run_pixel_format_test(renderer_id, generation)
