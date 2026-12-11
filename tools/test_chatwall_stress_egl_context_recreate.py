@@ -34,11 +34,14 @@ def main() -> None:
                   "self.egl_context_recreate_active", "self.ops.put((self._run_egl_context_recreate, ()))"):
         assert token in request, "request guard missing: " + token
     run = ast.get_source_segment(source, methods["_run_egl_context_recreate"])
+    check = ast.get_source_segment(source, methods["_check_egl_context_recreate"])
+    assert "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS" in check
+    assert "self.egl_context_recreate_started_at" in check
     order = ("self._detach_surface_worker()", 'self._invoke("destroy_renderer"',
              'self._invoke("create_renderer")', "self._attach_and_smoke(",
              "self._read_egl_session_state()", "CONTEXT_RECREATE completed")
     assert [run.index(x) for x in order] == sorted(run.index(x) for x in order)
-    for token in ("_EGL_CONTEXT_RECREATE_CYCLES", "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS",
+    for token in ("_EGL_CONTEXT_RECREATE_CYCLES",
                   "original_surface_texture", "self.surface_detach_confirmed", "visual_cycle=40 + cycle",
                   'self.report("CANCELLED"', 'self.report("FAIL"',
                   "does NOT simulate or validate recovery from EGL_CONTEXT_LOST", "self.set_status("):
