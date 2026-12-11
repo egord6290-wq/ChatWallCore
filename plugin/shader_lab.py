@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build15"
-__build_marker__ = "20261212-shader-lab-pipeline-resize-soak-002"
+__version__ = "0.3.0-custom-shader-build16"
+__build_marker__ = "20261212-shader-lab-window-stability-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -172,6 +172,7 @@ class ShaderLabSession(object):
         self.plugin = plugin
         self.api = runtime_api["native_api"]
         self.dialog = dialog
+        self.dialog_window_width = 0
         self.context = plugin.ctx
         self.renderer_id = int(self.api["create_renderer"].invoke(None))
         if self.renderer_id <= 0:
@@ -2638,6 +2639,24 @@ class ChatWallShaderLabPlugin(BasePlugin):
             session.dialog = dialog
             self.session = session
             dialog.show()
+            window = dialog.getWindow()
+            if window is not None:
+                decor = window.getDecorView()
+                def lock_dialog_width():
+                    try:
+                        measured_width = int(decor.getWidth())
+                        if measured_width > 0:
+                            session.dialog_window_width = measured_width
+                            # Freeze the initially measured dialog width. The resize
+                            # soak may resize TextureView, but must not resize the
+                            # wrap-content Dialog itself as a side effect.
+                            window.setLayout(measured_width, -2)
+                            session.log("Dialog width locked for Surface resize tests: %dpx" % measured_width)
+                        else:
+                            session.log("WARNING: unable to lock dialog width; decor width is zero")
+                    except Exception as error:
+                        session.log("WARNING: dialog width lock failed: " + str(error))
+                decor.post(lock_dialog_width)
             self.log("Shader Lab opened; Engine GLES " + str(runtime.get("version", "unknown")))
         except Exception as error:
             if session is not None:
