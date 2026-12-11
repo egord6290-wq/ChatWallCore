@@ -101,7 +101,6 @@ jobs:
           python3 -m py_compile build/plugin/ChatWallEngine.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
           grep -q '0.44.0-resource-pool-diagnostics-build1' build/plugin/ChatWallEngine.plugin
-          grep -q '0.36.4-resource-pool-diagnostics-build1' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine.plugin
           grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine.plugin
