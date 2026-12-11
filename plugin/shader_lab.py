@@ -1231,6 +1231,33 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_effect_button(secondary_controls, "Gaussian Blur", "gaussian_blur")
             add_effect_button(chain_controls, "Normal → Tint → Blur", "effects_chain")
 
+
+            def add_color_preset_button(label, preset):
+                button = Button(activity)
+                button.setText(String(label))
+                button.setAllCaps(False)
+                def on_preset_click(selected=preset):
+                    self.log("UI click: Color Adjust preset=" + selected)
+                    session.select_color_adjust_preset(selected)
+                callback = _ButtonClick(on_preset_click)
+                session.click_callbacks.append(callback)
+                button.setOnClickListener(callback)
+                color_adjust_controls.addView(button, LayoutParams(0, -2, 1.0))
+            add_color_preset_button("Нейтрально", "neutral")
+            add_color_preset_button("Яркость +", "brightness")
+            add_color_preset_button("Контраст", "contrast")
+            add_color_preset_button("Цветность", "saturation")
+
+            color_adjust_heading = TextView(activity)
+            color_adjust_heading.setText(String("Color Adjust · ручная настройка"))
+            color_adjust_heading.setTextSize(13)
+            color_adjust_heading.setPadding(0, 8, 0, 2)
+            controls.addView(color_adjust_heading, LayoutParams(-1, -2))
+
+            density = float(activity.getResources().getDisplayMetrics().density)
+            def dp(value):
+                return int(value * density + 0.5)
+
             blur_heading = TextView(activity)
             blur_heading.setText(String("Gaussian Blur · радиус размытия"))
             blur_heading.setTextSize(13)
@@ -1264,31 +1291,6 @@ class ChatWallShaderLabPlugin(BasePlugin):
             session.blur_seekbar = blur_seekbar
             session.blur_value_label = blur_value
             controls.addView(blur_row, LayoutParams(-1, -2))
-            def add_color_preset_button(label, preset):
-                button = Button(activity)
-                button.setText(String(label))
-                button.setAllCaps(False)
-                def on_preset_click(selected=preset):
-                    self.log("UI click: Color Adjust preset=" + selected)
-                    session.select_color_adjust_preset(selected)
-                callback = _ButtonClick(on_preset_click)
-                session.click_callbacks.append(callback)
-                button.setOnClickListener(callback)
-                color_adjust_controls.addView(button, LayoutParams(0, -2, 1.0))
-            add_color_preset_button("Нейтрально", "neutral")
-            add_color_preset_button("Яркость +", "brightness")
-            add_color_preset_button("Контраст", "contrast")
-            add_color_preset_button("Цветность", "saturation")
-
-            color_adjust_heading = TextView(activity)
-            color_adjust_heading.setText(String("Color Adjust · ручная настройка"))
-            color_adjust_heading.setTextSize(13)
-            color_adjust_heading.setPadding(0, 8, 0, 2)
-            controls.addView(color_adjust_heading, LayoutParams(-1, -2))
-
-            density = float(activity.getResources().getDisplayMetrics().density)
-            def dp(value):
-                return int(value * density + 0.5)
 
             def add_color_adjust_slider(name, title, initial_progress):
                 row = LinearLayout(activity)
