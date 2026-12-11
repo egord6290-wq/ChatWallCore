@@ -19,6 +19,7 @@ struct Trace {
     bool factoryReturnsNull = false;
     uint32_t makeCurrentCalls = 0;
     uint32_t failMakeCurrentOnCall = 0;
+    uint32_t failureKind = WLC_GRAPHICS_PLATFORM_FAILURE_NONE;
     uint32_t platformDestroyCount = 0;
     uint32_t rendererShutdownCount = 0;
     uint32_t rendererDestructorCount = 0;
@@ -41,7 +42,10 @@ bool platformMakeCurrent(void*) {
 bool platformSwapBuffers(void*) { return true; }
 int32_t platformWidth(void*) { return 320; }
 int32_t platformHeight(void*) { return 240; }
-uint32_t platformLastError(void*) { return 0x1234; }
+uint32_t platformTakeError(void*, uint32_t* failureKind) {
+    if (failureKind != nullptr && gTrace != nullptr) *failureKind = gTrace->failureKind;
+    return 0x1234;
+}
 
 void platformDestroy(void*) {
     record("platform_destroy");
@@ -122,7 +126,7 @@ WlcGraphicsPlatform makePlatform(Trace* trace) {
         platformSwapBuffers,
         platformWidth,
         platformHeight,
-        platformLastError,
+        platformTakeError,
         platformDestroy
     };
 }
@@ -175,6 +179,7 @@ int main() {
     // the backend destructor remains safe and the platform is still destroyed.
     Trace contextLost;
     contextLost.failMakeCurrentOnCall = 2;
+    contextLost.failureKind = WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST;
     gTrace = &contextLost;
     platform = makePlatform(&contextLost);
     const WlcSessionId contextLostSession = wlc_graphics_internal_attach_platform(

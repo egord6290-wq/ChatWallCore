@@ -1,4 +1,5 @@
 #include "wlc_egl_backend.h"
+#include "wlc_graphics_internal.h"
 
 #include <cstdio>
 #include <cstring>
@@ -7,9 +8,25 @@ namespace {
 
 constexpr EGLint kEglEs3Bit = 0x0040;
 
-void writeError(char* output, uint32_t capacity, const char* operation) {
-    if (output == nullptr || capacity == 0) return;
+uint32_t classifyEglFailure(EGLint error) {
+    if (error == 0x300E /* EGL_CONTEXT_LOST */ || error == EGL_BAD_CONTEXT) {
+        return WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST;
+    }
+    if (error == EGL_BAD_SURFACE || error == 0x300B /* EGL_BAD_NATIVE_WINDOW */) {
+        return WLC_GRAPHICS_PLATFORM_FAILURE_SURFACE_LOST;
+    }
+    return error == EGL_SUCCESS ? WLC_GRAPHICS_PLATFORM_FAILURE_NONE
+                                : WLC_GRAPHICS_PLATFORM_FAILURE_OTHER;
+}
+
+void writeError(WlcEglBackend* backend, char* output, uint32_t capacity,
+                const char* operation) {
     const EGLint error = eglGetError();
+    if (backend != nullptr) {
+        backend->last_error = static_cast<uint32_t>(error);
+        backend->failure_kind = classifyEglFailure(error);
+    }
+    if (output == nullptr || capacity == 0) return;
     std::snprintf(output, capacity, "%s (EGL error 0x%04x)",
                   operation == nullptr ? "EGL operation failed" : operation,
                   static_cast<unsigned int>(error));
@@ -17,7 +34,7 @@ void writeError(char* output, uint32_t capacity, const char* operation) {
 
 bool fail(WlcEglBackend* backend, char* error, uint32_t capacity,
           const char* operation) {
-    writeError(error, capacity, operation);
+    writeError(backend, error, capacity, operation);
     wlc_egl_backend_destroy(backend);
     return false;
 }
@@ -142,11 +159,16 @@ void wlc_egl_backend_destroy(WlcEglBackend* backend) {
     if (backend == nullptr) return;
 
     if (backend->display != EGL_NO_DISPLAY && backend->initialized) {
-        if (backend->context != EGL_NO_CONTEXT
+        const bool contextUsable =
+                backend->failure_kind != WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST
+                && backend->failure_kind != WLC_GRAPHICS_PLATFORM_FAILURE_SURFACE_LOST;
+        if (contextUsable && backend->context != EGL_NO_CONTEXT
                 && backend->surface != EGL_NO_SURFACE) {
             eglMakeCurrent(backend->display, backend->surface,
                            backend->surface, backend->context);
         }
+        // Unbind is an EGL lifecycle operation and remains necessary even after
+        // context loss; only rebinding the lost context and issuing GL cleanup are skipped.
         eglMakeCurrent(backend->display, EGL_NO_SURFACE, EGL_NO_SURFACE,
                        EGL_NO_CONTEXT);
 
@@ -189,6 +211,16 @@ int32_t wlc_egl_backend_height(const WlcEglBackend* backend) {
             ? 0 : ANativeWindow_getHeight(backend->window);
 }
 
-EGLint wlc_egl_backend_last_error() {
-    return eglGetError();
+EGLint wlc_egl_backend_take_error(WlcEglBackend* backend,
+                                  uint32_t* failure_kind) {
+    const EGLint error = eglGetError();
+    if (backend != nullptr) {
+        backend->last_error = static_cast<uint32_t>(error);
+        backend->failure_kind = classifyEglFailure(error);
+    }
+    if (failure_kind != nullptr) {
+        *failure_kind = backend == nullptr
+                ? classifyEglFailure(error) : backend->failure_kind;
+    }
+    return error;
 }

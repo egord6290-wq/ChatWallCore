@@ -229,7 +229,7 @@ This device run validates the ResourceManager integration and the exercised GLES
 
 The renderer-neutral interface is implemented by the concrete `WlcGlesRendererSession`. Independent textures, legacy RGBA preview upload/presentation, render targets, frame lifecycle, blur, and compositor packet execution all route through that operation surface. Graphics Core owns only the abstract backend interface and contains no GLES headers, GL object types, or direct GLES adapter calls.
 
-The platform attach contract now carries only platform lifecycle callbacks and the renderer factory; GLES version detection belongs to the concrete renderer. Further platform-boundary work can now focus on lifecycle ownership and callback semantics without leaking renderer-specific capability flags into Graphics Core. The backend contract smoke validates the renderer interface, while `graphics_session_lifecycle_smoke` compiles the actual Graphics Core on the host with a fake platform and fake renderer. It covers attach ordering, callback validation, context-current failure, renderer-factory/initialization failure, thread-affine detach, exactly-once platform destruction, and renderer-before-platform teardown. Vulkan remains out of scope.
+The platform attach contract now carries only platform lifecycle callbacks and the renderer factory; GLES version detection belongs to the concrete renderer. Further platform-boundary work can now focus on lifecycle ownership and callback semantics without leaking renderer-specific capability flags into Graphics Core. The backend contract smoke validates the renderer interface, while `graphics_session_lifecycle_smoke` compiles the actual Graphics Core on the host with a fake platform and fake renderer. It covers attach ordering, callback validation, context-current failure, renderer-factory/initialization failure, thread-affine detach, exactly-once platform destruction, and renderer-before-platform teardown. Vulkan is deferred to the long-term backlog and will be reconsidered only if a concrete product or technical need emerges.
 
 The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/compositor/blur/render-target behavior, memory accounting and pooling, render-thread affinity, deterministic cleanup, diagnostics, legacy media paths, and the public C ABI/JNI.
 
@@ -318,8 +318,19 @@ The target must preserve GLES 3.0 with GLES 2.0 fallback, every current texture/
 - `wlc_graphics` remains the single Android shared-library facade and retains the existing `libwlc_graphics.so` filename, public C ABI, and JNI entry points. It contains the Android/JNI/EGL composition root and the concrete GLES backend, and links `wlc_graphics_core` statically. This is a build/ownership boundary, not a second runtime shared library.
 - The GLES backend is selected by the Android composition root and injected through `WlcRendererBackendFactory`. Graphics Core does not select GLES, inspect GL capabilities, or include Android/EGL/GLES headers.
 - `wlc_graphics_core_host_smoke` links the actual CMake Core target and executes the existing production session-lifecycle smoke on the host. This proves that the Core target can be configured, compiled, linked, and exercised without Android/EGL/GLES stubs. Existing adapter and fake-renderer integration smokes remain in place.
-- Public C API and JNI symbols remain exported from the final Android facade. The internal platform/factory bridge remains private; no public ABI or JNI signature is changed.
+- Existing public C API and JNI signatures remain compatible and exported from the final Android facade. The new session-state JNI entry point is an additive private bridge used by the Engine DEX; the platform/factory contract remains private.
 
+
+## EGL session-loss and recovery contract
+
+- The private platform boundary reports a neutral failure classification separately from its platform-specific numeric error: ordinary failure, Surface loss, or context loss. EGL constants remain inside the Android/EGL adapter.
+- The GLES error adapter separately recognizes the `GL_CONTEXT_LOST` error token (`0x0507`) and reports it through a renderer-neutral terminal-failure callback. No GL/EGL constants enter Graphics Core; ordinary GLES errors retain their existing diagnostic path.
+- GLES error checks stop querying the error queue immediately when context loss is observed, including while draining secondary errors. The pre-frame stale-error drain uses the same contract and aborts before issuing further GL commands if it finds context loss.
+- GLES2 devices without a robustness extension do not gain synthetic context-loss detection: they continue to rely on the Android/EGL platform signal. If the driver exposes `GL_CONTEXT_LOST`, the same terminal path is used.
+- A session that observes Surface/context loss from either the platform or GLES backend enters a terminal state. Core operations reject it until the owner detaches it; detach remains valid so ownership and session accounting can be completed.
+- GPU cleanup is attempted only while the platform context can be made current. After a classified loss, the GLES backend is destroyed without issuing GL commands, then the EGL objects and acquired native-window reference are released.
+- The Java renderer bridge serializes state queries and session recreation on its render executor. The Consumer may recreate only against a still-valid Android Surface. Every GPU handle from the previous context is discarded and rebuilt from the retained CPU Bitmap cache; CPU asset caching and media pipelines are unchanged.
+- Host EGL integration coverage distinguishes context loss from Surface loss, verifies terminal operation rejection, and checks that teardown releases EGL/window ownership without calling renderer GPU shutdown after loss. Real-device recovery still requires Android Surface/driver validation.
 
 ## Graphics Core integration coverage
 

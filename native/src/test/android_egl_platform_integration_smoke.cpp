@@ -64,7 +64,7 @@ public:
     bool beginRenderTarget(WlcBackendFramebufferHandle, uint32_t, uint32_t,
                            float, float, float, float) override { return false; }
     bool restoreRenderTarget(WlcBackendFramebufferHandle, int32_t, int32_t) override { return false; }
-    bool clearSurface(int32_t, int32_t, float, float, float, float) override { return false; }
+    bool clearSurface(int32_t, int32_t, float, float, float, float) override { return true; }
     bool beginFrame(int32_t, int32_t, float, float, float, float) override { return false; }
     void preparePresent() noexcept override {}
     void finishPresent() noexcept override {}
@@ -140,7 +140,8 @@ EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, void*, const EGLint*) {
 }
 EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context) {
     record(context == EGL_NO_CONTEXT ? "egl_unbind" : "egl_make_current");
-    if (!g->makeCurrentSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
+    if (context == EGL_NO_CONTEXT) return EGL_TRUE;
+    if (!g->makeCurrentSucceeds) { if (g->error == EGL_SUCCESS) g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
     return EGL_TRUE;
 }
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) {
@@ -229,6 +230,42 @@ int main() {
             && failure.windowReleaseCount == 1);
     CHECK(failure.contextDestroyCount == 1 && failure.terminateCount == 1);
     CHECK(failure.surfaceDestroyCount == 0);
+
+    // EGL_CONTEXT_LOST is terminal: no subsequent renderer operation is admitted,
+    // and teardown skips GPU calls while still releasing EGL/window ownership.
+    Trace lost;
+    g = &lost;
+    ANativeWindow lostWindow{640, 480, 1};
+    WlcGraphicsPlatform lostPlatform{};
+    CHECK(wlc_android_egl_platform_create(&lostWindow, &lostPlatform, error, sizeof(error)));
+    const WlcSessionId lostSession = wlc_graphics_internal_attach_platform(&lostPlatform, createRenderer);
+    CHECK(lostSession != 0);
+    lost.makeCurrentSucceeds = false;
+    lost.error = EGL_CONTEXT_LOST;
+    CHECK(!wlc_graphics_render_clear(lostSession, 0.0f, 0.0f, 0.0f, 1.0f));
+    CHECK(wlc_graphics_internal_session_state(lostSession) == WLC_GRAPHICS_SESSION_CONTEXT_LOST);
+    CHECK(!wlc_graphics_render_clear(lostSession, 0.0f, 0.0f, 0.0f, 1.0f));
+    CHECK(wlc_graphics_internal_detach_platform(lostSession));
+    CHECK(lost.rendererShutdownCount == 0 && lost.rendererDestructorCount == 1);
+    CHECK(lost.surfaceDestroyCount == 1 && lost.contextDestroyCount == 1);
+    CHECK(lostWindow.references == 1 && lost.windowReleaseCount == 1);
+
+    // EGL_BAD_SURFACE is classified separately and is also terminal.
+    Trace surfaceLost;
+    g = &surfaceLost;
+    ANativeWindow surfaceLostWindow{640, 480, 1};
+    WlcGraphicsPlatform surfaceLostPlatform{};
+    CHECK(wlc_android_egl_platform_create(&surfaceLostWindow, &surfaceLostPlatform, error, sizeof(error)));
+    const WlcSessionId surfaceLostSession = wlc_graphics_internal_attach_platform(&surfaceLostPlatform, createRenderer);
+    CHECK(surfaceLostSession != 0);
+    surfaceLost.swapSucceeds = false;
+    surfaceLost.error = EGL_BAD_SURFACE;
+    CHECK(!wlc_graphics_render_clear(surfaceLostSession, 0.0f, 0.0f, 0.0f, 1.0f));
+    CHECK(wlc_graphics_internal_session_state(surfaceLostSession) == WLC_GRAPHICS_SESSION_SURFACE_LOST);
+    CHECK(wlc_graphics_internal_detach_platform(surfaceLostSession));
+    CHECK(surfaceLost.rendererShutdownCount == 0 && surfaceLost.rendererDestructorCount == 1);
+    CHECK(surfaceLost.surfaceDestroyCount == 1 && surfaceLost.contextDestroyCount == 1);
+    CHECK(surfaceLostWindow.references == 1 && surfaceLost.windowReleaseCount == 1);
 
     g = nullptr;
     return 0;

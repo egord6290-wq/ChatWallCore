@@ -31,6 +31,7 @@ void setError(void* data, const char*) {
     ++static_cast<Trace*>(data)->errors;
 }
 void logMessage(void*, const char*) {}
+void markContextLost(void*) {}
 }
 
 const GLubyte* glGetString(GLenum name) {
@@ -88,7 +89,7 @@ void wlc_gles_active_texture(GLenum) {}
 void wlc_gles_disable(GLenum) {}
 
 bool wlc_gles_error_check(const WlcGlesErrorContext&, const char*) { return true; }
-void wlc_gles_error_clear() {}
+bool wlc_gles_error_clear(const WlcGlesErrorContext&) { return true; }
 bool wlc_gles_texture_format_resolve(int32_t format, WlcGlesTextureFormat* output) {
     if (!output || format < WLC_PIXEL_FORMAT_RGBA8 || format > WLC_PIXEL_FORMAT_RG8) return false;
     output->internalFormat = GL_RGBA; output->externalFormat = GL_RGBA;
@@ -157,7 +158,7 @@ int main() {
     Trace trace;
     g = &trace;
     WlcGlesRendererSession renderer;
-    const WlcRendererBackendContext context{&trace, setError, logMessage};
+    const WlcRendererBackendContext context{&trace, setError, logMessage, markContextLost};
 
     // The renderer detects its own GLES capability only after a valid context is supplied.
     CHECK(!renderer.initialize({&trace, nullptr, logMessage}));

@@ -25,7 +25,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.32.1";
+constexpr char kVersion[] = "0.34.0";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -43,6 +43,7 @@ struct RenderSession {
     uint32_t blurScratchWidth = 0;
     uint32_t blurScratchHeight = 0;
     bool frameActive = false;
+    WlcGraphicsSessionState state = WLC_GRAPHICS_SESSION_READY;
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
 };
@@ -102,12 +103,20 @@ int32_t platformHeight(RenderSession* session) {
 }
 
 void setPlatformError(RenderSession* session, const char* operation) {
-    const uint32_t error = session != nullptr && session->platform.last_error != nullptr
-            ? session->platform.last_error(session->platform.context) : 0;
+    uint32_t failureKind = WLC_GRAPHICS_PLATFORM_FAILURE_OTHER;
+    const uint32_t error = session != nullptr && session->platform.take_error != nullptr
+            ? session->platform.take_error(session->platform.context, &failureKind) : 0;
+    if (session != nullptr) {
+        if (failureKind == WLC_GRAPHICS_PLATFORM_FAILURE_SURFACE_LOST) {
+            session->state = WLC_GRAPHICS_SESSION_SURFACE_LOST;
+        } else if (failureKind == WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST) {
+            session->state = WLC_GRAPHICS_SESSION_CONTEXT_LOST;
+        }
+    }
     char message[192];
-    std::snprintf(message, sizeof(message), "%s (platform error 0x%04x)",
+    std::snprintf(message, sizeof(message), "%s (platform error 0x%04x; failure=%u)",
                   operation == nullptr ? "Platform operation failed" : operation,
-                  static_cast<unsigned int>(error));
+                  static_cast<unsigned int>(error), static_cast<unsigned int>(failureKind));
     setLastError(message);
     logError("%s", message);
 }
@@ -126,7 +135,14 @@ void destroySession(RenderSession* session) {
     if (session == nullptr) return;
     const uint64_t remainingTextures = static_cast<uint64_t>(session->resources.textures.size());
 
-    if (platformMakeCurrent(session)) {
+    bool contextCurrent = false;
+    if (session->state == WLC_GRAPHICS_SESSION_READY) {
+        contextCurrent = platformMakeCurrent(session);
+        if (!contextCurrent) {
+            setPlatformError(session, "Platform make-current during session teardown failed");
+        }
+    }
+    if (contextCurrent) {
         if (session->renderer) {
             for (auto& target : session->resources.renderTargets) {
                 // Framebuffer objects are released here; their textures are released
@@ -169,9 +185,15 @@ void destroySession(RenderSession* session) {
     delete session;
 }
 
-RenderSession* findSessionLocked(WlcSessionId id) {
+RenderSession* findSessionAnyLocked(WlcSessionId id) {
     const auto it = gSessions.find(id);
     return it == gSessions.end() ? nullptr : it->second;
+}
+
+RenderSession* findSessionLocked(WlcSessionId id) {
+    RenderSession* session = findSessionAnyLocked(id);
+    return session != nullptr && session->state == WLC_GRAPHICS_SESSION_READY
+            ? session : nullptr;
 }
 
 void rendererBackendSetError(void*, const char* message) {
@@ -182,8 +204,15 @@ void rendererBackendLogMessage(void*, const char* message) {
     logError("%s", message == nullptr ? "" : message);
 }
 
+void rendererBackendMarkContextLost(void* userData) {
+    auto* session = static_cast<RenderSession*>(userData);
+    if (session == nullptr || session->state != WLC_GRAPHICS_SESSION_READY) return;
+    session->state = WLC_GRAPHICS_SESSION_CONTEXT_LOST;
+}
+
 WlcRendererBackendContext rendererBackendContext(RenderSession* session) {
-    return {session, rendererBackendSetError, rendererBackendLogMessage};
+    return {session, rendererBackendSetError, rendererBackendLogMessage,
+            rendererBackendMarkContextLost};
 }
 
 bool renderRgbaOnSession(RenderSession* session, const uint8_t* pixels,
@@ -343,7 +372,7 @@ extern "C" bool wlc_graphics_internal_detach_platform(WlcSessionId id) {
     RenderSession* session = nullptr;
     {
         std::lock_guard<std::mutex> lock(gSessionsMutex);
-        session = findSessionLocked(id);
+        session = findSessionAnyLocked(id);
         if (session == nullptr) {
             setLastError("Detach called with unknown session ID");
             logError("Detach called with unknown session ID");
@@ -1300,6 +1329,13 @@ extern "C" void wlc_graphics_internal_get_last_error(char* output, size_t capaci
     const std::string message = getLastError();
     std::snprintf(output, capacity, "%s", message.c_str());
 }
+extern "C" uint32_t wlc_graphics_internal_session_state(WlcSessionId id) {
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionAnyLocked(id);
+    return session == nullptr ? static_cast<uint32_t>(WLC_GRAPHICS_SESSION_UNKNOWN)
+                              : static_cast<uint32_t>(session->state);
+}
+
 extern "C" bool wlc_graphics_internal_session_stats(
         WlcSessionId id, char* output, size_t capacity) {
     if (output == nullptr || capacity == 0) return false;

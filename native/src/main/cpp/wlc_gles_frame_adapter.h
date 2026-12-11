@@ -6,7 +6,7 @@ struct WlcGlesFrameContext {
     void* userData = nullptr;
     void (*setError)(void* userData, const char* message) = nullptr;
     bool (*checkError)(void* userData, const char* operation) = nullptr;
-    void (*clearErrors)(void* userData) = nullptr;
+    bool (*clearErrors)(void* userData) = nullptr;
 };
 
 // Clears the standalone surface before the platform presentation step.

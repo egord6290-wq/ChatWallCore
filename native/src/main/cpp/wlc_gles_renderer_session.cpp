@@ -12,7 +12,8 @@
 
 bool WlcGlesRendererSession::initialize(
         const WlcRendererBackendContext& context) {
-    if (initialized_ || context.setError == nullptr || context.logMessage == nullptr) {
+    if (initialized_ || context.setError == nullptr || context.logMessage == nullptr
+            || context.markContextLost == nullptr) {
         return false;
     }
     context_ = context;
@@ -63,14 +64,25 @@ bool WlcGlesRendererSession::checkErrorCallback(void* userData, const char* oper
     if (self == nullptr || self->context_.setError == nullptr
             || self->context_.logMessage == nullptr) return false;
     const WlcGlesErrorContext context{
-        self, setErrorCallback, logMessageCallback
+        self, setErrorCallback, logMessageCallback, markContextLostCallback
     };
     return wlc_gles_error_check(context, operation);
 }
 
-void WlcGlesRendererSession::clearErrorsCallback(void* userData) {
-    (void) userData;
-    wlc_gles_error_clear();
+void WlcGlesRendererSession::markContextLostCallback(void* userData) {
+    auto* self = static_cast<WlcGlesRendererSession*>(userData);
+    if (self != nullptr && self->context_.markContextLost != nullptr) {
+        self->context_.markContextLost(self->context_.userData);
+    }
+}
+
+bool WlcGlesRendererSession::clearErrorsCallback(void* userData) {
+    auto* self = static_cast<WlcGlesRendererSession*>(userData);
+    if (self == nullptr) return false;
+    const WlcGlesErrorContext context{
+        self, setErrorCallback, logMessageCallback, markContextLostCallback
+    };
+    return wlc_gles_error_clear(context);
 }
 
 WlcGlesTextureResourceContext WlcGlesRendererSession::textureResourceContext() noexcept {

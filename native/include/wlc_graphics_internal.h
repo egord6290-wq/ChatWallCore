@@ -19,13 +19,27 @@ extern "C" {
 typedef void (*WlcGraphicsLogCallback)(const char* message);
 void wlc_graphics_internal_set_logger(WlcGraphicsLogCallback callback);
 
+typedef enum WlcGraphicsPlatformFailure {
+    WLC_GRAPHICS_PLATFORM_FAILURE_NONE = 0,
+    WLC_GRAPHICS_PLATFORM_FAILURE_OTHER = 1,
+    WLC_GRAPHICS_PLATFORM_FAILURE_SURFACE_LOST = 2,
+    WLC_GRAPHICS_PLATFORM_FAILURE_CONTEXT_LOST = 3
+} WlcGraphicsPlatformFailure;
+
+typedef enum WlcGraphicsSessionState {
+    WLC_GRAPHICS_SESSION_READY = 0,
+    WLC_GRAPHICS_SESSION_SURFACE_LOST = 1,
+    WLC_GRAPHICS_SESSION_CONTEXT_LOST = 2,
+    WLC_GRAPHICS_SESSION_UNKNOWN = 3
+} WlcGraphicsSessionState;
+
 typedef struct WlcGraphicsPlatform {
     void* context;
     bool (*make_current)(void* context);
     bool (*swap_buffers)(void* context);
     int32_t (*width)(void* context);
     int32_t (*height)(void* context);
-    uint32_t (*last_error)(void* context);
+    uint32_t (*take_error)(void* context, uint32_t* failure_kind);
     void (*destroy)(void* context);
 } WlcGraphicsPlatform;
 
@@ -36,6 +50,7 @@ WlcSessionId wlc_graphics_internal_attach_platform(
         WlcRendererBackendFactory renderer_factory);
 #endif
 bool wlc_graphics_internal_detach_platform(WlcSessionId session_id);
+uint32_t wlc_graphics_internal_session_state(WlcSessionId session_id);
 
 /* Private bridge used by the JNI adapter; not part of the public engine ABI. */
 void wlc_graphics_internal_set_last_error(const char* message);

@@ -42,7 +42,7 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.37.0-graphics-core-boundary-build1"
+__version__ = "0.39.0-gles-context-loss-build1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -201,6 +201,8 @@ class ChatWallEnginePlugin(BasePlugin):
                 "version": core.getDeclaredMethod("nativeGraphicsVersion"),
                 "last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
+                "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
+                "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
                 "create_textures": core.getDeclaredMethod("nativeCreateTextures", Integer.TYPE, Integer.TYPE),
                 "upload_bitmap": core.getDeclaredMethod("nativeUploadBitmapTexture", Integer.TYPE, Long.TYPE, Object),

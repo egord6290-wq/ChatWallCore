@@ -23,8 +23,9 @@ int32_t surfaceHeight(void* context) {
     return wlc_egl_backend_height(static_cast<WlcEglBackend*>(context));
 }
 
-uint32_t lastPlatformError(void*) {
-    return static_cast<uint32_t>(wlc_egl_backend_last_error());
+uint32_t takePlatformError(void* context, uint32_t* failureKind) {
+    return static_cast<uint32_t>(wlc_egl_backend_take_error(
+            static_cast<WlcEglBackend*>(context), failureKind));
 }
 
 void destroyPlatform(void* context) {
@@ -73,7 +74,7 @@ bool wlc_android_egl_platform_create(ANativeWindow* window,
         swapBuffers,
         surfaceWidth,
         surfaceHeight,
-        lastPlatformError,
+        takePlatformError,
         destroyPlatform
     };
     return true;

@@ -42,7 +42,7 @@ bool wlc_gles_frame_clear_surface(
 
     // Preserve the standalone clear path's stale-error isolation and check
     // each state/clear command independently before the platform swap.
-    context.clearErrors(context.userData);
+    if (!context.clearErrors(context.userData)) return false;
     wlc_gles_viewport(0, 0, width, height);
     if (!checkError(context, "glViewport failed")) return false;
     wlc_gles_clear_color(red, green, blue, alpha);
