@@ -2,14 +2,14 @@ name: Build ChatWall Shader Lab
 
 on:
   push:
-    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1 ]
+    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
       - 'native/SHADER_SYSTEM_DESIGN.md'
       - '.github/workflows/build-shader-lab.yml'
   pull_request:
-    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1 ]
+    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build11"' in plugin
-          assert '__build_marker__ = "20261211-shader-lab-pipeline-validation-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build12"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-pipeline-recovery-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -118,6 +118,10 @@ jobs:
           assert 'custom.shader_lab.pipeline.grayscale' in plugin
           assert 'PIPELINE PASS %d/3 PASS:' in plugin
           assert 'SHADER PIPELINE VALIDATION PASS:' in plugin
+          assert 'EXPECTED PIPELINE FAILURE observed at pass 2:' in plugin
+          assert 'PIPELINE FAILURE RECOVERY CHECK PASS:' in plugin
+          assert 'SHADER PIPELINE FAILURE & RECOVERY PASS:' in plugin
+          assert 'Pipeline Failure & Recovery' in plugin
           assert 'source_immutable=true' in plugin
           assert 'format=RGBA8' in plugin
           assert 'Shader Pipeline Validation · 3 passes' in plugin
@@ -150,7 +154,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build11
+          name: ChatWallShaderLab-0.3.0-custom-shader-build12
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
