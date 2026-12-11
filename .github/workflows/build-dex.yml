@@ -46,7 +46,7 @@ jobs:
       - name: Upload DEX artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallCore-dex-0.28.0-custom-shader-runtime-api-build1
+          name: ChatWallCore-dex-0.28.0-custom-shader-runtime-api-build2
           path: build/dex/classes.dex
           if-no-files-found: error
           retention-days: 30
