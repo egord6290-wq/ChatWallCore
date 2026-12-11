@@ -270,6 +270,8 @@ int main() {
     CHECK(trace.vec2Calls == 2 && trace.vec4Calls == 2);
     CHECK(trace.currentProgram == 0 && trace.boundBuffer == 0 && trace.boundTexture == 0);
     CHECK(trace.shaderSources.find("#version 300 es") != std::string::npos);
+    CHECK(trace.shaderSources.find("#version 300 es\nin vec2 aPosition") != std::string::npos);
+    CHECK(trace.shaderSources.find("#version 300 es\\nin vec2 aPosition") == std::string::npos);
 
     // An omitted snapshot resolves to the descriptor's immutable defaults.
     WlcEffectsPass defaultsPass = passes[0];
