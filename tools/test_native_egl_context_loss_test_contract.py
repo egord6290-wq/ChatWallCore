@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Static contract guard for the isolated Android EGL context-loss test hook."""
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -60,5 +61,10 @@ for workflow_name, workflow in (
 ):
     assert "Java_com_chatwallcore_EglTestFaultController_" in workflow
     assert "leaked into the" in workflow
+
+assert "-DWLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS=ON" not in native_workflow
+assert "-DWLC_ENABLE_EGL_CONTEXT_LOSS_TEST_HOOKS=ON" not in engine_workflow
+assert not re.search(r"\begl[A-Z]\w*\s*\(", template), "Python plugin must not call EGL directly"
+assert not re.search(r"\bgl[A-Z]\w*\s*\(", template), "Python plugin must not call GLES directly"
 
 print("Native EGL context-loss test contract: PASS")

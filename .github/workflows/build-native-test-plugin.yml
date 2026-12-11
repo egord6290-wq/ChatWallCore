@@ -69,6 +69,7 @@ jobs:
           grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeInjectedContextLossCount' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_EglTestFaultController_nativeIsContextLossArmed' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
+          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build2'
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt
           grep -q 'wlc_graphics_render_clear' build/native/exports.txt
@@ -176,6 +177,10 @@ jobs:
             --native-zip build/native-test-libs.zip \
             --output build/plugin/ChatWallNativeTest.plugin
           python3 -m py_compile build/plugin/ChatWallNativeTest.plugin
+          grep -q '0.34.0-egl-context-loss-test-build1' build/plugin/ChatWallNativeTest.plugin
+          grep -q '20261212-native-egl-context-loss-test-001' build/plugin/ChatWallNativeTest.plugin
+          grep -q 'Контролируемый EGL_CONTEXT_LOST recovery test' build/plugin/ChatWallNativeTest.plugin
+          grep -q 'Запустить EGL Surface test' build/plugin/ChatWallNativeTest.plugin
       - uses: actions/upload-artifact@v4
         with:
           name: ChatWallNativeTest-0.34.0-egl-context-loss-test-build1
