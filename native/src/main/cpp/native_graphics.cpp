@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.4-resource-pool-diagnostics-build1";
+constexpr char kVersion[] = "0.36.4-resource-pool-diagnostics-build2";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -1730,7 +1730,7 @@ extern "C" bool wlc_graphics_internal_session_stats(
     const uint64_t committedBytes = session->resources.textureBytes
             + session->resources.renderTargetPoolBytes;
     std::snprintf(output, capacity,
-            "allocations=%llu updates=%llu size=%ux%u active_texture_count=%llu active_texture_bytes=%llu rt_active_count=%llu rt_active_render_target_bytes=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_misses=%llu rt_pool_rejections=%llu rt_pool_count=%llu rt_pool_bytes=%llu gpu_committed_bytes=%llu gpu_budget_bytes=%llu rt_pool_entry_limit=4 rt_pool_budget_bytes=33554432",
+            "allocations=%llu updates=%llu size=%ux%u active_texture_count=%llu active_texture_bytes=%llu rt_active_count=%llu rt_active_render_target_bytes=%llu rt_allocations=%llu rt_reuses=%llu rt_pool_misses=%llu rt_pool_rejections=%llu rt_pool_count=%llu rt_pool_bytes=%llu gpu_committed_bytes=%llu gpu_budget_bytes=%llu rt_pool_entry_limit=4 rt_pool_budget_bytes=33554432 resource_scope=independent_handles_and_render_targets",
             static_cast<unsigned long long>(session->textureAllocations),
             static_cast<unsigned long long>(session->textureUpdates),
             session->textureWidth, session->textureHeight,
