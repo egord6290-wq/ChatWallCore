@@ -259,6 +259,21 @@ class StressTestSession(object):
         except Exception:
             pass
 
+    def set_egl_progress(self, completed, total, frames, context_losses, surface_losses, recoveries, state):
+        total = max(1, int(total))
+        completed = max(0, min(int(completed), total))
+        percent = int((completed * 100) / total)
+        filled = int((completed * 20) / total)
+        bar = "[" + ("#" * filled) + ("." * (20 - filled)) + "]"
+        value = (
+            "EGL LOSS RECOVERY · %s\\n%s %d/%d · %d%%\\n"
+            "Кадры: %d · Потери контекста: %d · Потери Surface: %d · Восстановления: %d"
+        ) % (
+            str(state), bar, completed, total, percent,
+            int(frames), int(context_losses), int(surface_losses), int(recoveries),
+        )
+        self.set_status(value)
+
     def enqueue(self, function, *args):
         with self.lock:
             if not self.closed:
@@ -1717,14 +1732,13 @@ class StressTestSession(object):
         ))
         self.report("INFO", "Passive event-driven test: no synthetic EGL/GL context loss is injected. Only Engine-reported terminal session states count.")
         self.report("MANUAL", "Keep the diagnostic window open. A Surface detach/recreate alone is not counted as EGL_CONTEXT_LOST.")
-        self.set_status("EGL Recovery · наблюдение за реальной потерей контекста")
-
         probes_completed = 0
         frames_presented = 0
         context_losses = 0
         surface_losses = 0
         recoveries = 0
         started = self.egl_recovery_started_at
+        self.set_egl_progress(0, _EGL_RECOVERY_PROBES, 0, 0, 0, 0, "STARTING · ожидание событий Engine")
 
         def recover_if_lost(state, stage):
             nonlocal context_losses, surface_losses, recoveries, frames_presented
@@ -1735,11 +1749,15 @@ class StressTestSession(object):
             else:
                 raise RuntimeError("Unexpected recovery state %d at %s." % (state, stage))
             recoveries += 1
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries, "RECOVERING · " + ("EGL_CONTEXT_LOST" if state == _EGL_SESSION_CONTEXT_LOST else "EGL_SURFACE_LOST"))
             loss_name = self._recover_egl_session(recoveries, state)
             frames_presented += 1
             self.report("PASS", "Recovery event %d: %s recovered at %s." % (
                 recoveries, loss_name, stage,
             ))
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries, "READY · восстановление завершено")
             if recoveries > _EGL_RECOVERY_MAX_RECOVERIES:
                 raise RuntimeError("Recovery event ceiling exceeded (%d); last event was recovered before stopping." % _EGL_RECOVERY_MAX_RECOVERIES)
 
@@ -1751,6 +1769,9 @@ class StressTestSession(object):
                 if elapsed >= _EGL_RECOVERY_MAX_DURATION_SECONDS:
                     break
 
+                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                      context_losses, surface_losses, recoveries,
+                                      "CHECKING · проверка сессии перед кадром")
                 state = self._read_egl_session_state()
                 if state in (_EGL_SESSION_SURFACE_LOST, _EGL_SESSION_CONTEXT_LOST):
                     recover_if_lost(state, "pre-frame probe %d" % probe_index)
@@ -1777,6 +1798,8 @@ class StressTestSession(object):
                     raise RuntimeError("Frame failed while Engine session remained READY: " + str(frame_error))
 
                 probes_completed += 1
+                self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                      context_losses, surface_losses, recoveries, "READY · кадр успешно представлен")
                 if probes_completed % 20 == 0:
                     self.report("PASS", "EGL probe checkpoint %d/%d; frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d." % (
                         probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
@@ -1800,12 +1823,22 @@ class StressTestSession(object):
                 self.report("INFO", "Surface-loss events were tracked separately (%d); they are not counted as EGL context-loss events." % surface_losses)
             if recoveries == 0:
                 self.report("PASS", "All observed Engine session states remained READY and %d probe frames were presented." % frames_presented)
-            self.set_status("EGL Recovery probe завершён · context loss=%d" % context_losses)
+            self.set_egl_progress(probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                                  context_losses, surface_losses, recoveries,
+                                  "COMPLETED · NOT EXERCISED" if context_losses == 0 else "COMPLETED · RECOVERY PASS")
             self.log("STAGE", "EGL Loss Recovery Stress completed; only real Engine-reported loss events were counted.")
         except Exception as error:
-            self.report("FAIL", "EGL Loss Recovery Stress failed: " + str(error))
-            self.set_status("EGL Recovery Stress: ошибка — " + str(error))
-            raise
+            if self.closed and "cancelled" in str(error).lower():
+                elapsed = time.time() - started
+                self.report("CANCELLED", "Window closed by user; probes=%d/%d frames_presented=%d context_losses=%d surface_losses=%d recoveries=%d elapsed=%.2fs." % (
+                    probes_completed, _EGL_RECOVERY_PROBES, frames_presented,
+                    context_losses, surface_losses, recoveries, elapsed,
+                ))
+                self.log("STAGE", "EGL Loss Recovery Stress cancelled by window close; this is not an Engine failure.")
+            else:
+                self.report("FAIL", "EGL Loss Recovery Stress failed: " + str(error))
+                self.set_status("EGL Recovery Stress: ошибка — " + str(error))
+                raise
         finally:
             with self.lock:
                 self.egl_recovery_active = False
