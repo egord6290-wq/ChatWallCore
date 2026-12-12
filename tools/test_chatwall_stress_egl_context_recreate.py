@@ -32,9 +32,16 @@ def main() -> None:
         assert name in methods, "missing method: " + name
     request = ast.get_source_segment(source, methods["request_egl_context_recreate"])
     for token in ("self.ready", "self.surface_texture is None", "self.egl_context_recreate_queued",
-                  "self.egl_context_recreate_active", "self.ops.put((self._run_egl_context_recreate, ()))"):
+                  "self.egl_context_recreate_active", "self.ops.put((self._run_egl_context_recreate, ()))",
+                  "self.egl_context_recreate_last_finished_at", "duplicate tap debounce (3-second post-run cooldown)"):
         assert token in request, "request guard missing: " + token
     run = ast.get_source_segment(source, methods["_run_egl_context_recreate"])
+    for token in ("guard_completed = self._run_egl_recovery_api_guard",
+                  "self.egl_context_recreate_summaries.append({",
+                  '"suite_status": suite_status', '"guard_completed": guard_completed',
+                  '"cycles_completed": completed', '"elapsed_seconds": max(0.0",
+                  "self.egl_context_recreate_last_finished_at = finished_at"):
+        assert token in run, "summary/debounce accounting missing: " + token
     check = ast.get_source_segment(source, methods["_check_egl_context_recreate"])
     assert "_EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS" in check
     assert "self.egl_context_recreate_started_at" in check
