@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'tools/test_engine_video_texture_bridge.py'
       - 'src/main/java/**'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
