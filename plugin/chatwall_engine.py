@@ -25,6 +25,7 @@ from org.telegram.ui import LaunchActivity
 from android_utils import run_on_ui_thread
 
 OBJECT_CLASS = Class.forName(String("java.lang.Object"))
+RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))
 STRING_CLASS = String.getClass()
 INT_CLASS = Integer.TYPE
 FLOAT_CLASS = Float.TYPE
@@ -181,7 +182,7 @@ class ChatWallEnginePlugin(BasePlugin):
 
             video_api = {
                 "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
-                "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, Double.TYPE),
+                "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, RUNNABLE_CLASS, Double.TYPE),
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
                 "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
                 "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
