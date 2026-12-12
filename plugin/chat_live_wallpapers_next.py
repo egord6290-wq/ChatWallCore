@@ -71,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.11-round-video-fullscreen-hide-build1"
-__build_marker__ = "20261213-round-video-fullscreen-hide-001"
+__version__ = "0.6.12-fullscreen-hook-diagnostics-build1"
+__build_marker__ = "20261213-fullscreen-hook-diagnostics-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -644,12 +644,20 @@ class _ChatLifecycleHook(MethodHook):
 
 
 class _PhotoViewerFullscreenHook(MethodHook):
-    """Observes Telegram PhotoViewer fullscreen-video state without changing playback."""
+    """Logs both sides of Telegram PhotoViewer transitions without changing playback."""
 
     def __init__(self, plugin, event):
         super().__init__()
         self.plugin = plugin
         self.event = event
+
+    def before_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._log_photo_viewer_hook(param, self.event, "before")
+        except Exception as error:
+            self.plugin.log_exception("PhotoViewer fullscreen before " + self.event, error)
 
     def after_hooked_method(self, param):
         if self.plugin._unloading:
@@ -657,7 +665,7 @@ class _PhotoViewerFullscreenHook(MethodHook):
         try:
             self.plugin._on_photo_viewer_fullscreen_state(param, self.event)
         except Exception as error:
-            self.plugin.log_exception("PhotoViewer fullscreen " + self.event, error)
+            self.plugin.log_exception("PhotoViewer fullscreen after " + self.event, error)
 
 
 class _MediaPickerResultHook(MethodHook):
@@ -2006,6 +2014,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             for method_name, signature, event in specs:
                 try:
                     method = self._find_photo_viewer_method(viewer_class, method_name, signature)
+                    self.log("PhotoViewer hook target: event=%s signature=%s" % (
+                        event, str(method.toGenericString())
+                    ))
                     callback = _PhotoViewerFullscreenHook(self, event)
                     self.hook_method(method, callback)
                     self._hooks.append(callback)
@@ -2025,23 +2036,77 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("PhotoViewer hook installation failed", error)
             return False
 
+    @staticmethod
+    def _photo_viewer_method_label(param):
+        try:
+            method = param.method
+            return str(method.toGenericString())
+        except Exception:
+            return "method-unavailable"
+
+    @staticmethod
+    def _photo_viewer_args_label(param, event):
+        try:
+            args = param.args
+            values = []
+            for index in range(len(args)):
+                value = args[index]
+                if value is None:
+                    label = "null"
+                elif event == "open" and index == 5:
+                    label = "boolean=" + str(bool(value))
+                else:
+                    try:
+                        label = str(value.getClass().getName())
+                    except Exception:
+                        label = str(type(value).__name__)
+                values.append("%d:%s" % (index, label))
+            return "[" + ", ".join(values) + "]"
+        except Exception as error:
+            return "args-unavailable:" + str(error)
+
+    def _log_photo_viewer_hook(self, param, event, phase):
+        viewer = param.thisObject
+        try:
+            active = bool(viewer.isOpenedFullScreenVideo())
+            state = str(active)
+        except Exception as error:
+            state = "query-error:" + str(error)
+        try:
+            viewer_class = str(viewer.getClass().getName())
+        except Exception:
+            viewer_class = "viewer-class-unavailable"
+        self.log("PhotoViewer hook observed: phase=%s event=%s method=%s viewer=%s fullscreen=%s args=%s" % (
+            str(phase), str(event), self._photo_viewer_method_label(param),
+            viewer_class, state, self._photo_viewer_args_label(param, event)
+        ))
+
     def _on_photo_viewer_fullscreen_state(self, param, event):
         if self._unloading:
             return
         viewer = param.thisObject
-        active = bool(viewer.isOpenedFullScreenVideo())
+        try:
+            active = bool(viewer.isOpenedFullScreenVideo())
+        except Exception as error:
+            self.log_exception("PhotoViewer fullscreen state query failed: event=" + str(event), error)
+            return
+        self._log_photo_viewer_hook(param, event, "after")
         self._set_fullscreen_video_active(active, event)
 
     def _set_fullscreen_video_active(self, active, event):
         active = bool(active)
-        if self._fullscreen_video_active == active:
+        changed = self._fullscreen_video_active != active
+        hosts = list(self._surface_hosts.items())
+        self.log("Fullscreen video state observed: active=%s event=%s changed=%s hosts=%d" % (
+            str(active), str(event), str(changed), len(hosts)
+        ))
+        if not changed:
             return
         self._fullscreen_video_active = active
-        hosts = list(self._surface_hosts.items())
         for dialog_id, host in hosts:
             host.set_visible(not active)
-        self.log("Fullscreen video state: active=%s event=%s affected_hosts=%d" % (
-            str(active), str(event), len(hosts)
+        self.log("Fullscreen video visibility applied: active=%s affected_hosts=%d" % (
+            str(active), len(hosts)
         ))
 
     @staticmethod
