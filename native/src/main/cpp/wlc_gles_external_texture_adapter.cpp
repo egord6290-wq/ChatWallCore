@@ -65,10 +65,11 @@ bool wlc_gles_external_texture_ensure(
     }
     if (pipeline->initialized) return true;
 
-    const char* requiredExtension = context.supportsEs3
-            ? "GL_OES_EGL_image_external_essl3"
-            : "GL_OES_EGL_image_external";
-    if (!extensionAvailable(context.supportsEs3, requiredExtension)) {
+    const bool useEs3Shader = context.supportsEs3
+            && extensionAvailable(true, "GL_OES_EGL_image_external_essl3");
+    const bool baseExternalAvailable = extensionAvailable(
+            context.supportsEs3, "GL_OES_EGL_image_external");
+    if (!useEs3Shader && !baseExternalAvailable) {
         setError(context, "Required OES external-image shader extension is unavailable");
         return false;
     }
@@ -103,8 +104,8 @@ bool wlc_gles_external_texture_ensure(
 
     char diagnostic[512] = {};
     pipeline->program = wlc_gles_build_program(
-            context.supportsEs3 ? vertexEs3 : vertexEs2,
-            context.supportsEs3 ? fragmentEs3 : fragmentEs2,
+            useEs3Shader ? vertexEs3 : vertexEs2,
+            useEs3Shader ? fragmentEs3 : fragmentEs2,
             diagnostic, sizeof(diagnostic));
     if (pipeline->program == 0) {
         setError(context, diagnostic[0] == '\0'
