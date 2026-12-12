@@ -55,8 +55,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.7-action-only-settings-build1"
-__build_marker__ = "20261213-action-only-settings-001"
+__version__ = "0.6.8-native-presentation-adapter-build1"
+__build_marker__ = "20261213-native-presentation-adapter-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -774,6 +774,160 @@ class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
         except Exception as error:
             self.plugin.log_exception("chat menu callback", error)
 
+
+
+class EngineNativeRendererClient(object):
+    """Consumer-owned presentation adapter; all graphics work is delegated to Engine Runtime API."""
+
+    FIT_COVER = 2
+
+    def __init__(self, native_api, logger, integer_type, long_type, float_type):
+        required = (
+            "create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+            "frame_begin", "draw_fit", "frame_end", "delete_texture",
+            "detach_surface", "destroy_renderer",
+        )
+        missing = [name for name in required if not callable(getattr(native_api.get(name), "invoke", None))]
+        if missing:
+            raise RuntimeContractError("Native presentation API is incomplete: " + repr(missing))
+        self._api = native_api
+        self._log = logger
+        self._Integer = integer_type
+        self._Long = long_type
+        self._Float = float_type
+        self._lock = threading.RLock()
+        self._renderer_id = int(native_api["create_renderer"].invoke(None))
+        if self._renderer_id <= 0:
+            raise RuntimeError("ChatWallEngine refused to create a Native renderer")
+        self._surface_attached = False
+        self._texture_id = 0
+        self._closed = False
+
+    def _future(self, name, *args):
+        future = self._api[name].invoke(None, *args)
+        if future is None:
+            raise RuntimeError("ChatWallEngine returned no Future for " + name)
+        return future.get()
+
+    def attach_surface(self, surface):
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Native renderer client is closed")
+            if self._surface_attached:
+                raise RuntimeError("Native renderer already has an attached Surface")
+            if surface is None:
+                raise ValueError("Android Surface is required")
+            attached = self._future(
+                "attach_surface", self._Integer(self._renderer_id), surface
+            )
+            if int(attached or 0) <= 0:
+                raise RuntimeError("ChatWallEngine Surface attachment failed")
+            self._surface_attached = True
+            try:
+                texture_id = self._future(
+                    "create_texture", self._Integer(self._renderer_id)
+                )
+                self._texture_id = int(texture_id or 0)
+                if self._texture_id <= 0:
+                    raise RuntimeError("ChatWallEngine texture allocation failed")
+            except Exception:
+                try:
+                    self._future("detach_surface", self._Integer(self._renderer_id))
+                finally:
+                    self._surface_attached = False
+                raise
+            self._log("Native presentation Surface attached; renderer=%d texture=%d" % (
+                self._renderer_id, self._texture_id
+            ))
+            return self._texture_id
+
+    def present_bitmap(self, bitmap):
+        with self._lock:
+            if self._closed or not self._surface_attached or self._texture_id <= 0:
+                raise RuntimeError("Native renderer is not ready for Bitmap presentation")
+            if bitmap is None:
+                raise ValueError("Prepared Engine Asset Cache Bitmap is required")
+            uploaded = self._future(
+                "upload_bitmap", self._Integer(self._renderer_id),
+                self._Long(self._texture_id), bitmap
+            )
+            if not bool(uploaded):
+                raise RuntimeError("ChatWallEngine Bitmap texture upload failed")
+            begun = self._future(
+                "frame_begin", self._Integer(self._renderer_id),
+                self._Float(0.0), self._Float(0.0),
+                self._Float(0.0), self._Float(1.0)
+            )
+            if not bool(begun):
+                raise RuntimeError("ChatWallEngine frame begin failed")
+            draw_error = None
+            try:
+                drawn = self._future(
+                    "draw_fit", self._Integer(self._renderer_id),
+                    self._Long(self._texture_id),
+                    self._Float(0.0), self._Float(0.0),
+                    self._Float(1.0), self._Float(1.0),
+                    self._Float(0.0), self._Float(1.0),
+                    self._Integer(self.FIT_COVER)
+                )
+                if not bool(drawn):
+                    raise RuntimeError("ChatWallEngine COVER texture draw failed")
+            except Exception as error:
+                draw_error = error
+            ended = self._future("frame_end", self._Integer(self._renderer_id))
+            if draw_error is not None:
+                raise draw_error
+            if not bool(ended):
+                raise RuntimeError("ChatWallEngine frame end failed")
+            self._log("Native presentation frame submitted: renderer=%d texture=%d fit=cover" % (
+                self._renderer_id, self._texture_id
+            ))
+            return True
+
+    def detach_surface(self):
+        with self._lock:
+            if self._closed:
+                return False
+            if not self._surface_attached:
+                return True
+            texture_id = self._texture_id
+            self._texture_id = 0
+            delete_error = None
+            if texture_id > 0:
+                try:
+                    deleted = self._future(
+                        "delete_texture", self._Integer(self._renderer_id),
+                        self._Long(texture_id)
+                    )
+                    if not bool(deleted):
+                        raise RuntimeError("ChatWallEngine texture deletion failed")
+                except Exception as error:
+                    delete_error = error
+            try:
+                detached = self._future(
+                    "detach_surface", self._Integer(self._renderer_id)
+                )
+                if not bool(detached):
+                    raise RuntimeError("ChatWallEngine Surface detach failed")
+            finally:
+                self._surface_attached = False
+            if delete_error is not None:
+                raise delete_error
+            self._log("Native presentation Surface detached: renderer=%d" % self._renderer_id)
+            return True
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                self.detach_surface()
+            finally:
+                self._closed = True
+                self._api["destroy_renderer"].invoke(
+                    None, self._Integer(self._renderer_id)
+                )
+                self._renderer_id = 0
 
 class ChatLiveWallpapersNextPlugin(BasePlugin):
     """Consumer foundation. It never loads, shuts down or owns the Engine."""
