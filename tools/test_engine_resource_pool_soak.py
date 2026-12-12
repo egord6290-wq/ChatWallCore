@@ -52,12 +52,16 @@ def main():
     assert "run_on_ui_thread" in overlay
     assert "setText" in overlay and "setBackgroundColor" in overlay
     assert '"success"' in overlay and '"error"' in overlay
+    assert "-652531917" in overlay and "-534746565" in overlay
+    assert "-526045902" in overlay and "-646290392" in overlay
+    assert "0xD91B2733" not in overlay and "| 0" not in overlay
 
     opener = ast.get_source_segment(source, methods["_open_surface_test"])
     assert "if self._pool_soak_diagnostics:" in opener
     assert "root.addView(status_view, status_params)" in opener
     assert "FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)" in opener
     assert "SurfaceView без UI-оверлеев" in opener
+    assert "setBackgroundColor(-652531917)" in opener
 
     soak = ast.get_source_segment(source, methods["_run_render_target_pool_soak_test"])
     assert "_update_diagnostic_overlay" in soak
@@ -79,8 +83,8 @@ def main():
     assert "elif self._extended_diagnostics:" in worker
     assert "self._run_render_target_pool_test(renderer_id, generation)" in worker
 
-    assert '__version__ = "0.44.2-resource-pool-soak-visual-status-build1"' in source
-    assert '__build_marker__ = "20261212-resource-pool-soak-ui-001"' in source
+    assert '__version__ = "0.44.3-resource-pool-soak-visual-status-fix1"' in source
+    assert '__build_marker__ = "20261212-resource-pool-soak-ui-fix1"' in source
     print("Engine Render Target Pool Soak static guards: PASS")
 
 
