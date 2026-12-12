@@ -994,10 +994,7 @@ public final class NativeGraphics {
                             try { surfaceTexture.getClass().getMethod("release").invoke(surfaceTexture); }
                             catch (Throwable ignored) {}
                         }
-                        long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, handles[0]);
-                        if (outputTexture != 0L) {
-                            NativeGraphics.nativeDeleteTexture(sessionId, outputTexture);
-                        }
+                        NativeGraphics.nativeDeleteVideoSource(sessionId, handles[0]);
                         return null;
                     }
                 }
@@ -1079,9 +1076,7 @@ public final class NativeGraphics {
                     if (state == null) return Boolean.FALSE;
                     try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
                     catch (Throwable ignored) {}
-                    long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId);
-                    if (outputTexture == 0L
-                            || !NativeGraphics.nativeDeleteTexture(sessionId, outputTexture)) return Boolean.FALSE;
+                    if (!NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId)) return Boolean.FALSE;
                     synchronized (videoSurfaceTextures) {
                         videoSurfaceTextures.remove(Long.valueOf(sourceId));
                     }
@@ -1538,7 +1533,7 @@ public final class NativeGraphics {
     private static native String nativeGetTextureStats(long sessionId);
     private static native long[] nativeCreateVideoSource(long sessionId, int width, int height);
     private static native boolean nativeUpdateVideoSource(long sessionId, long sourceId, Object surfaceTexture);
-    private static native long nativeDeleteVideoSource(long sessionId, long sourceId);
+    private static native boolean nativeDeleteVideoSource(long sessionId, long sourceId);
     private static native long nativeCreateTexture(long sessionId);
     private static native long[] nativeCreateTextures(long sessionId, int count);
     private static native long nativeRenderTargetCreate(long sessionId, int width, int height);
