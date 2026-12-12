@@ -6,6 +6,7 @@
 #include <GLES3/gl3.h>
 
 #include <cstdio>
+#include <cstring>
 
 namespace {
 
