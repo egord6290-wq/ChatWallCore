@@ -14,6 +14,14 @@ struct WlcEglBackend {
     bool initialized = false;
     uint32_t last_error = 0;
     uint32_t failure_kind = 0;
+    EGLConfig config = nullptr;
+    int32_t requested_gles_version = 0;
+    int32_t window_width_before_geometry = 0;
+    int32_t window_height_before_geometry = 0;
+    int32_t window_format_before_geometry = 0;
+    int32_t window_width_after_geometry = 0;
+    int32_t window_height_after_geometry = 0;
+    int32_t window_format_after_geometry = 0;
 };
 
 // requested_gles_version: 0=automatic (ES3 then ES2 fallback), 2=force ES2.
@@ -27,6 +35,8 @@ bool wlc_egl_backend_make_current(WlcEglBackend* backend);
 bool wlc_egl_backend_swap_buffers(WlcEglBackend* backend);
 int32_t wlc_egl_backend_width(const WlcEglBackend* backend);
 int32_t wlc_egl_backend_height(const WlcEglBackend* backend);
+bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
+                                     char* output, uint32_t capacity);
 EGLint wlc_egl_backend_take_error(WlcEglBackend* backend,
                                   uint32_t* failure_kind);
 
