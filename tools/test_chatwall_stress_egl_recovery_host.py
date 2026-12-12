@@ -257,6 +257,100 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertTrue(session.plugin.finished)
 
 
+    def test_engine_identity_guard_rejects_replaced_or_unloaded_engine(self):
+        class Engine:
+            def get_runtime_api(self):
+                return {"api_version": 1}
+
+        class Module:
+            pass
+
+        original = Engine()
+        module = Module()
+        module._ACTIVE_INSTANCE = original
+        previous = sys.modules.get("chatwall_engine")
+        sys.modules["chatwall_engine"] = module
+        try:
+            self.assertTrue(self.engine_current_method(object(), {"_engine_instance": original}))
+            module._ACTIVE_INSTANCE = Engine()
+            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
+            module._ACTIVE_INSTANCE = None
+            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
+        finally:
+            if previous is None:
+                sys.modules.pop("chatwall_engine", None)
+            else:
+                sys.modules["chatwall_engine"] = previous
+
+    def test_plugin_unload_closes_only_its_own_active_session(self):
+        calls = []
+
+        class Dialog:
+            def dismiss(self):
+                calls.append("dismiss")
+
+        class Session:
+            dialog = Dialog()
+
+            def close(self):
+                calls.append("close")
+
+        class PluginHarness:
+            def __init__(self):
+                self.session = Session()
+                self.sibling_plugin = object()
+
+            def log(self, message):
+                calls.append(("log", message))
+
+        plugin = PluginHarness()
+        sibling = plugin.sibling_plugin
+        self.plugin_unload_method(plugin)
+        self.assertIsNone(plugin.session)
+        self.assertIs(plugin.sibling_plugin, sibling)
+        self.assertEqual(calls[0], ("log", "Plugin unload requested."))
+        self.assertEqual(calls[1:], ["dismiss", "close", ("log", "ChatWallStressTest unloaded.")])
+
+    def test_plugin_unload_without_active_session_is_safe(self):
+        calls = []
+
+        class PluginHarness:
+            session = None
+
+            def log(self, message):
+                calls.append(message)
+
+        self.plugin_unload_method(PluginHarness())
+        self.assertEqual(calls, ["Plugin unload requested.", "ChatWallStressTest unloaded."])
+
+    def test_multiconsumer_workload_keeps_engine_identity_and_reports_manual_boundary(self):
+        harness = MultiConsumerHarness(identity_results=[True, True, True])
+        self.multiconsumer_method(harness)
+        self.assertEqual(harness.calls, ["texture", "effects"])
+        self.assertEqual(harness.identity_checks, 3)
+        self.assertTrue(any("External renderer handles are not exposed" in message
+                            for status, message in harness.reports if status == "MANUAL"))
+        self.assertTrue(any("continuity remains a manual device assertion" in message
+                            for stage, message in harness.logs if stage == "STAGE"))
+        self.assertFalse(harness.multiconsumer_stress_active)
+
+    def test_multiconsumer_stops_before_effects_when_engine_changes_after_texture(self):
+        harness = MultiConsumerHarness(identity_results=[True, False])
+        with self.assertRaisesRegex(RuntimeError, "changed after Texture workload"):
+            self.multiconsumer_method(harness)
+        self.assertEqual(harness.calls, ["texture"])
+        self.assertEqual(harness.identity_checks, 2)
+        self.assertFalse(harness.multiconsumer_stress_active)
+
+    def test_multiconsumer_fails_if_engine_changes_after_effects(self):
+        harness = MultiConsumerHarness(identity_results=[True, True, False])
+        with self.assertRaisesRegex(RuntimeError, "changed after Effects workload"):
+            self.multiconsumer_method(harness)
+        self.assertEqual(harness.calls, ["texture", "effects"])
+        self.assertEqual(harness.identity_checks, 3)
+        self.assertFalse(harness.multiconsumer_stress_active)
+
+
 def load_shutdown_method(source_path):
     source = source_path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(source_path))
@@ -365,71 +459,43 @@ class ShutdownHarness:
         self.reports.append((status, message))
 
 
-    def test_engine_identity_guard_rejects_replaced_or_unloaded_engine(self):
-        class Engine:
-            def get_runtime_api(self):
-                return {"api_version": 1}
 
-        class Module:
-            pass
+class MultiConsumerHarness:
+    def __init__(self, identity_results):
+        self.identity_results = list(identity_results)
+        self.identity_checks = 0
+        self.plugin = self
+        self.runtime = object()
+        self.lock = threading.RLock()
+        self.closed = False
+        self.multiconsumer_stress_queued = False
+        self.multiconsumer_stress_active = False
+        self.suites_run = []
+        self.calls = []
+        self.reports = []
+        self.logs = []
+        self.status = ""
 
-        original = Engine()
-        module = Module()
-        module._ACTIVE_INSTANCE = original
-        previous = sys.modules.get("chatwall_engine")
-        sys.modules["chatwall_engine"] = module
-        try:
-            self.assertTrue(self.engine_current_method(object(), {"_engine_instance": original}))
-            module._ACTIVE_INSTANCE = Engine()
-            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
-            module._ACTIVE_INSTANCE = None
-            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
-        finally:
-            if previous is None:
-                sys.modules.pop("chatwall_engine", None)
-            else:
-                sys.modules["chatwall_engine"] = previous
+    def engine_is_current(self, runtime):
+        self.identity_checks += 1
+        if not self.identity_results:
+            raise AssertionError("Unexpected extra Engine identity check")
+        return self.identity_results.pop(0)
 
-    def test_plugin_unload_closes_only_its_own_active_session(self):
-        calls = []
+    def _run_texture_stress(self):
+        self.calls.append("texture")
 
-        class Dialog:
-            def dismiss(self):
-                calls.append("dismiss")
+    def _run_effects_stress(self):
+        self.calls.append("effects")
 
-        class Session:
-            dialog = Dialog()
+    def report(self, status, message):
+        self.reports.append((status, message))
 
-            def close(self):
-                calls.append("close")
+    def set_status(self, message):
+        self.status = message
 
-        class PluginHarness:
-            def __init__(self):
-                self.session = Session()
-                self.sibling_plugin = object()
-
-            def log(self, message):
-                calls.append(("log", message))
-
-        plugin = PluginHarness()
-        sibling = plugin.sibling_plugin
-        self.plugin_unload_method(plugin)
-        self.assertIsNone(plugin.session)
-        self.assertIs(plugin.sibling_plugin, sibling)
-        self.assertEqual(calls[0], ("log", "Plugin unload requested."))
-        self.assertEqual(calls[1:], ["dismiss", "close", ("log", "ChatWallStressTest unloaded.")])
-
-    def test_plugin_unload_without_active_session_is_safe(self):
-        calls = []
-
-        class PluginHarness:
-            session = None
-
-            def log(self, message):
-                calls.append(message)
-
-        self.plugin_unload_method(PluginHarness())
-        self.assertEqual(calls, ["Plugin unload requested.", "ChatWallStressTest unloaded."])
+    def log(self, stage, message):
+        self.logs.append((stage, message))
 
 
 if __name__ == "__main__":
