@@ -35,6 +35,7 @@ class RecoveryHarness:
         self.visual_error = visual_error
         self.calls = []
         self.reports = []
+        self.egl_recovery_events = []
 
     def _future(self, name, *args):
         self.calls.append((name, args))
@@ -137,6 +138,15 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
                 self.assertLess(names.index("session_state"), names.index("run_frame"))
                 self.assertIn("wait_visual", names)
                 self.assertNotIn("delete_texture", names)
+                event = session.egl_recovery_events[-1]
+                self.assertEqual(event["status"], "PASS")
+                self.assertEqual(event["recover_result"], 41)
+                self.assertEqual(event["new_session"], 41)
+                self.assertEqual(event["new_texture"], 73)
+                self.assertEqual(event["upload"], "PASS")
+                self.assertEqual(event["ready_state"], SESSION_READY)
+                self.assertEqual(event["visual"], "PASS")
+                self.assertEqual(event["stage"], "complete")
 
     def test_non_terminal_state_is_rejected_without_api_calls(self):
         session = self.harness()
@@ -158,6 +168,8 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(confirmed.session_id, 0)
         self.assertTrue(confirmed.surface_detach_confirmed)
         self.assertEqual(confirmed.texture_id, 0)
+        self.assertEqual(confirmed.egl_recovery_events[-1]["recover_result"], 0)
+        self.assertEqual(confirmed.egl_recovery_events[-1]["status"], "FAIL")
 
         ambiguous = self.harness(recover_result=0, states=[SESSION_READY])
         with self.assertRaisesRegex(RuntimeError, "returned no replacement session"):
@@ -174,6 +186,8 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(session.texture_id, 0)
         self.assertFalse(session.ready)
         self.assertFalse(session.surface_detach_confirmed)
+        self.assertEqual(session.egl_recovery_events[-1]["stage"], "create_texture")
+        self.assertEqual(session.egl_recovery_events[-1]["status"], "FAIL")
 
     def test_bitmap_upload_failure_does_not_render(self):
         session = self.harness(upload_result=False)
@@ -183,6 +197,8 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(session.texture_id, 73)
         self.assertFalse(session.ready)
         self.assertNotIn("run_frame", [call[0] for call in session.calls])
+        self.assertEqual(session.egl_recovery_events[-1]["upload"], "FAIL")
+        self.assertEqual(session.egl_recovery_events[-1]["stage"], "upload_bitmap")
 
     def test_replacement_session_must_be_ready_before_render(self):
         session = self.harness(states=[SESSION_CONTEXT_LOST])
@@ -190,6 +206,8 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
             session.recover(1, SESSION_CONTEXT_LOST)
         self.assertFalse(session.ready)
         self.assertNotIn("run_frame", [call[0] for call in session.calls])
+        self.assertEqual(session.egl_recovery_events[-1]["ready_state"], SESSION_CONTEXT_LOST)
+        self.assertEqual(session.egl_recovery_events[-1]["stage"], "verify_ready")
 
     def test_visual_verification_failure_propagates(self):
         session = self.harness(visual_error=RuntimeError("visual mismatch"))
@@ -198,6 +216,9 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertTrue(session.ready)
         self.assertEqual(session.session_id, 41)
         self.assertEqual(session.texture_id, 73)
+        self.assertEqual(session.egl_recovery_events[-1]["visual"], "NOT_STARTED")
+        self.assertEqual(session.egl_recovery_events[-1]["stage"], "visual_verification")
+        self.assertEqual(session.egl_recovery_events[-1]["status"], "FAIL")
 
 
 if __name__ == "__main__":
