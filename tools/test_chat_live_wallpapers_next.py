@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.11-round-video-fullscreen-hide-build1"',
-    '__build_marker__ = "20261213-round-video-fullscreen-hide-001"',
+    '__version__ = "0.6.12-fullscreen-hook-diagnostics-build1"',
+    '__build_marker__ = "20261213-fullscreen-hook-diagnostics-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -726,26 +726,33 @@ def test_photo_viewer_fullscreen_contract(source):
     if hook is None or plugin is None:
         raise AssertionError("PhotoViewer fullscreen hook integration is missing")
     hook_methods = {node.name for node in hook.body if isinstance(node, ast.FunctionDef)}
-    if "after_hooked_method" not in hook_methods:
-        raise AssertionError("PhotoViewer state must be observed after Telegram transitions")
+    if not {"before_hooked_method", "after_hooked_method"}.issubset(hook_methods):
+        raise AssertionError("PhotoViewer transitions must be logged before and after the Java method")
     plugin_methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
-    required = {"_install_photo_viewer_hooks", "_on_photo_viewer_fullscreen_state",
-                "_set_fullscreen_video_active"}
+    required = {"_install_photo_viewer_hooks", "_log_photo_viewer_hook",
+                "_on_photo_viewer_fullscreen_state", "_set_fullscreen_video_active",
+                "_photo_viewer_method_label", "_photo_viewer_args_label"}
     if not required.issubset(plugin_methods):
-        raise AssertionError("PhotoViewer fullscreen observer methods are incomplete")
+        raise AssertionError("PhotoViewer diagnostic observer methods are incomplete")
     install_source = ast.get_source_segment(source, plugin_methods["_install_photo_viewer_hooks"]) or ""
+    before_source = ast.get_source_segment(source, plugin_methods["_log_photo_viewer_hook"]) or ""
     state_source = ast.get_source_segment(source, plugin_methods["_on_photo_viewer_fullscreen_state"]) or ""
     active_source = ast.get_source_segment(source, plugin_methods["_set_fullscreen_video_active"]) or ""
     for token in ("org.telegram.ui.PhotoViewer", "openPhoto", "closePhoto", "switchToPip",
-                  "PhotoViewerProvider", "self.hook_method(method, callback)"):
+                  "PhotoViewerProvider", "self.hook_method(method, callback)",
+                  "method.toGenericString()"):
         if token not in install_source:
             raise AssertionError("PhotoViewer lifecycle hook contract is missing: " + token)
-    if "isOpenedFullScreenVideo()" not in state_source:
-        raise AssertionError("Fullscreen state must come from Telegram PhotoViewer's explicit API")
+    if "isOpenedFullScreenVideo()" not in before_source or "PhotoViewer hook observed:" not in before_source:
+        raise AssertionError("Every PhotoViewer hook invocation must log the pre-transition fullscreen state")
+    if "isOpenedFullScreenVideo()" not in state_source or '"after"' not in state_source:
+        raise AssertionError("PhotoViewer fullscreen state must be logged after the transition")
+    if "PhotoViewer hook observed:" not in state_source:
+        raise AssertionError("Post-transition hook invocation diagnostics are missing")
     if "host.set_visible(not active)" not in active_source:
         raise AssertionError("Fullscreen state must hide and restore wallpaper hosts")
-    if "_fullscreen_video_active" not in active_source:
-        raise AssertionError("Fullscreen visibility state must be retained for recreated hosts")
+    if "_fullscreen_video_active" not in active_source or "changed=%s" not in active_source:
+        raise AssertionError("Unchanged fullscreen states must still be logged for diagnosis")
 
 
 def main() -> None:
