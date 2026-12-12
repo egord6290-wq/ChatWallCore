@@ -30,8 +30,12 @@ def main() -> None:
     video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
 
     require(engine,
-        '__version__ = "0.44.10-video-texture-bridge-build3"',
-        '__build_marker__ = "20261213-engine-video-texture-bridge-003"',
+        '__version__ = "0.44.11-video-texture-diagnostic-build1"',
+        '__build_marker__ = "20261213-engine-video-texture-diagnostic-001"',
+        'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
+        'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
+        'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
+        'VIDEO_TEXTURE_BRIDGE PASS:', 'videoPause', 'videoResume',
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))')
@@ -96,8 +100,11 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.9-video-texture-bridge-build2",
-        "0.44.10-video-texture-bridge-build3",
-        "20261213-engine-video-texture-bridge-003",
+        "0.44.11-video-texture-diagnostic-build1",
+        "20261213-engine-video-texture-diagnostic-001",
+        "Проверить Engine Video Texture Bridge",
+        "Выбрать MP4 для Video Bridge теста",
+        "VIDEO_TEXTURE_BRIDGE PASS:",
         "Быстрая проверка EGL (автозакрытие)",
         "Расширенная GPU-регрессия (долгая)")
     require(video_docs,
