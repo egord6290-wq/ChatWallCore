@@ -3427,7 +3427,7 @@ class ChatWallEngineDiagnostics(object):
             copy_limit = 128 * 1024 * 1024
             while copied_bytes < copy_limit:
                 amount = int(output_channel.transferFrom(
-                    input_channel, Long(copied_bytes), Long(min(1024 * 1024, copy_limit - copied_bytes))
+                    input_channel, copied_bytes, min(1024 * 1024, copy_limit - copied_bytes)
                 ))
                 if amount <= 0:
                     break
@@ -3548,60 +3548,84 @@ class ChatWallEngineDiagnostics(object):
                         pass
                     return True
 
+            draw_lock = threading.Lock()
+            draw_pending = [False]
+
+            def render_video_frame():
+                frame_started = False
+                try:
+                    plugin._ensure_surface_test_active(generation, renderer_id)
+                    frame_started = bool(plugin._surface_future(
+                        generation, renderer_id, "nativeFrameBegin",
+                        (Integer(renderer_id), Float(0.012), Float(0.018), Float(0.028), Float(1.0)),
+                        (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+                    ))
+                    if not frame_started:
+                        raise RuntimeError("nativeFrameBegin rejected a decoded video frame")
+                    drawn = bool(plugin._surface_future(
+                        generation, renderer_id, "nativeDrawTextureRegionFit",
+                        (
+                            Integer(renderer_id), Long(output_texture),
+                            Float(0.0), Float(0.0), Float(1.0), Float(1.0),
+                            Float(0.0), Float(1.0), Integer(2),
+                        ),
+                        (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
+                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS),
+                    ))
+                    ended = bool(plugin._surface_future(
+                        generation, renderer_id, "nativeFrameEnd",
+                        (Integer(renderer_id),),
+                        (INT_CLASS,),
+                    ))
+                    frame_started = False
+                    if not drawn or not ended:
+                        raise RuntimeError(
+                            "RGBA output composition failed: draw=" + str(drawn)
+                            + " frameEnd=" + str(ended)
+                        )
+                    with frame_lock:
+                        frame_count[0] += 1
+                        count = frame_count[0]
+                    frame_event.set()
+                    if count == 1 or count % 30 == 0:
+                        plugin.log("Video bridge RGBA frame presented: count=" + str(count))
+                except Exception as exception:
+                    stop_frames[0] = True
+                    callback_errors.append("frame callback: " + str(exception))
+                    error_event.set()
+                    plugin.log_exception("Video bridge frame callback failed", exception)
+                    if frame_started:
+                        try:
+                            plugin._surface_future(
+                                generation, renderer_id, "nativeFrameEnd",
+                                (Integer(renderer_id),), (INT_CLASS,),
+                            )
+                        except Exception:
+                            pass
+                finally:
+                    with draw_lock:
+                        draw_pending[0] = False
+
             class FrameListener(dynamic_proxy(RUNNABLE_CLASS)):
                 def run(self):
                     if stop_frames[0]:
                         return
-                    frame_started = False
+                    with draw_lock:
+                        if draw_pending[0]:
+                            return
+                        draw_pending[0] = True
                     try:
-                        plugin._ensure_surface_test_active(generation, renderer_id)
-                        frame_started = bool(plugin._surface_future(
-                            generation, renderer_id, "nativeFrameBegin",
-                            (Integer(renderer_id), Float(0.012), Float(0.018), Float(0.028), Float(1.0)),
-                            (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
-                        ))
-                        if not frame_started:
-                            raise RuntimeError("nativeFrameBegin rejected a decoded video frame")
-                        drawn = bool(plugin._surface_future(
-                            generation, renderer_id, "nativeDrawTextureRegionFit",
-                            (
-                                Integer(renderer_id), Long(output_texture),
-                                Float(0.0), Float(0.0), Float(1.0), Float(1.0),
-                                Float(0.0), Float(1.0), Integer(2),
-                            ),
-                            (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                             FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS),
-                        ))
-                        ended = bool(plugin._surface_future(
-                            generation, renderer_id, "nativeFrameEnd",
-                            (Integer(renderer_id),),
-                            (INT_CLASS,),
-                        ))
-                        frame_started = False
-                        if not drawn or not ended:
-                            raise RuntimeError(
-                                "RGBA output composition failed: draw=" + str(drawn)
-                                + " frameEnd=" + str(ended)
-                            )
-                        with frame_lock:
-                            frame_count[0] += 1
-                            count = frame_count[0]
-                        frame_event.set()
-                        if count == 1 or count % 30 == 0:
-                            plugin.log("Video bridge RGBA frame presented: count=" + str(count))
+                        threading.Thread(
+                            target=render_video_frame,
+                            name="chatwall-video-bridge-frame",
+                            daemon=True,
+                        ).start()
                     except Exception as exception:
-                        stop_frames[0] = True
-                        callback_errors.append("frame callback: " + str(exception))
+                        with draw_lock:
+                            draw_pending[0] = False
+                        callback_errors.append("frame dispatch: " + str(exception))
                         error_event.set()
-                        plugin.log_exception("Video bridge frame callback failed", exception)
-                        if frame_started:
-                            try:
-                                plugin._surface_future(
-                                    generation, renderer_id, "nativeFrameEnd",
-                                    (Integer(renderer_id),), (INT_CLASS,),
-                                )
-                            except Exception:
-                                pass
+                        plugin.log_exception("Video bridge frame dispatch failed", exception)
 
             prepared_listener = PreparedListener()
             error_listener = ErrorListener()
