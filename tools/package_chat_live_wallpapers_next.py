@@ -48,7 +48,7 @@ def main() -> None:
     ast.parse(source, filename=str(args.source))
     compile(source, str(args.output), "exec")
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(source, encoding="utf-8", newline="\\n")
+    args.output.write_text(source, encoding="utf-8")
     print("Created %s (%d bytes)" % (args.output, args.output.stat().st_size))
 
 
