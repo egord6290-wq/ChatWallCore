@@ -44,10 +44,10 @@ jobs:
           cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --config Release --parallel 2
           test -s build/native/libwlc_graphics.so
-          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build2'
+          strings build/native/libwlc_graphics.so | grep -Fx '0.36.5-forced-gles2-diagnostic-build1'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-${{ matrix.abi }}
+          name: ChatWallNative-0.36.5-forced-gles2-diagnostic-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -85,13 +85,13 @@ jobs:
       - name: Download native ABI libraries
         uses: actions/download-artifact@v4
         with:
-          pattern: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-*
+          pattern: ChatWallNative-0.36.5-forced-gles2-diagnostic-build1-*
           path: build/native-download
       - name: Assemble native ABI bundle
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-download/ChatWallNative-0.36.4-resource-pool-diagnostics-build2-$abi/libwlc_graphics.so"
+            source="build/native-download/ChatWallNative-0.36.5-forced-gles2-diagnostic-build1-$abi/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
