@@ -43,10 +43,10 @@ def main() -> None:
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
         "nativeUpdateVideoSource", "nativeDeleteVideoSource",
         "newInstance(Integer.valueOf((int) handles[1]))",
-        "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "frameListener", "frameHandler",
-        "frameHandler.getClass().getMethod(\"post\", runnableClass)", "videoSurfaceTextures.clear()")
+        "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
+        "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()")
     require(video,
-        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Object frameListener",
+        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
         "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(public_api,
