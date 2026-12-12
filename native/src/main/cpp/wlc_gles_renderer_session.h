@@ -8,6 +8,7 @@
 #include "wlc_gles_render_target_adapter.h"
 #include "wlc_gles_texture_draw_adapter.h"
 #include "wlc_gles_texture_pipeline_adapter.h"
+#include "wlc_gles_external_texture_adapter.h"
 #include "wlc_gles_texture_resource_adapter.h"
 #include "wlc_gles_shader_manager.h"
 #include "wlc_custom_shader_registry.h"
@@ -46,6 +47,15 @@ public:
     bool drawRenderTargetTexture(WlcBackendTextureHandle texture,
                                  const WlcTextureSampling& sampling,
                                  int32_t viewportWidth, int32_t viewportHeight) override;
+    bool createExternalTexture(WlcBackendTextureHandle* output) override;
+    bool destroyExternalTexture(WlcBackendTextureHandle texture) override;
+    bool copyExternalTextureToRenderTarget(
+            WlcBackendTextureHandle externalTexture,
+            WlcBackendFramebufferHandle framebuffer,
+            uint32_t width, uint32_t height,
+            int32_t parentWidth, int32_t parentHeight,
+            const float transform[16]) override;
+
     bool uploadPreviewRgba(const uint8_t* pixels, uint32_t width,
                            uint32_t height, bool reuseStorage) override;
     bool drawPreview(int32_t viewportWidth, int32_t viewportHeight) override;
@@ -109,6 +119,7 @@ private:
 
     WlcGlesTextureResourceContext textureResourceContext() noexcept;
     WlcGlesTexturePipelineContext texturePipelineContext() noexcept;
+    WlcGlesExternalTextureContext externalTextureContext() noexcept;
     WlcGlesTextureDrawContext textureDrawContext() noexcept;
     WlcGlesRenderTargetContext renderTargetContext() noexcept;
     WlcGlesFrameContext frameContext() noexcept;
@@ -123,5 +134,6 @@ private:
     WlcGlesShaderManager shaderManager_;
     WlcCustomShaderRegistry customShaderRegistry_;
     WlcGlesTexturePipeline texturePipeline_{};
+    WlcGlesExternalTexturePipeline externalTexturePipeline_{};
     WlcGlesBlurState blur_{};
 };
