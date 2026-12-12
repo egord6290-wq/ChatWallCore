@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build29"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-profile-probe-sources-fix-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build30"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-profile-branch-gate-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -164,6 +164,11 @@ jobs:
           assert "active_profile=visual_confirmation_required" in plugin
           assert "def run_gles2_only_profile_probe(self):" in plugin
           assert "GLES2 GLSL ES 1.00 PBUFFER PASS:" in plugin
+          assert "def run_custom_shader_profile_branch_gate(self):" in plugin
+          assert "def _run_custom_shader_profile_branch_gate(self):" in plugin
+          assert "GLES PROFILE BRANCH GATE PASS:" in plugin
+          assert "exclusive_source_execution=true opposite_source_rejected=true" in plugin
+          assert "GLES Profile Branch Gate · exclusive source" in plugin
           assert "def _run_isolated_glsl100_pbuffer_probe(self):" in plugin
           assert "red_pixel_readback=PASS" in plugin
           assert "engine_shader_manager_not_used=true" in plugin
@@ -226,7 +231,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build29
+          name: ChatWallShaderLab-0.3.0-custom-shader-build30
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
