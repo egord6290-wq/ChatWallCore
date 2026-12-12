@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build33"',
-    '__build_marker__ = "20261212-shader-lab-multipass-source-size-fix-001"',
+    '__version__ = "0.3.0-custom-shader-build34"',
+    '__build_marker__ = "20261212-shader-lab-multipass-source-cleanup-guard-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -65,6 +65,7 @@ REQUIRED = (
     "cycle_source_texture_id = 0",
     "MULTI-PASS EXTENDED SOAK SOURCE READY:",
     "MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:",
+    "WARNING: extended soak source texture cleanup failed:",
     "registered_descriptor_ids",
     "created_target_ids",
     "released_target_ids",
