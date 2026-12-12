@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build43"',
-    '__build_marker__ = "20261213-shader-lab-typed-parameters-001"',
+    '__version__ = "0.3.0-custom-shader-build44"',
+    '__build_marker__ = "20261213-shader-lab-surface-texture-release-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -101,6 +101,12 @@ REQUIRED = (
     "def _run_texture_view_destroy_recreate_test_worker(self, race_close_on_restore=False):",
     "surface_available_callback_count",
     "surface_destroy_callback_count",
+    "def _detach_surface_and_release_texture_worker(self, surface_texture):",
+    "deferred_release=true",
+    "SurfaceTexture release PASS: EGL detached before manual release",
+    "SurfaceTexture shutdown release PASS: renderer teardown completed",
+    "Engine rejected EGL Surface detach",
+    "platform SurfaceTexture destruction and confirmed EGL detach",
     "TEXTUREVIEW DESTROY PASS:",
     "TEXTUREVIEW RECREATE PASS:",
     "TEXTUREVIEW RESTORE/CLOSE RACE PASS:",
