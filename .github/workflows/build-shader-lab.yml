@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build40"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-dialog-textureview-combined-stress-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build41"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-lifecycle-race-stress-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -118,6 +118,18 @@ jobs:
           assert 'COMBINED TEXTUREVIEW RECOVERY PASS:' in plugin
           assert 'COMBINED DIALOG SHUTDOWN PASS:' in plugin
           assert 'DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS:' in plugin
+          assert 'def run_lifecycle_race_stress_test(self):' in plugin
+          assert 'def _run_lifecycle_race_stress_worker(self):' in plugin
+          assert 'class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):' in plugin
+          assert 'onActivityPaused' in plugin
+          assert 'onActivityResumed' in plugin
+          assert 'registerActivityLifecycleCallbacks' in plugin
+          assert 'unregisterActivityLifecycleCallbacks' in plugin
+          assert 'TEXTUREVIEW RESTORE/CLOSE RACE PASS:' in plugin
+          assert 'LIFECYCLE IMMEDIATE REOPEN PASS:' in plugin
+          assert 'ACTIVITY PAUSE/RESUME PASS:' in plugin
+          assert 'LIFECYCLE RACE STRESS PASS:' in plugin
+          assert 'Lifecycle Race Stress · Surface close/reopen + Activity pause/resume' in plugin
           assert 'def run_custom_shader_pipeline_validation(self):' in plugin
           assert 'def _run_custom_shader_pipeline_validation(self, inject_failure=False, release_busy=True):' in plugin
           assert 'custom.shader_lab.pipeline.invert' in plugin
@@ -204,8 +216,8 @@ jobs:
           assert "MULTI-PASS SURFACE RECOVERY REATTACH PASS:" in plugin
           assert "MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS:" in plugin
           assert "Multi-Pass Surface Recovery · 3 detach/reattach cycles" in plugin
-          assert "def run_texture_view_destroy_recreate_test(self):" in plugin
-          assert "def _run_texture_view_destroy_recreate_test_worker(self):" in plugin
+          assert "def run_texture_view_destroy_recreate_test(self, race_close_on_restore=False):" in plugin
+          assert "def _run_texture_view_destroy_recreate_test_worker(self, race_close_on_restore=False):" in plugin
           assert "surface_available_callback_count" in plugin
           assert "surface_destroy_callback_count" in plugin
           assert "TEXTUREVIEW DESTROY PASS:" in plugin
@@ -288,7 +300,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build40
+          name: ChatWallShaderLab-0.3.0-custom-shader-build41
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
