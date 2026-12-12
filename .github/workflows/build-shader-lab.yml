@@ -191,7 +191,7 @@ jobs:
           assert 'target_cleanup_verified' in plugin
           assert 'MULTI-PASS SHADER COMPOSITION EXTENDED SOAK PASS:' in plugin
           assert 'Multi-Pass Extended Soak · 24 cycles / 4 sizes' in plugin
-          assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True):' in plugin
+          assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None):' in plugin
           assert 'release_busy=False' in plugin
           assert 'MULTI-PASS SHADER COMPOSITION SOAK PASS:' in plugin
           assert 'cycles = 12' in plugin
