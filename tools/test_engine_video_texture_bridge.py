@@ -61,6 +61,7 @@ def main() -> None:
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete")
     require(native_core,
+        'constexpr char kVersion[] = "0.36.9-video-texture-bridge-build2";',
         "kMaxSessionVideoSources = 2", "videoSources",
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete", "copyExternalTextureToRenderTarget")
