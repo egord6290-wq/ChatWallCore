@@ -14,6 +14,7 @@
 #include <new>
 
 namespace {
+constexpr GLenum kGlShadingLanguageVersion = 0x8B8C;
 std::atomic<uint64_t> gNextShaderContextGeneration{1};
 }
 
@@ -30,7 +31,7 @@ bool WlcGlesRendererSession::initialize(
     }
     context_ = context;
     const GLubyte* version = glGetString(GL_VERSION);
-    const GLubyte* shadingLanguage = glGetString(GL_SHADING_LANGUAGE_VERSION);
+    const GLubyte* shadingLanguage = glGetString(kGlShadingLanguageVersion);
     std::snprintf(glVersion_, sizeof(glVersion_), "%s",
             version == nullptr ? "unavailable" : reinterpret_cast<const char*>(version));
     std::snprintf(glslVersion_, sizeof(glslVersion_), "%s",
