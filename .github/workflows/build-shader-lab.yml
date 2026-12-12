@@ -159,6 +159,8 @@ jobs:
           assert "def _run_custom_shader_profile_probe(self):" in plugin
           assert "GLES PROFILE PROBE PASS:" in plugin
           assert "GLES2_marker=red_channel GLES3_marker=green_channel" in plugin
+          assert "_PROFILE_PROBE_GLES2_SOURCE" in plugin
+          assert "_PROFILE_PROBE_GLES3_SOURCE" in plugin
           assert "active_profile=visual_confirmation_required" in plugin
           assert "def run_gles2_only_profile_probe(self):" in plugin
           assert "GLES2 GLSL ES 1.00 PBUFFER PASS:" in plugin
