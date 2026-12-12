@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.3-library-selector-build1"',
-    '__build_marker__ = "20261212-live-library-selector-001"',
+    '__version__ = "0.6.4-chat-action-menu-build1"',
+    '__build_marker__ = "20261212-chat-action-menu-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -36,6 +36,11 @@ REQUIRED_SOURCE = (
     "def handle_click(view)",
     "class _SourcePickerDialogClick",
     "def _show_media_source_selector",
+    "def _register_chat_menu_item",
+    "MenuItemType.CHAT_ACTION_MENU",
+    "def open_chat_menu",
+    "def _show_action_menu",
+    "Импортировать и назначить этому чату",
     "selected_media_source_id_v1",
     '"last_dialog": self.last_dialog',
     "Назначить выбранное изображение глобально",
@@ -517,7 +522,8 @@ def main() -> None:
     test_settings_action_callbacks(plugin)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
-        "_seed_current_chat", "create_settings", "on_plugin_unload",
+        "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
+        "_show_action_menu", "create_settings", "on_plugin_unload",
     }.issubset(plugin_methods):
         raise SystemExit("Plugin lifecycle integration is incomplete")
 
