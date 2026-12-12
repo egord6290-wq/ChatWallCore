@@ -71,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.12-fullscreen-hook-diagnostics-build1"
-__build_marker__ = "20261213-fullscreen-hook-diagnostics-001"
+__version__ = "0.6.13-round-video-hierarchy-diagnostics-build1"
+__build_marker__ = "20261213-round-video-hierarchy-diagnostics-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -666,6 +666,19 @@ class _PhotoViewerFullscreenHook(MethodHook):
             self.plugin._on_photo_viewer_fullscreen_state(param, self.event)
         except Exception as error:
             self.plugin.log_exception("PhotoViewer fullscreen after " + self.event, error)
+
+
+class _RoundVideoDiagnosticRunnable(dynamic_proxy(jclass("java.lang.Runnable"))):
+    """Main-thread polling callback for read-only round-video diagnostics."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def run(self):
+        if self.plugin._unloading:
+            return
+        self.plugin._poll_round_video_diagnostics()
 
 
 class _MediaPickerResultHook(MethodHook):
@@ -1370,6 +1383,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.source_catalog = None
         self._surface_hosts = {}
         self._fullscreen_video_active = False
+        self._round_diag_handler = None
+        self._round_diag_callback = None
+        self._round_diag_last_signature = None
+        self._round_diag_poll_count = 0
         self._source_picker_callback = None
         self._pending_assignment_target = None
         self._last_picker_result_signature = None
@@ -1508,6 +1525,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._install_photo_viewer_hooks()
         self._register_chat_menu_item()
         self._seed_current_chat()
+        self._start_round_video_diagnostics()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
 
     def refresh_engine_runtime(self):
@@ -2110,6 +2128,182 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         ))
 
     @staticmethod
+    def _start_round_video_diagnostics(self):
+        """Start read-only MediaController/View hierarchy sampling on Android's main thread."""
+        try:
+            Handler = jclass("android.os.Handler")
+            Looper = jclass("android.os.Looper")
+            self._round_diag_handler = Handler(Looper.getMainLooper())
+            self._round_diag_callback = _RoundVideoDiagnosticRunnable(self)
+            self._round_diag_last_signature = None
+            self._round_diag_poll_count = 0
+            self._round_diag_handler.postDelayed(self._round_diag_callback, 250)
+            self._hook_status["roundVideoHierarchy"] = True
+            self.log("Round-video hierarchy diagnostics started: interval=250ms mode=read-only")
+            return True
+        except Exception as error:
+            self._hook_status["roundVideoHierarchy"] = False
+            self.log_exception("Round-video hierarchy diagnostics start failed", error)
+            return False
+
+    def _stop_round_video_diagnostics(self):
+        handler = self._round_diag_handler
+        callback = self._round_diag_callback
+        self._round_diag_handler = None
+        self._round_diag_callback = None
+        if handler is not None and callback is not None:
+            try:
+                handler.removeCallbacks(callback)
+            except Exception as error:
+                self.log("Round-video diagnostics callback cleanup failed: " + str(error))
+        self._round_diag_last_signature = None
+
+    @staticmethod
+    def _round_diag_class_name(view):
+        try:
+            return str(view.getClass().getName()).rsplit(".", 1)[-1]
+        except Exception:
+            return "class-unavailable"
+
+    @staticmethod
+    def _round_diag_field(fragment, field_name):
+        current = fragment.getClass()
+        while current is not None:
+            try:
+                field = current.getDeclaredField(field_name)
+                field.setAccessible(True)
+                return field.get(fragment)
+            except Exception:
+                try:
+                    current = current.getSuperclass()
+                except Exception:
+                    current = None
+        return None
+
+    def _round_diag_media_state(self, fragment):
+        try:
+            controller_class = jclass("org.telegram.messenger.MediaController")
+            controller = controller_class.getInstance()
+            message = controller.getPlayingMessageObject() if controller is not None else None
+            if message is None:
+                return "message=null round=false dialog=null"
+            try:
+                round_video = bool(message.isRoundVideo())
+            except Exception as error:
+                round_video = "query-error:" + str(error)
+            try:
+                playing_dialog = int(message.getDialogId())
+            except Exception:
+                playing_dialog = "unknown"
+            try:
+                message_class = str(message.getClass().getName())
+            except Exception:
+                message_class = "class-unavailable"
+            try:
+                current_dialog = int(fragment.getDialogId())
+            except Exception:
+                current_dialog = "unknown"
+            return "message=%s round=%s dialog=%s chat=%s matches=%s" % (
+                message_class, str(round_video), str(playing_dialog),
+                str(current_dialog),
+                str(playing_dialog == current_dialog) if isinstance(playing_dialog, int) and isinstance(current_dialog, int) else "unknown",
+            )
+        except Exception as error:
+            return "query-error=" + str(error)
+
+    def _round_diag_hierarchy(self, fragment):
+        host = None
+        try:
+            dialog_id = int(fragment.getDialogId())
+            host = self._surface_hosts.get(dialog_id)
+        except Exception:
+            pass
+        if host is None or host.box is None:
+            return "host=missing", None
+
+        parent = host.parent
+        if parent is None:
+            return "parent=missing", None
+        try:
+            count = int(parent.getChildCount())
+            width, height = int(parent.getWidth()), int(parent.getHeight())
+            wallpaper_index = int(parent.indexOfChild(host.box))
+            background_index = -1
+            round_view = self._round_diag_field(fragment, "roundVideoContainer")
+            round_index = int(parent.indexOfChild(round_view)) if round_view is not None else -1
+            round_class = self._round_diag_class_name(round_view) if round_view is not None else "missing"
+            children = []
+            fallback_candidates = []
+            for index in range(count):
+                child = parent.getChildAt(index)
+                if child is None:
+                    children.append("%d:null" % index)
+                    continue
+                name = self._round_diag_class_name(child)
+                child_width, child_height = int(child.getWidth()), int(child.getHeight())
+                visibility = int(child.getVisibility())
+                if "BackgroundView" in name:
+                    background_index = index
+                if ("ChatActivity$" in name and child_width > 0
+                        and abs(child_width - child_height) <= 2
+                        and child_width >= width * 0.4 and visibility == 0):
+                    fallback_candidates.append("%s@%d:%dx%d" % (name, index, child_width, child_height))
+                children.append("%d:%s:v%d:%dx%d" % (
+                    index, name, visibility, child_width, child_height
+                ))
+            summary = (
+                "parent=%s:%dx%d children=%d wallpaper=%d background=%d "
+                "roundField=%s@%d fallbackCandidates=[%s] hierarchy=[%s]"
+            ) % (
+                self._round_diag_class_name(parent), width, height, count,
+                wallpaper_index, background_index, round_class, round_index,
+                ",".join(fallback_candidates), ";".join(children),
+            )
+            return summary, round_view
+        except Exception as error:
+            return "hierarchy-query-error=" + str(error), None
+
+    def _poll_round_video_diagnostics(self):
+        """Sample playback identity and the host's sibling ViewGroup; never mutates the hierarchy."""
+        handler = self._round_diag_handler
+        callback = self._round_diag_callback
+        if self._unloading or handler is None or callback is None:
+            return
+        try:
+            fragment = get_last_fragment()
+            if fragment is None or str(fragment.getClass().getSimpleName()) != "ChatActivity":
+                signature = "fragment=not-chat"
+                if signature != self._round_diag_last_signature:
+                    self._round_diag_last_signature = signature
+                    self.log("Round-video diagnostic state: " + signature)
+            else:
+                media = self._round_diag_media_state(fragment)
+                hierarchy, round_view = self._round_diag_hierarchy(fragment)
+                try:
+                    round_geometry = (
+                        "%s:%dx%d:%d,%d:visibility=%d" % (
+                            self._round_diag_class_name(round_view),
+                            int(round_view.getWidth()), int(round_view.getHeight()),
+                            int(round_view.getLeft()), int(round_view.getTop()),
+                            int(round_view.getVisibility()),
+                        ) if round_view is not None else "missing"
+                    )
+                except Exception as error:
+                    round_geometry = "geometry-error:" + str(error)
+                signature = "media={" + media + "} roundGeometry={" + round_geometry + "} " + hierarchy
+                if signature != self._round_diag_last_signature:
+                    self._round_diag_last_signature = signature
+                    self.log("Round-video diagnostic state changed: " + signature)
+            self._round_diag_poll_count += 1
+        except Exception as error:
+            self.log_exception("Round-video diagnostic poll failed", error)
+        finally:
+            if not self._unloading and self._round_diag_handler is handler:
+                try:
+                    handler.postDelayed(callback, 250)
+                except Exception as error:
+                    self.log("Round-video diagnostics reschedule failed: " + str(error))
+
     def _fragment_key(fragment):
         return int(jclass("java.lang.System").identityHashCode(fragment))
 
@@ -2695,6 +2889,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._unloading = True
+        self._stop_round_video_diagnostics()
         with self._import_lock:
             self._import_generation += 1
         self.chat_registry.clear()
