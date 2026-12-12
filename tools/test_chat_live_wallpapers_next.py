@@ -789,8 +789,9 @@ def test_round_video_hierarchy_diagnostics_contract(source):
     for forbidden in ("addView(", "removeView(", "detachViewFromParent", "attachViewToParent", "setAlpha(", "setVisibility("):
         if forbidden in hierarchy or forbidden in poll:
             raise AssertionError("Diagnostic-only observer must not mutate view hierarchy/visibility: " + forbidden)
-    if "Round-video diagnostic state changed:" not in poll or "postDelayed(callback, 250)" not in poll:
-        raise AssertionError("Round-video diagnostic must log state transitions and continue sampling")
+    if ("Round-video diagnostic state changed:" not in poll
+            or "postDelayed(callback, 100 if active else 250)" not in poll):
+        raise AssertionError("Round-video diagnostic must log transitions and sample faster during playback")
     print("PASS: read-only MediaController and roundVideoContainer/ViewGroup diagnostics are lifecycle-bound.")
 
 
