@@ -222,3 +222,10 @@ The standalone StressTest consumer provides an additive `Lifecycle + Texture Soa
 The compact summary uses the recorded suite name for every Lifecycle Soak entry, so the combined mode is shown as `Lifecycle + Texture Soak` rather than the standalone `Lifecycle Soak`; failure labels use the same recorded suite name. This is report-only and does not change suite execution or counters.
 
 For `Lifecycle + Texture Soak`, each calibration-frame verification after Surface rebind and renderer recreation allows up to two explicit redraw retries when TextureView reports a frame whose sampled pixels do not match the newly uploaded calibration Bitmap. Every retry re-arms pixel verification and submits a fresh Engine frame; the suite still fails if the output remains mismatched. This handles a possible stale TextureView buffer/update callback without relaxing the pixel-match threshold or treating a failed sample as success.
+
+
+### 4.2 Deterministic host test for StressTest recovery orchestration
+
+The production Python method `StressTestSession._recover_egl_session` is executed directly by `tools/test_chatwall_stress_egl_recovery_host.py`. The test extracts that method from the plugin source with Python AST and supplies a deterministic fake Runtime API, Surface, and visual-verification boundary. It covers both Engine terminal states (`SESSION_CONTEXT_LOST` and `SESSION_SURFACE_LOST`), successful replacement-session recovery, stale-texture discard, CPU Bitmap upload, READY-state gating, frame/visual verification, ambiguous and confirmed detach after a zero recovery result, texture creation/upload failures, and visual verification failure. The test is part of the StressTest package CI and does not import Android classes or call EGL/GLES.
+
+This proves the Python recovery orchestration and its failure/ownership handling against a controlled API contract. It does **not** simulate an EGL driver reset, validate Java Future/JNI/native behavior, or replace the separate Native host EGL stub test (PR #140) and real-device driver-event validation. The Runtime API bridge remains covered by its existing cross-layer static contract guard.
