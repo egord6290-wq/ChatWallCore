@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build25"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-gles2-only-probe-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build26"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-gles2-context-info-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -163,6 +163,9 @@ jobs:
           assert "def run_gles2_only_profile_probe(self):" in plugin
           assert "GLES2-ONLY PROFILE PROBE PASS:" in plugin
           assert "attach_surface_gles2_diagnostic" in plugin
+          assert '"get_gles_context_info"' in plugin
+          assert "GLES2-only actual context:" in plugin
+          assert "actual_shader_profile=GLES2" in plugin
           assert "GLES2-only Probe · forced red" in plugin
           assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
           assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True):' in plugin
@@ -218,7 +221,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build25
+          name: ChatWallShaderLab-0.3.0-custom-shader-build26
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
