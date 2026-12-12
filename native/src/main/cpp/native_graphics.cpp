@@ -27,7 +27,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.5-forced-gles2-diagnostic-build1";
+constexpr char kVersion[] = "0.36.6-gles-context-info-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
