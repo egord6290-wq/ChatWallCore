@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build36"
-__build_marker__ = "20261213-shader-lab-multipass-surface-recovery-001"
+__version__ = "0.3.0-custom-shader-build37"
+__build_marker__ = "20261213-shader-lab-textureview-destroy-recreate-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -281,6 +281,8 @@ class ShaderLabSession(object):
         self.effect = "normal"
         self.closed = False
         self.surface_ready = threading.Event()
+        self.surface_available_callback_count = 0
+        self.surface_destroy_callback_count = 0
         self.shutdown_complete = threading.Event()
         self.worker_stopped = threading.Event()
         self.lock = threading.RLock()
@@ -379,6 +381,8 @@ class ShaderLabSession(object):
         return bitmap
 
     def on_surface_available(self, surface_texture, width, height):
+        with self.lock:
+            self.surface_available_callback_count += 1
         self.log("Surface available: %dx%d" % (int(width), int(height)))
         self.enqueue(self._attach_and_render, surface_texture, int(width), int(height))
 
@@ -394,6 +398,8 @@ class ShaderLabSession(object):
             self.enqueue(self._render)
 
     def on_surface_destroyed(self):
+        with self.lock:
+            self.surface_destroy_callback_count += 1
         self.log("Surface destroyed callback")
         completed = threading.Event()
         with self.lock:
@@ -1880,6 +1886,220 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.texture_benchmark_running = False
             if not completed:
                 self.log("SHADER LIFECYCLE & STABILITY INCOMPLETE: inspect the first ERROR above")
+
+    def run_texture_view_destroy_recreate_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        threading.Thread(target=self._run_texture_view_destroy_recreate_test_worker,
+                         name="ShaderLabTextureViewLifecycle", daemon=True).start()
+
+    def _run_texture_view_destroy_recreate_test_worker(self):
+        cycles = 3
+        renderer_id = int(self.renderer_id)
+        original_effect = self.effect
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_shader_was_registered = self.custom_shader_id > 0
+        completed_cycles = 0
+        completed = False
+        cleanup_ok = True
+        slot = {"parent": None, "index": 0, "params": None, "context": None}
+
+        if (self.session_id <= 0 or self.texture_id <= 0
+                or self.surface_texture is None or self.texture_view is None):
+            with self.lock:
+                self.texture_benchmark_running = False
+            self.log("TEXTUREVIEW DESTROY / RECREATE SKIPPED: active TextureView Surface is required")
+            return
+        if self.pipeline_output_target_id > 0 or original_effect == "pipeline_preview":
+            with self.lock:
+                self.texture_benchmark_running = False
+            self.log("TEXTUREVIEW DESTROY / RECREATE SKIPPED: close/reset the existing Pipeline Preview first; user preview will not be overwritten")
+            self.set_status("TextureView Lifecycle · skipped (active Pipeline Preview)")
+            return
+
+        self.log("TEXTUREVIEW DESTROY / RECREATE STARTED: cycles=%d renderer_id=%d initial_session=%d" %
+                 (cycles, renderer_id, self.session_id))
+
+        def install_replacement_view():
+            TextureView = _J("android.view.TextureView")
+            parent = slot["parent"]
+            if parent is None:
+                raise RuntimeError("TextureView parent is unavailable for recovery")
+            view = TextureView(slot["context"])
+            view.setOpaque(True)
+            view.setSurfaceTextureListener(self.texture_callbacks)
+            parent.addView(view, int(slot["index"]), slot["params"])
+            self.texture_view = view
+            self.log("Replacement TextureView inserted at original child index=%d" %
+                     int(slot["index"]))
+
+        def wait_until(predicate, timeout, description):
+            deadline = time.time() + float(timeout)
+            while time.time() < deadline:
+                if predicate():
+                    return
+                if self.closed:
+                    raise RuntimeError("Shader Lab session closed while waiting for " + description)
+                time.sleep(0.02)
+            raise RuntimeError("Timed out waiting for " + description)
+
+        try:
+            with self.lock:
+                self.effect = "custom_shader"
+            shader_ready = threading.Event()
+            shader_errors = []
+
+            def prepare_active_shader():
+                try:
+                    self._render()
+                    if self.custom_shader_id <= 0 or self.custom_shader_target_id <= 0:
+                        raise RuntimeError("Active shader resources were not created before TextureView destruction")
+                except Exception as error:
+                    shader_errors.append(error)
+                finally:
+                    shader_ready.set()
+
+            self.enqueue(prepare_active_shader)
+            if not shader_ready.wait(15.0):
+                raise RuntimeError("Active shader baseline timed out")
+            if shader_errors:
+                raise shader_errors[0]
+            expected_amount = float(self.custom_shader_amount)
+            baseline_executions = int(self.custom_shader_execution_count)
+            self.log("TEXTUREVIEW ACTIVE SHADER BASELINE PASS: shader_id=%d revision=%d amount=%.2f target=%d" %
+                     (self.custom_shader_id, self.custom_shader_revision,
+                      expected_amount, self.custom_shader_target_id))
+
+            for cycle in range(1, cycles + 1):
+                old_view = self.texture_view
+                old_surface_texture = self.surface_texture
+                old_surface_identity = int(_J("java.lang.System").identityHashCode(old_surface_texture))
+                old_session_id = int(self.session_id)
+                old_source_texture_id = int(self.texture_id)
+                destroy_count = int(self.surface_destroy_callback_count)
+                if old_view is None or old_surface_texture is None or old_session_id <= 0:
+                    raise RuntimeError("TextureView cycle began without a live View/Surface/session")
+
+                self.surface_ready.clear()
+                self.log("TEXTUREVIEW DESTROY BEGIN: cycle=%d/%d session=%d source_texture=%d surface_identity=%d" %
+                         (cycle, cycles, old_session_id, old_source_texture_id,
+                          old_surface_identity))
+
+                removed = []
+                def remove_current_view():
+                    parent = old_view.getParent()
+                    if parent is None:
+                        raise RuntimeError("Current TextureView has no parent")
+                    index = int(parent.indexOfChild(old_view))
+                    if index < 0:
+                        raise RuntimeError("Current TextureView is not attached to its parent")
+                    params = old_view.getLayoutParams()
+                    context = old_view.getContext()
+                    parent.removeView(old_view)
+                    self.texture_view = None
+                    slot.update({"parent": parent, "index": index,
+                                 "params": params, "context": context})
+                    removed.append(True)
+
+                self.plugin._session_stress_ui_call(remove_current_view, timeout=12.0)
+                if not removed:
+                    raise RuntimeError("TextureView removal did not complete")
+                wait_until(lambda: (
+                    self.surface_destroy_callback_count > destroy_count
+                    and self.session_id == 0
+                    and self.texture_id == 0
+                    and self.surface_texture is None
+                ), 12.0, "platform SurfaceTexture destruction and EGL detach")
+
+                if (self.renderer_id != renderer_id or self.custom_shader_id != 0
+                        or self.custom_shader_target_id != 0):
+                    raise RuntimeError("TextureView destruction did not clear session GPU/shader handles")
+                self.log("TEXTUREVIEW DESTROY PASS: cycle=%d callback=true egl_detached=true session_handles_cleared=true renderer_id=%d" %
+                         (cycle, renderer_id))
+
+                available_count = int(self.surface_available_callback_count)
+                self.plugin._session_stress_ui_call(install_replacement_view, timeout=12.0)
+                if not self.surface_ready.wait(20.0):
+                    raise RuntimeError("Replacement TextureView did not attach and present a frame")
+                wait_until(lambda: self.surface_available_callback_count > available_count,
+                           2.0, "replacement TextureView availability callback")
+
+                new_surface_texture = self.surface_texture
+                if new_surface_texture is None:
+                    raise RuntimeError("Replacement TextureView has no SurfaceTexture")
+                new_surface_identity = int(_J("java.lang.System").identityHashCode(new_surface_texture))
+                new_session_id = int(self.session_id)
+                new_source_texture_id = int(self.texture_id)
+                if new_surface_identity == old_surface_identity:
+                    raise RuntimeError("Replacement TextureView reused the destroyed SurfaceTexture identity")
+                if new_session_id <= 0 or new_session_id == old_session_id:
+                    raise RuntimeError("Replacement TextureView did not create a fresh Engine session")
+                if self.renderer_id != renderer_id or new_source_texture_id <= 0:
+                    raise RuntimeError("Renderer identity/source texture was not restored after TextureView recreation")
+                if (self.custom_shader_id <= 0 or self.custom_shader_target_id <= 0
+                        or self.custom_shader_execution_count <= baseline_executions):
+                    raise RuntimeError("Active custom shader was not re-registered and executed after TextureView recreation")
+                if abs(float(self.custom_shader_last_executed_amount) - expected_amount) > 0.0001:
+                    raise RuntimeError("Custom shader parameter changed during TextureView recreation")
+
+                baseline_executions = int(self.custom_shader_execution_count)
+                completed_cycles += 1
+                self.log("TEXTUREVIEW RECREATE PASS: cycle=%d/%d old_session=%d new_session=%d renderer_id=%d old_surface_identity=%d new_surface_identity=%d old_source=%d new_source=%d active_shader_recreated=true frame_presented=true" %
+                         (cycle, cycles, old_session_id, new_session_id, renderer_id,
+                          old_surface_identity, new_surface_identity,
+                          old_source_texture_id, new_source_texture_id))
+
+            completed = True
+        except Exception as error:
+            self.plugin.log_exception("TextureView Destroy / Recreate FAILED", error)
+        finally:
+            if not self.closed and self.session_id <= 0 and slot["parent"] is not None:
+                try:
+                    self.plugin._session_stress_ui_call(install_replacement_view, timeout=12.0)
+                    self.surface_ready.wait(20.0)
+                except Exception as recovery_error:
+                    cleanup_ok = False
+                    self.log("WARNING: TextureView recovery after failed test could not restore a live Surface: " + str(recovery_error))
+
+            self.custom_shader_gles2_source = original_sources[0]
+            self.custom_shader_gles3_source = original_sources[1]
+            self.custom_shader_amount = original_amount
+            if self.session_id > 0 and not self.closed:
+                try:
+                    with self.lock:
+                        self.effect = original_effect
+                    if original_effect == "custom_shader" or original_shader_was_registered:
+                        if self.custom_shader_id <= 0 and not self._register_custom_shader_worker():
+                            raise RuntimeError("Unable to restore the original custom shader registration")
+                    self._render()
+                except Exception as restore_error:
+                    cleanup_ok = False
+                    self.log("WARNING: TextureView lifecycle state restoration failed: " + str(restore_error))
+            else:
+                cleanup_ok = False
+
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("TEXTUREVIEW DESTROY / RECREATE INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
+                         (completed_cycles, cycles))
+            if not cleanup_ok:
+                self.log("TEXTUREVIEW DESTROY / RECREATE CLEANUP WARNING: live Surface/state restoration was not fully confirmed")
+
+        if completed and cleanup_ok:
+            self.log("SHADER LAB TEXTUREVIEW DESTROY / RECREATE PASS: cycles=%d renderer_stable=true new_surface_textures=true fresh_sessions=true source_reuploaded=true active_shader_recreated=true frames_presented=true state_restored=true" %
+                     completed_cycles)
+            self.set_status("TextureView Destroy / Recreate · PASS")
+        elif completed:
+            self.log("SHADER LAB TEXTUREVIEW DESTROY / RECREATE INCOMPLETE: cycles_passed=%d cleanup_failed=true" %
+                     completed_cycles)
+            self.set_status("TextureView Destroy / Recreate · CLEANUP WARNING")
+        else:
+            self.set_status("TextureView Destroy / Recreate · FAIL")
 
     def run_custom_shader_surface_resize_reattach_test(self):
         with self.lock:
@@ -4612,6 +4832,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
+            add_custom_button(custom_shader_actions_surface_lifecycle, "TextureView Destroy / Recreate · 3 cycles", session.run_texture_view_destroy_recreate_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
             custom_shader_controls.addView(custom_shader_actions_primary, LayoutParams(-1, -2))
             custom_shader_controls.addView(custom_shader_actions_secondary, LayoutParams(-1, -2))
