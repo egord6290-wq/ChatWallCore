@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build30"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-profile-branch-gate-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build31"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-profile-gate-classifier-fix-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -167,6 +167,7 @@ jobs:
           assert "def run_custom_shader_profile_branch_gate(self):" in plugin
           assert "def _run_custom_shader_profile_branch_gate(self):" in plugin
           assert "GLES PROFILE BRANCH GATE PASS:" in plugin
+          assert 'if "compil" not in diagnostic and "link" not in diagnostic:' in plugin
           assert "exclusive_source_execution=true opposite_source_rejected=true" in plugin
           assert "GLES Profile Branch Gate · exclusive source" in plugin
           assert "def _run_isolated_glsl100_pbuffer_probe(self):" in plugin
