@@ -31,14 +31,14 @@ This is an integration probe, not a production wallpaper plugin and not a replac
 2. Open Shader Lab and leave its preview active.
 3. Enable ChatWall Test Consumer and open its settings window.
 4. Wait for ATTACH PASS, then run 120 кадров.
-5. Confirm the test preview updates while Shader Lab remains active and responsive.
+5. Confirm the Test Consumer's own checker texture is visible and the Shader Lab remains active and responsive behind it.
 6. Close the Test Consumer window. Confirm Shader Lab preview still works.
 7. Disable/unload only ChatWall Test Consumer. Confirm Shader Lab remains active.
 8. Send the Test Consumer QUICK SUMMARY and cleanup log lines.
 
 ## What PASS means
 
-A PASS confirms that this consumer's own Runtime API calls, renderer/session lifecycle, 120 frame presentations and READY-state checks completed while the external consumer was intended to remain active.
+A PASS confirms that this consumer's own Runtime API calls, private texture allocation/upload/draw, renderer/session lifecycle, 120 frame presentations and READY-state checks completed while the external consumer was intended to remain active.
 
 It does not prove that the external consumer was introspected, that all process-global GPU/native resources are isolated, or that Android driver-level failures cannot occur. The final external-consumer continuity assertion must be observed on the device.
 
