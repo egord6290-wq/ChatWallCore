@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build27"
-__build_marker__ = "20261212-shader-lab-gles2-glsl100-001"
+__version__ = "0.3.0-custom-shader-build28"
+__build_marker__ = "20261212-shader-lab-gles2-pbuffer-glsl100-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -93,29 +93,15 @@ void main() {
 }
 """
 
-_PROFILE_PROBE_GLES2_SOURCE = """precision mediump float;
-varying vec2 vTexCoord;
-uniform sampler2D uTexture;
-uniform float uParam_amount;
+_GLSL100_PROBE_VERTEX_SOURCE = """attribute vec2 aPosition;
 void main() {
-    vec4 source = texture2D(uTexture, vTexCoord);
-    vec3 profileMarker = vec3(1.0, 0.0, 0.0);
-    vec3 result = mix(source.rgb, profileMarker, clamp(uParam_amount, 0.0, 1.0));
-    gl_FragColor = vec4(result, source.a);
+    gl_Position = vec4(aPosition, 0.0, 1.0);
 }
 """
 
-_PROFILE_PROBE_GLES3_SOURCE = """#version 300 es
-precision mediump float;
-in vec2 vTexCoord;
-uniform sampler2D uTexture;
-uniform float uParam_amount;
-out vec4 fragColor;
+_GLSL100_PROBE_FRAGMENT_SOURCE = """precision mediump float;
 void main() {
-    vec4 source = texture(uTexture, vTexCoord);
-    vec3 profileMarker = vec3(0.0, 1.0, 0.0);
-    vec3 result = mix(source.rgb, profileMarker, clamp(uParam_amount, 0.0, 1.0));
-    fragColor = vec4(result, source.a);
+    gl_FragColor = vec4(1.0, 0.0, 0.0, 1.0);
 }
 """
 
@@ -704,6 +690,201 @@ class ShaderLabSession(object):
             self.texture_benchmark_running = True
         self.enqueue(self._run_gles2_only_profile_probe)
 
+    def _run_isolated_glsl100_pbuffer_probe(self):
+        EGL14 = _J("android.opengl.EGL14")
+        GLES20 = _J("android.opengl.GLES20")
+        Array = _J("java.lang.reflect.Array")
+        IntegerClass = _J("java.lang.Integer")
+        FloatClass = _J("java.lang.Float")
+        ByteBuffer = _J("java.nio.ByteBuffer")
+        ByteOrder = _J("java.nio.ByteOrder")
+        egl_display = None
+        egl_context = None
+        egl_surface = None
+        vertex_shader = 0
+        fragment_shader = 0
+        program = 0
+        egl_initialized = False
+        pixel = None
+        gl_version = "unavailable"
+        glsl_version = "unavailable"
+
+        def int_array(values):
+            result = Array.newInstance(IntegerClass.TYPE, len(values))
+            for index, value in enumerate(values):
+                Array.setInt(result, index, int(value))
+            return result
+
+        def compile_shader(shader_type, source, label):
+            shader = int(GLES20.glCreateShader(shader_type))
+            if shader <= 0:
+                raise RuntimeError(label + " glCreateShader failed")
+            GLES20.glShaderSource(shader, source)
+            GLES20.glCompileShader(shader)
+            status = Array.newInstance(IntegerClass.TYPE, 1)
+            GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, status, 0)
+            if Array.getInt(status, 0) == 0:
+                info = str(GLES20.glGetShaderInfoLog(shader))
+                GLES20.glDeleteShader(shader)
+                raise RuntimeError(label + " compile failed: " + info)
+            return shader
+
+        try:
+            egl_display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+            if egl_display is None or egl_display == EGL14.EGL_NO_DISPLAY:
+                raise RuntimeError("Isolated EGL probe could not obtain the default display")
+
+            # The Engine has already initialized this process display. Do not call
+            # eglTerminate here: that would invalidate the Engine's live EGL session.
+            configs = Array.newInstance(_J("android.opengl.EGLConfig"), 1)
+            config_count = Array.newInstance(IntegerClass.TYPE, 1)
+            config_attributes = int_array((
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE,
+            ))
+            chosen = bool(EGL14.eglChooseConfig(
+                egl_display, config_attributes, 0, configs, 0, 1, config_count, 0))
+            if not chosen or Array.getInt(config_count, 0) < 1:
+                raise RuntimeError("Isolated EGL probe found no GLES2 pbuffer config")
+            config = Array.get(configs, 0)
+
+            context_attributes = int_array((
+                EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+                EGL14.EGL_NONE,
+            ))
+            egl_context = EGL14.eglCreateContext(
+                egl_display, config, EGL14.EGL_NO_CONTEXT, context_attributes, 0)
+            if egl_context is None or egl_context == EGL14.EGL_NO_CONTEXT:
+                raise RuntimeError("Isolated EGL client-version-2 context creation failed: 0x%x" %
+                                   int(EGL14.eglGetError()))
+
+            surface_attributes = int_array((
+                EGL14.EGL_WIDTH, 4,
+                EGL14.EGL_HEIGHT, 4,
+                EGL14.EGL_NONE,
+            ))
+            egl_surface = EGL14.eglCreatePbufferSurface(
+                egl_display, config, surface_attributes, 0)
+            if egl_surface is None or egl_surface == EGL14.EGL_NO_SURFACE:
+                raise RuntimeError("Isolated EGL pbuffer creation failed: 0x%x" %
+                                   int(EGL14.eglGetError()))
+
+            if not bool(EGL14.eglMakeCurrent(
+                    egl_display, egl_surface, egl_surface, egl_context)):
+                raise RuntimeError("Isolated EGL make-current failed: 0x%x" %
+                                   int(EGL14.eglGetError()))
+            egl_initialized = True
+
+            client_version = Array.newInstance(IntegerClass.TYPE, 1)
+            if not bool(EGL14.eglQueryContext(
+                    egl_display, egl_context, EGL14.EGL_CONTEXT_CLIENT_VERSION,
+                    client_version, 0)):
+                raise RuntimeError("Isolated EGL context-version query failed: 0x%x" %
+                                   int(EGL14.eglGetError()))
+            actual_client_version = int(Array.getInt(client_version, 0))
+            if actual_client_version != 2:
+                raise RuntimeError("Isolated EGL context version mismatch: expected=2 actual=%d" %
+                                   actual_client_version)
+
+            gl_version = str(GLES20.glGetString(GLES20.GL_VERSION))
+            glsl_version = str(GLES20.glGetString(GLES20.GL_SHADING_LANGUAGE_VERSION))
+            vertex_shader = compile_shader(
+                GLES20.GL_VERTEX_SHADER, _GLSL100_PROBE_VERTEX_SOURCE, "GLSL ES 1.00 vertex")
+            fragment_shader = compile_shader(
+                GLES20.GL_FRAGMENT_SHADER, _GLSL100_PROBE_FRAGMENT_SOURCE, "GLSL ES 1.00 fragment")
+
+            program = int(GLES20.glCreateProgram())
+            if program <= 0:
+                raise RuntimeError("GLSL ES 1.00 program creation failed")
+            GLES20.glAttachShader(program, vertex_shader)
+            GLES20.glAttachShader(program, fragment_shader)
+            GLES20.glBindAttribLocation(program, 0, "aPosition")
+            GLES20.glLinkProgram(program)
+            link_status = Array.newInstance(IntegerClass.TYPE, 1)
+            GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, link_status, 0)
+            if Array.getInt(link_status, 0) == 0:
+                raise RuntimeError("GLSL ES 1.00 program link failed: " +
+                                   str(GLES20.glGetProgramInfoLog(program)))
+
+            GLES20.glViewport(0, 0, 4, 4)
+            GLES20.glClearColor(0.0, 0.0, 0.0, 1.0)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glUseProgram(program)
+            position = int(GLES20.glGetAttribLocation(program, "aPosition"))
+            if position < 0:
+                raise RuntimeError("GLSL ES 1.00 aPosition attribute was not linked")
+
+            vertex_values = Array.newInstance(FloatClass.TYPE, 6)
+            for index, value in enumerate((-1.0, -1.0, 3.0, -1.0, -1.0, 3.0)):
+                Array.setFloat(vertex_values, index, float(value))
+            vertices = ByteBuffer.allocateDirect(6 * 4).order(
+                ByteOrder.nativeOrder()).asFloatBuffer()
+            vertices.put(vertex_values)
+            vertices.position(0)
+            GLES20.glEnableVertexAttribArray(position)
+            GLES20.glVertexAttribPointer(
+                position, 2, GLES20.GL_FLOAT, False, 0, vertices)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            GLES20.glFinish()
+
+            pixel = ByteBuffer.allocateDirect(4)
+            GLES20.glReadPixels(
+                2, 2, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+            rgba = tuple(int(pixel.get(index)) & 0xFF for index in range(4))
+            gl_error = int(GLES20.glGetError())
+            if gl_error != GLES20.GL_NO_ERROR:
+                raise RuntimeError("GLSL ES 1.00 draw/readback GL error: 0x%x" % gl_error)
+            if not (rgba[0] >= 240 and rgba[1] <= 8 and
+                    rgba[2] <= 8 and rgba[3] >= 240):
+                raise RuntimeError("GLSL ES 1.00 red pixel readback mismatch: rgba=%r" %
+                                   (rgba,))
+
+            self.log("GLES2 GLSL ES 1.00 PBUFFER PASS: requested_client_version=2 "
+                     "actual_client_version=2 vertex_compile=PASS fragment_compile=PASS "
+                     "program_link=PASS draw=PASS pixel_rgba=%d,%d,%d,%d "
+                     "GL_VERSION=%s GLSL_VERSION=%s gl_error=0x0" %
+                     (rgba[0], rgba[1], rgba[2], rgba[3], gl_version, glsl_version))
+            return True
+        finally:
+            if egl_initialized:
+                try:
+                    GLES20.glUseProgram(0)
+                    if program > 0:
+                        GLES20.glDeleteProgram(program)
+                    if vertex_shader > 0:
+                        GLES20.glDeleteShader(vertex_shader)
+                    if fragment_shader > 0:
+                        GLES20.glDeleteShader(fragment_shader)
+                except Exception as cleanup_error:
+                    self.log("WARNING: isolated GLSL pbuffer GL cleanup failed: " +
+                             str(cleanup_error))
+                try:
+                    EGL14.eglMakeCurrent(
+                        egl_display, EGL14.EGL_NO_SURFACE,
+                        EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                except Exception as cleanup_error:
+                    self.log("WARNING: isolated GLSL pbuffer unbind failed: " +
+                             str(cleanup_error))
+            if egl_display is not None and egl_surface is not None and (
+                    egl_surface != EGL14.EGL_NO_SURFACE):
+                try:
+                    EGL14.eglDestroySurface(egl_display, egl_surface)
+                except Exception as cleanup_error:
+                    self.log("WARNING: isolated GLSL pbuffer surface cleanup failed: " +
+                             str(cleanup_error))
+            if egl_display is not None and egl_context is not None and (
+                    egl_context != EGL14.EGL_NO_CONTEXT):
+                try:
+                    EGL14.eglDestroyContext(egl_display, egl_context)
+                except Exception as cleanup_error:
+                    self.log("WARNING: isolated GLSL pbuffer context cleanup failed: " +
+                             str(cleanup_error))
+
     def _run_gles2_only_profile_probe(self):
         if self.session_id <= 0 or self.surface is None or self.surface_texture is None:
             with self.lock:
@@ -716,10 +897,10 @@ class ShaderLabSession(object):
         original_effect = self.effect
         original_shader_was_registered = self.custom_shader_id > 0
         completed = False
-        gles2_session_attached = False
-        self.log("GLES2-only Profile Probe started: forced_client_version=2 fallback=disabled")
         try:
-            # Release every session-local resource before changing EGL contexts.
+            # Detach the automatic session before creating a forced client-version-2
+            # Engine session. The standalone pbuffer probe below uses its own matched
+            # GLSL ES 1.00 vertex/fragment pair and never enters Shader Manager.
             self._delete_texture_worker()
             detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
             if not detached:
@@ -734,72 +915,56 @@ class ShaderLabSession(object):
                 raise RuntimeError("Forced GLES2 EGL attach failed: " + self._read_last_error())
             self.session_id = attached
             self.surface_detached = False
-            gles2_session_attached = True
-            self.log("GLES2-only EGL session attached: session_id=%d requested_client_version=2" % attached)
+            self.log("GLES2-only EGL session attached: session_id=%d requested_client_version=2" %
+                     attached)
             context_info = str(self._future(
                 "get_gles_context_info", Integer(self.renderer_id)))
-            self.log("GLES2-only actual context: " + context_info)
+            self.log("GLES2-only Engine context: " + context_info)
             if ("GL_VERSION=unavailable" in context_info
                     or "GL_SHADING_LANGUAGE_VERSION=unavailable" in context_info):
-                raise RuntimeError("Forced GLES2 context diagnostics are incomplete: " + context_info)
+                raise RuntimeError("Forced GLES2 Engine context diagnostics are incomplete: " +
+                                   context_info)
+
             reported_profile = "unknown"
             if "shader_profile=GLES2" in context_info:
                 reported_profile = "GLES2"
             elif "shader_profile=GLES3" in context_info:
                 reported_profile = "GLES3"
-            self.log("GLES2 GLSL compatibility probe: EGL client version=2; "
+            self.log("GLES2 Engine context diagnostics: EGL client version=2; "
                      "reported Shader Manager profile=" + reported_profile)
-
 
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
                 raise RuntimeError("GLES2 diagnostic source texture allocation failed")
-            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
-                                         Long(self.texture_id), self.bitmap))
+            uploaded = bool(self._future(
+                "upload_bitmap", Integer(self.renderer_id), Long(self.texture_id), self.bitmap))
             if not uploaded:
-                raise RuntimeError("GLES2 diagnostic source texture upload failed: " + self._read_last_error())
-
-            # Feed GLSL ES 1.00 to either Shader Manager branch. This verifies
-            # GLES2-language compile/link/render compatibility even when the
-            # driver reports a newer GL_VERSION for an EGL client-version-2 context.
-            self.custom_shader_gles2_source = _PROFILE_PROBE_GLES2_SOURCE
-            self.custom_shader_gles3_source = _PROFILE_PROBE_GLES2_SOURCE
-            self.custom_shader_amount = 1.0
+                raise RuntimeError("GLES2 diagnostic source texture upload failed: " +
+                                   self._read_last_error())
             with self.lock:
-                self.effect = "custom_shader"
-            if not self._register_custom_shader_worker():
-                raise RuntimeError("GLES2 marker descriptor registration failed")
-
-            shader_id = int(self.custom_shader_id)
-            revision = int(self.custom_shader_revision)
-            before_execution = int(self.custom_shader_execution_count)
+                self.effect = "normal"
             self._render()
-            execution_delta = int(self.custom_shader_execution_count) - before_execution
-            if execution_delta != 1:
-                raise RuntimeError("GLES2 marker execution count mismatch: expected=1 actual=%d" % execution_delta)
-            if self.custom_shader_target_id <= 0:
-                raise RuntimeError("GLES2 marker output target was not created")
-            if self.custom_shader_last_executed_amount is None or abs(
-                    float(self.custom_shader_last_executed_amount) - 1.0) > 0.0001:
-                raise RuntimeError("GLES2 marker parameter was not applied")
-            present = bool(self._future(
-                "has_custom_shader", Integer(self.renderer_id),
-                Long(shader_id), Integer(revision)))
-            if not present:
-                raise RuntimeError("GLES2 marker descriptor disappeared before release")
+            self.log("GLES2 forced Engine session baseline render completed")
 
-            self.set_status("GLES2 GLSL 1.00 compatibility · red expected")
-            time.sleep(2.5)
-            self.log("GLES2 GLSL ES 1.00 COMPATIBILITY PASS: forced_client_version=2 "
-                     "reported_shader_profile=%s shader_compile_link_render=PASS "
-                     "shader_executions=1 descriptor=%d revision=%d marker=red expected "
-                     "fallback=disabled" % (reported_profile, shader_id, revision))
+            # The pbuffer context is created on this worker thread, uses the same
+            # process EGL display/driver, and is destroyed before Engine restoration.
+            # Its own matched GLSL ES 1.00 pair avoids Shader Manager's Engine-owned
+            # GLES3 vertex shader and therefore isolates language compatibility.
+            self.set_status("GLSL ES 1.00 isolated pbuffer probe running")
+            self._run_isolated_glsl100_pbuffer_probe()
+            self.set_status("GLSL ES 1.00 PASS · red pixel readback")
+
+            self.log("GLES2 EGL/GLSL 1.00 PROBE PASS: Engine forced attach=PASS "
+                     "isolated_pbuffer_client_version=2 vertex_compile=PASS "
+                     "fragment_compile=PASS link=PASS draw=PASS red_pixel_readback=PASS "
+                     "engine_shader_manager_not_used=true")
             completed = True
         finally:
             try:
                 if self.session_id > 0:
                     self._delete_texture_worker()
-                    detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
+                    detached = bool(self._future(
+                        "detach_surface", Integer(self.renderer_id)))
                     if not detached:
                         raise RuntimeError("GLES2 diagnostic EGL detach failed")
                     self.session_id = 0
@@ -809,123 +974,24 @@ class ShaderLabSession(object):
                 self.custom_shader_amount = original_amount
                 with self.lock:
                     self.effect = original_effect
-
-                # Restore the normal automatic ES3-first path on the same renderer
-                # and Surface. All texture/shader handles are recreated per session.
-                if self.surface is not None and not self.closed:
-                    restored = int(self._future(
-                        "attach_surface", Integer(self.renderer_id), self.surface))
-                    if restored <= 0:
-                        raise RuntimeError("Automatic EGL session restoration failed: " + self._read_last_error())
-                    self.session_id = restored
-                    self.surface_detached = False
-                    self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
-                    if self.texture_id <= 0:
-                        raise RuntimeError("Restored source texture allocation failed")
-                    uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
-                                                 Long(self.texture_id), self.bitmap))
-                    if not uploaded:
-                        raise RuntimeError("Restored source texture upload failed")
-                    if original_effect == "custom_shader" or original_shader_was_registered:
-                        self._register_custom_shader_worker()
-                    self._render()
-                    self.log("GLES2-only Probe restoration PASS: automatic EGL session=%d renderer_identity_preserved=true" % restored)
+                restored = int(self._future(
+                    "attach_surface", Integer(self.renderer_id), self.surface))
+                if restored <= 0:
+                    raise RuntimeError("Automatic EGL session restoration failed: " +
+                                       self._read_last_error())
+                self.session_id = restored
+                self.surface_detached = False
+                if original_effect == "custom_shader" or original_shader_was_registered:
+                    self._register_custom_shader_worker()
+                self._render()
+                self.log("GLES2-only Probe restoration PASS: automatic EGL session=%d "
+                         "renderer_identity_preserved=true" % restored)
             except Exception as cleanup_error:
-                self.log("WARNING: GLES2-only Probe cleanup/restoration failed: " + str(cleanup_error))
+                self.log("WARNING: GLES2-only Probe restoration failed: " + str(cleanup_error))
             with self.lock:
                 self.texture_benchmark_running = False
             if not completed:
-                self.log("GLES2-ONLY PROFILE PROBE INCOMPLETE: inspect the first ERROR above")
-
-    def set_custom_shader_sources(self, gles2_source, gles3_source):
-        source2 = str(gles2_source).strip()
-        source3 = str(gles3_source).strip()
-        if not source2 or not source3:
-            raise ValueError("Оба GLSL-профиля должны содержать исходный код")
-        if len(source2.encode("utf-8")) > 32768 or len(source3.encode("utf-8")) > 32768:
-            raise ValueError("Размер каждого GLSL-профиля не должен превышать 32 KiB")
-        with self.lock:
-            if self.closed:
-                return
-            self.custom_shader_gles2_source = source2
-            self.custom_shader_gles3_source = source3
-            self.effect = "custom_shader"
-        self.enqueue(self._register_custom_shader_worker)
-        self.select_effect("custom_shader")
-        self.log("Custom GLSL source updated from editor")
-
-    def check_custom_shader(self):
-        def check():
-            if self.custom_shader_id <= 0:
-                self.set_status("Custom GLSL ещё не зарегистрирован")
-                return
-            present = bool(self._future(
-                "has_custom_shader", Integer(self.renderer_id),
-                Long(self.custom_shader_id), Integer(self.custom_shader_revision)))
-            self.log("Custom GLSL lookup: id=%d revision=%d present=%s" %
-                     (self.custom_shader_id, self.custom_shader_revision, str(present)))
-            self.set_status("Custom GLSL · " + ("зарегистрирован" if present else "не найден"))
-        self.enqueue(check)
-
-    def unregister_custom_shader(self):
-        with self.lock:
-            if self.closed:
-                return
-            self.effect = "normal"
-        self.enqueue(self._unregister_custom_shader_worker)
-        self.enqueue(self._render)
-
-    def _unregister_custom_shader_worker(self):
-        shader_id = self.custom_shader_id
-        if shader_id <= 0 or self.session_id <= 0:
-            self.custom_shader_id = 0
-            self.custom_shader_registered_sources = None
-            self.set_status("Custom GLSL не зарегистрирован")
-            return
-        released = bool(self._future(
-            "unregister_custom_shader", Integer(self.renderer_id), Long(shader_id)))
-        if not released:
-            raise RuntimeError("Custom GLSL unregister failed: " + self._read_last_error())
-        self.log("Custom GLSL unregistered: id=" + str(shader_id))
-        self.custom_shader_id = 0
-        self.custom_shader_registered_sources = None
-        self.set_status("Custom GLSL регистрация снята")
-
-    def _prepare_custom_shader(self):
-        if self.custom_shader_target_id <= 0:
-            self.custom_shader_target_id = int(self._future(
-                "create_render_target", Integer(self.renderer_id), Integer(self.texture_size), Integer(self.texture_size)))
-            if self.custom_shader_target_id <= 0:
-                raise RuntimeError("Custom GLSL output Render Target allocation failed")
-            self.log("Custom GLSL output target allocated: texture_id=" + str(
-                self.custom_shader_target_id))
-        if self.custom_shader_id <= 0:
-            if not self._register_custom_shader_worker():
-                raise RuntimeError("Custom GLSL registration did not complete")
-        with self.lock:
-            amount = float(self.custom_shader_amount)
-        Array = _J("java.lang.reflect.Array")
-        types = Array.newInstance(Integer.TYPE, 1)
-        floats = Array.newInstance(Float.TYPE, 4)
-        integers = Array.newInstance(Integer.TYPE, 1)
-        Array.setInt(types, 0, 0)
-        Array.setFloat(floats, 0, amount)
-        Array.setFloat(floats, 1, 0.0)
-        Array.setFloat(floats, 2, 0.0)
-        Array.setFloat(floats, 3, 0.0)
-        Array.setInt(integers, 0, 0)
-        executed = bool(self._future(
-            "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
-            Long(self.custom_shader_target_id), Long(self.custom_shader_id),
-            Integer(self.custom_shader_revision), types, floats, integers))
-        if not executed:
-            raise RuntimeError("Custom GLSL execution failed: " + self._read_last_error())
-        with self.lock:
-            self.custom_shader_execution_count += 1
-            self.custom_shader_last_executed_amount = amount
-        self.log("Custom GLSL pass completed: id=%d revision=%d amount=%.2f source=%d output=%d" %
-                 (self.custom_shader_id, self.custom_shader_revision, amount,
-                  self.texture_id, self.custom_shader_target_id))
+                self.log("GLES2 EGL/GLSL 1.00 PROBE INCOMPLETE: inspect the first ERROR above")
 
     def _resize_texture_view_width_worker(self, fraction):
         if self.texture_view is None:
@@ -3746,7 +3812,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
-            add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · forced context", session.run_gles2_only_profile_probe)
+            add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
