@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build30"
-__build_marker__ = "20261212-shader-lab-profile-branch-gate-001"
+__version__ = "0.3.0-custom-shader-build31"
+__build_marker__ = "20261212-shader-lab-profile-gate-classifier-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -778,7 +778,7 @@ void main() {
                         error_text = str(error)
                         native_error = self._read_last_error()
                         diagnostic = (error_text + " " + native_error).lower()
-                        if "compile" not in diagnostic and "link" not in diagnostic:
+                        if "compil" not in diagnostic and "link" not in diagnostic:
                             raise RuntimeError(
                                 "Profile branch gate encountered a non-compile failure "
                                 "for %s: %s; native=%s" %
