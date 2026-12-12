@@ -77,7 +77,7 @@ public final class VideoEngine {
                             if (player == null || !active || generation != sourceGeneration
                                     || sourceId != source) return null;
                         }
-                        renderer.scheduleVideoFrame(source);
+                        renderer.scheduleVideoFrame(source, frameListener, frameHandler);
                     }
                     return null;
                 }
