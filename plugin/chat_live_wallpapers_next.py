@@ -2329,9 +2329,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._round_layer_last_attempt[dialog_id] = signature
         try:
             if self._round_layer_methods is None:
-                ViewGroup = jclass("android.view.ViewGroup")
-                View = jclass("android.view.View")
-                LayoutParams = jclass("android.view.ViewGroup$LayoutParams")
+                loader = self.ctx.getClassLoader()
+                ViewGroup = loader.loadClass("android.view.ViewGroup")
+                View = loader.loadClass("android.view.View")
+                LayoutParams = loader.loadClass("android.view.ViewGroup$LayoutParams")
                 detach = ViewGroup.getDeclaredMethod("detachViewFromParent", View)
                 attach = ViewGroup.getDeclaredMethod(
                     "attachViewToParent", View, jclass("java.lang.Integer").TYPE, LayoutParams
