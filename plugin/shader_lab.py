@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build33"
-__build_marker__ = "20261212-shader-lab-multipass-source-size-fix-001"
+__version__ = "0.3.0-custom-shader-build34"
+__build_marker__ = "20261212-shader-lab-multipass-source-cleanup-guard-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -2463,10 +2463,17 @@ void main() {
                     if not passed:
                         raise RuntimeError("Composition lifecycle failed during extended soak cycle %d" % cycle)
                 finally:
-                    if cycle_source_texture_id > 0 and self.session_id > 0:
-                        source_released = bool(self._future(
-                            "delete_texture", Integer(self.renderer_id),
-                            Long(cycle_source_texture_id)))
+                    if cycle_source_texture_id > 0:
+                        try:
+                            if self.session_id > 0:
+                                source_released = bool(self._future(
+                                    "delete_texture", Integer(self.renderer_id),
+                                    Long(cycle_source_texture_id)))
+                            else:
+                                self.log("WARNING: source texture cleanup skipped because Engine session is detached")
+                        except Exception as cleanup_error:
+                            self.log("WARNING: extended soak source texture cleanup failed: " +
+                                     str(cleanup_error))
                         self.log("MULTI-PASS EXTENDED SOAK SOURCE CLEANUP: texture_id=%d released=%s" %
                                  (cycle_source_texture_id, str(source_released)))
                     if cycle_bitmap is not None:
