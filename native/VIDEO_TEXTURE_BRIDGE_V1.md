@@ -32,7 +32,7 @@ The Engine adds these methods without removing the existing VideoEngine compatib
 
 - `video_api.createForRenderer(rendererId)` creates a VideoEngine bound to the selected Engine renderer.
 - `video_api.createSource(rendererId, width, height)` asynchronously creates an opaque source and returns `[sourceId, outputTextureId]`. The OES name and SurfaceTexture remain private to Engine.
-- `video_api.createSessionFromSource(videoEngineId, path, sourceId, ...)` binds MediaPlayer to the Engine-owned SurfaceTexture.
+- `video_api.createSessionFromSource(videoEngineId, path, sourceId, preparedListener, sizeListener, errorListener, frameListener, volume)` binds MediaPlayer to the Engine-owned SurfaceTexture. The optional frame listener is a Java `Runnable` posted to the main looper after the newest frame is copied into the ordinary RGBA output texture.
 - `video_api.updateSource(rendererId, sourceId)` manually samples the newest frame into the output texture.
 - `video_api.deleteSource(rendererId, sourceId)` releases a source that has not been transferred to a VideoEngine session.
 - The existing VideoEngine start/pause/resume/release/destroy controls remain available. A source-backed session installs an Engine-owned frame-available listener; callbacks are coalesced and submitted to the renderer executor.
