@@ -16,6 +16,9 @@ extern "C" {
 
 typedef uint64_t WlcSessionId;
 typedef uint64_t WlcTextureId;
+typedef uint64_t WlcVideoSourceId;
+
+typedef bool (*WlcVideoFrameUpdateCallback)(void* user_data, float transform_matrix[16]);
 
 /** Creates an independently owned GPU texture (max 16 handles, 128 MiB/session). */
 typedef enum WlcPixelFormat {
@@ -33,6 +36,18 @@ WLC_GRAPHICS_API bool wlc_graphics_texture_upload(WlcSessionId session_id, WlcTe
 WLC_GRAPHICS_API bool wlc_graphics_texture_blur(WlcSessionId session_id, WlcTextureId texture_id, int32_t radius);
 /** Creates an RGBA8 framebuffer-backed texture; returned handle is also sampleable. */
 WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(WlcSessionId session_id, uint32_t width, uint32_t height);
+/** Creates an Engine-owned video source. The OES texture name is only for constructing Android SurfaceTexture. */
+WLC_GRAPHICS_API WlcVideoSourceId wlc_graphics_video_source_create(
+        WlcSessionId session_id, uint32_t width, uint32_t height,
+        uint32_t* external_texture_name, WlcTextureId* output_texture_id);
+/** Calls the supplied SurfaceTexture update callback with the owning EGL context current, then blits into the source RGBA target. */
+WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
+        WlcSessionId session_id, WlcVideoSourceId source_id,
+        WlcVideoFrameUpdateCallback update_callback, void* user_data);
+/** Deletes the private OES source and returns its ordinary RGBA output texture for caller-side release. */
+WLC_GRAPHICS_API bool wlc_graphics_video_source_delete(
+        WlcSessionId session_id, WlcVideoSourceId source_id,
+        WlcTextureId* output_texture_id);
 /** Render targets are pooled on deletion (up to 4 entries / 32 MiB per session); exact-size targets are reused. Pool memory counts toward the 128 MiB session budget. */
 /** Begins drawing into a render target inside an active frame; nesting is limited to four levels. */
 WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(WlcSessionId session_id, WlcTextureId target_id, float red, float green, float blue, float alpha);
