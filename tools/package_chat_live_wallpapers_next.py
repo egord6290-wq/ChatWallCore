@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.1.0-foundation-build1"',
-    '__build_marker__ = "20261212-live-wallpapers-foundation-001"',
+    '__version__ = "0.2.0-chat-lifecycle-build1"',
+    '__build_marker__ = "20261212-live-chat-lifecycle-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "get_runtime_api",
