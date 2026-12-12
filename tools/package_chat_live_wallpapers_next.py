@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.3-library-selector-build1"',
-    '__build_marker__ = "20261212-live-library-selector-001"',
+    '__version__ = "0.6.4-chat-action-menu-build1"',
+    '__build_marker__ = "20261212-chat-action-menu-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -32,6 +32,12 @@ REQUIRED = (
     "on_click=self._make_source_action_handler(",
     "def handle_click(view)",
     "class _SourcePickerDialogClick",
+    "class _ActionMenuDialogClick",
+    "def _register_chat_menu_item",
+    "MenuItemType.CHAT_ACTION_MENU",
+    "def open_chat_menu",
+    "def _show_action_menu",
+    "Импортировать и назначить этому чату",
     "def _show_media_source_selector",
     "selected_media_source_id_v1",
     "Назначить выбранное изображение глобально",
