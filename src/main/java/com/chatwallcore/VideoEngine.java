@@ -9,7 +9,7 @@ import java.lang.reflect.Proxy;
 public final class VideoEngine {
     public static final int IDLE=0, PREPARING=1, READY=2, PLAYING=3, PAUSED=4, ERROR=5, RELEASED=6;
     private Object player, surface;
-    private Object surfaceTexture, frameListenerProxy, frameHandler;
+    private Object surfaceTexture, frameListenerProxy, frameHandler, frameListener;
     private NativeGraphics.Renderer renderer;
     private long sourceId;
     private boolean active=true, prepared, rendering;
@@ -28,7 +28,8 @@ public final class VideoEngine {
 
     /** Creates MediaPlayer output for an Engine-owned SurfaceTexture source. */
     public synchronized boolean createSessionFromSource(String path, long videoSourceId,
-            Object preparedListener, Object sizeListener, Object errorListener, float volume) {
+            Object preparedListener, Object sizeListener, Object errorListener,
+            Object frameListener, float volume) {
         if (renderer == null || videoSourceId == 0L) return false;
         Object texture = renderer.getVideoSourceSurfaceTexture(videoSourceId);
         if (texture == null) return false;
@@ -44,6 +45,7 @@ public final class VideoEngine {
         }
         sourceId = videoSourceId;
         surfaceTexture = texture;
+        this.frameListener = frameListener;
         if (!createSessionInternal(path, texture, preparedListener,
                 sizeListener, errorListener, volume)) return false;
         if (!installFrameAvailableListener()) {
@@ -167,7 +169,7 @@ public final class VideoEngine {
                         listenerClass, handlerClass).invoke(oldTexture, new Object[]{null, frameHandler});
             }catch(Throwable ignored){}
         }
-        frameListenerProxy=null;frameHandler=null;
+        frameListenerProxy=null;frameHandler=null;frameListener=null;
         if(old!=null){
             try{setListener(old,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",null);}catch(Throwable ignored){}
             try{setListener(old,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",null);}catch(Throwable ignored){}
