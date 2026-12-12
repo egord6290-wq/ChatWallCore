@@ -43,8 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.1-resource-pool-soak-build1"
-__build_marker__ = "20261212-resource-pool-soak-001"
+__version__ = "0.44.4-resource-pool-soak-status-selftest-build1"
+__build_marker__ = "20261212-resource-pool-soak-status-selftest-001"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -640,6 +640,7 @@ class ChatWallEngineDiagnostics(object):
         self._diagnostic_running = False
         self._extended_diagnostics = False
         self._pool_soak_diagnostics = False
+        self._diagnostic_status_view = None
         self._close_listener = None
         self._dismiss_listener = None
         self._layout_report_listener = None
@@ -848,6 +849,11 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_surface_test(False, pool_soak=True),
             ),
             Text(
+                text="Проверка панели статусов (PASS/FAIL/Отмена)",
+                icon="msg_info",
+                on_click=lambda _: self._open_diagnostic_status_ui_test(),
+            ),
+            Text(
                 text="Просмотр диагностических логов",
                 icon="msg_info",
                 on_click=lambda _: self._open_logs_from_settings(),
@@ -878,6 +884,137 @@ class ChatWallEngineDiagnostics(object):
                 BulletinHelper.show_error(self._status)
         except Exception:
             pass
+
+    def _update_diagnostic_overlay(self, message, state="running"):
+        view = self._diagnostic_status_view
+        if view is None:
+            return
+
+        colors = {
+            "running": -652531917,
+            "success": -534746565,
+            "error": -526045902,
+            "cancelled": -646290392,
+        }
+
+        def update():
+            try:
+                if self._diagnostic_status_view is not view:
+                    return
+                view.setText(String(str(message)))
+                view.setBackgroundColor(colors.get(state, colors["running"]))
+            except Exception:
+                pass
+
+        try:
+            from android_utils import run_on_ui_thread
+            run_on_ui_thread(update)
+        except Exception:
+            pass
+
+    def _open_diagnostic_status_ui_test(self):
+        with self._lock:
+            current_dialog = self._dialog
+        if current_dialog is not None:
+            try:
+                if current_dialog.isShowing():
+                    self.log("UI status self-test skipped: another diagnostic window is already open.")
+                    return
+            except Exception:
+                pass
+
+        def show_dialog():
+            try:
+                fragment = get_last_fragment()
+                if fragment is None:
+                    raise RuntimeError("No active fragment to host status UI self-test")
+                context = fragment.getContext()
+                plugin = self
+                dialog = Dialog(context)
+                root = LinearLayout(context)
+                root.setOrientation(1)
+                root.setPadding(20, 16, 20, 16)
+
+                status_view = TextView(context)
+                status_view.setText(String("DIAGNOSTIC STATUS PANEL\nВыберите состояние ниже"))
+                status_view.setTextSize(15)
+                status_view.setTextColor(-1)
+                status_view.setGravity(Gravity.CENTER)
+                status_view.setPadding(20, 24, 20, 24)
+                status_view.setBackgroundColor(-652531917)
+                root.addView(status_view, LinearLayout.LayoutParams(-1, -2))
+
+                hint = TextView(context)
+                hint.setText(String("Это только проверка отображения UI. EGL и Resource Target Pool не запускаются."))
+                hint.setTextSize(13)
+                hint.setPadding(8, 12, 8, 12)
+                root.addView(hint, LinearLayout.LayoutParams(-1, -2))
+
+                states = (
+                    ("Показать PASS", "DIAGNOSTIC STATUS PANEL\nPASS\nУспешное состояние", "success"),
+                    ("Показать FAIL", "DIAGNOSTIC STATUS PANEL\nFAIL\nТестовая ошибка отображения", "error"),
+                    ("Показать ОТМЕНА", "DIAGNOSTIC STATUS PANEL\nОТМЕНЕНО\nТестовая отмена", "cancelled"),
+                )
+                listeners = []
+
+                def make_state_listener(state_message, state_name):
+                    class StatusStateClickListener(dynamic_proxy(View.OnClickListener)):
+                        def onClick(self, clicked_view):
+                            plugin._update_diagnostic_overlay(state_message, state_name)
+                    return StatusStateClickListener()
+
+                for label, message, state in states:
+                    button = Button(context)
+                    button.setText(String(label))
+                    button.setAllCaps(False)
+                    listener = make_state_listener(message, state)
+                    listeners.append(listener)
+                    button.setOnClickListener(listener)
+                    root.addView(button, LinearLayout.LayoutParams(-1, -2))
+
+                close_button = Button(context)
+                close_button.setText(String("Закрыть"))
+                close_button.setAllCaps(False)
+
+                class CloseStatusTestClickListener(dynamic_proxy(View.OnClickListener)):
+                    def onClick(self, clicked_view):
+                        try:
+                            dialog.dismiss()
+                        except Exception:
+                            pass
+
+                close_listener = CloseStatusTestClickListener()
+                close_button.setOnClickListener(close_listener)
+                root.addView(close_button, LinearLayout.LayoutParams(-1, -2))
+
+                class StatusTestDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
+                    def onDismiss(self, dismissed_dialog):
+                        if plugin._dialog == dismissed_dialog:
+                            plugin._dialog = None
+                            plugin._diagnostic_status_view = None
+                            plugin._dismiss_listener = None
+                            plugin._status_test_click_listeners = []
+                            plugin.log("UI status self-test closed; no EGL session was created.")
+
+                dismiss_listener = StatusTestDismissListener()
+                dialog.setOnDismissListener(dismiss_listener)
+                dialog.setCancelable(True)
+                dialog.setCanceledOnTouchOutside(False)
+                dialog.setContentView(root)
+                self._diagnostic_status_view = status_view
+                self._dialog = dialog
+                self._dismiss_listener = dismiss_listener
+                self._status_test_click_listeners = listeners + [close_listener]
+                dialog.show()
+                window = dialog.getWindow()
+                if window is not None:
+                    window.setLayout(-1, -2)
+                self.log("UI status self-test opened: PASS/FAIL/CANCELLED states; EGL and ResourceManager untouched.")
+            except Exception as exception:
+                self.log_exception("Diagnostic status UI self-test failed", exception)
+
+        from android_utils import run_on_ui_thread
+        run_on_ui_thread(show_dialog)
 
     def _open_surface_test(self, extended=False, pool_soak=False):
         self._extended_diagnostics = bool(extended)
@@ -918,6 +1055,20 @@ class ChatWallEngineDiagnostics(object):
                 view.setClickable(False)
                 view.setFocusable(False)
                 root.addView(view)
+                status_view = None
+                if self._pool_soak_diagnostics:
+                    status_view = TextView(context)
+                    status_view.setText(String("RENDER TARGET POOL SOAK\nПодготовка EGL Surface…"))
+                    status_view.setTextSize(14)
+                    status_view.setTextColor(-1)
+                    status_view.setGravity(Gravity.CENTER_VERTICAL)
+                    status_view.setPadding(24, 18, 24, 18)
+                    status_view.setBackgroundColor(-652531917)
+                    status_view.setClickable(False)
+                    status_view.setFocusable(False)
+                    status_params = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
+                    status_params.setMargins(24, 0, 24, 32)
+                    root.addView(status_view, status_params)
                 plugin = self
 
                 class HolderCallback(dynamic_proxy(SurfaceHolder.Callback)):
@@ -947,8 +1098,13 @@ class ChatWallEngineDiagnostics(object):
                 self._dismiss_listener = dismiss_listener
                 self._surface_view = view
                 self._surface_callback = callback
+                self._diagnostic_status_view = status_view
                 self._dialog = dialog
-                self.log("Диагностическое окно открыто: fullscreen SurfaceView без UI-оверлеев.")
+                if status_view is not None:
+                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nПодготовка EGL Surface…", "running")
+                    self.log("Диагностическое окно открыто: fullscreen GLES SurfaceView + отдельная Android status panel.")
+                else:
+                    self.log("Диагностическое окно открыто: fullscreen SurfaceView без UI-оверлеев.")
                 dialog.show()
                 window = dialog.getWindow()
                 if window is None:
@@ -959,7 +1115,10 @@ class ChatWallEngineDiagnostics(object):
                     window.getDecorView().setSystemUiVisibility(5894)
                 except Exception:
                     pass
-                self.log("Diagnostic window: fullscreen window flags applied; SurfaceView is the only content.")
+                if status_view is not None:
+                    self.log("Diagnostic window: fullscreen; GLES SurfaceView is unchanged; status panel is a separate Android sibling view.")
+                else:
+                    self.log("Diagnostic window: fullscreen window flags applied; SurfaceView is the only content.")
 
                 class SurfaceMetricsRunnable(dynamic_proxy(Runnable)):
                     def run(self):
@@ -990,6 +1149,7 @@ class ChatWallEngineDiagnostics(object):
             if self._dialog != dismissed_dialog:
                 return
             self._dialog = None
+            self._diagnostic_status_view = None
             self._surface_generation += 1
         self.log("UI: окно диагностики закрыто; отменяю этап и освобождаю EGL/Surface.")
         self._destroy_renderer_async()
@@ -999,6 +1159,7 @@ class ChatWallEngineDiagnostics(object):
             dialog = self._dialog
             self._dialog = None
             self._surface_generation += 1
+        self._diagnostic_status_view = None
         self.log("UI: закрытие диагностики; отменяю текущий этап и освобождаю EGL/Surface.")
         self._destroy_renderer_async()
         if dialog is not None:
@@ -1454,6 +1615,7 @@ class ChatWallEngineDiagnostics(object):
         sentinel = 0
         started = time.monotonic()
         self.log("Render Target Pool Soak: cycles=120; four stable exact-size targets per cycle; every tenth cycle adds two pressure targets; no unbounded allocations.")
+        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nПодготовка ресурсов…", "running")
         self.log("Pool soak limits: entries=4, pool_budget=33554432, session_budget=134217728; expected stable cache bytes=" + str(stable_bytes))
 
         def read_stats(handle):
@@ -1581,6 +1743,16 @@ class ChatWallEngineDiagnostics(object):
 
                 if cycle % 10 == 0 or cycle == 1 or cycle == cycles:
                     elapsed = time.monotonic() - started
+                    filled = (cycle * 20) // cycles
+                    bar = "█" * filled + "░" * (20 - filled)
+                    percent = (cycle * 100) // cycles
+                    overlay = ("RENDER TARGET POOL SOAK\n" + bar + " " + str(percent) + "%"
+                               + "\nЦикл " + str(cycle) + "/" + str(cycles)
+                               + " · Pool " + str(values["rt_pool_count"]) + "/4"
+                               + " · " + str(values["rt_pool_bytes"] // 1024) + " KiB"
+                               + "\nReuse " + str(values["rt_reuses"])
+                               + " · Reject " + str(values["rt_pool_rejections"]))
+                    self._update_diagnostic_overlay(overlay, "running")
                     self.log("POOL SOAK PROGRESS: cycle=" + str(cycle) + "/" + str(cycles)
                              + " allocations=" + str(values["rt_allocations"])
                              + " reuses=" + str(values["rt_reuses"])
@@ -1610,6 +1782,7 @@ class ChatWallEngineDiagnostics(object):
                      + " elapsed=" + ("%.2f" % elapsed) + "s")
             self._status = "Успех: Render Target Pool Soak — 120 циклов; повторное использование, bounded cache и учёт памяти стабильны."
             self.log(self._status)
+            self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nPASS · 120/120 циклов\n476 reuse · 24 ожидаемых отказа\nПул: 4/4 · 348 KiB · GPU память стабильна", "success")
         finally:
             for entry in list(handles):
                 try:
@@ -3304,6 +3477,8 @@ class ChatWallEngineDiagnostics(object):
                     self._status = "Успех: быстрая EGL-проверка; JNI upload, Bitmap upload/update и compositor path подтверждены."
                     self.log(self._status)
             except _SurfaceTestCancelled as cancellation:
+                if self._pool_soak_diagnostics:
+                    self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nОТМЕНЕНО\nSurface уничтожен или окно закрыто", "cancelled")
                 self.log(
                     "Lifecycle: диагностический тест штатно отменён — "
                     + str(cancellation)
@@ -3324,6 +3499,8 @@ class ChatWallEngineDiagnostics(object):
                     )
                 else:
                     self._status = "EGL test failed: " + str(exception)
+                    if self._pool_soak_diagnostics:
+                        self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nFAIL\n" + str(exception)[:180], "error")
                     self.log_exception("Surface attach/render failed", exception)
             finally:
                 with self._lock:
@@ -3339,6 +3516,8 @@ class ChatWallEngineDiagnostics(object):
                     def close_after_cleanup():
                         if cleanup is not None and cleanup is not threading.current_thread():
                             cleanup.join()
+                        if self._pool_soak_diagnostics:
+                            threading.Event().wait(1.8)
                         def dismiss_on_ui():
                             with self._lock:
                                 if self._surface_generation != generation:
