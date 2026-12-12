@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.5.0-engine-asset-cache-build1"',
-    '__build_marker__ = "20261212-live-asset-pipeline-001"',
+    '__version__ = "0.5.1-engine-asset-cache-build2"',
+    '__build_marker__ = "20261212-live-asset-pipeline-002"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
