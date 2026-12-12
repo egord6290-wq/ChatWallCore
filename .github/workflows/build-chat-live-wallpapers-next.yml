@@ -39,7 +39,7 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.6.1-static-picker-hook-build1-20261212-live-picker-hook-001.plugin
+            --output build/plugin/ChatLiveWallpapersNext-0.6.2-assignment-click-fix-build1-20261212-live-assignment-click-fix-001.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.1-static-picker-hook-build1-20261212-live-picker-hook-001.plugin
           sha256sum build/plugin/ChatLiveWallpapersNext-0.6.1-static-picker-hook-build1-20261212-live-picker-hook-001.plugin \
             > build/plugin/ChatLiveWallpapersNext-0.6.1-static-picker-hook-build1-20261212-live-picker-hook-001.plugin.sha256
