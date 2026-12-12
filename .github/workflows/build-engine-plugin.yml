@@ -16,6 +16,7 @@ on:
       - 'native/**'
       - 'src/main/java/**'
       - 'plugin/chatwall_engine.py'
+      - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/package_chatwall_engine.py'
       - '.github/workflows/build-engine-plugin.yml'
       - 'build.gradle'
@@ -98,7 +99,7 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
           python3 -m py_compile build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
           PLUGIN='build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin'
