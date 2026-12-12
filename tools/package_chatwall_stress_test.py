@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.8.3-egl-recovery-host-orchestration-build1"',
-    '__build_marker__ = "20261212-stress-egl-recovery-host-orchestration-001"',
+    '__version__ = "0.8.4-log-ui-refresh-throttle-build1"',
+    '__build_marker__ = "20261212-stress-log-ui-refresh-throttle-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -176,6 +176,11 @@ REQUIRED = (
     'def _copy_report(self, context):',
     'def _save_logs(self):',
     '_LOG_LIMIT = 2000',
+    '_LOG_VIEW_REFRESH_INTERVAL_SECONDS = 2.0',
+    'def _refresh_log_view(self, force=False):',
+    'self._log_view_refresh_pending = False',
+    'self._log_view_refresh_force_pending = False',
+    'self._refresh_log_view(force=True)',
     'ChatWallStressTest report',
     'Run report finalized.',
     'CLEANUP_ERROR',
