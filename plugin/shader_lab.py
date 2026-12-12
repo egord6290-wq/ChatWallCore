@@ -1311,6 +1311,7 @@ void main() {
             self.log("GLES2 GLSL ES 1.00 PBUFFER PASS: requested_client_version=2 "
                      "actual_client_version=2 vertex_compile=PASS fragment_compile=PASS "
                      "program_link=PASS draw=PASS pixel_rgba=%d,%d,%d,%d "
+                     "engine_shader_manager_not_used=true "
                      "GL_VERSION=%s GLSL_VERSION=%s gl_error=0x0" %
                      (rgba[0], rgba[1], rgba[2], rgba[3], gl_version, glsl_version))
             return True
