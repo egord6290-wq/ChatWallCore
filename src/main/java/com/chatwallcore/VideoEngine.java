@@ -57,6 +57,10 @@ public final class VideoEngine {
             Object handler = handlerClass.getConstructor(looperClass).newInstance(looper);
             InvocationHandler invocation = new InvocationHandler() {
                 @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                    if ("hashCode".equals(method.getName())) return Integer.valueOf(System.identityHashCode(proxy));
+                    if ("equals".equals(method.getName())) return Boolean.valueOf(
+                            args != null && args.length == 1 && proxy == args[0]);
+                    if ("toString".equals(method.getName())) return "ChatWallEngineVideoFrameListener";
                     if ("onFrameAvailable".equals(method.getName())) {
                         synchronized (VideoEngine.this) {
                             if (player == null || !active || generation != sourceGeneration
