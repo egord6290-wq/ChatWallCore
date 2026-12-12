@@ -180,6 +180,8 @@ class ChatWallEnginePlugin(BasePlugin):
             init.invoke(None)
 
             video_api = {
+                "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
+                "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, Double.TYPE),
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
                 "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
                 "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
