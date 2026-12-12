@@ -98,7 +98,14 @@ def main() -> None:
         "0.44.10-video-texture-bridge-build3",
         "20261213-engine-video-texture-bridge-003",
         "Быстрая проверка EGL (автозакрытие)")
-    require(native_workflow, "ChatWallNative-0.36.9-video-texture-bridge-build2")
+    require(native_workflow,
+        "ChatWallNative-0.36.9-video-texture-bridge-build2",
+        "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
+        "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource",
+        "Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource",
+        "wlc_graphics_video_source_create",
+        "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete")
 
     print("Engine video texture bridge static guards: PASS")
 
