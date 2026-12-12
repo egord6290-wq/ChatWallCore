@@ -989,7 +989,12 @@ class ChatWallEngineDiagnostics(object):
 
                 class StatusTestDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
                     def onDismiss(self, dismissed_dialog):
-                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
+                        if plugin._dialog == dismissed_dialog:
+                            plugin._dialog = None
+                            plugin._diagnostic_status_view = None
+                            plugin._dismiss_listener = None
+                            plugin._status_test_click_listeners = []
+                            plugin.log("UI status self-test closed; no EGL session was created.")
 
                 dismiss_listener = StatusTestDismissListener()
                 dialog.setOnDismissListener(dismiss_listener)
