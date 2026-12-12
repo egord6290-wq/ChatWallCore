@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.6-egl-recovery-api-guard-build1"
-__build_marker__ = "20261212-stress-egl-recovery-api-guard-001"
+__version__ = "0.7.7-egl-recovery-guard-soak-build1"
+__build_marker__ = "20261212-stress-egl-recovery-guard-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -47,6 +47,7 @@ _EGL_RECOVERY_EXTENDED_PROBES = 600
 _EGL_RECOVERY_EXTENDED_MAX_DURATION_SECONDS = 660
 _EGL_CONTEXT_RECREATE_CYCLES = 3
 _EGL_CONTEXT_RECREATE_MAX_DURATION_SECONDS = 90
+_EGL_RECOVERY_API_GUARD_ITERATIONS = 12
 _EGL_SESSION_READY = 0
 _EGL_SESSION_SURFACE_LOST = 1
 _EGL_SESSION_CONTEXT_LOST = 2
@@ -1536,7 +1537,7 @@ class StressTestSession(object):
         self.set_status("EGL CONTEXT RECREATE\n[.............] 0/%d" % _EGL_CONTEXT_RECREATE_CYCLES)
         try:
             self._check_egl_context_recreate("healthy-session recovery API guard")
-            self._run_egl_recovery_api_guard()
+            self._run_egl_recovery_api_guard(_EGL_RECOVERY_API_GUARD_ITERATIONS)
             for cycle in range(1, _EGL_CONTEXT_RECREATE_CYCLES + 1):
                 self._check_egl_context_recreate("cycle %d" % cycle)
                 if self.surface_texture is not original_surface_texture:
@@ -1605,13 +1606,14 @@ class StressTestSession(object):
             with self.lock:
                 self.egl_context_recreate_active = False
 
-    def _run_egl_recovery_api_guard(self):
-        # Exercise the real Java Future/JNI state-read path without manufacturing
-        # a context-loss event. A healthy READY session must refuse recovery and
-        # retain its renderer, session, texture and presented output unchanged.
+    def _run_egl_recovery_api_guard(self, iterations=_EGL_RECOVERY_API_GUARD_ITERATIONS):
+        # Exercise the real Java Future/JNI state-read path repeatedly without
+        # manufacturing a context-loss event. A healthy READY session must refuse
+        # recovery and retain its renderer, session, texture and presented output.
         if self.api.get("session_state") is None or self.api.get("recover_surface") is None:
             self.report("UNSUPPORTED", "EGL_RECOVERY_API_GUARD skipped: session_state/recover_surface is unavailable.")
-            return
+            return 0
+        iterations = max(1, int(iterations))
         surface = self.surface
         if surface is None or not bool(surface.isValid()):
             raise RuntimeError("EGL_RECOVERY_API_GUARD requires the same live diagnostic Surface.")
@@ -1620,49 +1622,69 @@ class StressTestSession(object):
         original_renderer = self.renderer_id
         original_session = self.session_id
         original_texture = self.texture_id
-        before_state = self._read_egl_session_state()
-        if before_state != _EGL_SESSION_READY:
-            raise RuntimeError("EGL_RECOVERY_API_GUARD expected READY before call; state=%d." % before_state)
-        self.report("INFO", "Calling recover_surface on a healthy READY session; expected result is 0 with no detach or replacement.")
-        recovered_session = int(self._future(
-            "recover_surface", Integer(self.renderer_id), surface
-        ))
-        if recovered_session > 0:
-            # Defensive ownership update: if the Engine unexpectedly replaces a
-            # READY session, rebuild its GPU texture from the retained CPU Bitmap
-            # before failing so normal cleanup still owns the live session.
-            self.session_id = recovered_session
-            self.surface_detach_confirmed = False
-            self.texture_id = 0
-            texture = int(self._future("create_texture", Integer(self.renderer_id)))
-            if texture <= 0:
-                raise RuntimeError("Unexpected READY-session replacement; new texture creation failed.")
-            self.texture_id = texture
-            if not bool(self._future(
-                    "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap)):
-                raise RuntimeError("Unexpected READY-session replacement; CPU Bitmap re-upload failed.")
-            replacement_state = self._read_egl_session_state()
-            if replacement_state != _EGL_SESSION_READY:
-                raise RuntimeError("Unexpected replacement session is not READY; state=%d." % replacement_state)
-            self._arm_visual_verification(self.bitmap, 39, "EGL recovery API guard")
-            self._run_frame("egl-recovery-api-guard")
-            self._wait_visual_verification(39, visual_label="EGL recovery API guard")
-            raise RuntimeError("recover_surface unexpectedly replaced a healthy READY session; resources were rebuilt for safe cleanup.")
-        if recovered_session != 0:
-            raise RuntimeError("EGL_RECOVERY_API_GUARD expected recover_surface=0 for READY; got %d." % recovered_session)
-        if (self.renderer_id != original_renderer or self.session_id != original_session
-                or self.texture_id != original_texture):
-            raise RuntimeError("EGL_RECOVERY_API_GUARD changed renderer/session/texture ownership on READY.")
-        if not bool(surface.isValid()):
-            raise RuntimeError("Diagnostic Surface became invalid during the READY-state recovery guard.")
-        after_state = self._read_egl_session_state()
-        if after_state != _EGL_SESSION_READY:
-            raise RuntimeError("EGL_RECOVERY_API_GUARD changed session state; expected READY, got %d." % after_state)
-        self._arm_visual_verification(self.bitmap, 39, "EGL recovery API guard")
-        self._run_frame("egl-recovery-api-guard")
-        self._wait_visual_verification(39, visual_label="EGL recovery API guard")
-        self.report("PASS", "EGL_RECOVERY_API_GUARD: recover_surface correctly returned 0 for READY; renderer/session/texture stayed unchanged and the frame passed visual verification.")
-        self.report("INFO", "Positive recovery from SESSION_SURFACE_LOST/SESSION_CONTEXT_LOST remains NOT_EXERCISED on this device unless the real driver reports a terminal loss.")
+        completed = 0
+        self.report("INFO", "Healthy-session recovery guard: %d repeated recover_surface calls; each must return 0 without changing ownership." % iterations)
+        for iteration in range(1, iterations + 1):
+            self._check_egl_context_recreate("healthy-session recovery guard %d/%d" % (iteration, iterations))
+            if (self.surface is not surface or not bool(surface.isValid())
+                    or self.renderer_id != original_renderer
+                    or self.session_id != original_session
+                    or self.texture_id != original_texture):
+                raise RuntimeError("EGL_RECOVERY_API_GUARD ownership/Surface changed before iteration %d." % iteration)
+            before_state = self._read_egl_session_state()
+            if before_state != _EGL_SESSION_READY:
+                raise RuntimeError("EGL_RECOVERY_API_GUARD expected READY before iteration %d; state=%d." % (iteration, before_state))
+            self.report("INFO", "Guard iteration %d/%d: recover_surface on READY; expected result=0." % (iteration, iterations))
+            recovered_session = int(self._future(
+                "recover_surface", Integer(self.renderer_id), surface
+            ))
+            if recovered_session > 0:
+                # Defensive ownership update: if the Engine unexpectedly replaces
+                # a READY session, rebuild its GPU texture from the retained CPU
+                # Bitmap before failing so normal cleanup still owns live resources.
+                self.session_id = recovered_session
+                self.surface_detach_confirmed = False
+                self.texture_id = 0
+                texture = int(self._future("create_texture", Integer(self.renderer_id)))
+                if texture <= 0:
+                    raise RuntimeError("Unexpected READY-session replacement; new texture creation failed.")
+                self.texture_id = texture
+                if not bool(self._future(
+                        "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap)):
+                    raise RuntimeError("Unexpected READY-session replacement; CPU Bitmap re-upload failed.")
+                replacement_state = self._read_egl_session_state()
+                if replacement_state != _EGL_SESSION_READY:
+                    raise RuntimeError("Unexpected replacement session is not READY; state=%d." % replacement_state)
+                self._arm_visual_verification(self.bitmap, 100 + iteration, "EGL recovery API guard")
+                self._run_frame("egl-recovery-api-guard-unexpected-replacement")
+                self._wait_visual_verification(100 + iteration, visual_label="EGL recovery API guard")
+                raise RuntimeError("recover_surface unexpectedly replaced a healthy READY session; resources were rebuilt for safe cleanup.")
+            if recovered_session != 0:
+                raise RuntimeError("EGL_RECOVERY_API_GUARD expected recover_surface=0 for READY; got %d." % recovered_session)
+            if (self.renderer_id != original_renderer or self.session_id != original_session
+                    or self.texture_id != original_texture):
+                raise RuntimeError("EGL_RECOVERY_API_GUARD changed renderer/session/texture ownership on READY.")
+            if self.surface is not surface or not bool(surface.isValid()):
+                raise RuntimeError("Diagnostic Surface changed or became invalid during guard iteration %d." % iteration)
+            after_state = self._read_egl_session_state()
+            if after_state != _EGL_SESSION_READY:
+                raise RuntimeError("EGL_RECOVERY_API_GUARD changed session state after iteration %d; expected READY, got %d." % (iteration, after_state))
+            self._arm_visual_verification(self.bitmap, 100 + iteration, "EGL recovery API guard")
+            self._run_frame("egl-recovery-api-guard-%d" % iteration)
+            self._wait_visual_verification(100 + iteration, visual_label="EGL recovery API guard")
+            final_state = self._read_egl_session_state()
+            if (final_state != _EGL_SESSION_READY or self.renderer_id != original_renderer
+                    or self.session_id != original_session or self.texture_id != original_texture):
+                raise RuntimeError("EGL_RECOVERY_API_GUARD post-frame invariant failed at iteration %d." % iteration)
+            completed += 1
+            self.report("PASS", "EGL_RECOVERY_API_GUARD iteration %d/%d: result=0; READY/session/renderer/texture unchanged; frame visually verified." % (iteration, iterations))
+            self.set_status("EGL RECOVERY API GUARD\n[%s%s] %d/%d · %d%%\nREADY · кадр проверен" % (
+                "#" * completed, "." * (iterations - completed),
+                completed, iterations, int(completed * 100 / iterations),
+            ))
+        self.report("PASS", "EGL_RECOVERY_API_GUARD completed: %d/%d repeated READY-state calls and visual checks passed." % (completed, iterations))
+        self.report("INFO", "Positive recovery from SESSION_SURFACE_LOST/SESSION_CONTEXT_LOST remains NOT_EXERCISED unless the real driver reports a terminal loss.")
+        return completed
 
     def request_lifecycle_soak(self):
         with self.lock:

@@ -11,6 +11,8 @@ on:
       - 'tools/test_chatwall_stress_lifecycle.py'
       - 'tools/test_chatwall_stress_egl_recovery.py'
       - 'tools/test_chatwall_stress_egl_context_recreate.py'
+      - 'tools/test_chatwall_stress_egl_recovery_guard.py'
+      - 'tools/test_chatwall_stress_egl_recovery_guard.py'
       - 'tools/test_chatwall_stress_egl_runtime_bridge.py'
       - 'plugin/chatwall_engine.py'
       - 'src/main/java/com/chatwallcore/ChatWallCore.java'
@@ -60,6 +62,8 @@ jobs:
         run: python3 tools/test_chatwall_stress_egl_recovery.py --source plugin/chatwall_stress_test.py
       - name: Verify real-driver EGL context recreation guards
         run: python3 tools/test_chatwall_stress_egl_context_recreate.py --source plugin/chatwall_stress_test.py
+      - name: Verify repeated healthy-session EGL recovery guard
+        run: python3 tools/test_chatwall_stress_egl_recovery_guard.py --source plugin/chatwall_stress_test.py
       - name: Verify EGL recovery Runtime API bridge contract
         run: python3 tools/test_chatwall_stress_egl_runtime_bridge.py --stress-source plugin/chatwall_stress_test.py --engine-source plugin/chatwall_engine.py --core-java src/main/java/com/chatwallcore/ChatWallCore.java --graphics-java src/main/java/com/chatwallcore/NativeGraphics.java --jni-source native/src/main/cpp/native_graphics_jni.cpp --android-source native/src/main/cpp/native_graphics_android.cpp --native-source native/src/main/cpp/native_graphics.cpp
       - name: Package standalone Stress Test plugin
@@ -68,14 +72,14 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin
-          python3 -m py_compile build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin
+            --output build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
           python3 - <<'PY'
           from pathlib import Path
-          plugin = Path("build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin").read_text(encoding="utf-8")
+          plugin = Path("build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__version__ = "0.7.6-egl-recovery-api-guard-build1"' in plugin
-          assert '__build_marker__ = "20261212-stress-egl-recovery-api-guard-001"' in plugin
+          assert '__version__ = "0.7.7-egl-recovery-guard-soak-build1"' in plugin
+          assert '__build_marker__ = "20261212-stress-egl-recovery-guard-soak-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def request_egl_recovery_stress(self):' in plugin
           assert 'def request_egl_recovery_extended_stress(self):' in plugin
@@ -86,6 +90,7 @@ jobs:
           assert 'def _run_egl_recovery_api_guard(self):' in plugin
           assert 'EGL_RECOVERY_API_GUARD' in plugin
           assert '_EGL_CONTEXT_RECREATE_CYCLES = 3' in plugin
+          assert '_EGL_RECOVERY_API_GUARD_ITERATIONS = 12' in plugin
           assert 'EGL Context Recreate · 3 цикла' in plugin
           assert 'visual_retry_count=2' in plugin
           assert 'expected_grid' in plugin and 'observed_grid' in plugin
@@ -153,12 +158,12 @@ jobs:
           assert "GLES20." not in plugin and "GLES30." not in plugin
           print("Stress Test package is standalone and retains its full logging/cleanup surface.")
           PY
-          (cd build/plugin && sha256sum ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin > ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin > ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001
+          name: ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001
           path: |
-            build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin
-            build/plugin/ChatWallStressTest-0.7.6-egl-recovery-api-guard-build1-20261212-stress-egl-recovery-api-guard-001.plugin.sha256
+            build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
+            build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
