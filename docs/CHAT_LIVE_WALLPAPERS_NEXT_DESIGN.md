@@ -165,3 +165,10 @@ The adapter now forwards a bounded Java Callable decoder created from an importe
 ## 11. Assignment settings callback hardening
 
 The 0.6.2 Consumer build binds each media action through a dedicated callback factory whose returned handler has the documented `Text.on_click(view)` signature. This avoids keyword-only lambda capture in Java/Python callback adaptation. Each click, successful action and exception is logged; the UI also displays success/failure Toast feedback. Host/package CI can verify callback wiring and source structure, but only a real ExteraGram device can confirm the Android settings row dispatches the click and the persisted assignment reaches Engine Asset Cache.
+
+
+## 12. Consolidated media library controls
+
+Consumer 0.6.3 replaces per-source settings rows and per-source action buttons with one persistent selected-source row. The row opens a single-choice Android dialog listing catalog entries. A single shared action set applies to the selected source: assign globally, assign to the last opened chat, or remove after reference checks. Import, cache refresh and assignment resets remain shared controls. The selected source is stored by opaque source ID, not by a catalog index, so deleting/reordering entries cannot silently change the selection.
+
+The chat registry now retains the last successfully resumed dialog ID when its fragment pauses or is destroyed. This allows settings opened from a chat to target that last opened chat; the live active-dialog field still clears on pause and remains distinct. The retained target is session-local and resets on Consumer unload. Host tests guard both last-dialog retention and the absence of per-source UI loops. Android dialog behavior and real-device per-chat assignment still require device validation.
