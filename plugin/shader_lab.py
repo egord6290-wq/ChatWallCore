@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build40"
-__build_marker__ = "20261213-shader-lab-dialog-textureview-combined-stress-001"
+__version__ = "0.3.0-custom-shader-build41"
+__build_marker__ = "20261213-shader-lab-lifecycle-race-stress-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -148,6 +148,7 @@ _ClickListener = _J("android.view.View$OnClickListener")
 _DismissListener = _J("android.content.DialogInterface$OnDismissListener")
 _Runnable = _J("java.lang.Runnable")
 _SeekBarListener = _J("android.widget.SeekBar$OnSeekBarChangeListener")
+_ActivityLifecycleCallbacks = _J("android.app.Application$ActivityLifecycleCallbacks")
 
 
 class _TextureCallbacks(dynamic_proxy(_TextureListener)):
@@ -193,6 +194,43 @@ class _DialogDismiss(dynamic_proxy(_DismissListener)):
 
     def onDismiss(self, dialog):
         self.session.close()
+
+
+class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):
+    def __init__(self, activity, paused_event, resumed_event):
+        super().__init__()
+        self.activity_identity = int(_J("java.lang.System").identityHashCode(activity))
+        self.paused_event = paused_event
+        self.resumed_event = resumed_event
+
+    def _matches(self, activity):
+        try:
+            return int(_J("java.lang.System").identityHashCode(activity)) == self.activity_identity
+        except Exception:
+            return False
+
+    def onActivityCreated(self, activity, state):
+        pass
+
+    def onActivityStarted(self, activity):
+        pass
+
+    def onActivityResumed(self, activity):
+        if self._matches(activity):
+            self.resumed_event.set()
+
+    def onActivityPaused(self, activity):
+        if self._matches(activity):
+            self.paused_event.set()
+
+    def onActivityStopped(self, activity):
+        pass
+
+    def onActivitySaveInstanceState(self, activity, state):
+        pass
+
+    def onActivityDestroyed(self, activity):
+        pass
 
 
 class _SeekBarChange(dynamic_proxy(_SeekBarListener)):
@@ -283,6 +321,8 @@ class ShaderLabSession(object):
         self.surface_ready = threading.Event()
         self.surface_available_callback_count = 0
         self.surface_destroy_callback_count = 0
+        self.lifecycle_race_close_on_surface_available = False
+        self.lifecycle_race_close_triggered = threading.Event()
         self.shutdown_complete = threading.Event()
         self.worker_stopped = threading.Event()
         self.lock = threading.RLock()
@@ -383,8 +423,15 @@ class ShaderLabSession(object):
     def on_surface_available(self, surface_texture, width, height):
         with self.lock:
             self.surface_available_callback_count += 1
+            race_close = bool(self.lifecycle_race_close_on_surface_available)
+            if race_close:
+                self.lifecycle_race_close_on_surface_available = False
+                self.lifecycle_race_close_triggered.set()
         self.log("Surface available: %dx%d" % (int(width), int(height)))
         self.enqueue(self._attach_and_render, surface_texture, int(width), int(height))
+        if race_close:
+            self.log("LIFECYCLE RACE: replacement Surface became available; dismissing dialog while Engine attach is queued")
+            run_on_ui_thread(self.dialog.dismiss)
 
     def on_surface_size_changed(self, width, height):
         self.log("Surface size changed: %dx%d" % (int(width), int(height)))
@@ -1887,15 +1934,16 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if not completed:
                 self.log("SHADER LIFECYCLE & STABILITY INCOMPLETE: inspect the first ERROR above")
 
-    def run_texture_view_destroy_recreate_test(self):
+    def run_texture_view_destroy_recreate_test(self, race_close_on_restore=False):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
                 return
             self.texture_benchmark_running = True
         threading.Thread(target=self._run_texture_view_destroy_recreate_test_worker,
+                         args=(bool(race_close_on_restore),),
                          name="ShaderLabTextureViewLifecycle", daemon=True).start()
 
-    def _run_texture_view_destroy_recreate_test_worker(self):
+    def _run_texture_view_destroy_recreate_test_worker(self, race_close_on_restore=False):
         cycles = 3
         renderer_id = int(self.renderer_id)
         original_effect = self.effect
@@ -1906,6 +1954,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         completed_cycles = 0
         completed = False
         cleanup_ok = True
+        race_close_completed = False
         slot = {"parent": None, "index": 0, "params": None, "context": None}
 
         if (self.session_id <= 0 or self.texture_id <= 0
@@ -2099,7 +2148,28 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                          (cycle, renderer_id))
 
                 available_count = int(self.surface_available_callback_count)
+                if race_close_on_restore:
+                    self.lifecycle_race_close_triggered.clear()
+                    with self.lock:
+                        self.lifecycle_race_close_on_surface_available = True
                 self.plugin._session_stress_ui_call(install_replacement_view, timeout=12.0)
+                if race_close_on_restore:
+                    if not self.lifecycle_race_close_triggered.wait(15.0):
+                        raise RuntimeError("Replacement Surface availability did not trigger the close race")
+                    if not self.shutdown_complete.wait(20.0):
+                        raise RuntimeError("Renderer shutdown timed out after close during Surface restoration")
+                    self.worker.join(10.0)
+                    if self.worker.is_alive() or not self.worker_stopped.is_set():
+                        raise RuntimeError("Render worker remained alive after close during Surface restoration")
+                    if (self.renderer_id != 0 or self.session_id != 0 or self.texture_id != 0
+                            or self.custom_shader_id != 0 or self.custom_shader_target_id != 0):
+                        raise RuntimeError("GPU/session handles survived close during Surface restoration")
+                    if not self.renderer_destroyed or not self.surface_detached:
+                        raise RuntimeError("Engine renderer destruction/EGL detach was not confirmed after restore-close race")
+                    race_close_completed = True
+                    completed = True
+                    self.log("TEXTUREVIEW RESTORE/CLOSE RACE PASS: replacement_available=true close_during_attach=true renderer_destroyed=true egl_detached=true handles_cleared=true worker_stopped=true")
+                    break
                 if not self.surface_ready.wait(20.0):
                     raise RuntimeError("Replacement TextureView did not attach and present a frame")
                 capture_dialog_layout("cycle_%d_after_recreate" % cycle,
@@ -2163,7 +2233,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 except Exception as restore_error:
                     cleanup_ok = False
                     self.log("WARNING: TextureView lifecycle state restoration failed: " + str(restore_error))
-            else:
+            elif not race_close_completed:
                 cleanup_ok = False
 
             with self.lock:
@@ -2174,7 +2244,10 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             if not cleanup_ok:
                 self.log("TEXTUREVIEW DESTROY / RECREATE CLEANUP WARNING: live Surface/state restoration was not fully confirmed")
 
-        if completed and cleanup_ok:
+        if completed and cleanup_ok and race_close_completed:
+            self.log("SHADER LAB TEXTUREVIEW RESTORE/CLOSE RACE PASS: close_during_replacement_attach=true renderer_destroyed=true egl_detached=true handles_cleared=true worker_stopped=true")
+            self.set_status("TextureView Restore / Close Race · PASS")
+        elif completed and cleanup_ok:
             self.log("SHADER LAB TEXTUREVIEW DESTROY / RECREATE PASS: cycles=%d renderer_stable=true new_surface_textures=true fresh_sessions=true source_reuploaded=true active_shader_recreated=true frames_presented=true state_restored=true" %
                      completed_cycles)
             self.set_status("TextureView Destroy / Recreate · PASS")
@@ -4715,6 +4788,240 @@ class ChatWallShaderLabPlugin(BasePlugin):
                      (completed_dialogs, dialog_cycles, completed_textureview_cycles,
                       dialog_cycles * textureview_cycles_per_dialog, str(cleanup_ok)))
 
+    def run_lifecycle_race_stress_test(self):
+        with self._session_stress_lock:
+            if self._session_stress_running:
+                self.log("Lifecycle Race Stress already running")
+                return
+            self._session_stress_running = True
+            self._session_stress_cancel.clear()
+        self.log("Lifecycle Race Stress started: restore_close_races=2 immediate_reopens=2 activity_pause_resume=1")
+        threading.Thread(target=self._run_lifecycle_race_stress_worker,
+                         name="ShaderLabLifecycleRaceStress", daemon=True).start()
+
+    def _run_lifecycle_race_stress_worker(self):
+        race_cycles = 2
+        close_race_passes = 0
+        reopen_passes = 0
+        pause_resume_passed = False
+        cleanup_ok = True
+        lifecycle_callback = None
+        application = None
+        paused_event = threading.Event()
+        resumed_event = threading.Event()
+        render_pump_stop = threading.Event()
+        render_pump = None
+        active = None
+        try:
+            active = self.session
+            if active is not None:
+                self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                if not active.shutdown_complete.wait(20.0):
+                    raise RuntimeError("Existing Shader Lab session did not shut down before Lifecycle Race Stress")
+                active.worker.join(10.0)
+                if active.worker.is_alive() or active.renderer_id != 0:
+                    raise RuntimeError("Existing Shader Lab renderer did not stop before Lifecycle Race Stress")
+                self._session_stress_ui_call(
+                    lambda: setattr(self, "session", None) if self.session is active else None)
+
+            for cycle in range(1, race_cycles + 1):
+                if self._session_stress_cancel.is_set():
+                    raise RuntimeError("Lifecycle Race Stress cancelled")
+                self._session_stress_ui_call(self.open_lab)
+                deadline = time.time() + 15.0
+                session = None
+                while time.time() < deadline:
+                    session = self.session
+                    if session is not None:
+                        break
+                    time.sleep(0.05)
+                if session is None or not session.surface_ready.wait(20.0):
+                    raise RuntimeError("Lifecycle Race dialog did not establish its initial Surface")
+                shader_ready = threading.Event()
+                shader_errors = []
+
+                def activate_shader():
+                    try:
+                        session.effect = "custom_shader"
+                        session.custom_shader_amount = 0.65
+                        if not session._register_custom_shader_worker():
+                            raise RuntimeError("Custom GLSL registration failed before restore/close race")
+                        session._render()
+                        if session.custom_shader_id <= 0 or session.custom_shader_target_id <= 0:
+                            raise RuntimeError("Custom GLSL resources were not active before restore/close race")
+                    except Exception as error:
+                        shader_errors.append(error)
+                    finally:
+                        shader_ready.set()
+
+                session.enqueue(activate_shader)
+                if not shader_ready.wait(12.0):
+                    raise RuntimeError("Lifecycle Race active shader setup timed out")
+                if shader_errors:
+                    raise shader_errors[0]
+
+                session.run_texture_view_destroy_recreate_test(race_close_on_restore=True)
+                deadline = time.time() + 60.0
+                while session.texture_benchmark_running and time.time() < deadline:
+                    time.sleep(0.02)
+                if session.texture_benchmark_running:
+                    raise RuntimeError("Close-during-Surface-restore race diagnostic timed out")
+                if not session.shutdown_complete.is_set() or session.worker.is_alive():
+                    raise RuntimeError("Close-during-Surface-restore did not fully stop the old session")
+                if not session.lifecycle_race_close_triggered.is_set():
+                    raise RuntimeError("Close-during-Surface-restore callback was not observed")
+                if (session.renderer_id != 0 or session.session_id != 0 or session.texture_id != 0
+                        or session.custom_shader_id != 0 or not session.worker_stopped.is_set()):
+                    raise RuntimeError("Old session retained resources after restore/close race")
+                close_race_passes += 1
+                self.log("LIFECYCLE RESTORE/CLOSE RACE PASS: cycle=%d/%d replacement_callback=true old_renderer_destroyed=true old_worker_stopped=true" %
+                         (cycle, race_cycles))
+
+                # Reopen immediately after the close callback. open_lab must retire
+                # the closed session reference and create a distinct Renderer.
+                old_session = session
+                self._session_stress_ui_call(self.open_lab)
+                new_session = self.session
+                if new_session is None or new_session is old_session:
+                    raise RuntimeError("Immediate reopen did not create a distinct Shader Lab session")
+                if not new_session.surface_ready.wait(20.0):
+                    raise RuntimeError("Immediate reopen did not attach and present a new Surface")
+                if new_session.renderer_id <= 0 or new_session.renderer_id == old_session.renderer_id:
+                    raise RuntimeError("Immediate reopen did not create a fresh Renderer identity")
+                old_session.worker.join(10.0)
+                if old_session.worker.is_alive() or not old_session.worker_stopped.is_set():
+                    raise RuntimeError("Previous render worker remained alive after immediate reopen")
+                reopen_passes += 1
+                self.log("LIFECYCLE IMMEDIATE REOPEN PASS: cycle=%d/%d old_renderer_destroyed=true new_renderer_id=%d new_session_id=%d old_worker_stopped=true" %
+                         (cycle, race_cycles, new_session.renderer_id, new_session.session_id))
+
+            active = self.session
+            if active is None or not active.surface_ready.wait(15.0):
+                raise RuntimeError("No active Shader Lab session available for Activity pause/resume test")
+            shader_ready = threading.Event()
+            shader_errors = []
+
+            def prepare_pause_shader():
+                try:
+                    active.effect = "custom_shader"
+                    active.custom_shader_amount = 0.65
+                    if active.custom_shader_id <= 0 and not active._register_custom_shader_worker():
+                        raise RuntimeError("Custom GLSL registration failed before Activity pause")
+                    active._render()
+                except Exception as error:
+                    shader_errors.append(error)
+                finally:
+                    shader_ready.set()
+
+            active.enqueue(prepare_pause_shader)
+            if not shader_ready.wait(12.0):
+                raise RuntimeError("Activity pause shader preparation timed out")
+            if shader_errors:
+                raise shader_errors[0]
+
+            activity = self._activity()
+            application = activity.getApplication()
+            lifecycle_callback = _ActivityLifecycleTrace(activity, paused_event, resumed_event)
+            application.registerActivityLifecycleCallbacks(lifecycle_callback)
+            active.set_status("Lifecycle Race: сверни ExteraGram кнопкой Home и вернись в приложение")
+            self.log("ACTIVITY PAUSE/RESUME WAITING: active_shader=true amount=0.65; press Home, then return to ExteraGram")
+
+            def pump_frames():
+                while not render_pump_stop.wait(0.12):
+                    if active.closed:
+                        return
+                    active.enqueue(active._render)
+
+            render_pump = threading.Thread(target=pump_frames,
+                                           name="ShaderLabLifecycleRenderPump", daemon=True)
+            render_pump.start()
+            if not paused_event.wait(90.0):
+                raise RuntimeError("Real Activity.onPause was not observed within 90 seconds; user background transition required")
+            render_pump_stop.set()
+            self.log("ACTIVITY ONPAUSE OBSERVED: actual_activity_callback=true active_shader=true")
+            if not resumed_event.wait(120.0):
+                raise RuntimeError("Real Activity.onResume was not observed within 120 seconds; return to ExteraGram")
+            self.log("ACTIVITY ONRESUME OBSERVED: actual_activity_callback=true")
+
+            deadline = time.time() + 25.0
+            while time.time() < deadline:
+                if active.closed:
+                    raise RuntimeError("Shader Lab dialog closed during Activity pause/resume")
+                if active.session_id > 0 and active.texture_id > 0 and active.surface is not None:
+                    break
+                time.sleep(0.05)
+            if active.session_id <= 0 or active.texture_id <= 0 or active.surface is None:
+                raise RuntimeError("Engine Surface/session was not live after Activity.onResume")
+
+            render_done = threading.Event()
+            render_errors = []
+
+            def verify_resumed_render():
+                try:
+                    if active.custom_shader_id <= 0 and not active._register_custom_shader_worker():
+                        raise RuntimeError("Custom GLSL descriptor was not restored after Activity resume")
+                    active._render()
+                    if (active.custom_shader_id <= 0 or active.custom_shader_target_id <= 0
+                            or active.custom_shader_last_executed_amount is None
+                            or abs(float(active.custom_shader_last_executed_amount) - 0.65) > 0.0001):
+                        raise RuntimeError("Active custom shader did not render with restored amount after Activity resume")
+                except Exception as error:
+                    render_errors.append(error)
+                finally:
+                    render_done.set()
+
+            active.enqueue(verify_resumed_render)
+            if not render_done.wait(15.0):
+                raise RuntimeError("Post-resume custom shader render timed out")
+            if render_errors:
+                raise render_errors[0]
+            pause_resume_passed = True
+            self.log("ACTIVITY PAUSE/RESUME PASS: onPause=true onResume=true surface_live=true active_shader_rendered=true amount=0.65")
+
+        except Exception as error:
+            self.log_exception("Lifecycle Race Stress failed: close_races=%d immediate_reopens=%d pause_resume=%s" %
+                               (close_race_passes, reopen_passes, str(pause_resume_passed)), error)
+        finally:
+            render_pump_stop.set()
+            if render_pump is not None:
+                render_pump.join(3.0)
+                if render_pump.is_alive():
+                    cleanup_ok = False
+                    self.log("WARNING: lifecycle render pump remained alive")
+            if application is not None and lifecycle_callback is not None:
+                try:
+                    application.unregisterActivityLifecycleCallbacks(lifecycle_callback)
+                except Exception as error:
+                    cleanup_ok = False
+                    self.log("WARNING: ActivityLifecycleCallbacks unregister failed: " + str(error))
+            active = self.session
+            if active is not None and not active.closed:
+                try:
+                    self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                    if not active.shutdown_complete.wait(20.0):
+                        cleanup_ok = False
+                        self.log("WARNING: Lifecycle Race cleanup timed out waiting for renderer shutdown")
+                    active.worker.join(10.0)
+                    if active.worker.is_alive():
+                        cleanup_ok = False
+                        self.log("WARNING: Lifecycle Race render worker remained alive")
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: Lifecycle Race dialog cleanup failed: " + str(cleanup_error))
+            if active is not None and self.session is active and active.closed:
+                self._session_stress_ui_call(lambda: setattr(self, "session", None))
+            with self._session_stress_lock:
+                self._session_stress_running = False
+
+        if (cleanup_ok and close_race_passes == race_cycles and reopen_passes == race_cycles
+                and pause_resume_passed):
+            self.log("LIFECYCLE RACE STRESS PASS: restore_close_races=%d immediate_reopens=%d activity_onPause=true activity_onResume=true active_shader_restored=true callbacks_unregistered=true workers_stopped=true" %
+                     (close_race_passes, reopen_passes))
+        else:
+            self.log("LIFECYCLE RACE STRESS INCOMPLETE: restore_close_races=%d/%d immediate_reopens=%d/%d activity_pause_resume=%s cleanup_ok=%s" %
+                     (close_race_passes, race_cycles, reopen_passes, race_cycles,
+                      str(pause_resume_passed), str(cleanup_ok)))
+
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
         engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
@@ -5187,6 +5494,12 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 text="Dialog + TextureView Lifecycle Stress · 3 окна × 3 пересоздания",
                 subtext="В каждом окне активный GLSL проходит три полных TextureView destroy/recreate цикла; затем проверяются EGL detach, уничтожение renderer, остановка worker и очистка handles.",
                 on_click=lambda _: self.run_dialog_textureview_lifecycle_stress_test(),
+            ),
+            Divider(),
+            Text(
+                text="Lifecycle Race Stress · Surface close/reopen + Activity pause/resume",
+                subtext="Два закрытия во время восстановления TextureView, немедленное повторное открытие и проверка настоящих Activity.onPause/onResume. Во время последней проверки сверни приложение кнопкой Home и вернись.",
+                on_click=lambda _: self.run_lifecycle_race_stress_test(),
             ),
             Divider(),
             Text(
