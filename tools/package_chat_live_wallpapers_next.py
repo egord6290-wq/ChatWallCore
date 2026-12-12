@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""Package the standalone Chat Live Wallpapers Consumer without Engine payloads."""
+import argparse
+import ast
+from pathlib import Path
+
+
+REQUIRED = (
+    '__id__ = "chat_live_wallpapers_next"',
+    '__version__ = "0.1.0-foundation-build1"',
+    '__build_marker__ = "20261212-live-wallpapers-foundation-001"',
+    "class EngineRuntime(object):",
+    "class ChatLiveWallpapersNextPlugin(BasePlugin):",
+    "get_runtime_api",
+    "api_version",
+    "native_api",
+    "asset_api",
+    "video_api",
+    "on_plugin_unload",
+)
+FORBIDDEN = (
+    "CHATWALL DEX BEGIN",
+    "CHATWALL NATIVE BEGIN",
+    "base64.b64decode",
+    "lzma.decompress",
+    "DexClassLoader",
+    "android.opengl",
+    "EGL14",
+    "GLES20",
+    "System.load",
+    "nativeGraphicsLoadFromPath",
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+
+    source = args.source.read_text(encoding="utf-8")
+    missing = [item for item in REQUIRED if item not in source]
+    forbidden = [item for item in FORBIDDEN if item in source]
+    if missing:
+        raise SystemExit("Missing Consumer foundation contract: " + repr(missing))
+    if forbidden:
+        raise SystemExit("Consumer must not embed/load Engine or call EGL/GLES: " + repr(forbidden))
+    ast.parse(source, filename=str(args.source))
+    compile(source, str(args.output), "exec")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(source, encoding="utf-8", newline="\\n")
+    print("Created %s (%d bytes)" % (args.output, args.output.stat().st_size))
+
+
+if __name__ == "__main__":
+    main()
