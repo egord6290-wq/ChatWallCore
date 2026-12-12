@@ -5,7 +5,6 @@ import ast
 import unittest
 import sys
 from pathlib import Path
-from types import MethodType
 
 
 SESSION_READY = 0
@@ -115,7 +114,7 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
 
     def harness(self, **kwargs):
         instance = RecoveryHarness(**kwargs)
-        instance.recover = MethodType(self.recovery_method, instance)
+        instance.recover = lambda *args: self.recovery_method(instance, *args)
         return instance
 
     def test_context_loss_rebuilds_session_texture_and_frame(self):
