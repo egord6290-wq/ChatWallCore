@@ -118,6 +118,7 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         cls.shutdown_method = staticmethod(load_shutdown_method(args.source))
         cls.plugin_unload_method = staticmethod(load_plugin_method(args.source, "on_plugin_unload"))
         cls.engine_current_method = staticmethod(load_plugin_method(args.source, "engine_is_current"))
+        cls.multiconsumer_method = staticmethod(load_session_method(args.source, "_run_multiconsumer_stress"))
 
     def harness(self, **kwargs):
         instance = RecoveryHarness(**kwargs)
@@ -349,6 +350,30 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(harness.calls, ["texture", "effects"])
         self.assertEqual(harness.identity_checks, 3)
         self.assertFalse(harness.multiconsumer_stress_active)
+
+
+
+def load_session_method(source_path, method_name):
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(source_path))
+    owner = next(
+        (node for node in tree.body
+         if isinstance(node, ast.ClassDef) and node.name == "StressTestSession"),
+        None,
+    )
+    if owner is None:
+        raise AssertionError("StressTestSession class is missing")
+    method = next(
+        (node for node in owner.body
+         if isinstance(node, ast.FunctionDef) and node.name == method_name),
+        None,
+    )
+    if method is None:
+        raise AssertionError("StressTestSession.%s is missing" % method_name)
+    module = ast.Module(body=[method], type_ignores=[])
+    namespace = {"threading": threading}
+    exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
+    return namespace[method_name]
 
 
 def load_shutdown_method(source_path):
