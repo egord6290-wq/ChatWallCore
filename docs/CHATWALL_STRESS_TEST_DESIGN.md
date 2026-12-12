@@ -212,3 +212,8 @@ Validation layers must be reported separately: CI, host tests, Android build/DEX
 7. Add bounded combined soak, report export, package guards, and device validation.
 
 The existing Quick EGL diagnostic and Extended GPU Regression remain two independent mandatory Engine diagnostics throughout. ChatWallStressTest is a third, separate consumer tool; it does not replace or merge either diagnostic.
+
+
+## Combined Lifecycle + Texture Soak
+
+The standalone StressTest consumer provides an additive `Lifecycle + Texture Soak` mode. It reuses the established 12-round Lifecycle Soak sequence without changing the existing Lifecycle Soak behavior. Each round performs a same-renderer Surface detach/reattach and a renderer destroy/recreate, then runs the existing bounded Texture Stress workload after each successful attach. The attach calibration frame is visually sampled before the texture workload proceeds. Temporary texture handles are counted across the complete run; each texture must be deleted, the created/deleted ledger must balance, and no new cleanup errors may appear. The existing 180-second work deadline and cleanup allowance remain in force. This measures StressTest-owned handles only: the current public Runtime API does not expose Engine-global, native allocator, or GPU memory counters, so the mode must not claim to prove absence of native/GPU leaks.
