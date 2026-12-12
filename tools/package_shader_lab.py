@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build35"',
-    '__build_marker__ = "20261212-shader-lab-multipass-resource-soak-120-001"',
+    '__version__ = "0.3.0-custom-shader-build36"',
+    '__build_marker__ = "20261213-shader-lab-multipass-surface-recovery-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -91,6 +91,12 @@ REQUIRED = (
     "native_heap_allocated_bytes",
     "java_heap_used_bytes",
     "Multi-Pass Resource Soak · 120 cycles / 5 rounds",
+    "def run_custom_shader_multipass_surface_recovery_test(self):",
+    "def _run_custom_shader_multipass_surface_recovery_test(self):",
+    "MULTI-PASS SURFACE RECOVERY DETACH PASS:",
+    "MULTI-PASS SURFACE RECOVERY REATTACH PASS:",
+    "MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS:",
+    "Multi-Pass Surface Recovery · 3 detach/reattach cycles",
     "def run_custom_shader_profile_probe(self):",
     "def _run_custom_shader_profile_probe(self):",
     "GLES PROFILE PROBE PASS:",
