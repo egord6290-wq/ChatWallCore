@@ -2,14 +2,14 @@ name: Build ChatWall Shader Lab
 
 on:
   push:
-    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1 ]
+    branches: [ plugin/shader-lab-v1, plugin/shader-lab-effects-chain-v1, plugin/shader-lab-color-adjust-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1, plugin/custom-shader-pipeline-resize-soak-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
       - 'native/SHADER_SYSTEM_DESIGN.md'
       - '.github/workflows/build-shader-lab.yml'
   pull_request:
-    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1 ]
+    branches: [ engine/shader-consumer-api-v1, engine/effects-runtime-api-v1, engine/effects-color-adjust-runtime-api-v1, engine/custom-shader-runtime-api-v1, plugin/custom-shader-lab-v1, plugin/custom-shader-failure-recovery-v1, plugin/custom-shader-lifecycle-stability-v1, plugin/custom-shader-session-stress-v1, plugin/custom-shader-pipeline-validation-v1, plugin/custom-shader-pipeline-recovery-v1, plugin/custom-shader-pipeline-resize-soak-v1 ]
     paths:
       - 'plugin/shader_lab.py'
       - 'tools/package_shader_lab.py'
@@ -40,8 +40,29 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build13"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-pipeline-recovery-002"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build50"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-switch-setting-001"' in plugin
+          assert '__icon__ = "ChatWallCorePlugins/7"' in plugin
+          assert 'from ui.settings import Divider, Header, Switch, Text' in plugin
+          assert 'Switch(\n                key="diagnostic_logging",' in plugin
+          assert 'default=False,' in plugin
+          assert 'on_change=lambda value: self._set_logging_enabled(value)' in plugin
+          assert 'self.set_setting("diagnostic_logging", enabled)' in plugin
+          assert 'self._logging_enabled = bool(self.get_setting("diagnostic_logging", False))' in plugin
+          assert 'text=("Остановить запись диагностических логов"' not in plugin
+          assert '__icon__ = "ChatWallCorePlugins/0"' not in plugin
+          assert 'Запись диагностических логов' in plugin
+          assert 'Просмотр диагностических логов' in plugin
+          assert 'text=("Остановить запись диагностических логов"' not in plugin
+          assert 'on_click=lambda *args: self._set_logging_enabled' not in plugin
+          logs_dialog = plugin[plugin.index('    def _show_logs_dialog(self, context):'):plugin.index('    def _copy_logs(self, context):')]
+          assert 'ToggleLogsClickListener' not in logs_dialog
+          assert 'toggle_button' not in logs_dialog
+          assert 'def _show_tests_dialog(self, context):' in plugin
+          assert 'Тесты и диагностика' in plugin
+          assert 'self._logging_enabled = False' in plugin
+          assert 'if not self._logging_enabled:' in plugin
+          assert 'Плагин не изменяет ChatLiveWallpapers' not in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -110,7 +131,38 @@ jobs:
           assert 'def run_custom_shader_failure_recovery_test(self):' in plugin
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
           assert 'self.surface_texture = None' in plugin
+          assert 'def _detach_surface_and_release_texture_worker(self, surface_texture):' in plugin
+          assert 'deferred_release=true' in plugin
+          assert 'SurfaceTexture release PASS: EGL detached before manual release' in plugin
+          assert 'SurfaceTexture shutdown release PASS: renderer teardown completed' in plugin
+          assert 'Engine rejected EGL Surface detach' in plugin
+          assert 'self.surface_detached = False' in plugin
+          assert 'SurfaceTexture shutdown release DEFERRED: Engine teardown was not confirmed' in plugin
+          assert 'platform SurfaceTexture destruction and confirmed EGL detach' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
+          assert 'def run_dialog_textureview_lifecycle_stress_test(self):' in plugin
+          assert 'def _run_dialog_textureview_lifecycle_stress_worker(' in plugin
+          assert 'dialogs=3 textureview_cycles_per_dialog=3' in plugin
+          assert 'COMBINED LIFECYCLE SHADER BASELINE PASS:' in plugin
+          assert 'COMBINED TEXTUREVIEW RECOVERY PASS:' in plugin
+          assert 'COMBINED DIALOG SHUTDOWN PASS:' in plugin
+          assert 'DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS:' in plugin
+          assert 'def run_long_lifecycle_soak_test(self):' in plugin
+          assert 'LONG LIFECYCLE SOAK PASS:' in plugin
+          assert 'LONG LIFECYCLE STEADY RENDER PASS:' in plugin
+          assert 'Long Lifecycle Soak · 10 окон × 3 Surface recovery' in plugin
+          assert 'def run_lifecycle_race_stress_test(self):' in plugin
+          assert 'def _run_lifecycle_race_stress_worker(self):' in plugin
+          assert 'class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):' in plugin
+          assert 'onActivityPaused' in plugin
+          assert 'onActivityResumed' in plugin
+          assert 'registerActivityLifecycleCallbacks' in plugin
+          assert 'unregisterActivityLifecycleCallbacks' in plugin
+          assert 'TEXTUREVIEW RESTORE/CLOSE RACE PASS:' in plugin
+          assert 'LIFECYCLE IMMEDIATE REOPEN PASS:' in plugin
+          assert 'ACTIVITY PAUSE/RESUME PASS:' in plugin
+          assert 'LIFECYCLE RACE STRESS PASS:' in plugin
+          assert 'Lifecycle Race Stress · Surface close/reopen + Activity pause/resume' in plugin
           assert 'def run_custom_shader_pipeline_validation(self):' in plugin
           assert 'def _run_custom_shader_pipeline_validation(self, inject_failure=False, release_busy=True):' in plugin
           assert 'custom.shader_lab.pipeline.invert' in plugin
@@ -124,6 +176,140 @@ jobs:
           assert 'self.plugin.log_exception("Shader Pipeline Failure & Recovery FAILED", error)' in plugin
           assert 'PIPELINE FAILURE RECOVERY CHECK PASS:' in plugin
           assert 'SHADER PIPELINE FAILURE & RECOVERY PASS:' in plugin
+          assert 'def run_custom_shader_pipeline_resize_soak(self):' in plugin
+          assert 'def _run_custom_shader_pipeline_resize_soak_worker(self):' in plugin
+          assert 'def _resize_texture_view_width_worker(self, fraction):' in plugin
+          assert 'self.dialog_window_width = 0' in plugin
+          assert 'Dialog width locked for Surface resize tests:' in plugin
+          assert '_Runnable = _J("java.lang.Runnable")' in plugin
+          assert 'class _PostRunnable(dynamic_proxy(_Runnable)):' in plugin
+          assert 'decor.post(_PostRunnable(lock_dialog_width))' in plugin
+          assert 'def run_custom_shader_parameter_stress_test(self):' in plugin
+          assert "def run_custom_shader_typed_parameter_test(self):" in plugin
+          assert "TYPED GLSL PARAMETERS PASS:" in plugin
+          assert "TYPED GLSL RANGE REJECTION PASS:" in plugin
+          assert "TYPED GLSL TYPE REJECTION PASS:" in plugin
+          assert "_TYPED_PARAMS_GLES2_SOURCE" in plugin
+          assert "_TYPED_PARAMS_GLES3_SOURCE" in plugin
+          assert 'def _run_custom_shader_parameter_stress_test(self):' in plugin
+          assert 'CUSTOM SHADER PARAMETER COALESCING PASS:' in plugin
+          assert 'custom_shader_execution_count' in plugin
+          assert 'custom_shader_last_executed_amount' in plugin
+          assert 'update_status=False' in plugin
+          assert 'ShaderLabParameterProducer' in plugin
+          assert 'Custom Shader Parameter Stress · 33 updates' in plugin
+          assert 'def run_custom_shader_surface_resize_reattach_test(self):' in plugin
+          assert 'def _run_custom_shader_surface_resize_reattach_test(self):' in plugin
+          assert 'CUSTOM SHADER SURFACE RESIZE & REATTACH PASS:' in plugin
+          assert 'SURFACE DETACH PASS:' in plugin
+          assert 'SURFACE REATTACH PASS:' in plugin
+          assert 'Shader Surface Resize & Reattach' in plugin
+          assert 'def run_custom_shader_multi_descriptor_test(self):' in plugin
+          assert 'def _run_custom_shader_multi_descriptor_test(self):' in plugin
+          assert 'CUSTOM SHADER MULTI-DESCRIPTOR ISOLATION PASS:' in plugin
+          assert 'INDEPENDENT DESCRIPTOR REGISTERED:' in plugin
+          assert 'INDEPENDENT DESCRIPTOR REMOVAL PASS:' in plugin
+          assert 'INDEPENDENT TARGET REMOVAL PASS:' in plugin
+          assert 'Custom Shader Multi-Descriptor Isolation' in plugin
+          assert 'def run_custom_shader_multipass_composition_test(self):' in plugin
+          assert 'def run_custom_shader_multipass_soak_test(self):' in plugin
+          assert "def run_custom_shader_profile_probe(self):" in plugin
+          assert "def _run_custom_shader_profile_probe(self):" in plugin
+          assert "GLES PROFILE PROBE PASS:" in plugin
+          assert "GLES2_marker=red_channel GLES3_marker=green_channel" in plugin
+          assert "_PROFILE_PROBE_GLES2_SOURCE" in plugin
+          assert "_PROFILE_PROBE_GLES3_SOURCE" in plugin
+          assert "active_profile=visual_confirmation_required" in plugin
+          assert "def run_gles2_only_profile_probe(self):" in plugin
+          assert "GLES2 GLSL ES 1.00 PBUFFER PASS:" in plugin
+          assert "def run_custom_shader_profile_branch_gate(self):" in plugin
+          assert "def _run_custom_shader_profile_branch_gate(self):" in plugin
+          assert "GLES PROFILE BRANCH GATE PASS:" in plugin
+          assert 'if "compil" not in diagnostic and "link" not in diagnostic:' in plugin
+          assert "exclusive_source_execution=true opposite_source_rejected=true" in plugin
+          assert "GLES Profile Branch Gate · exclusive source" in plugin
+          assert "def _run_isolated_glsl100_pbuffer_probe(self):" in plugin
+          assert "red_pixel_readback=PASS" in plugin
+          assert "engine_shader_manager_not_used=true" in plugin
+          assert "attach_surface_gles2_diagnostic" in plugin
+          assert '"get_gles_context_info"' in plugin
+          assert "GLES2-only Engine context:" in plugin
+          assert "GLES2 ENGINE PROFILE VERIFIED: shader_profile=GLES2" in plugin
+          assert "GLES2 SHADER MANAGER EXECUTION PASS:" in plugin
+          assert "inactive_GLES3_source=deliberately_invalid" in plugin
+          assert "engine_shader_manager_not_used=true" in plugin
+          assert "red_pixel_readback=PASS" in plugin
+          assert "GLES2 Engine Shader Manager · GLSL ES 1.00" in plugin
+          assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
+          assert 'def run_custom_shader_multipass_extended_soak_test(self):' in plugin
+          assert 'def run_custom_shader_multipass_resource_soak_test(self):' in plugin
+          assert 'def _run_custom_shader_multipass_resource_soak_test(self):' in plugin
+          assert 'cycles = 120' in plugin
+          assert 'round_size = 24' in plugin
+          assert 'MULTI-PASS SHADER COMPOSITION RESOURCE SOAK PASS:' in plugin
+          assert 'MULTI-PASS RESOURCE SOAK MEMORY CHECKPOINT:' in plugin
+          assert 'MULTI-PASS RESOURCE SOAK ROUND PASS:' in plugin
+          assert 'native_heap_allocated_bytes' in plugin
+          assert 'java_heap_used_bytes' in plugin
+          assert 'previous_preview_released' in plugin
+          assert 'Multi-Pass Resource Soak · 120 cycles / 5 rounds' in plugin
+          assert "def run_custom_shader_multipass_surface_recovery_test(self):" in plugin
+          assert "def _run_custom_shader_multipass_surface_recovery_test(self):" in plugin
+          assert "MULTI-PASS SURFACE RECOVERY DETACH PASS:" in plugin
+          assert "MULTI-PASS SURFACE RECOVERY REATTACH PASS:" in plugin
+          assert "MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS:" in plugin
+          assert "Multi-Pass Surface Recovery · 3 detach/reattach cycles" in plugin
+          assert "def run_texture_view_destroy_recreate_test(self, race_close_on_restore=False):" in plugin
+          assert "def _run_texture_view_destroy_recreate_test_worker(self, race_close_on_restore=False):" in plugin
+          assert "surface_available_callback_count" in plugin
+          assert "surface_destroy_callback_count" in plugin
+          assert "TEXTUREVIEW DESTROY PASS:" in plugin
+          assert "TEXTUREVIEW RECREATE PASS:" in plugin
+          assert "SHADER LAB TEXTUREVIEW DESTROY / RECREATE PASS:" in plugin
+          assert "TextureView Destroy / Recreate · 3 cycles" in plugin
+          assert 'def _run_custom_shader_multipass_extended_soak_test(self):' in plugin
+          assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None, source_texture_id=None):' in plugin
+          assert 'source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)' in plugin
+          assert 'MULTI-PASS EXTENDED SOAK SOURCE READY:' in plugin
+          assert 'MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:' in plugin
+          assert 'WARNING: extended soak source texture cleanup failed:' in plugin
+          assert 'source_released=true' in plugin
+          assert 'source_texture_id' in plugin
+          assert 'cycles = 24' in plugin
+          assert 'target_sizes = (256, 512, 768, 1024)' in plugin
+          assert 'registered_descriptor_ids' in plugin
+          assert 'created_target_ids' in plugin
+          assert 'released_target_ids' in plugin
+          assert 'descriptors_absent' in plugin
+          assert 'target_cleanup_verified' in plugin
+          assert 'MULTI-PASS SHADER COMPOSITION EXTENDED SOAK PASS:' in plugin
+          assert 'Multi-Pass Extended Soak · 24 cycles / 4 sizes' in plugin
+          assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None, source_texture_id=None):' in plugin
+          assert 'source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)' in plugin
+          assert 'MULTI-PASS EXTENDED SOAK SOURCE READY:' in plugin
+          assert 'MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:' in plugin
+          assert 'WARNING: extended soak source texture cleanup failed:' in plugin
+          assert 'source_released=true' in plugin
+          assert 'source_texture_id' in plugin
+          assert 'release_busy=False' in plugin
+          assert 'MULTI-PASS SHADER COMPOSITION SOAK PASS:' in plugin
+          assert 'cycles = 12' in plugin
+          assert 'MULTI-PASS SHADER COMPOSITION PASS:' in plugin
+          assert 'MULTI-PASS STAGE REPLACEMENT PASS:' in plugin
+          assert 'MULTI-PASS FAILURE ISOLATION PASS:' in plugin
+          assert 'source_id = output_id' in plugin
+          assert 'if source_id == output_id:' in plugin
+          assert 'descriptors.remove(old_middle)' in plugin
+          assert 'fail_at=1' in plugin
+          assert 'last_good_preview' in plugin
+          assert 'Multi-Pass Shader Composition' in plugin
+          assert 'PIPELINE SURFACE RESIZE' in plugin
+          assert 'PIPELINE SOAK CYCLE' in plugin
+          assert 'SHADER PIPELINE RESIZE & SOAK PASS:' in plugin
+          assert 'Pipeline Resize & Soak · 12 cycles' in plugin
+          assert 'surface_resize_event' in plugin
+          assert 'surface_size_revision' in plugin
+          assert 'Pipeline previous preview cleanup:' in plugin
           assert 'Pipeline Failure & Recovery' in plugin
           assert 'source_immutable=true' in plugin
           assert 'format=RGBA8' in plugin
@@ -157,7 +343,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build13
+          name: ChatWallShaderLab-0.3.0-custom-shader-build50
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
