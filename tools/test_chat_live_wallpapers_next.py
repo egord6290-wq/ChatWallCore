@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.9-mime-and-surface-host-build1"',
-    '__build_marker__ = "20261213-mime-and-surface-host-001"',
+    '__version__ = "0.6.10-unsupported-format-toast-build1"',
+    '__build_marker__ = "20261213-unsupported-format-toast-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -679,6 +679,20 @@ def test_surface_host_contract(source):
     picker_source = ast.get_source_segment(source, picker_method) or ""
     if "MediaSourceCatalog.ALLOWED_MIME" in picker_source:
         raise AssertionError("Provider-declared MIME must not reject a valid PNG/JPEG file")
+
+    notifier = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_notify_unsupported_media_format"
+    )
+    notifier_source = ast.get_source_segment(source, notifier) or ""
+    if ("run_on_ui_thread(show)" not in notifier_source
+            or "android.widget.Toast" not in notifier_source
+            or "PNG или JPEG" not in notifier_source):
+        raise AssertionError("Unsupported media format must show a user-facing Toast on the UI thread")
+    if "_notify_unsupported_media_format()" not in worker_source:
+        raise AssertionError("Unsupported decoded media format must trigger the user notification")
+    if "Поддерживаются только статические PNG/JPEG;" not in worker_source:
+        raise AssertionError("Unsupported decoded media formats must be classified before notification")
     if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
         raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
 
