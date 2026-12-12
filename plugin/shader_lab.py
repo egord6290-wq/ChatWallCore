@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build46"
-__build_marker__ = "20261213-shader-lab-engine-gles2-shader-manager-002"
+__version__ = "0.3.0-custom-shader-build47"
+__build_marker__ = "20261213-shader-lab-release-ui-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4658,8 +4658,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self.ctx = None
         self.session = None
         self._log_lock = threading.RLock()
+        self._logging_enabled = False
         self._log_lines = []
         self._log_view = None
+        self._test_dialog = None
+        self._test_dialog_callbacks = []
         self._log_scroll = None
         self._logs_dialog = None
         self._logs_close_listener = None
@@ -4668,19 +4671,25 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self._session_stress_cancel = threading.Event()
 
     def log(self, message):
-        line = datetime.datetime.now().strftime("%H:%M:%S") + " " + str(message)
+        with self._log_lock:
+            if not self._logging_enabled:
+                return
+            line = datetime.datetime.now().strftime("%H:%M:%S") + " " + str(message)
+            self._log_lines.append(line)
+            if len(self._log_lines) > 500:
+                self._log_lines = self._log_lines[-500:]
         try:
             super().log(line)
         except Exception:
             pass
-        try:
-            with self._log_lock:
-                self._log_lines.append(line)
-                if len(self._log_lines) > 500:
-                    self._log_lines = self._log_lines[-500:]
-            self._refresh_log_view()
-        except Exception:
-            pass
+        self._refresh_log_view()
+
+    def _set_logging_enabled(self, enabled):
+        with self._log_lock:
+            self._logging_enabled = bool(enabled)
+        if enabled:
+            self.log("Diagnostic recording enabled by user")
+        self._refresh_log_view()
 
     def log_exception(self, message, error):
         self.log("ERROR: " + str(message) + ": " + str(error))
@@ -4724,10 +4733,14 @@ class ChatWallShaderLabPlugin(BasePlugin):
         root = LinearLayout(context)
         root.setOrientation(LinearLayout.VERTICAL)
         heading = TextView(context)
-        heading.setText(String("Диагностические логи Shader Lab"))
+        heading.setText(String("Запись диагностических логов"))
         heading.setTextSize(18)
-        heading.setPadding(24, 20, 16, 16)
+        heading.setPadding(24, 20, 16, 8)
         root.addView(heading, LayoutParams(-1, -2))
+        logging_status = TextView(context)
+        logging_status.setTextSize(13)
+        logging_status.setPadding(24, 0, 24, 12)
+        root.addView(logging_status, LayoutParams(-1, -2))
         scroll = ScrollView(context)
         text_view = TextView(context)
         text_view.setTextSize(12)
@@ -4737,17 +4750,34 @@ class ChatWallShaderLabPlugin(BasePlugin):
         root.addView(scroll, LayoutParams(-1, 0, 1.0))
         buttons = LinearLayout(context)
         buttons.setOrientation(LinearLayout.HORIZONTAL)
+        toggle_button = Button(context)
+        toggle_button.setAllCaps(False)
         copy_button = Button(context)
         copy_button.setText(String("Копировать"))
         copy_button.setAllCaps(False)
         close_button = Button(context)
         close_button.setText(String("Закрыть"))
         close_button.setAllCaps(False)
+        buttons.addView(toggle_button, LayoutParams(0, -2, 1.0))
         buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
         buttons.addView(close_button, LayoutParams(0, -2, 1.0))
         root.addView(buttons, LayoutParams(-1, -2))
 
         plugin = self
+        def update_logging_controls():
+            enabled = bool(plugin._logging_enabled)
+            logging_status.setText(String(
+                "Запись включена. Логи собираются только после явного включения."
+                if enabled else
+                "Запись выключена. Никакие диагностические логи не сохраняются."
+            ))
+            toggle_button.setText(String("Остановить запись" if enabled else "Включить запись"))
+
+        class ToggleLogsClickListener(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                plugin._set_logging_enabled(not plugin._logging_enabled)
+                update_logging_controls()
+
         class CopyLogsClickListener(dynamic_proxy(_ClickListener)):
             def onClick(self, clicked_view):
                 plugin._copy_logs(context)
@@ -4763,8 +4793,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
                     plugin._log_view = None
                     plugin._log_scroll = None
 
+        toggle_listener = ToggleLogsClickListener()
         copy_listener = CopyLogsClickListener()
         close_listener = CloseLogsClickListener()
+        toggle_button.setOnClickListener(toggle_listener)
         copy_button.setOnClickListener(copy_listener)
         close_button.setOnClickListener(close_listener)
         dialog.setContentView(root)
@@ -4775,7 +4807,9 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self._logs_dialog = dialog
         self._logs_close_listener = close_listener
         self._logs_copy_listener = copy_listener
+        self._logs_toggle_listener = toggle_listener
         self._log_view = text_view
+        update_logging_controls()
         self._log_scroll = scroll
         self._refresh_log_view()
         self.log("Открыт просмотр логов.")
@@ -4792,6 +4826,87 @@ class ChatWallShaderLabPlugin(BasePlugin):
             self.log("Логи скопированы в буфер обмена (" + str(len(content)) + " символов).")
         except Exception as error:
             self.log_exception("Не удалось скопировать логи", error)
+
+    def _show_tests_dialog(self, context):
+        try:
+            if self._test_dialog is not None and self._test_dialog.isShowing():
+                return
+        except Exception:
+            pass
+        Dialog = _J("android.app.Dialog")
+        LinearLayout = _J("android.widget.LinearLayout")
+        Button = _J("android.widget.Button")
+        ScrollView = _J("android.widget.ScrollView")
+        TextView = _J("android.widget.TextView")
+        LayoutParams = _J("android.widget.LinearLayout$LayoutParams")
+        dialog = Dialog(context)
+        dialog.setTitle(String("Shader Lab — тесты и диагностика"))
+        root = LinearLayout(context)
+        root.setOrientation(LinearLayout.VERTICAL)
+        root.setPadding(24, 16, 24, 16)
+        intro = TextView(context)
+        intro.setText(String("Все независимые стресс-тесты Shader Lab собраны здесь. Сценарии остаются отдельными."))
+        intro.setTextSize(13)
+        intro.setPadding(0, 0, 0, 12)
+        root.addView(intro, LayoutParams(-1, -2))
+        scroll = ScrollView(context)
+        items = LinearLayout(context)
+        items.setOrientation(LinearLayout.VERTICAL)
+        tests = (
+            ("Shader Session Stress · 5 циклов", self.run_shader_session_stress_test),
+            ("Dialog + TextureView Lifecycle Stress · 3 × 3", self.run_dialog_textureview_lifecycle_stress_test),
+            ("Long Lifecycle Soak · 10 окон × 3 recovery", self.run_long_lifecycle_soak_test),
+            ("Lifecycle Race Stress · close/reopen + pause/resume", self.run_lifecycle_race_stress_test),
+        )
+        plugin = self
+        callbacks = []
+        for label, action in tests:
+            button = Button(context)
+            button.setText(String(label))
+            button.setAllCaps(False)
+            class TestClick(dynamic_proxy(_ClickListener)):
+                def __init__(self, callback):
+                    super().__init__()
+                    self.callback = callback
+                def onClick(self, clicked_view):
+                    try:
+                        dialog.dismiss()
+                    except Exception:
+                        pass
+                    if plugin._test_dialog is dialog:
+                        plugin._test_dialog = None
+                    self.callback()
+            callback = TestClick(action)
+            callbacks.append(callback)
+            button.setOnClickListener(callback)
+            items.addView(button, LayoutParams(-1, -2))
+        scroll.addView(items)
+        root.addView(scroll, LayoutParams(-1, 0, 1.0))
+        close = Button(context)
+        close.setText(String("Закрыть"))
+        close.setAllCaps(False)
+        class CloseTestsClick(dynamic_proxy(_ClickListener)):
+            def onClick(self, clicked_view):
+                dialog.dismiss()
+                if plugin._test_dialog is dialog:
+                    plugin._test_dialog = None
+        close_callback = CloseTestsClick()
+        callbacks.append(close_callback)
+        close.setOnClickListener(close_callback)
+        root.addView(close, LayoutParams(-1, -2))
+        dialog.setContentView(root)
+        dialog.show()
+        window = dialog.getWindow()
+        if window is not None:
+            window.setLayout(-1, -1)
+        self._test_dialog = dialog
+        self._test_dialog_callbacks = callbacks
+
+    def _open_tests_from_settings(self):
+        try:
+            self._show_tests_dialog(self._activity())
+        except Exception as error:
+            self.log_exception("Не удалось открыть панель тестов", error)
 
     def _activity(self):
         """Return a live Activity; applicationContext cannot own Dialog windows."""
@@ -5876,37 +5991,15 @@ class ChatWallShaderLabPlugin(BasePlugin):
             ),
             Divider(),
             Text(
-                text="Shader Session Stress · 5 полных циклов открытия/закрытия окна",
-                subtext="Создание и уничтожение renderer, активный GLSL при закрытии, EGL detach, остановка render worker и очистка handles.",
-                on_click=lambda _: self.run_shader_session_stress_test(),
-            ),
-            Text(
-                text="Dialog + TextureView Lifecycle Stress · 3 окна × 3 пересоздания",
-                subtext="В каждом окне активный GLSL проходит три полных TextureView destroy/recreate цикла; затем проверяются EGL detach, уничтожение renderer, остановка worker и очистка handles.",
-                on_click=lambda _: self.run_dialog_textureview_lifecycle_stress_test(),
+                text="Тесты и диагностика",
+                subtext="Стресс-тесты жизненного цикла, Surface, Renderer и восстановления. Все сценарии собраны в одной панели.",
+                on_click=lambda *args: self._open_tests_from_settings(),
             ),
             Divider(),
             Text(
-                text="Long Lifecycle Soak · 10 окон × 3 Surface recovery",
-                subtext="Десять независимых сессий Shader Lab, по три TextureView destroy/recreate и 12 последовательных GLSL-кадров в каждой; проверка уникальности Renderer и полной очистки после каждого закрытия.",
-                on_click=lambda _: self.run_long_lifecycle_soak_test(),
-            ),
-            Text(
-                text="Lifecycle Race Stress · Surface close/reopen + Activity pause/resume",
-                subtext="Два закрытия во время восстановления TextureView, немедленное повторное открытие и проверка настоящих Activity.onPause/onResume. Во время последней проверки сверни приложение кнопкой Home и вернись.",
-                on_click=lambda _: self.run_lifecycle_race_stress_test(),
-            ),
-            Divider(),
-            Text(
-                text="Просмотр диагностических логов",
+                text="Диагностические логи · запись выключена",
+                subtext="Запись по умолчанию отключена. Здесь можно явно включить её, просмотреть и скопировать логи.",
                 icon="msg_info",
-                on_click=lambda _: self._open_logs_from_settings(),
+                on_click=lambda *args: self._open_logs_from_settings(),
             ),
-            Text(
-                text="Скопировать диагностические логи",
-                icon="msg_copy",
-                on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
-            ),
-            Divider(),
-            Text(text="Плагин не изменяет ChatLiveWallpapers и не содержит копию Engine DEX/native."),
         ]
