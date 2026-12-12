@@ -37,9 +37,10 @@ def main() -> None:
     for token in (
         "with_texture_stress=False", "Lifecycle + Texture Soak",
         "self._attach_and_smoke(", "visual_cycle=round_index * 2 - 1",
-        "visual_cycle=round_index * 2",,
+        "visual_cycle=round_index * 2",
         'visual_label="lifecycle soak rebind",\n                    visual_retry_count=2,',
-        'visual_label="lifecycle soak renderer recreation",\n                    visual_retry_count=2,' "self._run_texture_stress(nested=True)",
+        'visual_label="lifecycle soak renderer recreation",\n                    visual_retry_count=2,',
+        "self._run_texture_stress(nested=True)",
         "texture_totals[key] += stats[key]", "cleanup_errors_at_start",
         'texture_totals["created"] != texture_totals["deleted"]',
         "Lifecycle + Texture Soak texture ledger:",
