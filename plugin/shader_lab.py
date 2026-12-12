@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build31"
-__build_marker__ = "20261212-shader-lab-profile-gate-classifier-fix-001"
+__version__ = "0.3.0-custom-shader-build32"
+__build_marker__ = "20261212-shader-lab-multipass-extended-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -2051,9 +2051,12 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
             self.texture_benchmark_running = True
         self.enqueue(self._run_custom_shader_multipass_composition_test)
 
-    def _run_custom_shader_multipass_composition_test(self, release_busy=True):
+    def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None):
         descriptors = []
         targets = []
+        registered_descriptor_ids = []
+        created_target_ids = []
+        released_target_ids = []
         retained_preview = 0
         last_good_preview = int(self.pipeline_output_target_id)
         last_good_effect = self.effect
@@ -2066,7 +2069,9 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.texture_benchmark_running = False
             raise RuntimeError("Multi-Pass Composition requires an attached GLES session")
 
-        size = int(self.texture_size)
+        size = int(self.texture_size if target_size is None else target_size)
+        if size < 64 or size > 2048:
+            raise ValueError("Multi-Pass Render Target size must be between 64 and 2048")
         replacement_gles2 = """precision mediump float;
 varying vec2 vTexCoord;
 uniform sampler2D uTexture;
@@ -2146,6 +2151,7 @@ void main() {
                     raise RuntimeError("Composition descriptor lookup failed: " + name)
                 entry = {"name": name, "id": descriptor_id, "revision": 1, "amount": amount}
                 descriptors.append(entry)
+                registered_descriptor_ids.append((descriptor_id, 1))
                 self.log("COMPOSITION DESCRIPTOR REGISTERED: stage=%s id=%d revision=1" %
                          (name, descriptor_id))
                 return entry
@@ -2161,10 +2167,12 @@ void main() {
                 if target_a <= 0:
                     raise RuntimeError(label + ": target A allocation failed: " + self._read_last_error())
                 targets.append(target_a)
+                created_target_ids.append(target_a)
                 target_b = int(self._future("create_render_target", Integer(self.renderer_id), Integer(size), Integer(size)))
                 if target_b <= 0:
                     raise RuntimeError(label + ": target B allocation failed: " + self._read_last_error())
                 targets.append(target_b)
+                created_target_ids.append(target_b)
                 if len({int(self.texture_id), target_a, target_b}) != 3:
                     raise RuntimeError(label + ": source and ping-pong targets are not unique")
                 source_id = int(self.texture_id)
@@ -2230,6 +2238,8 @@ void main() {
                         raise RuntimeError(label + ": previous preview release failed: " + self._read_last_error())
                     if previous_id in targets:
                         targets.remove(previous_id)
+                    if previous_id in created_target_ids:
+                        released_target_ids.append(previous_id)
                     self.log("COMPOSITION PREVIOUS PREVIEW RELEASED: id=%d" % previous_id)
                 self.log("COMPOSITION PREVIEW PUBLISHED: label=%s texture_id=%d" % (label, retained_preview))
 
@@ -2296,6 +2306,7 @@ void main() {
                             self.log("WARNING: composition target cleanup rejected: id=%d error=%s" %
                                      (target_id, self._read_last_error()))
                         else:
+                            released_target_ids.append(target_id)
                             self.log("Composition target cleanup: id=%d released=true" % target_id)
                     except Exception as error:
                         cleanup_ok = False
@@ -2308,6 +2319,39 @@ void main() {
                         self._render()
                     except Exception as error:
                         self.log("WARNING: composition previous-preview restoration failed: " + str(error))
+            descriptors_absent = True
+            for descriptor_id, revision in registered_descriptor_ids:
+                try:
+                    still_present = bool(self._future("has_custom_shader", Integer(self.renderer_id),
+                                                      Long(descriptor_id), Integer(revision)))
+                    if still_present:
+                        descriptors_absent = False
+                        cleanup_ok = False
+                        self.log("WARNING: composition descriptor remains registered: id=%d" % descriptor_id)
+                except Exception as error:
+                    descriptors_absent = False
+                    cleanup_ok = False
+                    self.log("WARNING: composition descriptor state query failed: id=%d error=%s" %
+                             (descriptor_id, str(error)))
+            created_set = set(created_target_ids)
+            released_set = set(released_target_ids)
+            retained_set = set([retained_preview]) if retained_preview > 0 else set()
+            target_cleanup_verified = (created_set == (released_set | retained_set) and
+                                       not (released_set & retained_set))
+            if not target_cleanup_verified:
+                cleanup_ok = False
+                self.log("WARNING: composition target accounting mismatch: created=%d released=%d retained=%d" %
+                         (len(created_set), len(released_set), len(retained_set)))
+            self.pipeline_last_cleanup_snapshot = {
+                "target_size": size,
+                "descriptor_ids": [item[0] for item in registered_descriptor_ids],
+                "descriptors_absent": descriptors_absent,
+                "created_target_ids": list(created_target_ids),
+                "released_target_ids": list(released_target_ids),
+                "retained_preview": retained_preview,
+                "target_cleanup_verified": target_cleanup_verified,
+                "cleanup_ok": cleanup_ok,
+            }
             self.pipeline_last_cleanup_ok = cleanup_ok
             self.log("MULTI-PASS COMPOSITION CLEANUP: success=%s descriptors=%d transient_targets=%d retained_preview=%d" %
                      (str(cleanup_ok), len(descriptors), len(targets), retained_preview))
@@ -2364,6 +2408,67 @@ void main() {
                 self.texture_benchmark_running = False
             if completed != cycles:
                 self.log("MULTI-PASS SHADER COMPOSITION SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
+                         (completed, cycles))
+
+    def run_custom_shader_multipass_extended_soak_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multipass_extended_soak_test)
+
+    def _run_custom_shader_multipass_extended_soak_test(self):
+        cycles = 24
+        target_sizes = (256, 512, 768, 1024)
+        completed = 0
+        started = time.perf_counter()
+        size_counts = {}
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Extended Multi-Pass Soak requires an attached GLES session")
+            self.log("MULTI-PASS EXTENDED SOAK STARTED: cycles=%d target_sizes=%s stages=3 replacement=true failure_probe=true recovery=true resource_audit=true" %
+                     (cycles, ",".join([str(value) for value in target_sizes])))
+            for cycle in range(1, cycles + 1):
+                with self.lock:
+                    if self.closed:
+                        raise RuntimeError("Shader Lab session closed during Extended Multi-Pass Soak")
+                size = target_sizes[(cycle - 1) % len(target_sizes)]
+                self.log("MULTI-PASS EXTENDED SOAK CYCLE %d/%d START: target_size=%dx%d" %
+                         (cycle, cycles, size, size))
+                passed = self._run_custom_shader_multipass_composition_test(
+                    release_busy=False, target_size=size)
+                if not passed:
+                    raise RuntimeError("Composition lifecycle failed during extended soak cycle %d" % cycle)
+                snapshot = getattr(self, "pipeline_last_cleanup_snapshot", None)
+                if not snapshot or not snapshot.get("cleanup_ok"):
+                    raise RuntimeError("Composition cleanup failed during extended soak cycle %d" % cycle)
+                if int(snapshot.get("target_size", 0)) != size:
+                    raise RuntimeError("Render Target size mismatch during extended soak cycle %d" % cycle)
+                if not snapshot.get("descriptors_absent"):
+                    raise RuntimeError("Descriptor leak detected after extended soak cycle %d" % cycle)
+                if not snapshot.get("target_cleanup_verified"):
+                    raise RuntimeError("Render Target accounting failed during extended soak cycle %d" % cycle)
+                if int(snapshot.get("retained_preview", 0)) != int(self.pipeline_output_target_id):
+                    raise RuntimeError("Published preview does not match retained target after cycle %d" % cycle)
+                completed += 1
+                size_counts[size] = size_counts.get(size, 0) + 1
+                self.log("MULTI-PASS EXTENDED SOAK CYCLE %d/%d PASS: target_size=%dx%d valid_stage_executions=9 expected_failures=1 descriptors_absent=true created_targets=%d released_targets=%d retained_preview=%d target_accounting=PASS cleanup_ok=true" %
+                         (cycle, cycles, size, size, len(snapshot["created_target_ids"]),
+                          len(snapshot["released_target_ids"]), int(snapshot["retained_preview"])))
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            size_summary = ",".join(["%s:%s" % (key, size_counts[key]) for key in sorted(size_counts)])
+            self.log("MULTI-PASS SHADER COMPOSITION EXTENDED SOAK PASS: cycles=%d valid_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d descriptors_absent=true target_accounting=PASS cleanup_ok=true size_cycles=%s elapsed_ms=%.2f final_preview=%d" %
+                     (completed, completed * 9, completed, completed, completed,
+                      size_summary, elapsed_ms, int(self.pipeline_output_target_id)))
+            self.set_status("Multi-Pass Extended Soak · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Multi-Pass Shader Composition Extended Soak FAILED", error)
+            self.set_status("Multi-Pass Extended Soak · FAIL")
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
+            if completed != cycles:
+                self.log("MULTI-PASS SHADER COMPOSITION EXTENDED SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
                          (completed, cycles))
 
     def run_custom_shader_multi_descriptor_test(self):
@@ -4068,6 +4173,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Pipeline Resize & Soak · 12 cycles", session.run_custom_shader_pipeline_resize_soak)
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
+            add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Extended Soak · 24 cycles / 4 sizes", session.run_custom_shader_multipass_extended_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
