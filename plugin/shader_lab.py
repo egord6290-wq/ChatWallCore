@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build45"
-__build_marker__ = "20261213-shader-lab-engine-gles2-shader-manager-001"
+__version__ = "0.3.0-custom-shader-build46"
+__build_marker__ = "20261213-shader-lab-engine-gles2-shader-manager-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -5768,7 +5768,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Resource Soak · 120 cycles / 5 rounds", session.run_custom_shader_multipass_resource_soak_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Surface Recovery · 3 detach/reattach cycles", session.run_custom_shader_multipass_surface_recovery_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
-            add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
+            add_custom_button(custom_shader_actions_profile_probe, "GLES2 Engine Shader Manager · GLSL ES 1.00", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_parameter_stress, "Typed GLSL Parameters · Float/Int/Vec2/Vec4", session.run_custom_shader_typed_parameter_test)
