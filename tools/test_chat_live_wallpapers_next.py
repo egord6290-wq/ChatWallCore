@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.5-picker-dedupe-ui-build1"',
-    '__build_marker__ = "20261213-picker-dedupe-legacy-ui-001"',
+    '__version__ = "0.6.6-single-slot-picker-build1"',
+    '__build_marker__ = "20261213-single-slot-picker-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -36,15 +36,14 @@ REQUIRED_SOURCE = (
     "on_click=self._make_source_action_handler(",
     "def handle_click(view)",
     "class _SourcePickerDialogClick",
-    "def _show_media_source_selector",
     "def _register_chat_menu_item",
     "MenuItemType.CHAT_ACTION_MENU",
     "def open_chat_menu",
     "def _show_action_menu",
-    "Импортировать и назначить этому чату",
-    "selected_media_source_id_v1",
-    '"last_dialog": self.last_dialog',
-    "Назначить выбранное изображение для всех чатов",
+    "Выбрать обои для этого чата",
+    "Выбрать общие обои",
+    "def _cleanup_unreferenced_media_sources",
+    "previous_assignment",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     'dialog=%d fragment=%d',
@@ -478,17 +477,19 @@ def test_settings_action_callbacks(plugin_node) -> None:
                     or not isinstance(value.args[0], ast.Constant)):
                 raise SystemExit("Every interactive media row must use the explicit callback factory")
             actions.add(value.args[0].value)
-    for section in ("Общие обои (для всех чатов)", "Обои отдельных чатов", "Медиатека"):
-        if section not in ast.unparse(rows):
-            raise SystemExit("Legacy-style settings section is missing: " + section)
-    expected = {"import_picker", "select_source", "refresh_last_chat",
-                "assign_global_selected", "assign_last_chat_selected",
-                "remove_selected", "clear_global", "clear_last_chat"}
-    if actions != expected:
-        raise SystemExit("Media settings actions mismatch: " + repr(sorted(actions)))
+    rendered = ast.unparse(rows)
+    for section in ("Общие обои (для всех чатов)", "Обои отдельных чатов"):
+        if section not in rendered:
+            raise SystemExit("Wallpaper settings section is missing: " + section)
+    if "Медиатека" in rendered or "selected_media_source_id_v1" in rendered:
+        raise SystemExit("Settings must not expose a media library or a separate source selector")
+    if actions != {"import_picker", "clear_global"}:
+        raise SystemExit("Only direct global picker and global reset actions are allowed: " + repr(sorted(actions)))
+    if rendered.count('self._make_source_action_handler("import_picker")') != 1:
+        raise SystemExit("Global wallpaper selection must be a single direct picker button")
     if any(isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
            for node in ast.walk(rows)):
-        raise SystemExit("Media settings must not create per-source rows or buttons")
+        raise SystemExit("Settings must not create media-library rows or selectors")
 
 
 
