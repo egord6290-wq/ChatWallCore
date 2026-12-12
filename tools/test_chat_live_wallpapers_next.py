@@ -33,6 +33,7 @@ REQUIRED_SOURCE = (
     "def _make_source_action_handler",
     "Settings action clicked:",
     "on_click=self._make_source_action_handler(",
+    "def handle_click(view)",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     'dialog=%d fragment=%d',
@@ -426,6 +427,50 @@ def test_log_buffer(buffer_class) -> None:
     assert buffer.compact() == "Логи пока пусты."
 
 
+
+def test_settings_action_callbacks(plugin_node) -> None:
+    methods = {
+        node.name: node for node in plugin_node.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    factory = methods.get("_make_source_action_handler")
+    rows = methods.get("_media_settings_rows")
+    if factory is None or rows is None:
+        raise SystemExit("Media settings callback factory/rows are missing")
+    nested = [
+        node for node in ast.walk(factory)
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_click"
+    ]
+    if len(nested) != 1:
+        raise SystemExit("Expected one explicit Text.on_click handler")
+    args = nested[0].args
+    if (len(args.args) != 1 or args.args[0].arg != "view"
+            or args.vararg is not None or args.kwarg is not None
+            or args.kwonlyargs):
+        raise SystemExit("Text.on_click handler must accept exactly one View argument")
+
+    actions = set()
+    for node in ast.walk(rows):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id != "Text":
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "on_click":
+                continue
+            value = keyword.value
+            if (not isinstance(value, ast.Call)
+                    or not isinstance(value.func, ast.Attribute)
+                    or value.func.attr != "_make_source_action_handler"
+                    or not value.args
+                    or not isinstance(value.args[0], ast.Constant)):
+                raise SystemExit("Every interactive media row must use the explicit callback factory")
+            actions.add(value.args[0].value)
+    expected = {"open_picker", "refresh_active", "assign_global", "assign_chat",
+                "remove_source", "clear_global", "clear_chat"}
+    if actions != expected:
+        raise SystemExit("Media settings actions mismatch: " + repr(sorted(actions)))
+
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -457,6 +502,7 @@ def main() -> None:
     if plugin is None:
         raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    test_settings_action_callbacks(plugin)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "create_settings", "on_plugin_unload",
