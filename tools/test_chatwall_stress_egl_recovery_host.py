@@ -3,6 +3,7 @@
 import argparse
 import ast
 import unittest
+import sys
 from pathlib import Path
 from types import MethodType
 
@@ -201,4 +202,4 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main(argv=[sys.argv[0]], verbosity=2)
