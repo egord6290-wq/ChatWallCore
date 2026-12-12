@@ -820,9 +820,9 @@ def test_round_video_layer_order_contract(source):
     for token in ("roundVideoContainer", "ChatActivity$", "getWidth", "getHeight", "getVisibility"):
         if token not in finder:
             raise AssertionError("Round-video container identification is incomplete: " + token)
-    for token in ("detachViewFromParent", "attachViewToParent", "getLayoutParams", "requestLayout", "invalidate", "jint(target_index)"):
+    for token in ("self.ctx.getClassLoader()", "loader.loadClass", "detachViewFromParent", "attachViewToParent", "getLayoutParams", "requestLayout", "invalidate", "jint(target_index)"):
         if token not in mover:
-            raise AssertionError("Surface-preserving ViewGroup reorder is incomplete: " + token)
+            raise AssertionError("Surface-preserving ViewGroup reorder/reflection lookup is incomplete: " + token)
     for forbidden in ("removeView(", "addView(", "setAlpha(", "setVisibility(", "detach_surface", "on_surface_destroyed"):
         if forbidden in mover:
             raise AssertionError("Layer reorder must not detach Surface or use remove/add fallback: " + forbidden)
