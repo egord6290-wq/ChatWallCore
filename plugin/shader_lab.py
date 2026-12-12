@@ -2057,7 +2057,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         except Exception as error:
             self.plugin.log_exception("TextureView Destroy / Recreate FAILED", error)
         finally:
-            if not self.closed and self.session_id <= 0 and slot["parent"] is not None:
+            if (not self.closed and self.session_id <= 0
+                    and self.texture_view is None and slot["parent"] is not None):
                 try:
                     self.plugin._session_stress_ui_call(install_replacement_view, timeout=12.0)
                     self.surface_ready.wait(20.0)
