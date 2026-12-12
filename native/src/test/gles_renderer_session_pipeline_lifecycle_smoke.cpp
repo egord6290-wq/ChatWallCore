@@ -1,4 +1,5 @@
 #include "wlc_gles_renderer_session.h"
+#include "wlc_gles_external_texture_adapter.h"
 
 #include "wlc_gles_buffer.h"
 #include "wlc_gles_draw.h"
@@ -313,4 +314,26 @@ int main() {
 
     g = nullptr;
     return 0;
+}
+
+/* Host lifecycle smoke supplies inert external-image hooks. The Android-only
+ * implementation is compiled and linked by the native ABI workflows. */
+bool wlc_gles_external_texture_ensure(
+        const WlcGlesExternalTextureContext&,
+        WlcGlesExternalTexturePipeline*) {
+    return false;
+}
+GLuint wlc_gles_external_texture_create(const WlcGlesExternalTextureContext&) {
+    return 0;
+}
+bool wlc_gles_external_texture_copy(
+        const WlcGlesExternalTextureContext&,
+        const WlcGlesExternalTexturePipeline&,
+        GLuint, GLuint, uint32_t, uint32_t, int32_t, int32_t, const float*) {
+    return false;
+}
+void wlc_gles_external_texture_delete(GLuint) {}
+void wlc_gles_external_texture_pipeline_destroy(
+        WlcGlesExternalTexturePipeline* pipeline) {
+    if (pipeline != nullptr) *pipeline = {};
 }
