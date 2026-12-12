@@ -27,6 +27,7 @@ def main() -> None:
     cmake = read("native/CMakeLists.txt")
     engine_workflow = read(".github/workflows/build-engine-plugin.yml")
     native_workflow = read(".github/workflows/build-native.yml")
+    video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
 
     require(engine,
         '__version__ = "0.44.10-video-texture-bridge-build3"',
@@ -99,6 +100,12 @@ def main() -> None:
         "20261213-engine-video-texture-bridge-003",
         "Быстрая проверка EGL (автозакрытие)",
         "Расширенная GPU-регрессия (долгая)")
+    require(video_docs,
+        "Each renderer session permits at most two live video sources",
+        "4096 px per dimension and 64 MiB",
+        "Engine's shared GPU budget",
+        "source-backed playback path does not draw directly to the Surface")
+
     require(native_workflow,
         "ChatWallNative-0.36.9-video-texture-bridge-build2",
         "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
