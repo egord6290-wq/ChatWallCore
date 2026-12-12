@@ -32,7 +32,8 @@ def main() -> None:
         '__version__ = "0.44.9-video-texture-bridge-build2"',
         '__build_marker__ = "20261213-engine-video-texture-bridge-002"',
         '"createForRenderer"', '"createSessionFromSource"',
-        '"createSource"', '"updateSource"', '"deleteSource"')
+        '"createSource"', '"updateSource"', '"deleteSource"',
+        'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))')
     require(core,
         'VERSION = "0.28.3-video-texture-bridge-build2"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
