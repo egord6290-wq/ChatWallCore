@@ -3394,7 +3394,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         if int(runtime.get("api_version", 0)) != 1:
             raise RuntimeError("Неподдерживаемая версия Engine API")
         api = runtime.get("native_api")
-        required = ("create_renderer", "attach_surface", "attach_surface_gles2_diagnostic", "create_texture", "create_render_target",
+        required = ("create_renderer", "attach_surface", "attach_surface_gles2_diagnostic", "get_gles_context_info", "create_texture", "create_render_target",
                     "upload_bitmap", "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
                     "blur_texture", "execute_effects", "register_custom_shader", "has_custom_shader",
                     "unregister_custom_shader", "execute_custom_shader", "frame_end", "delete_texture",
