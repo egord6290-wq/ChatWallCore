@@ -4,6 +4,7 @@
 
 #include <GLES2/gl2ext.h>
 #include <GLES3/gl3.h>
+#include <EGL/egl.h>
 
 #include <cstdio>
 #include <cstring>
@@ -24,10 +25,14 @@ bool checkError(const WlcGlesExternalTextureContext& context, const char* operat
 bool extensionAvailable(bool es3, const char* required) {
     if (required == nullptr || required[0] == '\0') return false;
     if (es3) {
+        typedef const GLubyte* (*GetStringiProc)(GLenum, GLuint);
+        const GetStringiProc getStringi = reinterpret_cast<GetStringiProc>(
+                eglGetProcAddress("glGetStringi"));
+        if (getStringi == nullptr) return false;
         GLint count = 0;
         glGetIntegerv(GL_NUM_EXTENSIONS, &count);
         for (GLint i = 0; i < count; ++i) {
-            const GLubyte* value = glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i));
+            const GLubyte* value = getStringi(GL_EXTENSIONS, static_cast<GLuint>(i));
             if (value != nullptr && std::strcmp(
                     reinterpret_cast<const char*>(value), required) == 0) return true;
         }
