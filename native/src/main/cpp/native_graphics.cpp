@@ -438,11 +438,12 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
         char platformDiagnostics[2048] = {};
         if (session->platform.get_diagnostics(session->platform.context,
                 platformDiagnostics, sizeof(platformDiagnostics))) {
-            char combinedDiagnostics[3072] = {};
-            std::snprintf(combinedDiagnostics, sizeof(combinedDiagnostics),
-                    "%s; %s", platformDiagnostics, session->contextDiagnostics);
-            std::snprintf(session->contextDiagnostics,
-                    sizeof(session->contextDiagnostics), "%s", combinedDiagnostics);
+            const size_t diagnosticsLength = std::strlen(session->contextDiagnostics);
+            if (diagnosticsLength < sizeof(session->contextDiagnostics) - 1) {
+                std::snprintf(session->contextDiagnostics + diagnosticsLength,
+                        sizeof(session->contextDiagnostics) - diagnosticsLength,
+                        "; %s", platformDiagnostics);
+            }
         }
     }
 
