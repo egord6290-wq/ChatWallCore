@@ -7,12 +7,24 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.5.1-engine-asset-cache-build2"',
-    '__build_marker__ = "20261212-live-asset-pipeline-002"',
+    '__version__ = "0.6.0-static-image-import-build1"',
+    '__build_marker__ = "20261212-live-static-import-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
+    "class MediaSourceCatalog(object):",
+    "def compute_bitmap_sample_size",
+    "def open_media_picker",
+    "def _import_source_worker",
+    "def _decode_static_bitmap",
+    "ACTION_OPEN_DOCUMENT",
+    "onActivityResultFragment",
+    "BitmapFactory",
+    "MAX_SOURCE_BYTES",
+    'self.get_setting("media_sources_v1", "")',
+    "asset_client.preload",
+    "def is_referenced",
     'self.get_setting("assignments_v1", "")',
     "def set_global_assignment",
     "def set_chat_assignment",
@@ -128,6 +140,7 @@ def test_assignment_store(store_class) -> None:
     )
     assert store.resolve(101) is None
     store.set_global("asset:global")
+    assert store.is_referenced("asset:global")
     assert store.resolve(101) == "asset:global"
     store.set_chat(-100123, "asset:private")
     assert store.resolve(-100123) == "asset:private"
@@ -157,6 +170,106 @@ def test_assignment_store(store_class) -> None:
     assert events == []
 
 
+
+
+def load_media_source_catalog(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "MediaSourceCatalog"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"json": __import__("json")}
+    exec(compile(ast.fix_missing_locations(module), "<MediaSourceCatalog>", "exec"), namespace)
+    return namespace["MediaSourceCatalog"]
+
+
+def test_media_source_catalog(catalog_class) -> None:
+    persisted = {"value": ""}
+    events = []
+    catalog = catalog_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    source_id = "a" * 32
+    record = {
+        "source_id": source_id,
+        "relative_path": "chat_live_wallpapers_next/sources/" + source_id + ".png",
+        "mime_type": "image/png",
+        "display_name": "wallpaper.png",
+        "size_bytes": 2048,
+        "width": 1920,
+        "height": 1080,
+        "created_at": "2026-12-12T00:00:00",
+    }
+    added = catalog.add(record)
+    assert added["source_id"] == source_id
+    assert catalog.get(source_id)["width"] == 1920
+    assert catalog.snapshot()["source_count"] == 1
+
+    restored = catalog_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert restored.list_sources()[0]["display_name"] == "wallpaper.png"
+    assert restored.remove(source_id)["mime_type"] == "image/png"
+    assert restored.get(source_id) is None
+    assert restored.snapshot()["source_count"] == 0
+
+    invalid = dict(record)
+    invalid["source_id"] = "b" * 32
+    invalid["relative_path"] = "../../outside.png"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("path traversal must be rejected")
+    except ValueError:
+        pass
+    invalid = dict(record)
+    invalid["mime_type"] = "image/gif"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("animated/unsupported MIME must be rejected in static import stage")
+    except ValueError:
+        pass
+    invalid = dict(record)
+    invalid["size_bytes"] = catalog_class.MAX_SOURCE_BYTES + 1
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("oversized source must be rejected")
+    except ValueError:
+        pass
+    assert events == []
+
+
+def load_sample_size(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "compute_bitmap_sample_size"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {
+        "MAX_DECODE_DIMENSION": 4096,
+        "MAX_DECODED_BITMAP_BYTES": 16 * 1024 * 1024,
+    }
+    exec(compile(ast.fix_missing_locations(module), "<compute_bitmap_sample_size>", "exec"), namespace)
+    return namespace["compute_bitmap_sample_size"]
+
+
+def test_sample_size(sample_function) -> None:
+    assert sample_function(1920, 1080) == 1
+    sample = sample_function(12000, 8000)
+    width = (12000 + sample - 1) // sample
+    height = (8000 + sample - 1) // sample
+    assert width <= 4096 and height <= 4096
+    assert width * height * 4 <= 16 * 1024 * 1024
+    try:
+        sample_function(0, 100)
+        raise AssertionError("invalid image bounds must be rejected")
+    except ValueError:
+        pass
 
 
 def load_asset_cache_client(source):
@@ -347,6 +460,10 @@ def main() -> None:
 
     test_registry(load_registry(source))
     test_assignment_store(load_assignment_store(source))
+    test_media_source_catalog(load_media_source_catalog(source))
+    test_sample_size(load_sample_size(source))
+    print("PASS: persistent private PNG/JPEG source catalog, validation, capacity and safe paths.")
+    print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
     test_asset_cache_client(load_asset_cache_client(source))
     print("PASS: namespaced Engine Asset Cache assignments, generation tokens, priorities and exact lease cleanup.")
     print("PASS: versioned global/per-chat assignments, explicit OFF, fallback and persistence round-trip.")
