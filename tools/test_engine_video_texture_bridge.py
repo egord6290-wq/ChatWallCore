@@ -69,7 +69,7 @@ def main() -> None:
         "updateTexImage", "getTransformMatrix", "updateSurfaceTextureFrame")
     require(adapter,
         "GL_TEXTURE_EXTERNAL_OES", "GL_OES_EGL_image_external",
-        "GL_OES_EGL_image_external_essl3", "samplerExternalOES",
+        "GL_OES_EGL_image_external_essl3", "baseExternalAvailable", "useEs3Shader", "samplerExternalOES",
         "uTextureMatrix", "eglGetProcAddress", "wlc_gles_external_texture_copy")
     external_create = adapter.split("GLuint wlc_gles_external_texture_create", 1)[1].split(
         "bool wlc_gles_external_texture_copy", 1)[0]
