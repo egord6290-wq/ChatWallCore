@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build32"',
-    '__build_marker__ = "20261212-shader-lab-multipass-extended-soak-001"',
+    '__version__ = "0.3.0-custom-shader-build33"',
+    '__build_marker__ = "20261212-shader-lab-multipass-source-size-fix-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -60,7 +60,11 @@ REQUIRED = (
     "INDEPENDENT TARGET REMOVAL PASS:",
     "Custom Shader Multi-Descriptor Isolation",
     "def run_custom_shader_multipass_composition_test(self):",
-    "def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None):",
+    "def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None, source_texture_id=None):",
+    "source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)",
+    "source_texture_id, cycle_bitmap",
+    "MULTI-PASS EXTENDED SOAK SOURCE READY:",
+    "MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:",
     "registered_descriptor_ids",
     "created_target_ids",
     "released_target_ids",
