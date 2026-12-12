@@ -936,7 +936,7 @@ class ChatWallEngineDiagnostics(object):
                 root.setPadding(20, 16, 20, 16)
 
                 status_view = TextView(context)
-                status_view.setText(String("DIAGNOSTIC STATUS PANEL\\nВыберите состояние ниже"))
+                status_view.setText(String("DIAGNOSTIC STATUS PANEL\nВыберите состояние ниже"))
                 status_view.setTextSize(15)
                 status_view.setTextColor(-1)
                 status_view.setGravity(Gravity.CENTER)
@@ -951,25 +951,23 @@ class ChatWallEngineDiagnostics(object):
                 root.addView(hint, LinearLayout.LayoutParams(-1, -2))
 
                 states = (
-                    ("Показать PASS", "DIAGNOSTIC STATUS PANEL\\nPASS\\nУспешное состояние", "success"),
-                    ("Показать FAIL", "DIAGNOSTIC STATUS PANEL\\nFAIL\\nТестовая ошибка отображения", "error"),
-                    ("Показать ОТМЕНА", "DIAGNOSTIC STATUS PANEL\\nОТМЕНЕНО\\nТестовая отмена", "cancelled"),
+                    ("Показать PASS", "DIAGNOSTIC STATUS PANEL\nPASS\nУспешное состояние", "success"),
+                    ("Показать FAIL", "DIAGNOSTIC STATUS PANEL\nFAIL\nТестовая ошибка отображения", "error"),
+                    ("Показать ОТМЕНА", "DIAGNOSTIC STATUS PANEL\nОТМЕНЕНО\nТестовая отмена", "cancelled"),
                 )
                 listeners = []
+
+                def make_state_listener(state_message, state_name):
+                    class StatusStateClickListener(dynamic_proxy(View.OnClickListener)):
+                        def onClick(self, clicked_view):
+                            plugin._update_diagnostic_overlay(state_message, state_name)
+                    return StatusStateClickListener()
+
                 for label, message, state in states:
                     button = Button(context)
                     button.setText(String(label))
                     button.setAllCaps(False)
-
-                    class StatusStateClickListener(dynamic_proxy(View.OnClickListener)):
-                        def __init__(self, state_message, state_name):
-                            self.state_message = state_message
-                            self.state_name = state_name
-
-                        def onClick(self, clicked_view):
-                            plugin._update_diagnostic_overlay(self.state_message, self.state_name)
-
-                    listener = StatusStateClickListener(message, state)
+                    listener = make_state_listener(message, state)
                     listeners.append(listener)
                     button.setOnClickListener(listener)
                     root.addView(button, LinearLayout.LayoutParams(-1, -2))
