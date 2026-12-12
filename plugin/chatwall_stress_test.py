@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.8.4-log-ui-refresh-throttle-build1"
-__build_marker__ = "20261212-stress-log-ui-refresh-throttle-001"
+__version__ = "0.8.5-recovery-event-trace-build1"
+__build_marker__ = "20261212-stress-recovery-event-trace-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -213,6 +213,7 @@ class StressTestSession(object):
         self.egl_recovery_active = False
         self.egl_recovery_started_at = 0.0
         self.egl_recovery_summaries = []
+        self.egl_recovery_events = []
         self.egl_context_recreate_queued = False
         self.egl_context_recreate_active = False
         self.egl_context_recreate_started_at = 0.0
@@ -1946,69 +1947,145 @@ class StressTestSession(object):
 
         previous_session = self.session_id
         previous_texture = self.texture_id
-        # The old texture belongs to the lost context. Never issue delete_texture
-        # against a terminal session; discard the handle and retain only CPU Bitmap.
+        event = {
+            "index": int(recovery_index),
+            "loss": loss_name,
+            "old_session": int(previous_session),
+            "old_texture": int(previous_texture),
+            "recover_result": None,
+            "new_session": 0,
+            "new_texture": 0,
+            "stage": "discard-stale-texture",
+            "status": "RUNNING",
+            "upload": "NOT_STARTED",
+            "ready_state": None,
+            "visual": "NOT_STARTED",
+            "visual_result": None,
+            "failure": "",
+            "cleanup": "PENDING",
+            "cleanup_errors": [],
+            "surface_detach_confirmed": False,
+        }
+        self.egl_recovery_events.append(event)
+
+        # A stale texture belongs to the lost context; never delete it through that session.
         self.texture_id = 0
         self.ready = False
-        self.report("INFO", "Observed real Engine %s state; attempting recovery on the same valid Surface." % loss_name)
-        self.log("EGL_RECOVERY", "Recovering renderer=%d old_session=%d stale_texture=%d" % (
-            self.renderer_id, previous_session, previous_texture,
+        self.report("INFO", "Recovery event %d: observed real Engine %s; renderer=%d old_session=%d stale_texture=%d Surface_valid=true." % (
+            recovery_index, loss_name, self.renderer_id, previous_session, previous_texture,
+        ))
+        self.log("EGL_RECOVERY", "event=%d stage=discard-stale-texture result=discarded old_texture=%d" % (
+            recovery_index, previous_texture,
         ))
 
-        recovered_session = int(self._future(
-            "recover_surface", Integer(self.renderer_id), surface
-        ))
-        if recovered_session <= 0:
-            # A zero result is ambiguous: detach may have failed, or detach may
-            # have succeeded and the replacement attach may have failed. Confirm
-            # that the Engine no longer owns a native session before releasing
-            # the Android Surface during final cleanup.
-            post_failure_state = None
-            try:
-                post_failure_state = self._read_egl_session_state()
-            except Exception as state_error:
-                self.log("CLEANUP_WARN", "Could not confirm session state after recover_surface failure: " + str(state_error))
-            if post_failure_state == _EGL_SESSION_UNKNOWN:
-                self.session_id = 0
-                self.surface_detach_confirmed = True
-            else:
-                self.log("CLEANUP_WARN", "recover_surface failed without confirmed detach; retaining Surface until cleanup can prove release.")
-            raise RuntimeError("Engine recover_surface returned no replacement session for %s; post-failure state=%s." % (
-                loss_name, str(post_failure_state),
+        try:
+            event["stage"] = "recover_surface"
+            recovered_session = int(self._future(
+                "recover_surface", Integer(self.renderer_id), surface
+            ))
+            event["recover_result"] = recovered_session
+            event["new_session"] = recovered_session
+            self.report("INFO", "Recovery event %d: recover_surface returned %d (old_session=%d)." % (
+                recovery_index, recovered_session, previous_session,
+            ))
+            self.log("EGL_RECOVERY", "event=%d stage=recover_surface result=%d old_session=%d" % (
+                recovery_index, recovered_session, previous_session,
+            ))
+            if recovered_session <= 0:
+                post_failure_state = None
+                try:
+                    post_failure_state = self._read_egl_session_state()
+                    event["ready_state"] = int(post_failure_state)
+                except Exception as state_error:
+                    self.log("CLEANUP_WARN", "Could not confirm session state after recover_surface failure: " + str(state_error))
+                if post_failure_state == _EGL_SESSION_UNKNOWN:
+                    self.session_id = 0
+                    self.surface_detach_confirmed = True
+                else:
+                    self.log("CLEANUP_WARN", "recover_surface failed without confirmed detach; retaining Surface until cleanup can prove release.")
+                raise RuntimeError("Engine recover_surface returned no replacement session for %s; post-failure state=%s." % (
+                    loss_name, str(post_failure_state),
+                ))
+
+            self.session_id = recovered_session
+            self.surface_detach_confirmed = False
+            event["stage"] = "create_texture"
+            texture = int(self._future("create_texture", Integer(self.renderer_id)))
+            if texture <= 0:
+                raise RuntimeError("GPU texture recreation failed after %s: %s" % (
+                    loss_name, self._native_error(),
+                ))
+            self.texture_id = texture
+            event["new_texture"] = texture
+            self.report("INFO", "Recovery event %d: replacement session=%d; create_texture returned %d." % (
+                recovery_index, recovered_session, texture,
+            ))
+            self.log("EGL_RECOVERY", "event=%d stage=create_texture result=%d session=%d" % (
+                recovery_index, texture, recovered_session,
             ))
 
-        self.session_id = recovered_session
-        self.surface_detach_confirmed = False
-        texture = int(self._future("create_texture", Integer(self.renderer_id)))
-        if texture <= 0:
-            raise RuntimeError("GPU texture recreation failed after %s: %s" % (
-                loss_name, self._native_error(),
+            event["stage"] = "upload_bitmap"
+            uploaded = bool(self._future(
+                "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap,
             ))
-        self.texture_id = texture
-        uploaded = bool(self._future(
-            "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap,
-        ))
-        if not uploaded:
-            raise RuntimeError("CPU Bitmap re-upload failed after %s: %s" % (
-                loss_name, self._native_error(),
+            event["upload"] = "PASS" if uploaded else "FAIL"
+            self.report("INFO", "Recovery event %d: retained CPU Bitmap upload=%s (texture=%d)." % (
+                recovery_index, event["upload"], texture,
+            ))
+            self.log("EGL_RECOVERY", "event=%d stage=upload_bitmap result=%s texture=%d" % (
+                recovery_index, event["upload"], texture,
+            ))
+            if not uploaded:
+                raise RuntimeError("CPU Bitmap re-upload failed after %s: %s" % (
+                    loss_name, self._native_error(),
+                ))
+
+            event["stage"] = "verify_ready"
+            recovered_state = self._read_egl_session_state()
+            event["ready_state"] = int(recovered_state)
+            self.report("INFO", "Recovery event %d: replacement session state=%d (expected READY=%d)." % (
+                recovery_index, recovered_state, _EGL_SESSION_READY,
+            ))
+            self.log("EGL_RECOVERY", "event=%d stage=verify_ready state=%d expected=%d" % (
+                recovery_index, recovered_state, _EGL_SESSION_READY,
+            ))
+            if recovered_state != _EGL_SESSION_READY:
+                raise RuntimeError("Replacement session did not return to READY; state=%d." % recovered_state)
+
+            self.ready = True
+            event["stage"] = "render_frame"
+            self._arm_visual_verification(
+                self.bitmap, recovery_index, "EGL recovery",
+            )
+            self._run_frame("egl-recovery-%d" % recovery_index)
+            self.report("INFO", "Recovery event %d: calibration frame submitted on replacement session=%d." % (
+                recovery_index, recovered_session,
             ))
 
-        recovered_state = self._read_egl_session_state()
-        if recovered_state != _EGL_SESSION_READY:
-            raise RuntimeError("Replacement session did not return to READY; state=%d." % recovered_state)
-
-        self.ready = True
-        self._arm_visual_verification(
-            self.bitmap, recovery_index, "EGL recovery",
-        )
-        self._run_frame("egl-recovery-%d" % recovery_index)
-        self._wait_visual_verification(
-            recovery_index, visual_label="EGL recovery",
-        )
-        self.report("PASS", "Recovered %s: session %d -> %d; stale texture %d discarded; new texture %d uploaded and presented." % (
-            loss_name, previous_session, recovered_session, previous_texture, texture,
-        ))
-        return loss_name
+            event["stage"] = "visual_verification"
+            self._wait_visual_verification(
+                recovery_index, visual_label="EGL recovery",
+            )
+            with self.lock:
+                visual_result = self.visual_result
+            event["visual"] = "PASS"
+            event["visual_result"] = dict(visual_result) if isinstance(visual_result, dict) else str(visual_result)
+            event["stage"] = "complete"
+            event["status"] = "PASS"
+            self.report("PASS", "Recovery event %d: %s PASS; session %d -> %d; stale texture %d discarded; new texture %d uploaded; READY and visual verification PASS." % (
+                recovery_index, loss_name, previous_session, recovered_session, previous_texture, texture,
+            ))
+            self.log("EGL_RECOVERY", "event=%d stage=visual_verification result=PASS details=%s" % (
+                recovery_index, str(event["visual_result"]),
+            ))
+            return loss_name
+        except Exception as error:
+            event["status"] = "FAIL"
+            event["failure"] = str(error)
+            self.log("EGL_RECOVERY", "event=%d stage=%s result=FAIL error=%s" % (
+                recovery_index, event["stage"], str(error),
+            ))
+            raise
 
     def request_egl_recovery_stress(self):
         self._queue_egl_recovery_stress(
@@ -2822,6 +2899,18 @@ class StressTestSession(object):
             self.bitmap = None
         if self.pending_surface_textures and not self.surface_detach_confirmed:
             self.cleanup_errors.append("SurfaceTexture retained because Engine detach was not confirmed.")
+        for event in self.egl_recovery_events:
+            event["cleanup"] = "PASS" if not self.cleanup_errors and self.surface_detach_confirmed else "FAIL"
+            event["cleanup_errors"] = list(self.cleanup_errors)
+            event["surface_detach_confirmed"] = bool(self.surface_detach_confirmed)
+            event["remaining_session"] = int(self.session_id)
+            event["remaining_texture"] = int(self.texture_id)
+            event["remaining_renderer"] = int(self.renderer_id)
+            self.log("EGL_RECOVERY", "event=%d stage=cleanup result=%s detach_confirmed=%s remaining_session=%d remaining_texture=%d remaining_renderer=%d errors=%d" % (
+                event["index"], event["cleanup"], str(event["surface_detach_confirmed"]),
+                event["remaining_session"], event["remaining_texture"],
+                event["remaining_renderer"], len(event["cleanup_errors"]),
+            ))
         self.shutdown_complete = True
         if self.cleanup_errors:
             self.report("FAIL", "cleanup: " + "; ".join(self.cleanup_errors))
@@ -2944,6 +3033,32 @@ class ChatWallStressTestPlugin(BasePlugin):
                     summary_lines.append("Failure: " + str(item["failure_message"]))
         else:
             summary_lines.append("EGL Recovery: not run in this session.")
+        for event in session.egl_recovery_events:
+            visual = event["visual_result"]
+            if isinstance(visual, dict):
+                visual_text = "matches=%s/16 unique_colors=%s" % (
+                    str(visual.get("matches", "?")), str(visual.get("unique_colors", "?")),
+                )
+            else:
+                visual_text = str(visual)
+            summary_lines.extend((
+                "Recovery event %d: %s | %s | stage=%s" % (
+                    event["index"], event["loss"], event["status"], event["stage"],
+                ),
+                "Session: %d -> %d | recover_surface=%s | Texture: %d | Bitmap upload=%s | READY state=%s" % (
+                    event["old_session"], event["new_session"], str(event["recover_result"]),
+                    event["new_texture"], event["upload"], str(event["ready_state"]),
+                ),
+                "Visual verification: %s | %s" % (event["visual"], visual_text),
+                "Recovery cleanup: %s | detach_confirmed=%s | remaining session/texture/renderer=%d/%d/%d" % (
+                    event["cleanup"], str(event["surface_detach_confirmed"]),
+                    event["remaining_session"], event["remaining_texture"], event["remaining_renderer"],
+                ),
+            ))
+            if event["failure"]:
+                summary_lines.append("Recovery event %d failure: %s" % (event["index"], event["failure"]))
+            if event["cleanup_errors"]:
+                summary_lines.append("Recovery cleanup errors: " + "; ".join(event["cleanup_errors"]))
         for index, item in enumerate(session.egl_context_recreate_summaries, 1):
             guard_status = "PASS" if item["guard_completed"] == item["guard_limit"] else "UNSUPPORTED/INCOMPLETE"
             summary_lines.extend((
