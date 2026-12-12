@@ -176,19 +176,39 @@ class ConsumerSession(object):
     def on_surface_size_changed(self, width, height):
         self.log("Surface resized: %dx%d" % (int(width), int(height)))
 
-    def on_surface_destroyed(self):
+    def on_surface_destroyed(self, surface_texture):
         self.log("Surface destroyed callback")
+        self.cancel_test.set()
         completed = threading.Event()
         with self.lock:
             closing = self.closed
             if not closing:
                 self.operations.put((self._detach_surface_worker, (completed,)))
-        if closing:
-            self.shutdown_complete.wait(5.0)
-        else:
-            completed.wait(5.0)
+        completion = self.shutdown_complete if closing else completed
+        if completion.wait(5.0):
+            self.surface_texture = None
+            return True
+
+        self.log("Surface detach timeout; retaining SurfaceTexture until renderer cleanup completes.")
+
+        def release_after_detach():
+            if completion.wait(15.0):
+                time.sleep(0.1)
+                try:
+                    surface_texture.release()
+                    self.log("Retained SurfaceTexture released after renderer detach.")
+                except Exception as error:
+                    self.log("Retained SurfaceTexture release warning: " + str(error))
+            else:
+                self.log("Retained SurfaceTexture was not released because renderer cleanup is unconfirmed.")
+
+        threading.Thread(
+            target=release_after_detach,
+            name="ChatWallTestSurfaceRelease",
+            daemon=True,
+        ).start()
         self.surface_texture = None
-        return True
+        return False
 
     def _attach_surface_worker(self, surface_texture, width, height):
         if self.closed:
