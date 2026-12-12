@@ -22,6 +22,10 @@ public final class VideoEngine {
         this.renderer = renderer;
     }
 
+    public synchronized boolean isBoundToRenderer(NativeGraphics.Renderer candidate) {
+        return renderer != null && renderer == candidate;
+    }
+
     /** Creates MediaPlayer output for an Engine-owned SurfaceTexture source. */
     public synchronized boolean createSessionFromSource(String path, long videoSourceId,
             Object preparedListener, Object sizeListener, Object errorListener, float volume) {
