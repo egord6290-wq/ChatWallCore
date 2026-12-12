@@ -41,7 +41,7 @@ REQUIRED = (
     "Импортировать и назначить этому чату",
     "def _show_media_source_selector",
     "selected_media_source_id_v1",
-    "Назначить выбранное изображение глобально",
+    "Назначить выбранное изображение для всех чатов",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     "def show_logs_dialog",
