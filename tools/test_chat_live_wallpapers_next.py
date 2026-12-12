@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.2-assignment-click-fix-build1"',
-    '__build_marker__ = "20261212-live-assignment-click-fix-001"',
+    '__version__ = "0.6.3-library-selector-build1"',
+    '__build_marker__ = "20261212-live-library-selector-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -34,6 +34,11 @@ REQUIRED_SOURCE = (
     "Settings action clicked:",
     "on_click=self._make_source_action_handler(",
     "def handle_click(view)",
+    "class _SourcePickerDialogClick",
+    "def _show_media_source_selector",
+    "selected_media_source_id_v1",
+    '"last_dialog": self.last_dialog',
+    "Назначить выбранное изображение глобально",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     'dialog=%d fragment=%d',
@@ -111,10 +116,12 @@ def test_registry(registry_class) -> None:
 
     paused = registry.on_pause(22)
     assert paused["active_fragment"] is None and paused["active_dialog"] is None
+    assert paused["last_dialog"] == 202
 
     registry.on_resume(11, 101)
     destroyed = registry.on_destroy(11)
     assert destroyed["active_fragment"] is None
+    assert destroyed["last_dialog"] == 101
     assert destroyed["known_fragments"] == 1
 
     registry.on_resume(22, 202)
@@ -122,6 +129,7 @@ def test_registry(registry_class) -> None:
     cleared = registry.snapshot()
     assert cleared["active_fragment"] is None
     assert cleared["active_dialog"] is None
+    assert cleared["last_dialog"] is None
     assert cleared["known_fragments"] == 0
 
 
@@ -464,10 +472,16 @@ def test_settings_action_callbacks(plugin_node) -> None:
                     or not isinstance(value.args[0], ast.Constant)):
                 raise SystemExit("Every interactive media row must use the explicit callback factory")
             actions.add(value.args[0].value)
-    expected = {"open_picker", "refresh_active", "assign_global", "assign_chat",
-                "remove_source", "clear_global", "clear_chat"}
+    expected = {"import_picker", "select_source", "refresh_last_chat",
+                "assign_global_selected", "assign_last_chat_selected",
+                "remove_selected", "clear_global", "clear_last_chat"}
     if actions != expected:
         raise SystemExit("Media settings actions mismatch: " + repr(sorted(actions)))
+    if any(isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
+           for node in ast.walk(rows)):
+        raise SystemExit("Media settings must not create per-source rows or buttons")
+    if "for source in sources" in ast.get_source_segment("", rows) if False else False:
+        raise SystemExit("unreachable")
 
 
 
