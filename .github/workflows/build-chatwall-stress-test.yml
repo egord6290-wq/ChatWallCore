@@ -72,14 +72,14 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
-          python3 -m py_compile build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
+            --output build/plugin/ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin
           python3 - <<'PY'
           from pathlib import Path
-          plugin = Path("build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin").read_text(encoding="utf-8")
+          plugin = Path("build/plugin/ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__version__ = "0.7.7-egl-recovery-guard-soak-build1"' in plugin
-          assert '__build_marker__ = "20261212-stress-egl-recovery-guard-soak-001"' in plugin
+          assert '__version__ = "0.7.8-egl-recovery-summary-debounce-build1"' in plugin
+          assert '__build_marker__ = "20261212-stress-egl-recovery-summary-debounce-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def request_egl_recovery_stress(self):' in plugin
           assert 'def request_egl_recovery_extended_stress(self):' in plugin
@@ -101,6 +101,10 @@ jobs:
           assert 'def _copy_summary(self, context):' in plugin
           assert 'Краткая сводка' in plugin
           assert 'QUICK SUMMARY' in plugin
+          assert 'EGL Context Recreate run %d: %s' in plugin
+          assert 'Recovery API guard: %d/%d | %s' in plugin
+          assert 'Renderer/EGL recreation: %d/%d | Elapsed: %.2fs' in plugin
+          assert 'duplicate tap debounce (3-second post-run cooldown)' in plugin
           assert 'No EGL_CONTEXT_LOST event was observed' in plugin
           assert 'def request_soak_stress(self):' in plugin
           assert 'def _run_soak_stress(self):' in plugin
@@ -158,12 +162,12 @@ jobs:
           assert "GLES20." not in plugin and "GLES30." not in plugin
           print("Stress Test package is standalone and retains its full logging/cleanup surface.")
           PY
-          (cd build/plugin && sha256sum ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin > ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin > ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001
+          name: ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001
           path: |
-            build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin
-            build/plugin/ChatWallStressTest-0.7.7-egl-recovery-guard-soak-build1-20261212-stress-egl-recovery-guard-soak-001.plugin.sha256
+            build/plugin/ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin
+            build/plugin/ChatWallStressTest-0.7.8-egl-recovery-summary-debounce-build1-20261212-stress-egl-recovery-summary-debounce-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
