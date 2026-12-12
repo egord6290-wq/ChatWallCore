@@ -751,6 +751,17 @@ class _SourcePickerDialogClick(dynamic_proxy(_SourcePickerClickIface)):
             self.plugin.log_exception("media source selection callback", error)
 
 
+class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
+    """Retains callbacks for the per-chat wallpaper action dialog."""
+    def __init__(self, actions):
+        super().__init__()
+        self.actions = list(actions)
+    def onClick(self, dialog, which):
+        index = int(which)
+        if 0 <= index < len(self.actions):
+            self.actions[index]()
+
+
 class ChatLiveWallpapersNextPlugin(BasePlugin):
     """Consumer foundation. It never loads, shuts down or owns the Engine."""
 
@@ -765,6 +776,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.asset_client = None
         self.source_catalog = None
         self._source_picker_callback = None
+        self._pending_assignment_target = None
         self._chat_menu_item = None
         self._chat_menu_registered = False
         self._picker_hooked_classes = set()
@@ -924,9 +936,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
-    def open_media_picker(self):
-        """Open SAF picker; selected bytes are copied into app-private storage."""
+    def open_media_picker(self, assignment_target=None):
+        """Open SAF picker; optionally assign the imported image to a chat/global slot."""
         try:
+            self._pending_assignment_target = assignment_target
             fragment = get_last_fragment()
             if fragment is None:
                 raise RuntimeError("Нет активного Telegram fragment")
@@ -975,9 +988,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
             with self._import_lock:
                 generation = self._import_generation
+            assignment_target = self._pending_assignment_target
+            self._pending_assignment_target = None
             worker = threading.Thread(
                 target=self._import_source_worker,
-                args=(self.ctx, uri, mime_type, source_id, display_name, generation),
+                args=(self.ctx, uri, mime_type, source_id, display_name, generation, assignment_target),
                 name="ChatWallMediaImport",
             )
             worker.daemon = True
@@ -986,7 +1001,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             self.log_exception("media picker result failed", error)
 
-    def _import_source_worker(self, context, uri, mime_type, source_id, display_name, generation):
+    def _import_source_worker(self, context, uri, mime_type, source_id, display_name, generation,
+                              assignment_target=None):
         temp_path = None
         final_path = None
         input_stream = None
@@ -1072,7 +1088,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 "height": height,
                 "created_at": datetime.datetime.utcnow().isoformat(),
             }
-            run_on_ui_thread(lambda: self._finish_source_import(record, final_path, generation))
+            run_on_ui_thread(
+                lambda: self._finish_source_import(record, final_path, generation, assignment_target)
+            )
         except Exception as error:
             for path in (temp_path, final_path):
                 if path and os.path.exists(path):
@@ -1092,7 +1110,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     except Exception:
                         pass
 
-    def _finish_source_import(self, record, final_path, generation):
+    def _finish_source_import(self, record, final_path, generation, assignment_target=None):
         with self._import_lock:
             stale = self._unloading or generation != self._import_generation
         if stale or self.source_catalog is None:
@@ -1107,6 +1125,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             # Newly imported media becomes the current selection so the shared
             # settings actions work immediately without reopening the selector.
             self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+            if assignment_target == "global":
+                self.set_global_assignment(record["source_id"])
+                self.log("Imported image assigned globally: source=%s" % str(record["source_id"]))
+            elif assignment_target is not None:
+                self.set_chat_assignment(int(assignment_target), record["source_id"])
+                self.log("Imported image assigned to chat: dialog=%d source=%s" % (
+                    int(assignment_target), str(record["source_id"])
+                ))
             self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
                 record["source_id"], record["display_name"], record["mime_type"],
                 record["size_bytes"], record["width"], record["height"],
@@ -1502,7 +1528,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 ]
                 source_ids = [source["source_id"] for source in sources]
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
-                builder.setTitle("Выбрать изображение")
                 builder.setTitle(
                     "Выбрать общие обои" if assignment_target == "global"
                     else "Выбрать обои для чата" if assignment_target is not None
@@ -1580,13 +1605,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             messages_controller = jclass("org.telegram.messenger.MessagesController")
             controller = messages_controller.getInstance(user_config.selectedAccount)
             if int(dialog_id) > 0:
-                user = controller.getUser(jclass("java.lang.Long").valueOf(int(dialog_id)))
+                user = controller.getUser(jclass("java.lang.Long").valueOf(int(dialog_id)).longValue())
                 if user is not None:
                     name = ((str(user.first_name or "")) + " " + (str(user.last_name or ""))).strip()
                     if name:
                         return name
             else:
-                chat = controller.getChat(jclass("java.lang.Long").valueOf(-int(dialog_id)))
+                chat = controller.getChat(jclass("java.lang.Long").valueOf(-int(dialog_id)).longValue())
                 if chat is not None and chat.title:
                     return str(chat.title)
         except Exception:
@@ -1611,11 +1636,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             state = "не заданы"
         title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
         items = []
+        items.append(("📁 Импортировать и назначить этому чату", lambda d=dialog_id: self.open_media_picker(d)))
+        items.append(("🌐 Импортировать общие обои", lambda: self.open_media_picker("global")))
         if self.source_catalog is not None and self.source_catalog.list_sources():
-            items.append(("🎨 Выбрать обои для этого чата", lambda d=dialog_id: self._show_media_source_selector(d)))
-            items.append(("🌐 Выбрать общие обои", lambda: self._show_media_source_selector("global")))
-        else:
-            items.append(("Импортируй PNG/JPEG в настройках плагина", lambda: None))
+            items.append(("🎨 Выбрать из медиатеки для этого чата", lambda d=dialog_id: self._show_media_source_selector(d)))
+            items.append(("🌐 Выбрать общие из медиатеки", lambda: self._show_media_source_selector("global")))
         if override is not None:
             items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
         if override != ChatAssignmentStore.OFF:
@@ -1650,18 +1675,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 callbacks = [callback for label, callback in items]
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
                 builder.setTitle(title)
-                callback = _SourcePickerDialogClick(self, [], None)
                 # Keep the Java listener strongly referenced for the lifetime of the dialog.
-                listener_iface = jclass("android.content.DialogInterface$OnClickListener")
-                class MenuClick(dynamic_proxy(listener_iface)):
-                    def __init__(self, actions):
-                        super().__init__()
-                        self.actions = actions
-                    def onClick(self, dialog, which):
-                        index = int(which)
-                        if 0 <= index < len(self.actions):
-                            self.actions[index]()
-                self._chat_menu_callback = MenuClick(callbacks)
+                self._chat_menu_callback = _ActionMenuDialogClick(callbacks)
                 builder.setItems(jarray(jclass("java.lang.String"))(labels), self._chat_menu_callback)
                 builder.setNegativeButton("Отмена", None)
                 builder.show()
