@@ -7,13 +7,18 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.8-native-presentation-adapter-build1"',
-    '__build_marker__ = "20261213-native-presentation-adapter-001"',
+    '__version__ = "0.6.9-mime-and-surface-host-build1"',
+    '__build_marker__ = "20261213-mime-and-surface-host-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
+    "class ChatWallpaperSurfaceHost(object):",
+    "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
+    "def normalize_media_mime",
+    "def media_extension_for_detected_mime",
+    "def _find_background_anchor",
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
     "def is_duplicate_picker_result",
@@ -85,8 +90,6 @@ FORBIDDEN_SOURCE = (
     "nativeGraphicsLoadFromPath",
     "_native_call(",
     "createNativeRenderer",
-    "TextureView(",
-    "Surface(",
 )
 
 
@@ -609,6 +612,59 @@ def test_native_presentation_client(client_class) -> None:
     failed.close()
 
 
+
+def load_media_mime_helpers(source):
+    tree = ast.parse(source)
+    names = {"normalize_media_mime", "media_extension_for_detected_mime"}
+    nodes = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
+    if {node.name for node in nodes} != names:
+        raise AssertionError("media MIME helpers are incomplete")
+    module = ast.Module(body=nodes, type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<media-mime-helpers>", "exec"), namespace)
+    return namespace["normalize_media_mime"], namespace["media_extension_for_detected_mime"]
+
+
+def test_media_mime_helpers(normalize, extension_for):
+    assert normalize("IMAGE/JPG; charset=binary") == "image/jpeg"
+    assert normalize(" image/png ") == "image/png"
+    assert normalize(None) == ""
+    # Provider MIME is diagnostic metadata only; unsupported declarations do not
+    # select the extension or reject a file whose decoded content is PNG/JPEG.
+    assert normalize("image/heic") == "image/heic"
+    assert extension_for("image/png") == ".png"
+    assert extension_for("image/jpeg") == ".jpg"
+    assert extension_for("IMAGE/JPG") == ".jpg"
+    for unsupported in ("image/heic", "image/gif", ""):
+        try:
+            extension_for(unsupported)
+            raise AssertionError("unsupported decoded image content must be rejected")
+        except ValueError:
+            pass
+
+
+def test_surface_host_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    host = classes.get("ChatWallpaperSurfaceHost")
+    if host is None:
+        raise AssertionError("TextureView host is missing")
+    methods = {node.name for node in host.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "attach", "fit", "on_surface_available", "on_surface_size_changed",
+        "on_surface_destroyed", "set_asset", "_attach_worker",
+        "_refresh_worker", "_cleanup_worker", "close",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("TextureView host lifecycle is incomplete: " + repr(sorted(required - methods)))
+    if "EngineNativeRendererClient" not in source or "runtime.native_api" not in source:
+        raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
+    if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
+        raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
+    if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
+        raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -654,7 +710,7 @@ def main() -> None:
         ) for node in runtime.body):
             raise SystemExit("Runtime method contract is missing: " + group)
 
-    test_native_presentation_client(load_native_presentation_client(source))
+    normalize_mime, extension_for_mime = load_media_mime_helpers(source)\n    test_media_mime_helpers(normalize_mime, extension_for_mime)\n    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")\n    test_surface_host_contract(source)\n    print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")\n    test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
     test_picker_result_deduplication(load_picker_result_deduplicator(source))
