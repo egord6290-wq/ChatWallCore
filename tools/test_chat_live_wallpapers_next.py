@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.5.0-engine-asset-cache-build1"',
-    '__build_marker__ = "20261212-live-asset-pipeline-001"',
+    '__version__ = "0.5.1-engine-asset-cache-build2"',
+    '__build_marker__ = "20261212-live-asset-pipeline-002"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -261,6 +261,23 @@ def test_asset_cache_client(client_class) -> None:
     assert client.remove(-100123)
     assert binding["chat_key"] not in assignments
     assert binding["chat_key"] not in active
+
+    # If exact lease release fails, remove_assignment must still clear the
+    # Consumer-owned Engine lease and assignment rather than leaking a pin.
+    client.activate(789, "asset:cleanup")
+    original_deactivate = api["deactivate"].callback
+    def failed_deactivate(chat_id, generation, lease):
+        raise RuntimeError("simulated deactivate failure")
+    api["deactivate"].callback = failed_deactivate
+    try:
+        client.release(789)
+        raise AssertionError("deactivate failure must be propagated")
+    except RuntimeError:
+        pass
+    assert client._bindings[789]["lease"] is not None
+    assert client.remove(789)
+    assert "chat_live_wallpapers_next:chat:789" not in assignments
+    api["deactivate"].callback = original_deactivate
 
     client.activate(456, "asset:second")
     client.close()
