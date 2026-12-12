@@ -40,7 +40,7 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build42"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build43"' in plugin
           assert '__build_marker__ = "20261213-shader-lab-long-lifecycle-soak-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
@@ -156,6 +156,12 @@ jobs:
           assert 'class _PostRunnable(dynamic_proxy(_Runnable)):' in plugin
           assert 'decor.post(_PostRunnable(lock_dialog_width))' in plugin
           assert 'def run_custom_shader_parameter_stress_test(self):' in plugin
+          assert "def run_custom_shader_typed_parameter_test(self):" in plugin
+          assert "TYPED GLSL PARAMETERS PASS:" in plugin
+          assert "TYPED GLSL RANGE REJECTION PASS:" in plugin
+          assert "TYPED GLSL TYPE REJECTION PASS:" in plugin
+          assert "_TYPED_PARAMS_GLES2_SOURCE" in plugin
+          assert "_TYPED_PARAMS_GLES3_SOURCE" in plugin
           assert 'def _run_custom_shader_parameter_stress_test(self):' in plugin
           assert 'CUSTOM SHADER PARAMETER COALESCING PASS:' in plugin
           assert 'custom_shader_execution_count' in plugin
@@ -304,7 +310,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build42
+          name: ChatWallShaderLab-0.3.0-custom-shader-build43
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
