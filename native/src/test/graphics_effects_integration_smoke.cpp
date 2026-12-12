@@ -175,7 +175,7 @@ WlcRendererBackend* rendererFactory() noexcept {
 WlcSessionId attach(Trace* trace) {
     gTrace = trace;
     WlcGraphicsPlatform platform{trace, platformMakeCurrent, platformSwapBuffers,
-            platformWidth, platformHeight, platformTakeError, platformDestroy};
+            platformWidth, platformHeight, platformTakeError, platformDestroy, nullptr};
     return wlc_graphics_internal_attach_platform(&platform, rendererFactory);
 }
 bool upload(WlcSessionId session, WlcTextureId texture, uint32_t width, uint32_t height) {
