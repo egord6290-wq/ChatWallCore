@@ -55,8 +55,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.5-picker-dedupe-ui-build1"
-__build_marker__ = "20261213-picker-dedupe-legacy-ui-001"
+__version__ = "0.6.6-single-slot-picker-build1"
+__build_marker__ = "20261213-single-slot-picker-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1154,26 +1154,43 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             except Exception:
                 pass
             return
+        previous_assignment = None
         try:
+            if assignment_target == "global":
+                previous_assignment = self.assignment_store.load()["global"]
+            elif assignment_target is not None:
+                previous_assignment = self.assignment_store.get_chat_override(int(assignment_target))
+            else:
+                raise RuntimeError("Media picker requires an explicit global or chat target")
             self.source_catalog.add(record)
-            # A picker result is always committed directly to exactly one slot.
-            # The previous source remains intact until the new assignment succeeds.
+            # Commit the replacement first; only then collect sources no longer
+            # referenced by any global or per-chat slot.
             if assignment_target == "global":
                 self.set_global_assignment(record["source_id"])
                 self.log("Imported image assigned globally: source=%s" % str(record["source_id"]))
-            elif assignment_target is not None:
+            else:
                 self.set_chat_assignment(int(assignment_target), record["source_id"])
                 self.log("Imported image assigned to chat: dialog=%d source=%s" % (
                     int(assignment_target), str(record["source_id"])
                 ))
-            else:
-                raise RuntimeError("Media picker requires an explicit global or chat target")
             self._cleanup_unreferenced_media_sources()
             self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
                 record["source_id"], record["display_name"], record["mime_type"],
                 record["size_bytes"], record["width"], record["height"],
             ))
         except Exception as error:
+            # Restore the previous slot if assignment failed after persistence.
+            try:
+                if assignment_target == "global":
+                    self.assignment_store.set_global(previous_assignment)
+                elif assignment_target is not None:
+                    if previous_assignment is None:
+                        self.assignment_store.clear_chat(int(assignment_target))
+                    else:
+                        self.assignment_store.set_chat(int(assignment_target), previous_assignment)
+                self.source_catalog.remove(record["source_id"])
+            except Exception as rollback_error:
+                self.log_exception("media replacement rollback failed", rollback_error)
             try:
                 if os.path.exists(final_path):
                     os.remove(final_path)
