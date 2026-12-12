@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.1-static-picker-hook-build1"',
-    '__build_marker__ = "20261212-live-picker-hook-001"',
+    '__version__ = "0.6.2-assignment-click-fix-build1"',
+    '__build_marker__ = "20261212-live-assignment-click-fix-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -30,6 +30,9 @@ REQUIRED_SOURCE = (
     "def is_referenced",
     'self.get_setting("assignments_v1", "")',
     "def set_global_assignment",
+    "def _make_source_action_handler",
+    "Settings action clicked:",
+    "on_click=self._make_source_action_handler(",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     'dialog=%d fragment=%d',
@@ -429,6 +432,9 @@ def main() -> None:
     args = parser.parse_args()
     source = args.source.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(args.source))
+    if "sid=source_id" in source:
+        raise SystemExit("Settings callbacks must not use keyword-only source-id lambda capture")
+
     if "hook_private(" in source:
         raise SystemExit("Consumer must use BasePlugin.hook_method, not hook_private")
 
