@@ -1,0 +1,143 @@
+# Chat Live Wallpapers Next — Architecture Contract
+
+Status: initial design baseline; implementation starts only in this isolated Consumer Plugin.
+Build target: `chat_live_wallpapers_next`
+Base Engine line: `engine/forced-gles2-diagnostic-v1`
+Runtime dependency: ChatWallEngine Runtime API v1
+Legacy plugin: `plugin/chat_live_wallpapers.py` remains untouched and operational.
+
+## 1. Scope and compatibility
+
+This is a new implementation, not a migration or refactor of the legacy plugin. Legacy source may be inspected to inventory externally visible capabilities and compatibility expectations, but its implementation must not be copied into this Consumer.
+
+The new plugin must preserve the established product capabilities unless a deliberate replacement is approved:
+
+- global wallpaper assignment and reset;
+- per-chat wallpaper assignment, listing and reset;
+- enable/disable control;
+- video and animated image playback (GIF and WebP);
+- static PNG/JPEG wallpapers;
+- dim and matte controls;
+- Gaussian blur controls;
+- glass bubble and chat-panel appearance, presets and preview;
+- logs, compact/full export, clear and Engine status.
+
+Feature parity is a product requirement, not a reason to preserve the old internal design.
+
+## 2. Ownership boundaries
+
+### ChatWallEngine owns
+
+- DEX and native graphics payloads and their loading;
+- EGL/GLES, renderer/session lifecycle and GPU resources;
+- texture upload, draw, effects and compositing;
+- the shared CPU-side Asset Cache Manager;
+- Engine Runtime API and its compatibility contract.
+
+### Consumer owns
+
+- Telegram/ExteraGram chat lifecycle integration and UI hooks;
+- global/per-chat wallpaper assignments and user settings;
+- media source identity, URI/permission handling and decoding callables;
+- mapping active chats to Consumer-owned renderer/texture resources;
+- playback policy and pause/resume decisions;
+- settings, preview, diagnostics and user-facing logs.
+
+The Consumer must not embed Engine DEX/native payloads, load a second Engine copy, or call EGL/GLES directly. It must not duplicate Engine-owned cache, renderer, compositor or GPU resource management.
+
+## 3. Runtime API contract
+
+The Consumer resolves the already-loaded `chatwall_engine` module and calls `get_runtime_api()`. It requires `api_version == 1` and validates every method it intends to use before starting a session.
+
+Runtime API v1 exposes three relevant surfaces:
+
+- `native_api`: renderer, Surface, texture upload/draw, frame and cleanup operations;
+- `asset_api`: shared CPU Asset Cache Manager operations;
+- `video_api`: Engine-owned VideoEngine bridge.
+
+No private Engine class or implementation detail may cross the plugin boundary beyond the documented Runtime API values.
+
+### Asset Cache Manager usage
+
+The current Engine line exposes:
+
+- assignment: `assign(chat_id, cache_key) -> generation`;
+- removal: `remove_assignment(chat_id)`;
+- active lease: `activate(chat_id, generation) -> lease_token`;
+- lease release: `deactivate(chat_id, generation, lease_token)`;
+- preload: `preload(chat_id, key, generation, priority, decoder_callable)`;
+- prepared asset lookup: `get(key)`;
+- state/failure inspection: `state(key)`, `failure(key)`;
+- invalidation and statistics: `invalidate(key)`, `stats()`.
+
+The Engine cache is CPU-side and stores decoded/prepared assets; it does not own Consumer GPU textures. The Consumer must therefore:
+1. namespace chat IDs and cache keys to avoid collisions with other Engine consumers;
+2. submit decoding through the Engine preload queue with an appropriate priority;
+3. acquire/release active leases using the exact generation and lease token;
+4. upload a prepared Bitmap into its own renderer through `native_api`;
+5. release its own GPU texture handles on chat switch, Surface loss, renderer teardown and unload;
+6. never recycle or mutate a Bitmap while it may still be shared by the Engine cache or another subscriber.
+
+The Consumer must not independently change the shared Engine CPU cache budget or duplicate the cache.
+
+## 4. Resource and lifecycle model
+
+The initial production path is one active chat presentation at a time, with assignments and prepared CPU assets available for multiple chats. The design must not assume a single global wallpaper: each chat may resolve to a different source.
+
+Required lifecycle transitions:
+
+- plugin load: resolve and validate Engine Runtime API; do not create a renderer before a presentation host exists;
+- chat becomes active: resolve assignment, acquire matching cache lease, prioritize/preload asset, then create or reuse the Consumer-owned presentation resources;
+- media prepared: upload through Engine Runtime API and render through the Consumer-owned renderer;
+- chat switch: stop or pause the old media session, release its active cache lease, and release or safely retain only bounded GPU resources according to the resource policy;
+- Activity/Surface loss: stop presentation, detach only Consumer-owned Surface/session resources, and rebuild after a valid host returns;
+- background/foreground: follow host lifecycle; do not call Engine-global lifecycle controls from the Consumer;
+- plugin unload: stop callbacks/workers, release all Consumer-owned media/texture/renderer resources and exact cache leases; never destroy Engine or resources owned by another consumer.
+
+All asynchronous work must be generation-guarded so stale callbacks cannot upload into a replacement chat or release a newer lease.
+
+## 5. Media pipeline boundaries
+
+- Static PNG/JPEG and decoded animation frames use the Engine Asset Cache Manager for CPU-side preparation.
+- Video uses the Engine-provided VideoEngine bridge where its ownership and lifecycle contract supports the required host integration.
+- GIF/WebP playback strategy is an explicit compatibility decision; it must not be implemented by creating an unbounded frame cache.
+- Decoder work must stay off the UI and graphics/render thread.
+- Renderer and GPU handles remain Consumer-owned and are never placed in the shared CPU cache.
+
+The exact GIF/WebP decoder and video presentation strategy is deferred until the relevant Android/ExteraGram compatibility and Engine bridge contracts are audited.
+
+## 6. Compositing and glass UI
+
+Wallpaper drawing, dim/matte effects, blur and future glass composition must use Engine Runtime API operations. The Consumer supplies chat integration, geometry and UI state; it must not implement a parallel graphics pipeline.
+
+The current Runtime API surface must be audited for the exact operations needed by glass bubbles and chat panels. If a required compositor operation is absent, document the gap and propose a narrowly scoped, backward-compatible Engine API extension before implementing it. Do not claim glass panels are supported until the full path is verified.
+
+## 7. Delivery sequence
+
+1. Architecture contract and Runtime API compatibility audit.
+2. Consumer foundation: plugin identity, Engine discovery/version validation, lifecycle-safe ownership.
+3. Chat integration: stable chat identity, active-chat transitions and per-chat/global assignment persistence.
+4. Asset pipeline: namespaced keys, generation-safe preload, cache leases and GPU texture lifecycle.
+5. Media pipeline: static images, GIF/WebP and video with bounded resource use.
+6. Effects: dim, matte and blur through Engine.
+7. Glass preview, bubbles and panels after compositor contract verification.
+8. Feature parity, packaging, CI and device regression.
+
+Each stage is a small, independently reviewable change. The legacy plugin, Engine and Shader Lab remain unchanged unless a separately reviewed dependency is required.
+
+## 8. Verification requirements
+
+- Host tests validate API contract checks, key namespacing, generation/lease state transitions, stale callback rejection and packaging.
+- CI verifies that the Consumer contains no Engine payload and no direct EGL/GLES calls.
+- Android tests verify actual ExteraGram hooks, media decoding, Surface lifecycle, chat switching and unload.
+- Real-device GPU behavior is reported separately from CI and host tests.
+- Every test artifact has an independent Consumer version and unique build marker; Engine and Native Core versions are reported separately.
+- The packaged `.plugin` is inspected for metadata, required files, feature presence and SHA-256 before delivery.
+
+## 9. Explicit non-goals
+
+- No changes to the legacy `ChatLiveWallpapers` plugin in this workstream.
+- No Engine/Native Core/Shader Lab changes bundled into Consumer commits.
+- No private Engine DEX/native copy inside the Consumer.
+- No merging of the Engine diagnostic modes or replacement of their existing workflows.
+- No PR merge without explicit user approval.
