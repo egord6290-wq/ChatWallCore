@@ -72,6 +72,14 @@ public final class CustomShaderApiSmoke {
                 types, new float[4], new int[2]), "short float snapshot accepted");
         check(!NativeGraphics.isValidCustomShaderSnapshot(
                 new int[17], new float[68], new int[17]), "oversized snapshot accepted");
+        try {
+            NativeGraphics.class.getDeclaredMethod(
+                    "attachSurfaceGles2Diagnostic", Object.class);
+            ChatWallCore.class.getDeclaredMethod(
+                    "nativeAttachSurfaceGles2Diagnostic", int.class, Object.class);
+        } catch (NoSuchMethodException missing) {
+            throw new AssertionError("forced GLES2 diagnostic bridge is missing", missing);
+        }
         System.out.println("CustomShaderApiSmoke: PASS");
     }
 }
