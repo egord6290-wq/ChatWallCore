@@ -127,7 +127,8 @@ WlcGraphicsPlatform makePlatform(Trace* trace) {
         platformWidth,
         platformHeight,
         platformTakeError,
-        platformDestroy
+        platformDestroy,
+        nullptr
     };
 }
 
