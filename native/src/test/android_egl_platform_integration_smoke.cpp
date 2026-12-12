@@ -12,6 +12,10 @@
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
 
 namespace {
+EGLDisplay gCurrentDisplay = EGL_NO_DISPLAY;
+EGLContext gCurrentContext = EGL_NO_CONTEXT;
+EGLSurface gCurrentDrawSurface = EGL_NO_SURFACE;
+EGLSurface gCurrentReadSurface = EGL_NO_SURFACE;
 struct Trace {
     std::vector<std::string> events;
     bool displayAvailable = true;
@@ -142,10 +146,16 @@ EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, void*, const EGLint*) {
     if (!g->surfaceSucceeds) { g->error = EGL_BAD_SURFACE; return EGL_NO_SURFACE; }
     return reinterpret_cast<EGLSurface>(static_cast<uintptr_t>(5));
 }
-EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context) {
+EGLBoolean eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
     record(context == EGL_NO_CONTEXT ? "egl_unbind" : "egl_make_current");
-    if (context == EGL_NO_CONTEXT) return EGL_TRUE;
+    if (context == EGL_NO_CONTEXT) {
+        gCurrentDisplay = EGL_NO_DISPLAY; gCurrentContext = EGL_NO_CONTEXT;
+        gCurrentDrawSurface = EGL_NO_SURFACE; gCurrentReadSurface = EGL_NO_SURFACE;
+        return EGL_TRUE;
+    }
     if (!g->makeCurrentSucceeds) { if (g->error == EGL_SUCCESS) g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
+    gCurrentDisplay = display; gCurrentContext = context;
+    gCurrentDrawSurface = draw; gCurrentReadSurface = read;
     return EGL_TRUE;
 }
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) {
@@ -174,6 +184,11 @@ const char* eglQueryString(EGLDisplay, EGLint name) {
     if (name == EGL_VERSION) return "1.5 Mock EGL";
     if (name == EGL_EXTENSIONS) return "EGL_KHR_create_context EGL_ANDROID_native_fence_sync";
     return nullptr;
+}
+EGLDisplay eglGetCurrentDisplay() { return gCurrentDisplay; }
+EGLContext eglGetCurrentContext() { return gCurrentContext; }
+EGLSurface eglGetCurrentSurface(EGLint which) {
+    return which == EGL_DRAW ? gCurrentDrawSurface : gCurrentReadSurface;
 }
 EGLint eglGetError() { const EGLint e = g->error; g->error = EGL_SUCCESS; return e; }
 
@@ -214,6 +229,8 @@ int main() {
     CHECK(std::string(diagnostics).find("EGL_CONTEXT_CLIENT_VERSION=3") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_VENDOR=Mock EGL Vendor") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_CONFIG_ID=7(ok)") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_CURRENT_CONTEXT_MATCH=true") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_DRAW_SURFACE_MATCH=true") != std::string::npos);
     CHECK(indexOf("egl_query_context") < indexOf("renderer_factory"));
     CHECK(indexOf("egl_make_current") < indexOf("renderer_factory"));
     CHECK(indexOf("renderer_factory") < indexOf("renderer_initialize"));
