@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build31"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-profile-gate-classifier-fix-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build32"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-multipass-extended-soak-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -179,6 +179,18 @@ jobs:
           assert "red_pixel_readback=PASS" in plugin
           assert "GLES2 GLSL 1.00 Probe · isolated EGL" in plugin
           assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
+          assert 'def run_custom_shader_multipass_extended_soak_test(self):' in plugin
+          assert 'def _run_custom_shader_multipass_extended_soak_test(self):' in plugin
+          assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None):' in plugin
+          assert 'cycles = 24' in plugin
+          assert 'target_sizes = (256, 512, 768, 1024)' in plugin
+          assert 'registered_descriptor_ids' in plugin
+          assert 'created_target_ids' in plugin
+          assert 'released_target_ids' in plugin
+          assert 'descriptors_absent' in plugin
+          assert 'target_cleanup_verified' in plugin
+          assert 'MULTI-PASS SHADER COMPOSITION EXTENDED SOAK PASS:' in plugin
+          assert 'Multi-Pass Extended Soak · 24 cycles / 4 sizes' in plugin
           assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True):' in plugin
           assert 'release_busy=False' in plugin
           assert 'MULTI-PASS SHADER COMPOSITION SOAK PASS:' in plugin
@@ -232,7 +244,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build31
+          name: ChatWallShaderLab-0.3.0-custom-shader-build32
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
