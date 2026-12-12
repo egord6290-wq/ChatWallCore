@@ -485,7 +485,7 @@ def test_settings_action_callbacks(plugin_node) -> None:
         raise SystemExit("Settings must not expose a media library or a separate source selector")
     if actions != {"import_picker", "clear_global"}:
         raise SystemExit("Only direct global picker and global reset actions are allowed: " + repr(sorted(actions)))
-    if rendered.count('self._make_source_action_handler("import_picker")') != 1:
+    if rendered.count("import_picker") != 1:
         raise SystemExit("Global wallpaper selection must be a single direct picker button")
     if any(isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
            for node in ast.walk(rows)):
