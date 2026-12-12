@@ -73,6 +73,8 @@ def main() -> None:
         "uTextureMatrix", "eglGetProcAddress", "wlc_gles_external_texture_copy")
     external_create = adapter.split("GLuint wlc_gles_external_texture_create", 1)[1].split(
         "bool wlc_gles_external_texture_copy", 1)[0]
+    assert "glActiveTexture(GL_TEXTURE0)" in external_create, (
+        "SurfaceTexture texture name must be bound on texture unit zero")
     assert "glBindTexture(kTextureExternalOes, 0)" not in external_create, (
         "SurfaceTexture constructor requires its external texture name to remain bound")
 
