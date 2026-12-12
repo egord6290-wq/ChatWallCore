@@ -249,6 +249,17 @@ public final class ChatWallCore {
         return VIDEO_ENGINES.get(Integer.valueOf(id));
     }
 
+    /** Creates a VideoEngine bound to one Engine renderer session. */
+    public static synchronized int createVideoEngineForRenderer(int rendererId) {
+        if (!initialized) initialize();
+        NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
+        if (renderer == null) return 0;
+        int id = nextVideoId++;
+        if (nextVideoId <= 0) nextVideoId = 1;
+        VIDEO_ENGINES.put(Integer.valueOf(id), new VideoEngine(renderer));
+        return id;
+    }
+
     public static synchronized int createVideoEngine() {
         if (!initialized) initialize();
         int id = nextVideoId++;
@@ -265,6 +276,14 @@ public final class ChatWallCore {
         return engine != null && engine.createSession(path, texture, preparedListener,
                 sizeListener, errorListener, (float) volume);
     }
+    /** Creates a MediaPlayer session using an Engine-owned video source. */
+    public static boolean videoCreateSessionFromSource(int id, String path, long sourceId,
+            Object preparedListener, Object sizeListener, Object errorListener, double volume) {
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.createSessionFromSource(path, sourceId,
+                preparedListener, sizeListener, errorListener, (float) volume);
+    }
+
     public static boolean videoStart(int id) {
         VideoEngine engine = findVideoEngine(id);
         return engine != null && engine.start();
