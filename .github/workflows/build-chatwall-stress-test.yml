@@ -76,7 +76,7 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.8.0-lifecycle-visual-retry-build1-20261212-stress-lifecycle-visual-retry-001.plugin
+            --output build/plugin/ChatWallStressTest-0.8.1-lifecycle-soak-summary-build1-20261212-stress-lifecycle-soak-summary-001.plugin
           python3 -m py_compile build/plugin/ChatWallStressTest-0.8.0-lifecycle-visual-retry-build1-20261212-stress-lifecycle-visual-retry-001.plugin
           python3 - <<'PY'
           from pathlib import Path
@@ -154,7 +154,14 @@ jobs:
           assert 'def _run_lifecycle_soak(self, with_texture_stress=False):' in plugin
           assert 'def request_lifecycle_texture_soak(self):' in plugin
           assert 'Lifecycle + Texture Soak · 12 раундов' in plugin
-          assert 'Lifecycle + Texture Soak texture ledger:' in plugin
+          assert "self.lifecycle_soak_summaries = []" in plugin
+          assert "self.lifecycle_soak_summaries.append({" in plugin
+          assert "Lifecycle Soak run %d: %s" in plugin
+          assert "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d" in plugin
+          assert "Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s" in plugin
+          assert "Suite cleanup errors: %d | Elapsed: %.2fs" in plugin
+          assert "Resource scope: StressTest-owned transient handles only" in plugin
+          assert "Lifecycle + Texture Soak texture ledger:" in plugin
           assert 'transient ownership returned to zero' in plugin
           assert 'Lifecycle Soak · 12 раундов / 180с лимит' in plugin
           assert 'completed_renderer_restarts' in plugin
