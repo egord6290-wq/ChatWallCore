@@ -64,7 +64,7 @@ Java_com_chatwallcore_NativeGraphics_nativeGetSessionState(
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetGlesContextInfo(
         JNIEnv* env, jclass /* clazz */, jlong sessionId) {
-    char info[512] = {};
+    char info[3072] = {};
     if (!wlc_graphics_internal_session_gl_info(
             static_cast<WlcSessionId>(sessionId), info, sizeof(info))) {
         return env->NewStringUTF("unavailable");
