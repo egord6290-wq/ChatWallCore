@@ -71,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.9-mime-and-surface-host-build1"
-__build_marker__ = "20261213-mime-and-surface-host-001"
+__version__ = "0.6.10-unsupported-format-toast-build1"
+__build_marker__ = "20261213-unsupported-format-toast-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1561,6 +1561,21 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             self.log_exception("media picker result failed", error)
 
+    def _notify_unsupported_media_format(self):
+        """Show a user-facing explanation when decoded media is not PNG/JPEG."""
+        def show():
+            try:
+                if self.ctx is None or self._unloading:
+                    return
+                jclass("android.widget.Toast").makeText(
+                    self.ctx,
+                    "Формат не поддерживается. Выберите статическое изображение PNG или JPEG.",
+                    1,
+                ).show()
+            except Exception as error:
+                self.log_exception("unsupported media format notification failed", error)
+        run_on_ui_thread(show)
+
     def _import_source_worker(self, context, uri, declared_mime, source_id, display_name, generation,
                               assignment_target=None):
         temp_path = None
@@ -1663,6 +1678,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 cancelled = self._unloading or generation != self._import_generation
             if not cancelled:
                 self.log_exception("media import worker failed", error)
+                if (isinstance(error, ValueError)
+                        and (str(error).startswith("Поддерживаются только статические PNG/JPEG;")
+                             or str(error) == "Файл не является корректным PNG/JPEG изображением")):
+                    self._notify_unsupported_media_format()
         finally:
             for stream in (input_stream, output_stream):
                 if stream is not None:
