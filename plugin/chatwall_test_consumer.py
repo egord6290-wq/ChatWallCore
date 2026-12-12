@@ -104,6 +104,8 @@ class ConsumerSession(object):
         self.lock = threading.RLock()
         self.operations = queue.Queue()
         self.shutdown_complete = threading.Event()
+        self.surface_detach_confirmed = threading.Event()
+        self.surface_detach_confirmed.set()
         self.worker = threading.Thread(
             target=self._worker_loop, name="ChatWallTestConsumer", daemon=True)
         self.worker.start()
@@ -179,28 +181,25 @@ class ConsumerSession(object):
     def on_surface_destroyed(self, surface_texture):
         self.log("Surface destroyed callback")
         self.cancel_test.set()
-        completed = threading.Event()
         with self.lock:
-            closing = self.closed
-            if not closing:
-                self.operations.put((self._detach_surface_worker, (completed,)))
-        completion = self.shutdown_complete if closing else completed
-        if completion.wait(5.0):
+            if not self.closed:
+                self.operations.put((self._detach_surface_worker, ()))
+        if self.surface_detach_confirmed.wait(5.0):
             self.surface_texture = None
             return True
 
-        self.log("Surface detach timeout; retaining SurfaceTexture until renderer cleanup completes.")
+        self.log("Surface detach timeout; retaining SurfaceTexture until detach is confirmed.")
 
         def release_after_detach():
-            if completion.wait(15.0):
+            if self.surface_detach_confirmed.wait(15.0):
                 time.sleep(0.1)
                 try:
                     surface_texture.release()
-                    self.log("Retained SurfaceTexture released after renderer detach.")
+                    self.log("Retained SurfaceTexture released after confirmed detach.")
                 except Exception as error:
                     self.log("Retained SurfaceTexture release warning: " + str(error))
             else:
-                self.log("Retained SurfaceTexture was not released because renderer cleanup is unconfirmed.")
+                self.log("Retained SurfaceTexture kept alive because Engine detach was not confirmed.")
 
         threading.Thread(
             target=release_after_detach,
@@ -225,6 +224,7 @@ class ConsumerSession(object):
             self.surface = surface
             self.surface_texture = surface_texture
             self.session_id = attached
+            self.surface_detach_confirmed.clear()
             state = int(self._future("session_state", Integer(self.renderer_id)))
             if state != self.SESSION_READY:
                 raise RuntimeError("New Engine session is not READY; state=%d" % state)
@@ -334,25 +334,24 @@ class ConsumerSession(object):
         self.set_status("Изоляционный прогон " + suite +
                         " · %d/%d кадров" % (completed, self.FRAME_COUNT))
 
-    def _detach_surface_worker(self, completed=None):
-        try:
-            if self.session_id > 0:
-                try:
-                    detached = bool(self._future(
-                        "detach_surface", Integer(self.renderer_id)))
-                    self.log("Surface detach: " + ("PASS" if detached else "Engine returned false"))
-                finally:
-                    self.session_id = 0
-            if self.surface is not None:
-                try:
-                    self.surface.release()
-                except Exception:
-                    pass
-                self.surface = None
-            self.surface_texture = None
-        finally:
-            if completed is not None:
-                completed.set()
+    def _detach_surface_worker(self):
+        if self.session_id > 0:
+            detached = bool(self._future(
+                "detach_surface", Integer(self.renderer_id)))
+            if not detached:
+                raise RuntimeError("Engine did not confirm Surface detach")
+            self.session_id = 0
+            self.surface_detach_confirmed.set()
+            self.log("Surface detach: PASS")
+        else:
+            self.surface_detach_confirmed.set()
+        if self.surface is not None:
+            try:
+                self.surface.release()
+            except Exception:
+                pass
+            self.surface = None
+        self.surface_texture = None
 
     def _shutdown_worker(self):
         try:
@@ -365,8 +364,12 @@ class ConsumerSession(object):
                 renderer_id = self.renderer_id
                 try:
                     self._invoke("destroy_renderer", Integer(renderer_id))
-                    self.log("CLEANUP PASS: only owned renderer destroyed; renderer_id=%d" %
-                             renderer_id)
+                    if self.surface_detach_confirmed.is_set():
+                        self.log("CLEANUP PASS: Surface detach confirmed; destroy_renderer queued; renderer_id=%d" %
+                                 renderer_id)
+                    else:
+                        self.log("CLEANUP WARNING: destroy_renderer queued, but Surface detach is unconfirmed; renderer_id=%d" %
+                                 renderer_id)
                 except Exception as error:
                     self.log("Renderer destroy warning: " + str(error))
                 finally:
