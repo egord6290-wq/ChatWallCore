@@ -334,6 +334,26 @@ public final class ChatWallCore {
 
     // Future is a platform class, so no object loaded by this secondary DEX
     // crosses the embedded-Python bridge.
+    /** Creates an Engine-owned external video source and RGBA output texture. */
+    public static synchronized Future<long[]> nativeVideoSourceCreate(
+            int id, int width, int height) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.createVideoSource(width, height);
+    }
+
+    /** Updates the SurfaceTexture and converts the newest frame on the owning render thread. */
+    public static synchronized Future<Boolean> nativeVideoSourceUpdate(
+            int id, long sourceId, Object surfaceTexture) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.updateVideoSource(sourceId, surfaceTexture);
+    }
+
+    /** Releases the OES source and its ordinary RGBA output texture. */
+    public static synchronized Future<Boolean> nativeVideoSourceDelete(int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.deleteVideoSource(sourceId);
+    }
+
     public static synchronized Future<Long> nativeAttachSurface(int id, Object surface) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.attachSurface(surface);
