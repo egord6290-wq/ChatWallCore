@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.8-egl-recovery-summary-debounce-build1"
-__build_marker__ = "20261212-stress-egl-recovery-summary-debounce-001"
+__version__ = "0.7.9-lifecycle-texture-soak-build1"
+__build_marker__ = "20261212-stress-lifecycle-texture-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1713,6 +1713,12 @@ class StressTestSession(object):
         return completed
 
     def request_lifecycle_soak(self):
+        self._queue_lifecycle_soak(False)
+
+    def request_lifecycle_texture_soak(self):
+        self._queue_lifecycle_soak(True)
+
+    def _queue_lifecycle_soak(self, with_texture_stress):
         with self.lock:
             if self.egl_recovery_queued or self.egl_recovery_active:
                 self.log("EGL_RECOVERY", "request_lifecycle_soak: request ignored while EGL Recovery Stress is queued/running.")
@@ -1734,13 +1740,13 @@ class StressTestSession(object):
                 self.log("LIFECYCLE", "Lifecycle Soak ignored: another stress suite is queued/running.")
                 return
             if self.surface_texture is None:
-                self.log("LIFECYCLE", "Lifecycle Soak unavailable: TextureView SurfaceTexture is absent.")
+                self.log("LIFECYCLE", "Lifecycle Soak unavailable: SurfaceTexture is absent.")
                 self.set_status("SurfaceTexture недоступна")
                 return
             self.lifecycle_soak_queued = True
-            self.ops.put((self._run_lifecycle_soak, ()))
+            self.ops.put((self._run_lifecycle_soak, (bool(with_texture_stress),)))
 
-    def _run_lifecycle_soak(self):
+    def _run_lifecycle_soak(self, with_texture_stress=False):
         with self.lock:
             self.lifecycle_soak_queued = False
             if self.closed:
@@ -1749,8 +1755,9 @@ class StressTestSession(object):
             self.lifecycle_soak_started_at = time.time()
             self.lifecycle_soak_latency_samples = []
             surface_texture = self.surface_texture
-        if "Lifecycle Soak" not in self.suites_run:
-            self.suites_run.append("Lifecycle Soak")
+        suite_name = "Lifecycle + Texture Soak" if with_texture_stress else "Lifecycle Soak"
+        if suite_name not in self.suites_run:
+            self.suites_run.append(suite_name)
         if surface_texture is None:
             self.lifecycle_soak_active = False
             raise RuntimeError("Lifecycle Soak cancelled: SurfaceTexture is unavailable.")
@@ -1758,12 +1765,14 @@ class StressTestSession(object):
         completed_rebinds = 0
         completed_renderer_restarts = 0
         visual_checks = 0
+        texture_totals = {"created": 0, "uploads": 0, "draws": 0, "deleted": 0}
+        cleanup_errors_at_start = len(self.cleanup_errors)
         self.log(
             "STAGE",
-            "Lifecycle Soak started: rounds=%d; surface_rebinds/round=1; renderer_recreations/round=1; max_duration=%ds"
-            % (_LIFECYCLE_SOAK_ROUNDS, _LIFECYCLE_SOAK_MAX_DURATION_SECONDS),
+            "Lifecycle Soak started: rounds=%d; surface_rebinds/round=1; renderer_recreations/round=1; texture_stress=%s; max_duration=%ds"
+            % (_LIFECYCLE_SOAK_ROUNDS, "enabled" if with_texture_stress else "disabled", _LIFECYCLE_SOAK_MAX_DURATION_SECONDS),
         )
-        self.set_status("Lifecycle Soak · 12 раундов")
+        self.set_status("Lifecycle + Texture Soak · 12 раундов" if with_texture_stress else "Lifecycle Soak · 12 раундов")
         try:
             for round_index in range(1, _LIFECYCLE_SOAK_ROUNDS + 1):
                 self._check_lifecycle_soak_deadline("round %d" % round_index)
@@ -1794,6 +1803,11 @@ class StressTestSession(object):
                     raise RuntimeError("Lifecycle Soak Surface rebind invariant failed at round %d." % round_index)
                 completed_rebinds += 1
                 visual_checks += 1
+                if with_texture_stress:
+                    self._check_lifecycle_soak_deadline("texture stress after Surface rebind round %d" % round_index)
+                    stats = self._run_texture_stress(nested=True)
+                    for key in texture_totals:
+                        texture_totals[key] += stats[key]
 
                 # Phase B: detach, destroy the renderer, create a fresh renderer,
                 # and verify a new session plus a presented calibration frame.
@@ -1825,7 +1839,14 @@ class StressTestSession(object):
                     raise RuntimeError("Lifecycle Soak renderer recreation invariant failed at round %d." % round_index)
                 completed_renderer_restarts += 1
                 visual_checks += 1
+                if with_texture_stress:
+                    self._check_lifecycle_soak_deadline("texture stress after renderer recreation round %d" % round_index)
+                    stats = self._run_texture_stress(nested=True)
+                    for key in texture_totals:
+                        texture_totals[key] += stats[key]
 
+                if len(self.cleanup_errors) != cleanup_errors_at_start:
+                    raise RuntimeError("Lifecycle Soak detected new resource cleanup errors: %s" % "; ".join(self.cleanup_errors[cleanup_errors_at_start:]))
                 self.report("PASS", "Lifecycle Soak checkpoint %d/%d: surface_rebinds=%d renderer_recreations=%d renderer=%d session=%d texture=%d" % (
                     round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
                     completed_renderer_restarts, self.renderer_id, self.session_id, self.texture_id,
@@ -1849,8 +1870,17 @@ class StressTestSession(object):
                 round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
                 completed_renderer_restarts, visual_checks, elapsed,
             ))
+            if with_texture_stress:
+                if texture_totals["created"] != texture_totals["deleted"]:
+                    raise RuntimeError("Lifecycle + Texture Soak transient texture ledger mismatch: created=%d deleted=%d." % (texture_totals["created"], texture_totals["deleted"]))
+                if len(self.cleanup_errors) != cleanup_errors_at_start:
+                    raise RuntimeError("Lifecycle + Texture Soak completed with resource cleanup errors.")
+                self.report("PASS", "Lifecycle + Texture Soak texture ledger: created=%d uploads=%d draws=%d deleted=%d; transient ownership returned to zero." % (
+                    texture_totals["created"], texture_totals["uploads"], texture_totals["draws"], texture_totals["deleted"],
+                ))
+                self.report("INFO", "Resource accounting covers StressTest-owned transient texture handles and detach cleanup; Engine-global/native/GPU counters are not exposed by the public Runtime API.")
             self.report("INFO", "EGL context-loss recovery is not exercised by this suite; Engine-global/native/GPU resource counters are unavailable through the public Runtime API.")
-            self.set_status("Lifecycle Soak завершён · 12 раундов")
+            self.set_status("Lifecycle + Texture Soak завершён · 12 раундов" if with_texture_stress else "Lifecycle Soak завершён · 12 раундов")
             self.log("STAGE", "Lifecycle Soak completed; diagnostic Surface remains attached until close.")
         except Exception as error:
             self.report("FAIL", "Lifecycle Soak failed: " + str(error))
@@ -2524,13 +2554,13 @@ class StressTestSession(object):
         else:
             self.log("FRAME", "Frame presented; source=" + str(source))
 
-    def _run_texture_stress(self):
+    def _run_texture_stress(self, nested=False):
         with self.lock:
             self.texture_stress_queued = False
             if self.closed:
                 return
             self.texture_stress_active = True
-        if "Texture Stress" not in self.suites_run:
+        if not nested and "Texture Stress" not in self.suites_run:
             self.suites_run.append("Texture Stress")
 
         created_total = 0
@@ -2669,6 +2699,7 @@ class StressTestSession(object):
             ))
             self.set_status("Texture Stress завершён · ресурсы цикла освобождены")
             self.log("STAGE", "Texture Stress completed; final Engine cleanup remains pending until close.")
+            return {"created": created_total, "uploads": uploads_total, "draws": draws_total, "deleted": deleted_total}
         except Exception as error:
             self.report("FAIL", "Texture Stress failed: " + str(error))
             self.set_status("Texture Stress: ошибка — " + str(error))
@@ -3184,6 +3215,16 @@ class ChatWallStressTestPlugin(BasePlugin):
             lifecycle_soak.setOnClickListener(lifecycle_soak_callback)
             lifecycle_soak_controls.addView(lifecycle_soak, LayoutParams(-1, -2))
 
+            lifecycle_texture_soak_controls = LinearLayout(activity)
+            lifecycle_texture_soak_controls.setOrientation(LinearLayout.HORIZONTAL)
+            lifecycle_texture_soak = Button(activity)
+            lifecycle_texture_soak.setText(String("Lifecycle + Texture Soak · 12 раундов"))
+            lifecycle_texture_soak.setAllCaps(False)
+            lifecycle_texture_soak_callback = _ButtonClick(session.request_lifecycle_texture_soak)
+            session.click_callbacks.append(lifecycle_texture_soak_callback)
+            lifecycle_texture_soak.setOnClickListener(lifecycle_texture_soak_callback)
+            lifecycle_texture_soak_controls.addView(lifecycle_texture_soak, LayoutParams(-1, -2))
+
             effects_controls = LinearLayout(activity)
             effects_controls.setOrientation(LinearLayout.HORIZONTAL)
             effects_stress = Button(activity)
@@ -3253,6 +3294,7 @@ class ChatWallStressTestPlugin(BasePlugin):
 
             root.addView(context_recreate_controls, LayoutParams(-1, -2))
             root.addView(lifecycle_soak_controls, LayoutParams(-1, -2))
+            root.addView(lifecycle_texture_soak_controls, LayoutParams(-1, -2))
             root.addView(egl_recovery_controls, LayoutParams(-1, -2))
             root.addView(egl_recovery_extended_controls, LayoutParams(-1, -2))
             root.addView(effects_controls, LayoutParams(-1, -2))
