@@ -117,6 +117,8 @@ REQUIRED = (
     "LONG LIFECYCLE SOAK PASS:",
     "LONG LIFECYCLE STEADY RENDER PASS:",
     "Long Lifecycle Soak · 10 окон × 3 Surface recovery",
+    "Shader Session Stress · 5 полных циклов открытия/закрытия окна",
+    "Lifecycle Race Stress · Surface close/reopen + Activity pause/resume",
     "def run_lifecycle_race_stress_test(self):",
     "def _run_lifecycle_race_stress_worker(self):",
     "class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):",
