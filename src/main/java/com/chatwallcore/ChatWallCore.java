@@ -350,6 +350,12 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.getSessionState();
     }
 
+    /** Returns the captured GL/GLSL strings and the Shader Manager's selected profile. */
+    public static synchronized Future<String> nativeGetGlesContextInfo(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getGlesContextInfo();
+    }
+
     public static synchronized Future<Long> nativeRecoverSurface(int id, Object surface) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.recoverSurface(surface);
