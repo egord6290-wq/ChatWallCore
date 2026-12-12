@@ -116,6 +116,8 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         args, _ = parser.parse_known_args()
         cls.recovery_method = staticmethod(load_recovery_method(args.source))
         cls.shutdown_method = staticmethod(load_shutdown_method(args.source))
+        cls.plugin_unload_method = staticmethod(load_plugin_method(args.source, "on_plugin_unload"))
+        cls.engine_current_method = staticmethod(load_plugin_method(args.source, "engine_is_current"))
 
     def harness(self, **kwargs):
         instance = RecoveryHarness(**kwargs)
@@ -279,6 +281,30 @@ def load_shutdown_method(source_path):
     return namespace["_shutdown_worker"]
 
 
+
+def load_plugin_method(source_path, method_name):
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(source_path))
+    owner = next(
+        (node for node in tree.body
+         if isinstance(node, ast.ClassDef) and node.name == "ChatWallStressTestPlugin"),
+        None,
+    )
+    if owner is None:
+        raise AssertionError("ChatWallStressTestPlugin class is missing")
+    method = next(
+        (node for node in owner.body
+         if isinstance(node, ast.FunctionDef) and node.name == method_name),
+        None,
+    )
+    if method is None:
+        raise AssertionError("ChatWallStressTestPlugin.%s is missing" % method_name)
+    module = ast.Module(body=[method], type_ignores=[])
+    namespace = {"sys": sys, "run_on_ui_thread": lambda callback: callback()}
+    exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
+    return namespace[method_name]
+
+
 class FakeBitmap:
     def __init__(self):
         self.recycled = False
@@ -337,6 +363,73 @@ class ShutdownHarness:
 
     def report(self, status, message):
         self.reports.append((status, message))
+
+
+    def test_engine_identity_guard_rejects_replaced_or_unloaded_engine(self):
+        class Engine:
+            def get_runtime_api(self):
+                return {"api_version": 1}
+
+        class Module:
+            pass
+
+        original = Engine()
+        module = Module()
+        module._ACTIVE_INSTANCE = original
+        previous = sys.modules.get("chatwall_engine")
+        sys.modules["chatwall_engine"] = module
+        try:
+            self.assertTrue(self.engine_current_method(object(), {"_engine_instance": original}))
+            module._ACTIVE_INSTANCE = Engine()
+            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
+            module._ACTIVE_INSTANCE = None
+            self.assertFalse(self.engine_current_method(object(), {"_engine_instance": original}))
+        finally:
+            if previous is None:
+                sys.modules.pop("chatwall_engine", None)
+            else:
+                sys.modules["chatwall_engine"] = previous
+
+    def test_plugin_unload_closes_only_its_own_active_session(self):
+        calls = []
+
+        class Dialog:
+            def dismiss(self):
+                calls.append("dismiss")
+
+        class Session:
+            dialog = Dialog()
+
+            def close(self):
+                calls.append("close")
+
+        class PluginHarness:
+            def __init__(self):
+                self.session = Session()
+                self.sibling_plugin = object()
+
+            def log(self, message):
+                calls.append(("log", message))
+
+        plugin = PluginHarness()
+        sibling = plugin.sibling_plugin
+        self.plugin_unload_method(plugin)
+        self.assertIsNone(plugin.session)
+        self.assertIs(plugin.sibling_plugin, sibling)
+        self.assertEqual(calls[0], ("log", "Plugin unload requested."))
+        self.assertEqual(calls[1:], ["dismiss", "close", ("log", "ChatWallStressTest unloaded.")])
+
+    def test_plugin_unload_without_active_session_is_safe(self):
+        calls = []
+
+        class PluginHarness:
+            session = None
+
+            def log(self, message):
+                calls.append(message)
+
+        self.plugin_unload_method(PluginHarness())
+        self.assertEqual(calls, ["Plugin unload requested.", "ChatWallStressTest unloaded."])
 
 
 if __name__ == "__main__":
