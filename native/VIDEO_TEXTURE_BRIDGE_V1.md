@@ -22,8 +22,22 @@ Feed decoded Android video frames into the existing ChatWallEngine compositor as
 2. Engine creates the matching SurfaceTexture on the renderer's serialized render thread and binds a MediaPlayer Surface to it.
 3. MediaPlayer decodes into that Surface. Frame-available notifications are coalesced and submitted to the same renderer executor; decoder callbacks never issue GLES calls.
 4. A single render-thread transaction makes the owning EGL context current, calls SurfaceTexture.updateTexImage(), reads its 4x4 transform matrix, and blits the external image into an Engine-owned RGBA8 texture.
-5. The RGBA8 texture enters the existing Engine scene/compositor path. Effects, masks, blending, blur, and future glass composition therefore operate on the same ordinary texture contract as static assets.
-6. Presentation and frame scheduling remain Engine-owned. Consumer only starts, pauses, resumes, or releases a video session through Runtime API.
+5. The RGBA8 texture is registered as a normal Engine render-target texture and is presented through the existing NativeGraphics texture-draw API. The output handle can also be consumed by the Engine's ordinary effects and scene APIs; automatic effect-graph/scene-layer wiring is a follow-up integration step.
+6. Presentation and frame scheduling remain Engine-owned. The current source-backed VideoEngine path uses cover-fit full-screen presentation; Consumer only starts, pauses, resumes, or releases a video session through Runtime API.
+
+
+## Runtime API v1 additions
+
+The Engine adds these methods without removing the existing VideoEngine compatibility methods:
+
+- `video_api.createForRenderer(rendererId)` creates a VideoEngine bound to the selected Engine renderer.
+- `video_api.createSource(rendererId, width, height)` asynchronously creates an opaque source and returns `[sourceId, outputTextureId]`. The OES name and SurfaceTexture remain private to Engine.
+- `video_api.createSessionFromSource(videoEngineId, path, sourceId, ...)` binds MediaPlayer to the Engine-owned SurfaceTexture.
+- `video_api.updateSource(rendererId, sourceId)` manually samples the newest frame into the output texture.
+- `video_api.deleteSource(rendererId, sourceId)` releases a source that has not been transferred to a VideoEngine session.
+- The existing VideoEngine start/pause/resume/release/destroy controls remain available. A source-backed session installs an Engine-owned frame-available listener; callbacks are coalesced and submitted to the renderer executor.
+
+The source-backed playback path currently presents the converted RGBA target with cover fit. The Consumer does not receive a SurfaceTexture, Surface, EGL object, GL name, or native pointer.
 
 ## Synchronization and backpressure
 
