@@ -87,7 +87,7 @@ jobs:
           assert 'EGL Recovery Extended · 10 мин' in plugin
           assert 'def request_egl_context_recreate(self):' in plugin
           assert 'def _run_egl_context_recreate(self):' in plugin
-          assert 'def _run_egl_recovery_api_guard(self):' in plugin
+          assert 'def _run_egl_recovery_api_guard(self, iterations=_EGL_RECOVERY_API_GUARD_ITERATIONS):' in plugin
           assert 'EGL_RECOVERY_API_GUARD' in plugin
           assert '_EGL_CONTEXT_RECREATE_CYCLES = 3' in plugin
           assert '_EGL_RECOVERY_API_GUARD_ITERATIONS = 12' in plugin
