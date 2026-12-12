@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build41"
-__build_marker__ = "20261213-shader-lab-lifecycle-race-stress-001"
+__version__ = "0.3.0-custom-shader-build42"
+__build_marker__ = "20261213-shader-lab-long-lifecycle-soak-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4639,13 +4639,15 @@ class ChatWallShaderLabPlugin(BasePlugin):
         threading.Thread(target=self._run_dialog_textureview_lifecycle_stress_worker,
                          name="ShaderLabDialogTextureViewStress", daemon=True).start()
 
-    def _run_dialog_textureview_lifecycle_stress_worker(self):
-        dialog_cycles = 3
-        textureview_cycles_per_dialog = 3
+    def _run_dialog_textureview_lifecycle_stress_worker(
+            self, dialog_cycles=3, textureview_cycles_per_dialog=3, long_soak=False):
         completed_dialogs = 0
         completed_textureview_cycles = 0
         completed = False
         cleanup_ok = True
+        renderer_ids = set()
+        render_frames = 0
+        soak_started = time.time()
         try:
             active = self.session
             if active is not None:
@@ -4679,6 +4681,9 @@ class ChatWallShaderLabPlugin(BasePlugin):
                     raise RuntimeError("Dialog cycle opened without live renderer/Surface/texture")
 
                 initial_renderer_id = int(session.renderer_id)
+                if initial_renderer_id in renderer_ids:
+                    raise RuntimeError("Long lifecycle soak reused a previous Renderer identity")
+                renderer_ids.add(initial_renderer_id)
                 destroy_before = int(session.surface_destroy_callback_count)
                 available_before = int(session.surface_available_callback_count)
                 executions_before = int(session.custom_shader_execution_count)
@@ -4737,6 +4742,33 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 self.log("COMBINED TEXTUREVIEW RECOVERY PASS: dialog=%d/%d destroy_recreate_cycles=%d available_callbacks=%d renderer_stable=true active_shader_restored=true amount=0.65" %
                          (dialog_cycle, dialog_cycles, destroyed, available))
 
+                if long_soak:
+                    for frame_index in range(1, 13):
+                        if self._session_stress_cancel.is_set():
+                            raise RuntimeError("Long Lifecycle Soak cancelled during steady rendering")
+                        frame_done = threading.Event()
+                        frame_errors = []
+                        def render_soak_frame():
+                            try:
+                                session._render()
+                            except Exception as render_error:
+                                frame_errors.append(render_error)
+                            finally:
+                                frame_done.set()
+                        session.enqueue(render_soak_frame)
+                        if not frame_done.wait(5.0):
+                            raise RuntimeError("Long Lifecycle Soak steady render frame timed out")
+                        if frame_errors:
+                            raise frame_errors[0]
+                        render_frames += 1
+                        if frame_index < 12:
+                            time.sleep(0.10)
+                    if (session.custom_shader_id <= 0 or session.custom_shader_target_id <= 0
+                            or abs(float(session.custom_shader_last_executed_amount) - 0.65) > 0.0001):
+                        raise RuntimeError("Long Lifecycle Soak lost the active shader during steady rendering")
+                    self.log("LONG LIFECYCLE STEADY RENDER PASS: dialog=%d/%d frames=12 shader_active=true amount=0.65" %
+                             (dialog_cycle, dialog_cycles))
+
                 self._session_stress_ui_call(lambda: session.dialog.dismiss())
                 if not session.shutdown_complete.wait(20.0):
                     raise RuntimeError("Dialog %d renderer shutdown timed out" % dialog_cycle)
@@ -4781,12 +4813,39 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 self._session_stress_running = False
 
         if completed and cleanup_ok and completed_dialogs == dialog_cycles and completed_textureview_cycles == dialog_cycles * textureview_cycles_per_dialog:
-            self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS: dialogs=%d renderer_creations=%d renderer_destroys=%d textureview_destroy_recreate_cycles=%d active_shader_restored=true all_handles_cleared=true workers_stopped=true" %
-                     (completed_dialogs, completed_dialogs, completed_dialogs, completed_textureview_cycles))
+            if long_soak:
+                self.log("LONG LIFECYCLE SOAK PASS: dialogs=%d renderer_creations=%d renderer_destroys=%d textureview_destroy_recreate_cycles=%d steady_render_frames=%d unique_renderer_ids=%d elapsed_seconds=%.2f all_handles_cleared=true workers_stopped=true" %
+                         (completed_dialogs, completed_dialogs, completed_dialogs,
+                          completed_textureview_cycles, render_frames, len(renderer_ids),
+                          time.time() - soak_started))
+            else:
+                self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS: dialogs=%d renderer_creations=%d renderer_destroys=%d textureview_destroy_recreate_cycles=%d active_shader_restored=true all_handles_cleared=true workers_stopped=true" %
+                         (completed_dialogs, completed_dialogs, completed_dialogs, completed_textureview_cycles))
         else:
-            self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS INCOMPLETE: dialogs=%d/%d textureview_cycles=%d/%d cleanup_ok=%s" %
-                     (completed_dialogs, dialog_cycles, completed_textureview_cycles,
-                      dialog_cycles * textureview_cycles_per_dialog, str(cleanup_ok)))
+            if long_soak:
+                self.log("LONG LIFECYCLE SOAK INCOMPLETE: dialogs=%d/%d textureview_cycles=%d/%d steady_render_frames=%d/%d cleanup_ok=%s" %
+                         (completed_dialogs, dialog_cycles, completed_textureview_cycles,
+                          dialog_cycles * textureview_cycles_per_dialog, render_frames,
+                          dialog_cycles * 12, str(cleanup_ok)))
+            else:
+                self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS INCOMPLETE: dialogs=%d/%d textureview_cycles=%d/%d cleanup_ok=%s" %
+                         (completed_dialogs, dialog_cycles, completed_textureview_cycles,
+                          dialog_cycles * textureview_cycles_per_dialog, str(cleanup_ok)))
+
+    def run_long_lifecycle_soak_test(self):
+        with self._session_stress_lock:
+            if self._session_stress_running:
+                self.log("Long Lifecycle Soak already running")
+                return
+            self._session_stress_running = True
+            self._session_stress_cancel.clear()
+        dialog_cycles = 10
+        textureview_cycles_per_dialog = 3
+        self.log("LONG LIFECYCLE SOAK started: dialogs=%d textureview_cycles_per_dialog=%d steady_render_frames_per_dialog=12" %
+                 (dialog_cycles, textureview_cycles_per_dialog))
+        threading.Thread(target=self._run_dialog_textureview_lifecycle_stress_worker,
+                         args=(dialog_cycles, textureview_cycles_per_dialog, True),
+                         name="ShaderLabLongLifecycleSoak", daemon=True).start()
 
     def run_lifecycle_race_stress_test(self):
         with self._session_stress_lock:
@@ -5496,6 +5555,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 on_click=lambda _: self.run_dialog_textureview_lifecycle_stress_test(),
             ),
             Divider(),
+            Text(
+                text="Long Lifecycle Soak · 10 окон × 3 Surface recovery",
+                subtext="Десять независимых сессий Shader Lab, по три TextureView destroy/recreate и 12 последовательных GLSL-кадров в каждой; проверка уникальности Renderer и полной очистки после каждого закрытия.",
+                on_click=lambda _: self.run_long_lifecycle_soak_test(),
+            ),
             Text(
                 text="Lifecycle Race Stress · Surface close/reopen + Activity pause/resume",
                 subtext="Два закрытия во время восстановления TextureView, немедленное повторное открытие и проверка настоящих Activity.onPause/onResume. Во время последней проверки сверни приложение кнопкой Home и вернись.",
