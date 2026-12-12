@@ -181,7 +181,7 @@ class ChatWallEnginePlugin(BasePlugin):
 
             video_api = {
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
-                "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE, OBJECT_CLASS),
+                "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
                 "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
                 "create": core.getDeclaredMethod("createVideoEngine"),
                 "createSession": core.getDeclaredMethod("videoCreateSession", Integer.TYPE, String, Object, Object, Object, Object, Double.TYPE),
