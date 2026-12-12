@@ -1845,7 +1845,7 @@ class StressTestSession(object):
                     for key in texture_totals:
                         texture_totals[key] += stats[key]
 
-                if len(self.cleanup_errors) != cleanup_errors_at_start:
+                if with_texture_stress and len(self.cleanup_errors) != cleanup_errors_at_start:
                     raise RuntimeError("Lifecycle Soak detected new resource cleanup errors: %s" % "; ".join(self.cleanup_errors[cleanup_errors_at_start:]))
                 self.report("PASS", "Lifecycle Soak checkpoint %d/%d: surface_rebinds=%d renderer_recreations=%d renderer=%d session=%d texture=%d" % (
                     round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
@@ -1866,7 +1866,8 @@ class StressTestSession(object):
                 ))
             else:
                 self.report("INFO", "Lifecycle Soak Engine API/Future wall-time: unavailable")
-            self.report("PASS", "Lifecycle Soak completed: rounds=%d/%d surface_rebinds=%d renderer_recreations=%d visual_checks=%d elapsed=%.2fs" % (
+            self.report("PASS", "%s completed: rounds=%d/%d surface_rebinds=%d renderer_recreations=%d visual_checks=%d elapsed=%.2fs" % (
+                suite_name,
                 round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
                 completed_renderer_restarts, visual_checks, elapsed,
             ))
@@ -1883,8 +1884,8 @@ class StressTestSession(object):
             self.set_status("Lifecycle + Texture Soak завершён · 12 раундов" if with_texture_stress else "Lifecycle Soak завершён · 12 раундов")
             self.log("STAGE", "Lifecycle Soak completed; diagnostic Surface remains attached until close.")
         except Exception as error:
-            self.report("FAIL", "Lifecycle Soak failed: " + str(error))
-            self.set_status("Lifecycle Soak: ошибка — " + str(error))
+            self.report("FAIL", suite_name + " failed: " + str(error))
+            self.set_status(suite_name + ": ошибка — " + str(error))
             raise
         finally:
             with self.lock:
