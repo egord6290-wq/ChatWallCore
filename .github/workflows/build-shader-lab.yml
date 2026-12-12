@@ -112,7 +112,7 @@ jobs:
           assert 'self.surface_texture = None' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
           assert 'def run_dialog_textureview_lifecycle_stress_test(self):' in plugin
-          assert 'def _run_dialog_textureview_lifecycle_stress_worker(self):' in plugin
+          assert 'def _run_dialog_textureview_lifecycle_stress_worker(' in plugin
           assert 'dialogs=3 textureview_cycles_per_dialog=3' in plugin
           assert 'COMBINED LIFECYCLE SHADER BASELINE PASS:' in plugin
           assert 'COMBINED TEXTUREVIEW RECOVERY PASS:' in plugin
