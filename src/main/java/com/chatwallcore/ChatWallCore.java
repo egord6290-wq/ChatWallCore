@@ -917,7 +917,17 @@ public final class ChatWallCore {
                 NATIVE_RENDERERS.remove(Integer.valueOf(id));
         SCENE_LAYERS.remove(Integer.valueOf(id));
         SCENE_GROUPS.remove(Integer.valueOf(id));
-        if (renderer != null) renderer.close();
+        if (renderer != null) {
+            ArrayList<Integer> boundVideoEngines = new ArrayList<Integer>();
+            for (Map.Entry<Integer, VideoEngine> entry : VIDEO_ENGINES.entrySet()) {
+                if (entry.getValue().isBoundToRenderer(renderer)) {
+                    entry.getValue().release();
+                    boundVideoEngines.add(entry.getKey());
+                }
+            }
+            for (Integer videoId : boundVideoEngines) VIDEO_ENGINES.remove(videoId);
+            renderer.close();
+        }
     }
 
     public static synchronized void shutdown() {
