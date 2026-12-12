@@ -148,6 +148,8 @@ def main() -> None:
         "request_surface_texture_recreation_stress",
     ):
         method_source = ast.get_source_segment(source, methods[name])
+        if name == "request_lifecycle_soak":
+            method_source = ast.get_source_segment(source, methods["_queue_lifecycle_soak"])
         assert "self.egl_recovery_queued or self.egl_recovery_active" in method_source, (
             "%s must reject concurrent requests during EGL Recovery Stress" % name
         )
