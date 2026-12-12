@@ -20,9 +20,10 @@ This is an integration probe, not a production wallpaper plugin and not a replac
 2. Create a new renderer using create_renderer.
 3. Attach a private TextureView Surface using attach_surface.
 4. Require the new session to report READY.
-5. Present 120 clear frames through frame_begin/frame_end, with a bounded 250 ms interval.
-6. Require the same session to remain READY at the end.
-7. On Surface destruction or plugin unload, detach the Surface and destroy only the renderer ID owned by this consumer.
+5. Allocate one private texture through Runtime API, upload a small CPU Bitmap and draw it through draw_fit.
+6. Present 120 bounded frames through frame_begin/draw_fit/frame_end, with a 250 ms interval.
+7. Delete the consumer-owned texture, detach the Surface and request destruction of only the renderer ID owned by this consumer.
+8. Require the same session to remain READY at the end of the frame run.
 
 ## Device procedure
 
