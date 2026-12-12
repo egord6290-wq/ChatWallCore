@@ -99,8 +99,8 @@ def main():
     assert 'self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nОТМЕНЕНО' in worker
     assert 'self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nFAIL' in worker
 
-    assert '__version__ = "0.44.6-gles-context-info-build1"' in source
-    assert '__build_marker__ = "20261212-engine-gles-context-info-001"' in source
+    assert '__version__ = "0.44.6-gles-context-info-build2"' in source
+    assert '__build_marker__ = "20261212-engine-gles-context-info-002"' in source
     print("Engine Render Target Pool Soak static guards: PASS")
 
 
