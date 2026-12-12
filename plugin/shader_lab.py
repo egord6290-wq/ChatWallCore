@@ -2691,6 +2691,7 @@ void main() {
                          (completed, cycles))
 
 
+
     def run_custom_shader_multipass_surface_recovery_test(self):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
@@ -2804,45 +2805,48 @@ void main() {
                           old_preview_id, recovered_preview_id))
 
             completed = True
-            self.log("MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS: detach_reattach_cycles=%d composition_runs=%d successful_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d renderer_stable=true fresh_sessions=true source_recreated=true preview_republished=true descriptor_cleanup=true target_cleanup=true" %
-                     (completed_cycles, composition_runs, composition_runs * 9,
-                      composition_runs, composition_runs, composition_runs))
-            self.set_status("Multi-Pass Surface Recovery · PASS")
         except Exception as error:
             self.plugin.log_exception("Multi-Pass Shader Composition Surface Recovery FAILED", error)
             self.set_status("Multi-Pass Surface Recovery · FAIL")
         finally:
-            try:
-                if self.session_id <= 0 and not self.closed:
+            if self.session_id <= 0 and not self.closed:
+                try:
                     with self.lock:
                         self.effect = "normal"
                     self._attach_and_render(surface_texture, original_width, original_height)
-                if self.session_id > 0 and self.pipeline_output_target_id > 0:
-                    test_preview_id = int(self.pipeline_output_target_id)
-                    try:
-                        released = bool(self._future("delete_texture", Integer(self.renderer_id),
-                                                     Long(test_preview_id)))
-                        if released:
-                            self.pipeline_output_target_id = 0
-                        else:
-                            cleanup_ok = False
-                            self.log("WARNING: Surface Recovery test preview release rejected: id=%d error=%s" %
-                                     (test_preview_id, self._read_last_error()))
-                    except Exception as cleanup_error:
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: Surface Recovery could not restore an attached session: " + str(cleanup_error))
+
+            if self.session_id > 0 and self.pipeline_output_target_id > 0:
+                test_preview_id = int(self.pipeline_output_target_id)
+                try:
+                    released = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                                 Long(test_preview_id)))
+                    if released:
+                        self.pipeline_output_target_id = 0
+                    else:
                         cleanup_ok = False
-                        self.log("WARNING: Surface Recovery test preview release failed: " + str(cleanup_error))
-                self.custom_shader_gles2_source = original_sources[0]
-                self.custom_shader_gles3_source = original_sources[1]
-                self.custom_shader_amount = original_amount
-                with self.lock:
-                    self.effect = original_effect
-                if self.session_id > 0 and not self.closed:
+                        self.log("WARNING: Surface Recovery test preview release rejected: id=%d error=%s" %
+                                 (test_preview_id, self._read_last_error()))
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: Surface Recovery test preview release failed: " + str(cleanup_error))
+
+            self.custom_shader_gles2_source = original_sources[0]
+            self.custom_shader_gles3_source = original_sources[1]
+            self.custom_shader_amount = original_amount
+            with self.lock:
+                self.effect = original_effect
+            if self.session_id > 0 and not self.closed:
+                try:
                     if original_effect == "custom_shader" or original_shader_was_registered:
                         self._register_custom_shader_worker()
                     self._render()
-            except Exception as cleanup_error:
-                cleanup_ok = False
-                self.log("WARNING: Multi-Pass Surface Recovery state restoration failed: " + str(cleanup_error))
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: Multi-Pass Surface Recovery state restoration failed: " + str(cleanup_error))
+
             if self.session_id > 0 and not self.closed and (
                     self.surface_width != original_width or self.surface_height != original_height):
                 try:
@@ -2850,6 +2854,7 @@ void main() {
                 except Exception as cleanup_error:
                     cleanup_ok = False
                     self.log("WARNING: Surface Recovery size restoration failed: " + str(cleanup_error))
+
             with self.lock:
                 self.texture_benchmark_running = False
             if not completed:
@@ -2858,8 +2863,19 @@ void main() {
             if not cleanup_ok:
                 self.log("MULTI-PASS SURFACE RECOVERY CLEANUP WARNING: state restoration was not fully confirmed")
             elif completed:
-                self.log("MULTI-PASS SURFACE RECOVERY RESTORE PASS: original_effect=%s shader_state_restored=true test_preview_released=true" %
+                self.log("MULTI-PASS SURFACE RECOVERY RESTORE PASS: original_effect=%s shader_configuration_restored=true test_preview_released=true" %
                          original_effect)
+
+        if completed and cleanup_ok:
+            self.log("MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS: detach_reattach_cycles=%d composition_runs=%d successful_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d renderer_stable=true fresh_sessions=true source_recreated=true preview_republished=true descriptor_cleanup=true target_cleanup=true state_restored=true" %
+                     (completed_cycles, composition_runs, composition_runs * 9,
+                      composition_runs, composition_runs, composition_runs))
+            self.set_status("Multi-Pass Surface Recovery · PASS")
+        elif completed:
+            self.log("MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY INCOMPLETE: cycles_passed=%d but state_cleanup_failed=true" %
+                     completed_cycles)
+            self.set_status("Multi-Pass Surface Recovery · CLEANUP WARNING")
+
 
     def run_custom_shader_multi_descriptor_test(self):
         with self.lock:
