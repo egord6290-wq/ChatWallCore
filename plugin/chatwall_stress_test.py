@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.8.0-lifecycle-visual-retry-build1"
-__build_marker__ = "20261212-stress-lifecycle-visual-retry-001"
+__version__ = "0.8.1-lifecycle-soak-summary-build1"
+__build_marker__ = "20261212-stress-lifecycle-soak-summary-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -187,6 +187,7 @@ class StressTestSession(object):
         self.lifecycle_soak_active = False
         self.lifecycle_soak_started_at = 0.0
         self.lifecycle_soak_latency_samples = []
+        self.lifecycle_soak_summaries = []
         self.surface_texture_stress_queued = False
         self.surface_texture_stress_active = False
         self.effects_stress_queued = False
@@ -1765,6 +1766,9 @@ class StressTestSession(object):
         completed_rebinds = 0
         completed_renderer_restarts = 0
         visual_checks = 0
+        completed_rounds = 0
+        suite_status = "PASS"
+        failure_message = ""
         texture_totals = {"created": 0, "uploads": 0, "draws": 0, "deleted": 0}
         cleanup_errors_at_start = len(self.cleanup_errors)
         self.log(
@@ -1853,6 +1857,7 @@ class StressTestSession(object):
                     round_index, _LIFECYCLE_SOAK_ROUNDS, completed_rebinds,
                     completed_renderer_restarts, self.renderer_id, self.session_id, self.texture_id,
                 ))
+                completed_rounds = round_index
                 if round_index < _LIFECYCLE_SOAK_ROUNDS:
                     if self.closed:
                         raise RuntimeError("Lifecycle Soak cancelled during inter-round cooldown.")
@@ -1886,10 +1891,30 @@ class StressTestSession(object):
             self.set_status("Lifecycle + Texture Soak завершён · 12 раундов" if with_texture_stress else "Lifecycle Soak завершён · 12 раундов")
             self.log("STAGE", "Lifecycle Soak completed; diagnostic Surface remains attached until close.")
         except Exception as error:
-            self.report("FAIL", suite_name + " failed: " + str(error))
-            self.set_status(suite_name + ": ошибка — " + str(error))
+            suite_status = "FAIL"
+            failure_message = str(error)
+            self.report("FAIL", suite_name + " failed: " + failure_message)
+            self.set_status(suite_name + ": ошибка — " + failure_message)
             raise
         finally:
+            self.lifecycle_soak_summaries.append({
+                "suite": suite_name,
+                "suite_status": suite_status,
+                "texture_enabled": bool(with_texture_stress),
+                "rounds_completed": completed_rounds,
+                "round_limit": _LIFECYCLE_SOAK_ROUNDS,
+                "surface_rebinds": completed_rebinds,
+                "renderer_recreations": completed_renderer_restarts,
+                "visual_checks": visual_checks,
+                "textures_created": texture_totals["created"],
+                "texture_uploads": texture_totals["uploads"],
+                "texture_draws": texture_totals["draws"],
+                "textures_deleted": texture_totals["deleted"],
+                "texture_ledger_balanced": texture_totals["created"] == texture_totals["deleted"],
+                "cleanup_errors": max(0, len(self.cleanup_errors) - cleanup_errors_at_start),
+                "elapsed_seconds": max(0.0, time.time() - self.lifecycle_soak_started_at),
+                "failure_message": failure_message,
+            })
             with self.lock:
                 self.lifecycle_soak_active = False
 
@@ -2880,7 +2905,17 @@ class ChatWallStressTestPlugin(BasePlugin):
             "",
         ] + list(session.report_lines)
         summaries = list(session.egl_recovery_summaries)
-        summary_lines = ["QUICK SUMMARY"]
+        summary_lines = [
+            "QUICK SUMMARY",
+            "Plugin: %s | Build: %s" % (__version__, __build_marker__),
+            "Run ID: %s" % session.run_id,
+            "Engine: %s | Native Core: %s | API: %s" % (
+                session.runtime.get("plugin_version", "unknown"),
+                session.runtime.get("version", "unknown"),
+                session.runtime.get("api_version", "unknown"),
+            ),
+            "Run cleanup: %s" % ("complete" if session.shutdown_complete else "pending until test window closes"),
+        ]
         if summaries:
             for item in summaries:
                 summary_lines.extend((
@@ -2918,6 +2953,29 @@ class ChatWallStressTestPlugin(BasePlugin):
             ))
             if item["failure_message"]:
                 summary_lines.append("EGL Context Recreate failure: " + str(item["failure_message"]))
+        for index, item in enumerate(session.lifecycle_soak_summaries, 1):
+            summary_lines.extend((
+                "Lifecycle Soak run %d: %s" % (index, item["suite_status"]),
+                "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d" % (
+                    item["rounds_completed"], item["round_limit"], item["surface_rebinds"],
+                    item["renderer_recreations"], item["visual_checks"],
+                ),
+            ))
+            if item["texture_enabled"]:
+                summary_lines.append(
+                    "Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s" % (
+                        item["textures_created"], item["texture_uploads"], item["texture_draws"],
+                        item["textures_deleted"], "BALANCED" if item["texture_ledger_balanced"] else "MISMATCH",
+                    ),
+                )
+                summary_lines.append("Resource scope: StressTest-owned transient handles only; Engine/native/GPU memory counters unavailable.")
+            else:
+                summary_lines.append("Texture workload: not enabled (Lifecycle Soak only).")
+            summary_lines.append("Suite cleanup errors: %d | Elapsed: %.2fs" % (
+                item["cleanup_errors"], item["elapsed_seconds"],
+            ))
+            if item["failure_message"]:
+                summary_lines.append("Lifecycle Soak failure: " + str(item["failure_message"]))
         summary = "\n".join(summary_lines)
         report = "\n".join(lines[:11] + [""] + summary_lines + [""] + list(session.report_lines))
         with self._log_lock:
