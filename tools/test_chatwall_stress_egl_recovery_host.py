@@ -115,6 +115,7 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         parser.add_argument("--source", required=True, type=Path)
         args, _ = parser.parse_known_args()
         cls.recovery_method = staticmethod(load_recovery_method(args.source))
+        cls.shutdown_method = staticmethod(load_shutdown_method(args.source))
 
     def harness(self, **kwargs):
         instance = RecoveryHarness(**kwargs)
@@ -222,6 +223,109 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(session.egl_recovery_events[-1]["visual"], "NOT_STARTED")
         self.assertEqual(session.egl_recovery_events[-1]["stage"], "visual_verification")
         self.assertEqual(session.egl_recovery_events[-1]["status"], "FAIL")
+
+
+def load_shutdown_method(source_path):
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(source_path))
+    owner = next(
+        (node for node in tree.body
+         if isinstance(node, ast.ClassDef) and node.name == "StressTestSession"),
+        None,
+    )
+    if owner is None:
+        raise AssertionError("StressTestSession class is missing")
+    method = next(
+        (node for node in owner.body
+         if isinstance(node, ast.FunctionDef)
+         and node.name == "_shutdown_worker"),
+        None,
+    )
+    if method is None:
+        raise AssertionError("StressTestSession._shutdown_worker is missing")
+    module = ast.Module(body=[method], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
+    return namespace["_shutdown_worker"]
+
+
+class FakeBitmap:
+    def __init__(self):
+        self.recycled = False
+
+    def recycle(self):
+        self.recycled = True
+
+
+class FakePlugin:
+    def __init__(self):
+        self.finished = False
+
+    def finish_report(self, session):
+        self.finished = True
+
+
+class ShutdownHarness:
+    def __init__(self, detach_ok=True):
+        self.detach_ok = detach_ok
+        self.cleanup_errors = []
+        self.surface_detach_confirmed = False
+        self.pending_surface_textures = []
+        self.session_id = 17
+        self.texture_id = 0
+        self.renderer_id = 9
+        self.bitmap = FakeBitmap()
+        self.shutdown_complete = False
+        self.egl_recovery_events = [{"index": 1}]
+        self.plugin = FakePlugin()
+        self.calls = []
+        self.reports = []
+
+    def _detach_surface_worker(self):
+        self.calls.append("detach_surface")
+        if self.detach_ok:
+            self.surface_detach_confirmed = True
+            self.session_id = 0
+            self.texture_id = 0
+        else:
+            self.cleanup_errors.append("Surface detach failed: fake error")
+
+    def _invoke(self, name, *args):
+        self.calls.append((name, args))
+
+    def log(self, stage, message):
+        self.calls.append(("log:" + stage, message))
+
+    def report(self, status, message):
+        self.reports.append((status, message))
+
+
+    def test_shutdown_finalizes_recovery_trace_after_successful_cleanup(self):
+        session = ShutdownHarness(detach_ok=True)
+        self.shutdown_method(session)
+        event = session.egl_recovery_events[0]
+        self.assertEqual(event["cleanup"], "PASS")
+        self.assertTrue(event["surface_detach_confirmed"])
+        self.assertEqual(event["cleanup_errors"], [])
+        self.assertEqual(event["remaining_session"], 0)
+        self.assertEqual(event["remaining_texture"], 0)
+        self.assertEqual(event["remaining_renderer"], 0)
+        self.assertTrue(session.shutdown_complete)
+        self.assertTrue(session.bitmap.recycled)
+        self.assertTrue(session.plugin.finished)
+
+    def test_shutdown_records_failed_detach_and_remaining_ownership(self):
+        session = ShutdownHarness(detach_ok=False)
+        self.shutdown_method(session)
+        event = session.egl_recovery_events[0]
+        self.assertEqual(event["cleanup"], "FAIL")
+        self.assertFalse(event["surface_detach_confirmed"])
+        self.assertEqual(event["cleanup_errors"], ["Surface detach failed: fake error"])
+        self.assertEqual(event["remaining_session"], 17)
+        self.assertEqual(event["remaining_texture"], 0)
+        self.assertEqual(event["remaining_renderer"], 0)
+        self.assertTrue(session.shutdown_complete)
+        self.assertTrue(session.plugin.finished)
 
 
 if __name__ == "__main__":
