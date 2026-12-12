@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.7-egl-recovery-guard-soak-build1"
-__build_marker__ = "20261212-stress-egl-recovery-guard-soak-001"
+__version__ = "0.7.8-egl-recovery-summary-debounce-build1"
+__build_marker__ = "20261212-stress-egl-recovery-summary-debounce-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -214,6 +214,8 @@ class StressTestSession(object):
         self.egl_context_recreate_queued = False
         self.egl_context_recreate_active = False
         self.egl_context_recreate_started_at = 0.0
+        self.egl_context_recreate_last_finished_at = 0.0
+        self.egl_context_recreate_summaries = []
         self.surface_recreation_waiting = False
         self.surface_recreation_event = None
         self.surface_recreation_dimensions = None
@@ -1518,6 +1520,12 @@ class StressTestSession(object):
             if self.surface_texture is None:
                 self.set_status("SurfaceTexture недоступна")
                 return
+            now = time.time()
+            if (self.egl_context_recreate_last_finished_at > 0.0
+                    and now - self.egl_context_recreate_last_finished_at < 3.0):
+                self.log("CONTEXT_RECREATE", "Request ignored: duplicate tap debounce (3-second post-run cooldown).")
+                self.set_status("EGL Context Recreate уже завершён · подожди 3 секунды перед повторным запуском")
+                return
             self.egl_context_recreate_queued = True
             self.ops.put((self._run_egl_context_recreate, ()))
 
@@ -1532,12 +1540,15 @@ class StressTestSession(object):
         if "EGL Context Recreate" not in self.suites_run:
             self.suites_run.append("EGL Context Recreate")
         completed = 0
+        guard_completed = 0
+        suite_status = "RUNNING"
+        failure_message = ""
         self.report("INFO", "CONTEXT_RECREATE uses the real Android EGL driver path; no EGL_CONTEXT_LOST is injected or claimed.")
         self.report("MANUAL", "Keep this diagnostic window open. Each cycle destroys the old renderer and creates a fresh EGL session on the same live SurfaceTexture.")
         self.set_status("EGL CONTEXT RECREATE\n[.............] 0/%d" % _EGL_CONTEXT_RECREATE_CYCLES)
         try:
             self._check_egl_context_recreate("healthy-session recovery API guard")
-            self._run_egl_recovery_api_guard(_EGL_RECOVERY_API_GUARD_ITERATIONS)
+            guard_completed = self._run_egl_recovery_api_guard(_EGL_RECOVERY_API_GUARD_ITERATIONS)
             for cycle in range(1, _EGL_CONTEXT_RECREATE_CYCLES + 1):
                 self._check_egl_context_recreate("cycle %d" % cycle)
                 if self.surface_texture is not original_surface_texture:
@@ -1593,18 +1604,33 @@ class StressTestSession(object):
                 ))
             self.report("PASS", "CONTEXT_RECREATE completed: %d/%d new renderer/EGL session cycles and visual checks passed." % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
             self.report("INFO", "This validates normal EGL context destruction/recreation through the real Android driver; it does NOT simulate or validate recovery from EGL_CONTEXT_LOST.")
+            suite_status = "PASS"
             self.set_status("EGL CONTEXT RECREATE завершён · %d/%d циклов PASS" % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
         except Exception as error:
+            failure_message = str(error)
             if self.closed:
+                suite_status = "CANCELLED"
                 self.report("CANCELLED", "EGL Context Recreate cancelled after %d/%d cycles: %s" % (completed, _EGL_CONTEXT_RECREATE_CYCLES, str(error)))
                 self.set_status("EGL Context Recreate отменён · %d/%d" % (completed, _EGL_CONTEXT_RECREATE_CYCLES))
             else:
+                suite_status = "FAIL"
                 self.report("FAIL", "EGL Context Recreate failed after %d/%d cycles: %s" % (completed, _EGL_CONTEXT_RECREATE_CYCLES, str(error)))
                 self.set_status("EGL Context Recreate: ошибка — " + str(error))
                 raise
         finally:
+            finished_at = time.time()
+            self.egl_context_recreate_summaries.append({
+                "suite_status": suite_status,
+                "guard_completed": guard_completed,
+                "guard_limit": _EGL_RECOVERY_API_GUARD_ITERATIONS,
+                "cycles_completed": completed,
+                "cycle_limit": _EGL_CONTEXT_RECREATE_CYCLES,
+                "elapsed_seconds": max(0.0, finished_at - self.egl_context_recreate_started_at),
+                "failure_message": failure_message,
+            })
             with self.lock:
                 self.egl_context_recreate_active = False
+                self.egl_context_recreate_last_finished_at = finished_at
 
     def _run_egl_recovery_api_guard(self, iterations=_EGL_RECOVERY_API_GUARD_ITERATIONS):
         # Exercise the real Java Future/JNI state-read path repeatedly without
@@ -2845,6 +2871,19 @@ class ChatWallStressTestPlugin(BasePlugin):
                     summary_lines.append("Failure: " + str(item["failure_message"]))
         else:
             summary_lines.append("EGL Recovery: not run in this session.")
+        for index, item in enumerate(session.egl_context_recreate_summaries, 1):
+            guard_status = "PASS" if item["guard_completed"] == item["guard_limit"] else "UNSUPPORTED/INCOMPLETE"
+            summary_lines.extend((
+                "EGL Context Recreate run %d: %s" % (index, item["suite_status"]),
+                "Recovery API guard: %d/%d | %s" % (
+                    item["guard_completed"], item["guard_limit"], guard_status,
+                ),
+                "Renderer/EGL recreation: %d/%d | Elapsed: %.2fs" % (
+                    item["cycles_completed"], item["cycle_limit"], item["elapsed_seconds"],
+                ),
+            ))
+            if item["failure_message"]:
+                summary_lines.append("EGL Context Recreate failure: " + str(item["failure_message"]))
         summary = "\n".join(summary_lines)
         report = "\n".join(lines[:11] + [""] + summary_lines + [""] + list(session.report_lines))
         with self._log_lock:
