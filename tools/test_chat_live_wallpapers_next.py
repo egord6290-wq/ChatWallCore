@@ -7,12 +7,13 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.7-action-only-settings-build1"',
-    '__build_marker__ = "20261213-action-only-settings-001"',
+    '__version__ = "0.6.8-native-presentation-adapter-build1"',
+    '__build_marker__ = "20261213-native-presentation-adapter-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
+    "class EngineNativeRendererClient(object):",
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
     "def is_duplicate_picker_result",
@@ -534,6 +535,80 @@ def test_picker_result_deduplication(helper) -> None:
     assert helper(signature, 20.0, signature, 9.0) is False
 
 
+
+def load_native_presentation_client(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "EngineNativeRendererClient"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"threading": __import__("threading"),
+                 "RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineNativeRendererClient>", "exec"), namespace)
+    return namespace["EngineNativeRendererClient"]
+
+
+def test_native_presentation_client(client_class) -> None:
+    calls = []
+
+    class Future:
+        def __init__(self, value):
+            self.value = value
+        def get(self):
+            return self.value
+
+    class Method:
+        def __init__(self, name, value):
+            self.name, self.value = name, value
+        def invoke(self, target, *args):
+            calls.append((self.name, args))
+            return self.value(*args) if callable(self.value) else self.value
+
+    api = {
+        "create_renderer": Method("create_renderer", 17),
+        "attach_surface": Method("attach_surface", Future(501)),
+        "create_texture": Method("create_texture", Future(29)),
+        "upload_bitmap": Method("upload_bitmap", Future(True)),
+        "frame_begin": Method("frame_begin", Future(True)),
+        "draw_fit": Method("draw_fit", Future(True)),
+        "frame_end": Method("frame_end", Future(True)),
+        "delete_texture": Method("delete_texture", Future(True)),
+        "detach_surface": Method("detach_surface", Future(True)),
+        "destroy_renderer": Method("destroy_renderer", None),
+    }
+    events = []
+    client = client_class(api, events.append, int, int, float)
+    surface, bitmap = object(), object()
+    assert client.attach_surface(surface) == 29
+    assert client.present_bitmap(bitmap) is True
+    assert client.detach_surface() is True
+    client.close()
+    names = [name for name, _ in calls]
+    assert names == [
+        "create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+        "frame_begin", "draw_fit", "frame_end", "delete_texture",
+        "detach_surface", "destroy_renderer",
+    ]
+    draw = next(args for name, args in calls if name == "draw_fit")
+    assert draw[-1] == 2  # COVER
+    upload = next(args for name, args in calls if name == "upload_bitmap")
+    assert upload[-1] is bitmap
+    assert any("Surface attached" in event for event in events)
+    assert any("frame submitted" in event for event in events)
+
+    broken = dict(api)
+    broken["upload_bitmap"] = Method("upload_bitmap", Future(False))
+    failed = client_class(broken, lambda message: None, int, int, float)
+    failed.attach_surface(surface)
+    try:
+        failed.present_bitmap(bitmap)
+        raise AssertionError("failed Bitmap upload must not submit a frame")
+    except RuntimeError as error:
+        assert "upload failed" in str(error)
+    failed.close()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -579,6 +654,8 @@ def main() -> None:
         ) for node in runtime.body):
             raise SystemExit("Runtime method contract is missing: " + group)
 
+    test_native_presentation_client(load_native_presentation_client(source))
+    print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
     test_picker_result_deduplication(load_picker_result_deduplicator(source))
     print("PASS: duplicate SAF callbacks are ignored; same URI can be imported again after the dedupe window.")
