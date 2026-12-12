@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -108,31 +108,35 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
           grep -q '0.28.4-video-texture-bridge-build3' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin'
-          grep -q '0.44.10-video-texture-bridge-build3' "$PLUGIN"
-          grep -q '20261213-engine-video-texture-bridge-003' "$PLUGIN"
+          PLUGIN='build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin'
+          grep -q '0.44.11-video-texture-diagnostic-build1' "$PLUGIN"
+          grep -q '20261213-engine-video-texture-diagnostic-001' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
+          grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
+          grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
+          grep -q 'VIDEO_TEXTURE_BRIDGE PASS:' "$PLUGIN"
+          grep -q '_run_video_texture_bridge_test' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin > ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin > ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003
+          name: ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001
           path: |
-            build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin
-            build/plugin/ChatWallEngine-0.44.10-video-texture-bridge-build3-20261213-engine-video-texture-bridge-003.plugin.sha256
+            build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin
+            build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build1-20261213-engine-video-texture-diagnostic-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
