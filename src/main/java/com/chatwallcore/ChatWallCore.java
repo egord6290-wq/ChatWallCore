@@ -343,9 +343,9 @@ public final class ChatWallCore {
 
     /** Updates the SurfaceTexture and converts the newest frame on the owning render thread. */
     public static synchronized Future<Boolean> nativeVideoSourceUpdate(
-            int id, long sourceId, Object surfaceTexture) {
+            int id, long sourceId) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
-        return renderer == null ? null : renderer.updateVideoSource(sourceId, surfaceTexture);
+        return renderer == null ? null : renderer.updateVideoSource(sourceId);
     }
 
     /** Releases the OES source and its ordinary RGBA output texture. */
