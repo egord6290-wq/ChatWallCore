@@ -3634,7 +3634,7 @@ class ChatWallEngineDiagnostics(object):
                 "videoCreateSessionFromSource",
                 (
                     Integer(video_id), String(cache_path), Long(source_id),
-                    prepared_listener, None, error_listener, frame_listener, Double(1.0),
+                    prepared_listener, None, error_listener, frame_listener, Double(0.0),
                 ),
                 (
                     INT_CLASS, STRING_CLASS, LONG_CLASS, OBJECT_CLASS, OBJECT_CLASS,
@@ -3643,7 +3643,7 @@ class ChatWallEngineDiagnostics(object):
             ))
             if not session_created:
                 raise RuntimeError("VideoEngine could not create/prepare a source-backed MediaPlayer session")
-            self.log("Video bridge stage: MediaPlayer prepareAsync submitted.")
+            self.log("Video bridge stage: MediaPlayer prepareAsync submitted (audio muted).")
             if not prepared_event.wait(15.0):
                 raise RuntimeError("MediaPlayer prepare timeout after 15 seconds")
             if error_event.is_set():
