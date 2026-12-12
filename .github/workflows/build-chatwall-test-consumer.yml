@@ -1,0 +1,53 @@
+name: Build ChatWall Test Consumer
+
+on:
+  push:
+    branches: [ plugin/chatwall-test-consumer-v1 ]
+    paths:
+      - 'plugin/chatwall_test_consumer.py'
+      - 'tools/package_chatwall_test_consumer.py'
+      - 'tools/test_chatwall_test_consumer.py'
+      - '.github/workflows/build-chatwall-test-consumer.yml'
+  pull_request:
+    branches: [ engine/forced-gles2-diagnostic-v1 ]
+    paths:
+      - 'plugin/chatwall_test_consumer.py'
+      - 'tools/package_chatwall_test_consumer.py'
+      - 'tools/test_chatwall_test_consumer.py'
+      - '.github/workflows/build-chatwall-test-consumer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate consumer contract
+        run: |
+          set -euo pipefail
+          python3 tools/test_chatwall_test_consumer.py --source plugin/chatwall_test_consumer.py
+      - name: Package standalone plugin
+        run: |
+          set -euo pipefail
+          mkdir -p build/plugin
+          python3 tools/package_chatwall_test_consumer.py \
+            --source plugin/chatwall_test_consumer.py \
+            --output build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin
+          python3 -m py_compile build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin
+          sha256sum build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin \
+            > build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001
+          path: |
+            build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin
+            build/plugin/ChatWallTestConsumer-0.1.0-multi-consumer-build1-20261212-test-consumer-multisession-001.plugin.sha256
+          if-no-files-found: error
+          retention-days: 30
