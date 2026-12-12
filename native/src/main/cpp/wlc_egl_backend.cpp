@@ -296,9 +296,10 @@ bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
             "EGL_DRAW_SURFACE_MATCH=%s; EGL_READ_SURFACE_MATCH=%s; "
             "EGL_VENDOR=%s; EGL_VERSION=%s; "
             "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s); "
-            "EGL_NATIVE_VISUAL_ID=%d(%s); EGL_EXTENSIONS=%s; "
+            "EGL_NATIVE_VISUAL_ID=%d(%s); "
             "WINDOW_BEFORE_GEOMETRY=%dx%d format=%d; "
-            "WINDOW_AFTER_GEOMETRY=%dx%d format=%d",
+            "WINDOW_AFTER_GEOMETRY=%dx%d format=%d; "
+            "EGL_KHR_create_context=%s; EGL_EXTENSIONS=%s",
             backend->requested_gles_version, clientVersion,
             static_cast<unsigned int>(queryError), clientMinor,
             currentDisplayMatches ? "true" : "false",
@@ -310,10 +311,11 @@ bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
             configId, configIdOk ? "ok" : "query_failed",
             static_cast<unsigned int>(renderableType), renderableOk ? "ok" : "query_failed",
             nativeVisualId, visualOk ? "ok" : "query_failed",
-            extensions == nullptr ? "unavailable" : extensions,
             backend->window_width_before_geometry, backend->window_height_before_geometry,
             backend->window_format_before_geometry, backend->window_width_after_geometry,
-            backend->window_height_after_geometry, backend->window_format_after_geometry);
+            backend->window_height_after_geometry, backend->window_format_after_geometry,
+            hasExtension(extensions, "EGL_KHR_create_context") ? "present" : "absent",
+            extensions == nullptr ? "unavailable" : extensions);
     return true;
 }
 
