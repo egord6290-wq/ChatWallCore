@@ -661,6 +661,24 @@ def test_surface_host_contract(source):
         raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
     if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
         raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
+    worker = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    worker_method = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_import_source_worker"
+    )
+    worker_source = ast.get_source_segment(source, worker_method) or ""
+    if '"mime_type": actual_mime' not in worker_source:
+        raise AssertionError("Media catalog must persist decoder-confirmed MIME")
+    picker_method = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_on_media_picker_result"
+    )
+    picker_source = ast.get_source_segment(source, picker_method) or ""
+    if "MediaSourceCatalog.ALLOWED_MIME" in picker_source:
+        raise AssertionError("Provider-declared MIME must not reject a valid PNG/JPEG file")
     if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
         raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
 
