@@ -4853,10 +4853,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
         items = LinearLayout(context)
         items.setOrientation(LinearLayout.VERTICAL)
         tests = (
-            ("Shader Session Stress · 5 циклов", self.run_shader_session_stress_test),
+            ("Shader Session Stress · 5 полных циклов открытия/закрытия окна", self.run_shader_session_stress_test),
             ("Dialog + TextureView Lifecycle Stress · 3 × 3", self.run_dialog_textureview_lifecycle_stress_test),
-            ("Long Lifecycle Soak · 10 окон × 3 recovery", self.run_long_lifecycle_soak_test),
-            ("Lifecycle Race Stress · close/reopen + pause/resume", self.run_lifecycle_race_stress_test),
+            ("Long Lifecycle Soak · 10 окон × 3 Surface recovery", self.run_long_lifecycle_soak_test),
+            ("Lifecycle Race Stress · Surface close/reopen + Activity pause/resume", self.run_lifecycle_race_stress_test),
         )
         plugin = self
         callbacks = []
