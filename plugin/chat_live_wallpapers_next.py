@@ -914,7 +914,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             source_id = uuid.uuid4().hex
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
             with self._import_lock:
-                self._import_generation += 1
                 generation = self._import_generation
             worker = threading.Thread(
                 target=self._import_source_worker,
@@ -1274,9 +1273,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             source_path = self._absolute_source_path(source["relative_path"])
         except Exception as error:
             self.log_exception("media source path validation failed", error)
+            self.asset_client.remove(dialog_id)
             return
         if not os.path.isfile(source_path):
             self.log("Media source file is missing: source=%s" % str(asset_id))
+            self.asset_client.remove(dialog_id)
             return
         binding = self.asset_client.activate(dialog_id, asset_id)
         state_value = self.asset_client.state(dialog_id)
@@ -1412,6 +1413,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if dialog_id is None:
             self.log("Asset Cache refresh skipped: no active chat.")
             return
+        asset_id = self.assignment_store.resolve(dialog_id) if self.assignment_store is not None else None
+        if asset_id is not None and self.asset_client is not None:
+            if self.asset_client.state(dialog_id) == 4:
+                self.asset_client.invalidate(asset_id)
+                self.log("Retrying failed static image preparation: source=%s" % str(asset_id))
         self._activate_chat_asset(dialog_id)
 
     def _clear_active_chat_assignment(self):
