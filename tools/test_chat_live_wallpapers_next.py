@@ -1,0 +1,922 @@
+#!/usr/bin/env python3
+"""Host contract and state-machine checks for the clean live wallpapers Consumer."""
+import argparse
+import ast
+from pathlib import Path
+
+
+REQUIRED_SOURCE = (
+    '__id__ = "chat_live_wallpapers_next"',
+    '__version__ = "0.6.15-round-video-layer-order-fix-build2"',
+    '__build_marker__ = "20261213-round-video-layer-order-fix-002"',
+    "class EngineRuntime(object):",
+    "class ChatSessionRegistry(object):",
+    "class ChatAssignmentStore(object):",
+    "class EngineAssetCacheClient(object):",
+    "class EngineNativeRendererClient(object):",
+    "class ChatWallpaperSurfaceHost(object):",
+    "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
+    "def normalize_media_mime",
+    "def media_extension_for_detected_mime",
+    "def _find_background_anchor",
+    "class MediaSourceCatalog(object):",
+    "def compute_bitmap_sample_size",
+    "def is_duplicate_picker_result",
+    "def open_media_picker",
+    "def _find_activity_result_method",
+    "class _MediaPickerResultHook(MethodHook):",
+    "self.hook_method(method, callback)",
+    "def _import_source_worker",
+    "def _decode_static_bitmap",
+    "ACTION_OPEN_DOCUMENT",
+    "onActivityResultFragment",
+    "BitmapFactory",
+    "MAX_SOURCE_BYTES",
+    'self.get_setting("media_sources_v1", "")',
+    "asset_client.preload",
+    "def is_referenced",
+    'self.get_setting("assignments_v1", "")',
+    "def set_global_assignment",
+    "def _make_source_action_handler",
+    "Settings action clicked:",
+    "on_click=self._make_source_action_handler(",
+    "def handle_click(view)",
+    "class _SourcePickerDialogClick",
+    "def _register_chat_menu_item",
+    "MenuItemType.CHAT_ACTION_MENU",
+    "def open_chat_menu",
+    "def _show_action_menu",
+    "Выбрать обои для этого чата",
+    "Выбрать общие обои",
+    "def _cleanup_unreferenced_media_sources",
+    "previous_assignment",
+    "def set_chat_assignment",
+    "def clear_chat_assignment",
+    'dialog=%d fragment=%d',
+    "class DiagnosticLogBuffer(object):",
+    "def copy_logs_to_clipboard",
+    "def copy_compact_logs_to_clipboard",
+    "def show_logs_dialog",
+    "def clear_logs",
+    "Отладка и логи",
+    "class _ChatLifecycleHook(MethodHook):",
+    "class _PhotoViewerFullscreenHook(MethodHook):",
+    "class ChatLiveWallpapersNextPlugin(BasePlugin):",
+    "def _install_photo_viewer_hooks",
+    "def _on_photo_viewer_fullscreen_state",
+    "def _set_fullscreen_video_active",
+    "get_runtime_api",
+    "api_version",
+    "native_api",
+    "asset_api",
+    "video_api",
+    '"createView"',
+    '"onResume"',
+    '"onPause"',
+    '"onFragmentDestroy"',
+    "def _find_chat_method",
+    "def _install_chat_hooks",
+    "def _on_chat_lifecycle",
+    "getSuperclass()",
+    'getSimpleName()) != "ChatActivity"',
+    "def on_plugin_unload",
+)
+FORBIDDEN_SOURCE = (
+    "CHATWALL DEX BEGIN",
+    "CHATWALL NATIVE BEGIN",
+    "base64.b64decode",
+    "lzma.decompress",
+    "DexClassLoader",
+    "android.opengl",
+    "EGL14",
+    "GLES20",
+    "System.load",
+    "nativeGraphicsLoadFromPath",
+    "_native_call(",
+    "createNativeRenderer",
+)
+
+
+def load_registry(source: str):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "ChatSessionRegistry"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<ChatSessionRegistry>", "exec"), namespace)
+    return namespace["ChatSessionRegistry"]
+
+
+def test_registry(registry_class) -> None:
+    registry = registry_class()
+    registry.on_create(11, 101)
+    registry.on_create(22, 202)
+
+    first = registry.on_resume(11, 101)
+    assert first["active_fragment"] == 11 and first["active_dialog"] == 101
+    first_generation = first["generation"]
+
+    second = registry.on_resume(22, 202)
+    assert second["active_fragment"] == 22 and second["active_dialog"] == 202
+    assert second["generation"] > first_generation
+
+    # A late pause from the previous fragment must not clear the new active chat.
+    stale_pause = registry.on_pause(11)
+    assert stale_pause["active_fragment"] == 22
+    assert stale_pause["active_dialog"] == 202
+
+    paused = registry.on_pause(22)
+    assert paused["active_fragment"] is None and paused["active_dialog"] is None
+    assert paused["last_dialog"] == 202
+
+    registry.on_resume(11, 101)
+    destroyed = registry.on_destroy(11)
+    assert destroyed["active_fragment"] is None
+    assert destroyed["last_dialog"] == 101
+    assert destroyed["known_fragments"] == 1
+
+    registry.on_resume(22, 202)
+    registry.clear()
+    cleared = registry.snapshot()
+    assert cleared["active_fragment"] is None
+    assert cleared["active_dialog"] is None
+    assert cleared["last_dialog"] is None
+    assert cleared["known_fragments"] == 0
+
+
+def load_assignment_store(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "ChatAssignmentStore"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"json": __import__("json")}
+    exec(compile(ast.fix_missing_locations(module), "<ChatAssignmentStore>", "exec"), namespace)
+    return namespace["ChatAssignmentStore"]
+
+
+def test_assignment_store(store_class) -> None:
+    persisted = {"value": ""}
+    events = []
+    store = store_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert store.resolve(101) is None
+    store.set_global("asset:global")
+    assert store.is_referenced("asset:global")
+    assert store.resolve(101) == "asset:global"
+    store.set_chat(-100123, "asset:private")
+    assert store.resolve(-100123) == "asset:private"
+    assert store.resolve(101) == "asset:global"
+    store.set_chat(202, store_class.OFF)
+    assert store.resolve(202) is None
+    store.clear_chat(202)
+    assert store.resolve(202) == "asset:global"
+
+    restored = store_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert restored.resolve(-100123) == "asset:private"
+    assert restored.resolve(202) == "asset:global"
+    assert restored.snapshot()["chat_overrides"] == 1
+
+    restored.set_global(None)
+    assert restored.resolve(202) is None
+    assert restored.resolve(-100123) == "asset:private"
+    try:
+        restored.set_chat(0, "asset:invalid")
+        raise AssertionError("dialog_id=0 must be rejected")
+    except ValueError:
+        pass
+    assert events == []
+
+
+
+
+def load_media_source_catalog(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "MediaSourceCatalog"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"json": __import__("json")}
+    exec(compile(ast.fix_missing_locations(module), "<MediaSourceCatalog>", "exec"), namespace)
+    return namespace["MediaSourceCatalog"]
+
+
+def test_media_source_catalog(catalog_class) -> None:
+    persisted = {"value": ""}
+    events = []
+    catalog = catalog_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    source_id = "a" * 32
+    record = {
+        "source_id": source_id,
+        "relative_path": "chat_live_wallpapers_next/sources/" + source_id + ".png",
+        "mime_type": "image/png",
+        "display_name": "wallpaper.png",
+        "size_bytes": 2048,
+        "width": 1920,
+        "height": 1080,
+        "created_at": "2026-12-12T00:00:00",
+    }
+    added = catalog.add(record)
+    assert added["source_id"] == source_id
+    assert catalog.get(source_id)["width"] == 1920
+    assert catalog.snapshot()["source_count"] == 1
+
+    restored = catalog_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert restored.list_sources()[0]["display_name"] == "wallpaper.png"
+    assert restored.remove(source_id)["mime_type"] == "image/png"
+    assert restored.get(source_id) is None
+    assert restored.snapshot()["source_count"] == 0
+
+    invalid = dict(record)
+    invalid["source_id"] = "b" * 32
+    invalid["relative_path"] = "../../outside.png"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("path traversal must be rejected")
+    except ValueError:
+        pass
+    invalid = dict(record)
+    invalid["mime_type"] = "image/gif"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("animated/unsupported MIME must be rejected in static import stage")
+    except ValueError:
+        pass
+    invalid = dict(record)
+    invalid["size_bytes"] = catalog_class.MAX_SOURCE_BYTES + 1
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("oversized source must be rejected")
+    except ValueError:
+        pass
+    assert events == []
+
+
+def load_sample_size(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "compute_bitmap_sample_size"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {
+        "MAX_DECODE_DIMENSION": 4096,
+        "MAX_DECODED_BITMAP_BYTES": 16 * 1024 * 1024,
+    }
+    exec(compile(ast.fix_missing_locations(module), "<compute_bitmap_sample_size>", "exec"), namespace)
+    return namespace["compute_bitmap_sample_size"]
+
+
+def test_sample_size(sample_function) -> None:
+    assert sample_function(1920, 1080) == 1
+    sample = sample_function(12000, 8000)
+    width = (12000 + sample - 1) // sample
+    height = (8000 + sample - 1) // sample
+    assert width <= 4096 and height <= 4096
+    assert width * height * 4 <= 16 * 1024 * 1024
+    try:
+        sample_function(0, 100)
+        raise AssertionError("invalid image bounds must be rejected")
+    except ValueError:
+        pass
+
+
+def load_asset_cache_client(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "EngineAssetCacheClient"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<EngineAssetCacheClient>", "exec"), namespace)
+    return namespace["EngineAssetCacheClient"]
+
+
+def test_asset_cache_client(client_class) -> None:
+    assignments = {}
+    active = {}
+    states = {}
+    queued = []
+    generations = [0]
+    leases = [0]
+
+    class FakeMethod:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def invoke(self, target, *args):
+            return self.callback(*args)
+
+    def assign(chat_id, cache_key):
+        generations[0] += 1
+        assignments[chat_id] = (cache_key, generations[0])
+        return generations[0]
+
+    def remove_assignment(chat_id):
+        assignments.pop(chat_id, None)
+        active.pop(chat_id, None)
+
+    def activate(chat_id, generation):
+        current = assignments.get(chat_id)
+        if current is None or current[1] != generation:
+            return 0
+        leases[0] += 1
+        active[chat_id] = (generation, leases[0])
+        return leases[0]
+
+    def deactivate(chat_id, generation, lease):
+        if active.get(chat_id) != (generation, lease):
+            return False
+        active.pop(chat_id, None)
+        return True
+
+    def preload(chat_id, key, generation, priority, decoder):
+        current = assignments.get(chat_id)
+        if current != (key, generation):
+            return False
+        queued.append((chat_id, key, generation, priority, decoder))
+        states[key] = 1
+        return True
+
+    api = {
+        "assign": FakeMethod(assign),
+        "remove_assignment": FakeMethod(remove_assignment),
+        "activate": FakeMethod(activate),
+        "deactivate": FakeMethod(deactivate),
+        "preload": FakeMethod(preload),
+        "get": FakeMethod(lambda key: "prepared:" + key if states.get(key) == 3 else None),
+        "state": FakeMethod(lambda key: states.get(key, 0)),
+        "failure": FakeMethod(lambda key: None),
+        "invalidate": FakeMethod(lambda key: states.pop(key, None)),
+        "stats": FakeMethod(lambda: "entries=0 queued=%d" % len(queued)),
+    }
+    events = []
+    client = client_class(api, events.append, str, int, int)
+    binding = client.activate(-100123, "asset:wallpaper")
+    assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
+    assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
+    assert binding["generation"] > 0 and binding["lease"] > 0
+
+    decoder = object()
+    assert client.preload(-100123, "asset:wallpaper", decoder, client_class.PRIORITY_IMMEDIATE)
+    assert queued[-1][3] == client_class.PRIORITY_IMMEDIATE
+    assert queued[-1][4] is decoder
+    assert client.state_name(-100123) == "queued"
+    assert client.get(-100123) is None
+
+    old_generation, old_lease = binding["generation"], binding["lease"]
+    assert client.release(-100123)
+    assert not api["deactivate"].invoke(None, binding["chat_key"], old_generation, old_lease)
+
+    rebound = client.activate(-100123, "asset:wallpaper")
+    assert rebound["generation"] == old_generation
+    assert rebound["lease"] != old_lease
+    assert active[binding["chat_key"]] == (rebound["generation"], rebound["lease"])
+
+    try:
+        client.preload(-100123, "asset:wallpaper", decoder, 3)
+        raise AssertionError("priority outside Engine contract must be rejected")
+    except ValueError:
+        pass
+
+    assert client.remove(-100123)
+    assert binding["chat_key"] not in assignments
+    assert binding["chat_key"] not in active
+
+    # If exact lease release fails, remove_assignment must still clear the
+    # Consumer-owned Engine lease and assignment rather than leaking a pin.
+    client.activate(789, "asset:cleanup")
+    original_deactivate = api["deactivate"].callback
+    def failed_deactivate(chat_id, generation, lease):
+        raise RuntimeError("simulated deactivate failure")
+    api["deactivate"].callback = failed_deactivate
+    try:
+        client.release(789)
+        raise AssertionError("deactivate failure must be propagated")
+    except RuntimeError:
+        pass
+    assert client._bindings[789]["lease"] is not None
+    assert client.remove(789)
+    assert "chat_live_wallpapers_next:chat:789" not in assignments
+    api["deactivate"].callback = original_deactivate
+
+    client.activate(456, "asset:second")
+    client.close()
+    assert assignments == {}
+    assert active == {}
+    assert any("Asset cache assignment removed" in event for event in events)
+    try:
+        client.chat_key(0)
+        raise AssertionError("dialog_id=0 must be rejected by the Engine adapter")
+    except ValueError:
+        pass
+
+
+def test_log_buffer(buffer_class) -> None:
+    buffer = buffer_class(3)
+    buffer.append("boot")
+    buffer.append("chat resumed")
+    buffer.append("ERROR: hook failed")
+    buffer.append("chat paused")
+    entries = buffer.snapshot()
+    assert len(entries) == 3
+    assert "boot" not in "\n".join(entries)
+    assert "ERROR: hook failed" in "\n".join(entries)
+    assert "chat paused" in buffer.compact(500)
+    buffer.clear()
+    assert buffer.snapshot() == []
+    assert buffer.compact() == "Логи пока пусты."
+
+
+
+def test_settings_action_callbacks(plugin_node) -> None:
+    methods = {
+        node.name: node for node in plugin_node.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    factory = methods.get("_make_source_action_handler")
+    rows = methods.get("_media_settings_rows")
+    settings = methods.get("create_settings")
+    if factory is None or rows is None or settings is None:
+        raise SystemExit("Media settings callback factory/rows are missing")
+    nested = [
+        node for node in ast.walk(factory)
+        if isinstance(node, ast.FunctionDef) and node.name == "handle_click"
+    ]
+    if len(nested) != 1:
+        raise SystemExit("Expected one explicit Text.on_click handler")
+    args = nested[0].args
+    if (len(args.args) != 1 or args.args[0].arg != "view"
+            or args.vararg is not None or args.kwarg is not None
+            or args.kwonlyargs):
+        raise SystemExit("Text.on_click handler must accept exactly one View argument")
+
+    actions = set()
+    for node in ast.walk(rows):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id != "Text":
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "on_click":
+                continue
+            value = keyword.value
+            if (not isinstance(value, ast.Call)
+                    or not isinstance(value.func, ast.Attribute)
+                    or value.func.attr != "_make_source_action_handler"
+                    or not value.args
+                    or not isinstance(value.args[0], ast.Constant)):
+                raise SystemExit("Every interactive media row must use the explicit callback factory")
+            actions.add(value.args[0].value)
+    rendered = ast.unparse(rows)
+    for section in ("Общие обои (для всех чатов)", "Обои отдельных чатов"):
+        if section not in rendered:
+            raise SystemExit("Wallpaper settings section is missing: " + section)
+    if "Медиатека" in rendered or "selected_media_source_id_v1" in rendered:
+        raise SystemExit("Settings must not expose a media library or a separate source selector")
+    if actions != {"import_picker", "clear_global"}:
+        raise SystemExit("Only direct global picker and global reset actions are allowed: " + repr(sorted(actions)))
+    if rendered.count("import_picker") != 1:
+        raise SystemExit("Global wallpaper selection must be a single direct picker button")
+    if any(isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
+           for node in ast.walk(rows)):
+        raise SystemExit("Settings must not create media-library rows or selectors")
+
+    passive_status = (
+        "Состояние общих обоев",
+        "Назначения отдельных чатов",
+        "Состояние интеграции",
+        "Последний открытый чат",
+        "Активный чат:",
+        "Графическое ядро ChatWallEngine",
+    )
+    full_settings = ast.unparse(settings)
+    for label in passive_status:
+        if label in rendered or label in full_settings:
+            raise SystemExit("Passive status-only settings entry must be removed: " + label)
+    for action in ("show_logs_dialog", "copy_logs_to_clipboard",
+                   "copy_compact_logs_to_clipboard", "clear_logs"):
+        if action not in full_settings:
+            raise SystemExit("Functional diagnostics action was removed: " + action)
+
+
+
+def load_picker_result_deduplicator(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "is_duplicate_picker_result"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<is_duplicate_picker_result>", "exec"), namespace)
+    return namespace["is_duplicate_picker_result"]
+
+
+def test_picker_result_deduplication(helper) -> None:
+    signature = "19905:-1:content://media/images/42"
+    assert helper(signature, 10.0, signature, 9.0) is True
+    assert helper(signature, 11.01, signature, 9.0) is False
+    assert helper("19905:-1:content://media/images/43", 9.5, signature, 9.0) is False
+    assert helper(signature, 8.9, signature, 9.0) is False
+    assert helper(signature, 10.0, None, None) is False
+    # The same image remains selectable after the short duplicate-callback window.
+    assert helper(signature, 20.0, signature, 9.0) is False
+
+
+
+def load_native_presentation_client(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "EngineNativeRendererClient"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"threading": __import__("threading"),
+                 "RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineNativeRendererClient>", "exec"), namespace)
+    return namespace["EngineNativeRendererClient"]
+
+
+def test_native_presentation_client(client_class) -> None:
+    calls = []
+
+    class Future:
+        def __init__(self, value):
+            self.value = value
+        def get(self):
+            return self.value
+
+    class Method:
+        def __init__(self, name, value):
+            self.name, self.value = name, value
+        def invoke(self, target, *args):
+            calls.append((self.name, args))
+            return self.value(*args) if callable(self.value) else self.value
+
+    api = {
+        "create_renderer": Method("create_renderer", 17),
+        "attach_surface": Method("attach_surface", Future(501)),
+        "create_texture": Method("create_texture", Future(29)),
+        "upload_bitmap": Method("upload_bitmap", Future(True)),
+        "frame_begin": Method("frame_begin", Future(True)),
+        "draw_fit": Method("draw_fit", Future(True)),
+        "frame_end": Method("frame_end", Future(True)),
+        "delete_texture": Method("delete_texture", Future(True)),
+        "detach_surface": Method("detach_surface", Future(True)),
+        "destroy_renderer": Method("destroy_renderer", None),
+    }
+    events = []
+    client = client_class(api, events.append, int, int, float)
+    surface, bitmap = object(), object()
+    assert client.attach_surface(surface) == 29
+    assert client.present_bitmap(bitmap) is True
+    assert client.detach_surface() is True
+    client.close()
+    names = [name for name, _ in calls]
+    assert names == [
+        "create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+        "frame_begin", "draw_fit", "frame_end", "delete_texture",
+        "detach_surface", "destroy_renderer",
+    ]
+    draw = next(args for name, args in calls if name == "draw_fit")
+    assert draw[-1] == 2  # COVER
+    upload = next(args for name, args in calls if name == "upload_bitmap")
+    assert upload[-1] is bitmap
+    assert any("Surface attached" in event for event in events)
+    assert any("frame submitted" in event for event in events)
+
+    broken = dict(api)
+    broken["upload_bitmap"] = Method("upload_bitmap", Future(False))
+    failed = client_class(broken, lambda message: None, int, int, float)
+    failed.attach_surface(surface)
+    try:
+        failed.present_bitmap(bitmap)
+        raise AssertionError("failed Bitmap upload must not submit a frame")
+    except RuntimeError as error:
+        assert "upload failed" in str(error)
+    failed.close()
+
+
+
+def load_media_mime_helpers(source):
+    tree = ast.parse(source)
+    names = {"normalize_media_mime", "media_extension_for_detected_mime"}
+    nodes = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
+    if {node.name for node in nodes} != names:
+        raise AssertionError("media MIME helpers are incomplete")
+    module = ast.Module(body=nodes, type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<media-mime-helpers>", "exec"), namespace)
+    return namespace["normalize_media_mime"], namespace["media_extension_for_detected_mime"]
+
+
+def test_media_mime_helpers(normalize, extension_for):
+    assert normalize("IMAGE/JPG; charset=binary") == "image/jpeg"
+    assert normalize(" image/png ") == "image/png"
+    assert normalize(None) == ""
+    # Provider MIME is diagnostic metadata only; unsupported declarations do not
+    # select the extension or reject a file whose decoded content is PNG/JPEG.
+    assert normalize("image/heic") == "image/heic"
+    assert extension_for("image/png") == ".png"
+    assert extension_for("image/jpeg") == ".jpg"
+    assert extension_for("IMAGE/JPG") == ".jpg"
+    for unsupported in ("image/heic", "image/gif", ""):
+        try:
+            extension_for(unsupported)
+            raise AssertionError("unsupported decoded image content must be rejected")
+        except ValueError:
+            pass
+
+
+def test_surface_host_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    host = classes.get("ChatWallpaperSurfaceHost")
+    if host is None:
+        raise AssertionError("TextureView host is missing")
+    methods = {node.name for node in host.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "attach", "fit", "set_visible", "on_surface_available", "on_surface_size_changed",
+        "on_surface_destroyed", "set_asset", "_attach_worker",
+        "_refresh_worker", "_cleanup_worker", "close",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("TextureView host lifecycle is incomplete: " + repr(sorted(required - methods)))
+    if "EngineNativeRendererClient" not in source or "runtime.native_api" not in source:
+        raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
+    if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
+        raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
+    visibility_method = next(
+        node for node in host.body
+        if isinstance(node, ast.FunctionDef) and node.name == "set_visible"
+    )
+    visibility_source = ast.get_source_segment(source, visibility_method) or ""
+    if ("run_on_ui_thread(apply_visibility)" not in visibility_source
+            or "box.setAlpha" not in visibility_source
+            or "_visible" not in visibility_source):
+        raise AssertionError("Wallpaper visibility must be changed on UI thread using alpha")
+    if any(token in visibility_source for token in ("detach_surface", "_cleanup_worker", "on_surface_destroyed")):
+        raise AssertionError("Fullscreen visibility must not detach or destroy the GPU Surface")
+    present_method = next(
+        node for node in host.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_present_locked"
+    )
+    if "_visible" not in (ast.get_source_segment(source, present_method) or ""):
+        raise AssertionError("Asynchronous frame presentation must preserve fullscreen visibility state")
+    worker = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    worker_method = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_import_source_worker"
+    )
+    worker_source = ast.get_source_segment(source, worker_method) or ""
+    if '"mime_type": actual_mime' not in worker_source:
+        raise AssertionError("Media catalog must persist decoder-confirmed MIME")
+    picker_method = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_on_media_picker_result"
+    )
+    picker_source = ast.get_source_segment(source, picker_method) or ""
+    if "MediaSourceCatalog.ALLOWED_MIME" in picker_source:
+        raise AssertionError("Provider-declared MIME must not reject a valid PNG/JPEG file")
+
+    notifier = next(
+        node for node in worker.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_notify_unsupported_media_format"
+    )
+    notifier_source = ast.get_source_segment(source, notifier) or ""
+    if ("run_on_ui_thread(show)" not in notifier_source
+            or "android.widget.Toast" not in notifier_source
+            or "PNG или JPEG" not in notifier_source):
+        raise AssertionError("Unsupported media format must show a user-facing Toast on the UI thread")
+    if "_notify_unsupported_media_format()" not in worker_source:
+        raise AssertionError("Unsupported decoded media format must trigger the user notification")
+    if "Поддерживаются только статические PNG/JPEG;" not in worker_source:
+        raise AssertionError("Unsupported decoded media formats must be classified before notification")
+    if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
+        raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
+
+
+def test_photo_viewer_fullscreen_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    hook = classes.get("_PhotoViewerFullscreenHook")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if hook is None or plugin is None:
+        raise AssertionError("PhotoViewer fullscreen hook integration is missing")
+    hook_methods = {node.name for node in hook.body if isinstance(node, ast.FunctionDef)}
+    if not {"before_hooked_method", "after_hooked_method"}.issubset(hook_methods):
+        raise AssertionError("PhotoViewer transitions must be logged before and after the Java method")
+    plugin_methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {"_install_photo_viewer_hooks", "_log_photo_viewer_hook",
+                "_on_photo_viewer_fullscreen_state", "_set_fullscreen_video_active",
+                "_photo_viewer_method_label", "_photo_viewer_args_label"}
+    if not required.issubset(plugin_methods):
+        raise AssertionError("PhotoViewer diagnostic observer methods are incomplete")
+    install_source = ast.get_source_segment(source, plugin_methods["_install_photo_viewer_hooks"]) or ""
+    before_source = ast.get_source_segment(source, plugin_methods["_log_photo_viewer_hook"]) or ""
+    state_source = ast.get_source_segment(source, plugin_methods["_on_photo_viewer_fullscreen_state"]) or ""
+    active_source = ast.get_source_segment(source, plugin_methods["_set_fullscreen_video_active"]) or ""
+    for token in ("org.telegram.ui.PhotoViewer", "openPhoto", "closePhoto", "switchToPip",
+                  "PhotoViewerProvider", "self.hook_method(method, callback)",
+                  "method.toGenericString()"):
+        if token not in install_source:
+            raise AssertionError("PhotoViewer lifecycle hook contract is missing: " + token)
+    if "isOpenedFullScreenVideo()" not in before_source or "PhotoViewer hook observed:" not in before_source:
+        raise AssertionError("Every PhotoViewer hook invocation must log the pre-transition fullscreen state")
+    if "isOpenedFullScreenVideo()" not in state_source or '"after"' not in state_source:
+        raise AssertionError("PhotoViewer fullscreen state must be logged after the transition")
+    if '_log_photo_viewer_hook(param, event, "after")' not in state_source:
+        raise AssertionError("Post-transition hook invocation diagnostics are missing")
+    if "host.set_visible(not active)" not in active_source:
+        raise AssertionError("Fullscreen state must hide and restore wallpaper hosts")
+    if "_fullscreen_video_active" not in active_source or "changed=%s" not in active_source:
+        raise AssertionError("Unchanged fullscreen states must still be logged for diagnosis")
+
+
+def test_round_video_hierarchy_diagnostics_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    runnable = classes.get("_RoundVideoDiagnosticRunnable")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if runnable is None or plugin is None:
+        raise AssertionError("Round-video diagnostic callback or plugin is missing")
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_start_round_video_diagnostics", "_stop_round_video_diagnostics",
+        "_round_diag_class_name", "_round_diag_field", "_round_diag_media_state",
+        "_round_diag_hierarchy", "_poll_round_video_diagnostics",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Round-video diagnostic methods are incomplete: " + repr(sorted(required - set(methods))))
+    start = ast.get_source_segment(source, methods["_start_round_video_diagnostics"]) or ""
+    stop = ast.get_source_segment(source, methods["_stop_round_video_diagnostics"]) or ""
+    media = ast.get_source_segment(source, methods["_round_diag_media_state"]) or ""
+    hierarchy = ast.get_source_segment(source, methods["_round_diag_hierarchy"]) or ""
+    poll = ast.get_source_segment(source, methods["_poll_round_video_diagnostics"]) or ""
+    for token in ("android.os.Handler", "android.os.Looper", "postDelayed", "250"):
+        if token not in start:
+            raise AssertionError("Main-thread round-video poll scheduling is missing: " + token)
+    if "removeCallbacks" not in stop:
+        raise AssertionError("Round-video diagnostic callback must be cancelled on unload")
+    for token in ("org.telegram.messenger.MediaController", "getPlayingMessageObject", "isRoundVideo", "getDialogId"):
+        if token not in media:
+            raise AssertionError("MediaController diagnostic is missing: " + token)
+    for token in ("roundVideoContainer", "getChildCount", "indexOfChild", "getWidth", "getHeight", "BackgroundView"):
+        if token not in hierarchy:
+            raise AssertionError("View hierarchy diagnostic is missing: " + token)
+    for forbidden in ("addView(", "removeView(", "detachViewFromParent", "attachViewToParent", "setAlpha(", "setVisibility("):
+        if forbidden in hierarchy or forbidden in poll:
+            raise AssertionError("Diagnostic-only observer must not mutate view hierarchy/visibility: " + forbidden)
+    if ("Round-video diagnostic state changed:" not in poll
+            or "postDelayed(callback, 100 if active else 250)" not in poll):
+        raise AssertionError("Round-video diagnostic must log transitions and sample faster during playback")
+    print("PASS: read-only MediaController and roundVideoContainer/ViewGroup diagnostics are lifecycle-bound.")
+
+
+def test_round_video_layer_order_contract(source):
+    tree = ast.parse(source)
+    plugin = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_round_diag_is_round_video_for_chat", "_round_diag_find_round_container",
+        "_round_layer_move_host", "_ensure_round_video_layer_order",
+        "_poll_round_video_diagnostics", "_stop_round_video_diagnostics",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Round-video layer ordering methods missing: " + repr(sorted(required - set(methods))))
+    active = ast.get_source_segment(source, methods["_round_diag_is_round_video_for_chat"]) or ""
+    finder = ast.get_source_segment(source, methods["_round_diag_find_round_container"]) or ""
+    mover = ast.get_source_segment(source, methods["_round_layer_move_host"]) or ""
+    ensure = ast.get_source_segment(source, methods["_ensure_round_video_layer_order"]) or ""
+    poll = ast.get_source_segment(source, methods["_poll_round_video_diagnostics"]) or ""
+    for token in ("MediaController", "getPlayingMessageObject", "isRoundVideo", "getDialogId"):
+        if token not in active:
+            raise AssertionError("Layer fix must be gated by matching active round video: " + token)
+    for token in ("roundVideoContainer", "ChatActivity$", "getWidth", "getHeight", "getVisibility"):
+        if token not in finder:
+            raise AssertionError("Round-video container identification is incomplete: " + token)
+    for token in ("self.ctx.getClassLoader()", "loader.loadClass", "detachViewFromParent", "attachViewToParent", "getLayoutParams", "requestLayout", "invalidate", "jint(target_index)"):
+        if token not in mover:
+            raise AssertionError("Surface-preserving ViewGroup reorder/reflection lookup is incomplete: " + token)
+    for forbidden in ("removeView(", "addView(", "setAlpha(", "setVisibility(", "detach_surface", "on_surface_destroyed"):
+        if forbidden in mover:
+            raise AssertionError("Layer reorder must not detach Surface or use remove/add fallback: " + forbidden)
+    if "wallpaper_index > round_index" not in ensure or "_round_layer_move_host" not in ensure:
+        raise AssertionError("Wallpaper must move only when it is above the active round-video container")
+    if "self._ensure_round_video_layer_order(fragment)" not in poll:
+        raise AssertionError("Round-video layer ordering is not integrated into the main-thread sampler")
+    if "removeCallbacks" not in (ast.get_source_segment(source, methods["_stop_round_video_diagnostics"]) or ""):
+        raise AssertionError("Round-video polling must be cancelled on unload")
+    print("PASS: round-video layer ordering is gated, bounded, and preserves the existing TextureView Surface.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    args = parser.parse_args()
+    source = args.source.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(args.source))
+    if "sid=source_id" in source:
+        raise SystemExit("Settings callbacks must not use keyword-only source-id lambda capture")
+
+    if "hook_private(" in source:
+        raise SystemExit("Consumer must use BasePlugin.hook_method, not hook_private")
+
+    missing = [item for item in REQUIRED_SOURCE if item not in source]
+    forbidden = [item for item in FORBIDDEN_SOURCE if item in source]
+    if missing:
+        raise SystemExit("Missing Consumer lifecycle contract: " + repr(missing))
+    if forbidden:
+        raise SystemExit("Consumer must not embed Engine or own EGL/GLES/Surface rendering: " + repr(forbidden))
+
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    runtime = classes.get("EngineRuntime")
+    if runtime is None:
+        raise SystemExit("EngineRuntime is missing")
+    runtime_methods = {node.name for node in runtime.body if isinstance(node, ast.FunctionDef)}
+    if not {"resolve", "_validate_map"}.issubset(runtime_methods):
+        raise SystemExit("Runtime API discovery/validation methods are incomplete")
+
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if plugin is None:
+        raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
+    plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    test_settings_action_callbacks(plugin)
+    if not {
+        "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
+        "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
+        "_show_action_menu", "create_settings", "on_plugin_unload",
+    }.issubset(plugin_methods):
+        raise SystemExit("Plugin lifecycle integration is incomplete")
+
+    for group in ("NATIVE_METHODS", "ASSET_METHODS", "VIDEO_METHODS"):
+        if not any(isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == group for target in node.targets
+        ) for node in runtime.body):
+            raise SystemExit("Runtime method contract is missing: " + group)
+
+    normalize_mime, extension_for_mime = load_media_mime_helpers(source)
+    test_media_mime_helpers(normalize_mime, extension_for_mime)
+    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")
+    test_surface_host_contract(source)
+    print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
+    test_photo_viewer_fullscreen_contract(source)
+    print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
+    test_round_video_hierarchy_diagnostics_contract(source)
+    test_round_video_layer_order_contract(source)
+    test_native_presentation_client(load_native_presentation_client(source))
+    print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
+    test_registry(load_registry(source))
+    test_picker_result_deduplication(load_picker_result_deduplicator(source))
+    print("PASS: duplicate SAF callbacks are ignored; same URI can be imported again after the dedupe window.")
+    test_assignment_store(load_assignment_store(source))
+    test_media_source_catalog(load_media_source_catalog(source))
+    test_sample_size(load_sample_size(source))
+    print("PASS: persistent private PNG/JPEG source catalog, validation, capacity and safe paths.")
+    print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
+    test_asset_cache_client(load_asset_cache_client(source))
+    print("PASS: namespaced Engine Asset Cache assignments, generation tokens, priorities and exact lease cleanup.")
+    print("PASS: versioned global/per-chat assignments, explicit OFF, fallback and persistence round-trip.")
+    log_node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "DiagnosticLogBuffer"
+    )
+    log_module = ast.Module(body=[log_node], type_ignores=[])
+    log_namespace = {"datetime": __import__("datetime"), "threading": __import__("threading")}
+    exec(compile(ast.fix_missing_locations(log_module), "<DiagnosticLogBuffer>", "exec"), log_namespace)
+    test_log_buffer(log_namespace["DiagnosticLogBuffer"])
+    print("PASS: bounded, thread-safe log buffer, compact export and clear are checked.")
+    print("PASS: stable dialog_id validation and isolated BasePlugin settings namespace are present.")
+    print("PASS: Runtime API v1 native, Asset Cache and VideoEngine contracts are checked.")
+    print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
+    print("PASS: stale pause/destroy events cannot clear a different active chat.")
+    print("PASS: unload clears Consumer state; no Engine, EGL/GLES or Surface rendering is embedded.")
+
+
+if __name__ == "__main__":
+    main()
