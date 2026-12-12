@@ -149,6 +149,7 @@ bool wlc_gles_external_texture_ensure(
 GLuint wlc_gles_external_texture_create(
         const WlcGlesExternalTextureContext& context) {
     if (context.setError == nullptr || context.checkError == nullptr) return 0;
+    glActiveTexture(GL_TEXTURE0);
     GLuint texture = 0;
     glGenTextures(1, &texture);
     if (texture == 0) {
