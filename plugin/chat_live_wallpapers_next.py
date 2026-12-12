@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """New Chat Live Wallpapers Consumer; graphics and media engines stay in ChatWallEngine."""
 import datetime
+import json
 import sys
 import threading
 import traceback
@@ -17,8 +18,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-diagnostics-build1"
-__build_marker__ = "20261212-live-chat-diagnostics-001"
+__version__ = "0.4.0-chat-assignments-build1"
+__build_marker__ = "20261212-live-chat-assignments-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -120,6 +121,107 @@ class ChatSessionRegistry(object):
             "active_dialog": self.active_dialog,
             "generation": self.generation,
             "known_fragments": len(self.fragments),
+        }
+
+
+class ChatAssignmentStore(object):
+    """Versioned global/per-dialog assignment persistence using BasePlugin settings."""
+    SCHEMA_VERSION = 1
+    OFF = "__off__"
+
+    def __init__(self, getter, setter, logger=None):
+        self._get = getter
+        self._set = setter
+        self._log = logger or (lambda message: None)
+        self._data = None
+
+    @staticmethod
+    def _dialog_key(dialog_id):
+        value = int(dialog_id)
+        if value == 0:
+            raise ValueError("dialog_id=0 is not a valid chat identity")
+        return str(value)
+
+    @classmethod
+    def _asset_key(cls, asset_id, allow_off=False):
+        if allow_off and asset_id == cls.OFF:
+            return cls.OFF
+        if asset_id is None:
+            return None
+        value = str(asset_id).strip()
+        if not value or len(value) > 512 or value == cls.OFF:
+            raise ValueError("asset_id must be a non-empty stable key of at most 512 characters")
+        return value
+
+    def load(self):
+        if self._data is not None:
+            return self._data
+        data = {"schema_version": self.SCHEMA_VERSION, "global": None, "chats": {}}
+        try:
+            raw = self._get() or ""
+            if raw:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ValueError("assignment root is not an object")
+                version = int(parsed.get("schema_version", 0))
+                if version != self.SCHEMA_VERSION:
+                    raise ValueError("unsupported assignment schema version: %s" % version)
+                global_key = self._asset_key(parsed.get("global"))
+                chats = parsed.get("chats", {})
+                if not isinstance(chats, dict):
+                    raise ValueError("assignment chats is not an object")
+                valid_chats = {}
+                for key, value in chats.items():
+                    try:
+                        dialog_key = self._dialog_key(key)
+                        asset_key = self._asset_key(value, allow_off=True)
+                        if asset_key is not None:
+                            valid_chats[dialog_key] = asset_key
+                    except Exception as error:
+                        self._log("AssignmentStore: skipped invalid chat entry %s: %s" % (key, error))
+                data = {"schema_version": self.SCHEMA_VERSION, "global": global_key, "chats": valid_chats}
+        except Exception as error:
+            self._log("AssignmentStore: stored data could not be loaded; using empty defaults: %s" % error)
+        self._data = data
+        return self._data
+
+    def _save(self):
+        data = self.load()
+        raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self._set(raw)
+
+    def set_global(self, asset_id):
+        self.load()["global"] = self._asset_key(asset_id)
+        self._save()
+
+    def set_chat(self, dialog_id, asset_id):
+        key = self._dialog_key(dialog_id)
+        value = self._asset_key(asset_id, allow_off=True)
+        if value is None:
+            raise ValueError("Use clear_chat() to remove a chat override")
+        self.load()["chats"][key] = value
+        self._save()
+
+    def clear_chat(self, dialog_id):
+        self.load()["chats"].pop(self._dialog_key(dialog_id), None)
+        self._save()
+
+    def get_chat_override(self, dialog_id):
+        return self.load()["chats"].get(self._dialog_key(dialog_id))
+
+    def resolve(self, dialog_id):
+        own = self.get_chat_override(dialog_id)
+        if own == self.OFF:
+            return None
+        return own if own is not None else self.load()["global"]
+
+    def snapshot(self):
+        data = self.load()
+        return {
+            "schema_version": data["schema_version"],
+            "has_global": data["global"] is not None,
+            "chat_overrides": len(data["chats"]),
+            "global": data["global"],
         }
 
 
@@ -238,6 +340,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.engine_status = "Engine ещё не проверен"
         self.log_buffer = DiagnosticLogBuffer(500)
         self.chat_registry = ChatSessionRegistry()
+        self.assignment_store = None
         self._hooks = []
         self._hook_status = {}
         self._unloading = False
@@ -335,6 +438,19 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def on_plugin_load(self):
         self._unloading = False
         self.ctx = ApplicationLoader.applicationContext
+        self.assignment_store = ChatAssignmentStore(
+            lambda: self.get_setting("assignments_v1", ""),
+            lambda raw: self.set_setting("assignments_v1", raw),
+            logger=self.log,
+        )
+        assignment_state = self.assignment_store.snapshot()
+        self.log(
+            "AssignmentStore ready: schema=%d global=%s chat_overrides=%d" % (
+                assignment_state["schema_version"],
+                assignment_state["has_global"],
+                assignment_state["chat_overrides"],
+            )
+        )
         self.refresh_engine_runtime()
         self._install_chat_hooks()
         self._seed_current_chat()
@@ -410,7 +526,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
     @staticmethod
     def _dialog_id(fragment):
-        return int(fragment.getDialogId())
+        dialog_id = int(fragment.getDialogId())
+        if dialog_id == 0:
+            raise ValueError("ChatActivity returned invalid dialog_id=0")
+        return dialog_id
 
     def _on_chat_lifecycle(self, event, param):
         if self._unloading:
@@ -434,8 +553,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
         state = self.chat_registry.snapshot()
         self.log(
-            "Chat lifecycle: event=%s fragment=%d active=%s generation=%d tracked=%d" % (
+            "Chat lifecycle: event=%s dialog=%d fragment=%d active=%s generation=%d tracked=%d" % (
                 event,
+                dialog_id,
                 fragment_key,
                 str(state["active_fragment"]),
                 state["generation"],
@@ -454,11 +574,32 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             self.log_exception("initial active chat detection", error)
 
+    def set_global_assignment(self, asset_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        self.assignment_store.set_global(asset_id)
+        self.log("Assignment changed: global=%s" % (str(asset_id) if asset_id else "none"))
+
+    def set_chat_assignment(self, dialog_id, asset_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        self.assignment_store.set_chat(dialog_id, asset_id)
+        self.log("Assignment changed: dialog=%d asset=%s" % (int(dialog_id), asset_id))
+
+    def clear_chat_assignment(self, dialog_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        self.assignment_store.clear_chat(dialog_id)
+        self.log("Assignment override cleared: dialog=%d" % int(dialog_id))
+
     def create_settings(self):
         state = self.chat_registry.snapshot()
+        assignment_state = self.assignment_store.snapshot() if self.assignment_store else {
+            "has_global": False, "chat_overrides": 0, "schema_version": 1
+        }
         active = "нет"
         if state["active_dialog"] is not None:
-            active = "да · fragment " + str(state["active_fragment"])
+            active = "dialog_id=" + str(state["active_dialog"])
         hook_summary = " · ".join(
             name + "=" + ("OK" if ready else "нет")
             for name, ready in sorted(self._hook_status.items())
@@ -480,6 +621,27 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 ),
             ),
             Divider(),
+            Header(text="Назначения обоев"),
+            Text(
+                text="Глобальное назначение: " + ("есть" if assignment_state["has_global"] else "не задано"),
+                subtext="Сохранено индивидуальных назначений: %d · схема %d"
+                % (assignment_state["chat_overrides"], assignment_state["schema_version"]),
+            ),
+            Text(
+                text="Активный диалог: " + active,
+                subtext=(
+                    "Назначение: " + (
+                        "выключено для этого чата"
+                        if state["active_dialog"] is not None
+                        and self.assignment_store.get_chat_override(state["active_dialog"]) == ChatAssignmentStore.OFF
+                        else "индивидуальное"
+                        if state["active_dialog"] is not None
+                        and self.assignment_store.get_chat_override(state["active_dialog"]) is not None
+                        else "глобальное по умолчанию"
+                    )
+                ),
+            ),
+            Divider(),
             Header(text="Диагностика и логи"),
             Text(
                 text="Показать журнал",
@@ -498,10 +660,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Text(text="Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Этап 2: наблюдение за жизненным циклом",
+                text="Этап 3: идентификация и хранение назначений",
                 subtext=(
-                    "Назначение обоев, декодирование и графические слои пока не включены. "
-                    "Consumer только отслеживает создание, открытие, паузу и уничтожение чатов."
+                    "Постоянные dialog_id и хранилище глобальных/индивидуальных назначений готовы. "
+                    "Выбор медиа, декодирование и графические слои будут подключены следующими этапами."
                 ),
             ),
         ]
@@ -510,6 +672,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._unloading = True
         self.chat_registry.clear()
         self.engine_runtime = None
+        self.assignment_store = None
         self.ctx = None
         self.log("Unloaded; lifecycle callbacks are inert and no Engine-owned resources were touched.")
 
