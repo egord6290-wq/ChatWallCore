@@ -448,7 +448,8 @@ def test_settings_action_callbacks(plugin_node) -> None:
     }
     factory = methods.get("_make_source_action_handler")
     rows = methods.get("_media_settings_rows")
-    if factory is None or rows is None:
+    settings = methods.get("create_settings")
+    if factory is None or rows is None or settings is None:
         raise SystemExit("Media settings callback factory/rows are missing")
     nested = [
         node for node in ast.walk(factory)
@@ -491,6 +492,22 @@ def test_settings_action_callbacks(plugin_node) -> None:
            for node in ast.walk(rows)):
         raise SystemExit("Settings must not create media-library rows or selectors")
 
+    passive_status = (
+        "Состояние общих обоев",
+        "Назначения отдельных чатов",
+        "Состояние интеграции",
+        "Последний открытый чат",
+        "Активный чат:",
+        "Графическое ядро ChatWallEngine",
+    )
+    full_settings = ast.unparse(settings)
+    for label in passive_status:
+        if label in rendered or label in full_settings:
+            raise SystemExit("Passive status-only settings entry must be removed: " + label)
+    for action in ("show_logs_dialog", "copy_logs_to_clipboard",
+                   "copy_compact_logs_to_clipboard", "clear_logs"):
+        if action not in full_settings:
+            raise SystemExit("Functional diagnostics action was removed: " + action)
 
 
 
