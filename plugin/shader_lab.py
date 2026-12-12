@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build24"
-__build_marker__ = "20261212-shader-lab-profile-probe-001"
+__version__ = "0.3.0-custom-shader-build25"
+__build_marker__ = "20261212-shader-lab-gles2-only-probe-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -696,6 +696,128 @@ class ShaderLabSession(object):
                 self.texture_benchmark_running = False
             if not completed:
                 self.log("GLES PROFILE PROBE INCOMPLETE: inspect the first ERROR above")
+
+    def run_gles2_only_profile_probe(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_gles2_only_profile_probe)
+
+    def _run_gles2_only_profile_probe(self):
+        if self.session_id <= 0 or self.surface is None or self.surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("GLES2-only Probe requires an attached TextureView Surface")
+
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_effect = self.effect
+        original_shader_was_registered = self.custom_shader_id > 0
+        completed = False
+        gles2_session_attached = False
+        self.log("GLES2-only Profile Probe started: forced_client_version=2 fallback=disabled")
+        try:
+            # Release every session-local resource before changing EGL contexts.
+            self._delete_texture_worker()
+            detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
+            if not detached:
+                raise RuntimeError("Unable to detach the automatic GLES session")
+            self.session_id = 0
+            self.surface_detached = True
+            self.log("GLES2-only Probe: automatic EGL session detached; renderer identity retained")
+
+            attached = int(self._future(
+                "attach_surface_gles2_diagnostic", Integer(self.renderer_id), self.surface))
+            if attached <= 0:
+                raise RuntimeError("Forced GLES2 EGL attach failed: " + self._read_last_error())
+            self.session_id = attached
+            self.surface_detached = False
+            gles2_session_attached = True
+            self.log("GLES2-only EGL session attached: session_id=%d requested_client_version=2" % attached)
+
+            self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+            if self.texture_id <= 0:
+                raise RuntimeError("GLES2 diagnostic source texture allocation failed")
+            uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                         Long(self.texture_id), self.bitmap))
+            if not uploaded:
+                raise RuntimeError("GLES2 diagnostic source texture upload failed: " + self._read_last_error())
+
+            self.custom_shader_gles2_source = _PROFILE_PROBE_GLES2_SOURCE
+            self.custom_shader_gles3_source = _PROFILE_PROBE_GLES3_SOURCE
+            self.custom_shader_amount = 1.0
+            with self.lock:
+                self.effect = "custom_shader"
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("GLES2 marker descriptor registration failed")
+
+            shader_id = int(self.custom_shader_id)
+            revision = int(self.custom_shader_revision)
+            before_execution = int(self.custom_shader_execution_count)
+            self._render()
+            execution_delta = int(self.custom_shader_execution_count) - before_execution
+            if execution_delta != 1:
+                raise RuntimeError("GLES2 marker execution count mismatch: expected=1 actual=%d" % execution_delta)
+            if self.custom_shader_target_id <= 0:
+                raise RuntimeError("GLES2 marker output target was not created")
+            if self.custom_shader_last_executed_amount is None or abs(
+                    float(self.custom_shader_last_executed_amount) - 1.0) > 0.0001:
+                raise RuntimeError("GLES2 marker parameter was not applied")
+            present = bool(self._future(
+                "has_custom_shader", Integer(self.renderer_id),
+                Long(shader_id), Integer(revision)))
+            if not present:
+                raise RuntimeError("GLES2 marker descriptor disappeared before release")
+
+            self.set_status("GLES2-only Probe · red expected")
+            time.sleep(2.5)
+            self.log("GLES2-ONLY PROFILE PROBE PASS: forced_client_version=2 shader_executions=1 "
+                     "descriptor=%d revision=%d marker=red expected fallback=disabled" %
+                     (shader_id, revision))
+            completed = True
+        finally:
+            try:
+                if self.session_id > 0:
+                    self._delete_texture_worker()
+                    detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
+                    if not detached:
+                        raise RuntimeError("GLES2 diagnostic EGL detach failed")
+                    self.session_id = 0
+                    self.surface_detached = True
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+
+                # Restore the normal automatic ES3-first path on the same renderer
+                # and Surface. All texture/shader handles are recreated per session.
+                if self.surface is not None and not self.closed:
+                    restored = int(self._future(
+                        "attach_surface", Integer(self.renderer_id), self.surface))
+                    if restored <= 0:
+                        raise RuntimeError("Automatic EGL session restoration failed: " + self._read_last_error())
+                    self.session_id = restored
+                    self.surface_detached = False
+                    self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+                    if self.texture_id <= 0:
+                        raise RuntimeError("Restored source texture allocation failed")
+                    uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                                 Long(self.texture_id), self.bitmap))
+                    if not uploaded:
+                        raise RuntimeError("Restored source texture upload failed")
+                    if original_effect == "custom_shader" or original_shader_was_registered:
+                        self._register_custom_shader_worker()
+                    self._render()
+                    self.log("GLES2-only Probe restoration PASS: automatic EGL session=%d renderer_identity_preserved=true" % restored)
+            except Exception as cleanup_error:
+                self.log("WARNING: GLES2-only Probe cleanup/restoration failed: " + str(cleanup_error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("GLES2-ONLY PROFILE PROBE INCOMPLETE: inspect the first ERROR above")
 
     def set_custom_shader_sources(self, gles2_source, gles3_source):
         source2 = str(gles2_source).strip()
@@ -3262,7 +3384,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         if int(runtime.get("api_version", 0)) != 1:
             raise RuntimeError("Неподдерживаемая версия Engine API")
         api = runtime.get("native_api")
-        required = ("create_renderer", "attach_surface", "create_texture", "create_render_target",
+        required = ("create_renderer", "attach_surface", "attach_surface_gles2_diagnostic", "create_texture", "create_render_target",
                     "upload_bitmap", "frame_begin", "draw_fit", "draw_texture_tint", "draw_channels",
                     "blur_texture", "execute_effects", "register_custom_shader", "has_custom_shader",
                     "unregister_custom_shader", "execute_custom_shader", "frame_end", "delete_texture",
@@ -3606,6 +3728,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
+            add_custom_button(custom_shader_actions_profile_probe, "GLES2-only Probe · forced red", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
