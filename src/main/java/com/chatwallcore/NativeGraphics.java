@@ -946,6 +946,51 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
+         * conversion target. Result: [sourceId, externalTextureName, outputTextureId].
+         * The external name is only for constructing android.graphics.SurfaceTexture.
+         */
+        public synchronized Future<long[]> createVideoSource(final int width, final int height) {
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096
+                    || (long) width * (long) height * 4L > 64L * 1024L * 1024L) {
+                throw new IllegalArgumentException("Video source dimensions exceed the 4096px / 64 MiB limit");
+            }
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    return sessionId == 0L ? null
+                            : NativeGraphics.nativeCreateVideoSource(sessionId, width, height);
+                }
+            });
+        }
+
+        /** Updates SurfaceTexture and copies its newest frame into the Engine RGBA target. */
+        public synchronized Future<Boolean> updateVideoSource(
+                final long sourceId, final Object surfaceTexture) {
+            if (sourceId == 0L || surfaceTexture == null) {
+                throw new IllegalArgumentException("Video source and SurfaceTexture are required");
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    return Boolean.valueOf(sessionId != 0L
+                            && NativeGraphics.nativeUpdateVideoSource(sessionId, sourceId, surfaceTexture));
+                }
+            });
+        }
+
+        /** Deletes the private OES source and its Engine-owned RGBA conversion target. */
+        public synchronized Future<Boolean> deleteVideoSource(final long sourceId) {
+            if (sourceId == 0L) throw new IllegalArgumentException("Video source handle must not be zero");
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId);
+                    return Boolean.valueOf(outputTexture != 0L
+                            && NativeGraphics.nativeDeleteTexture(sessionId, outputTexture));
+                }
+            });
+        }
+
         /** Creates an independently owned GPU texture and returns its opaque handle. */
         public synchronized Future<Long> createTexture() {
             return executor.submit(new Callable<Long>() {
@@ -1383,6 +1428,9 @@ public final class NativeGraphics {
     private static native boolean nativeRenderRgba(
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
+    private static native long[] nativeCreateVideoSource(long sessionId, int width, int height);
+    private static native boolean nativeUpdateVideoSource(long sessionId, long sourceId, Object surfaceTexture);
+    private static native long nativeDeleteVideoSource(long sessionId, long sourceId);
     private static native long nativeCreateTexture(long sessionId);
     private static native long[] nativeCreateTextures(long sessionId, int count);
     private static native long nativeRenderTargetCreate(long sessionId, int width, int height);
