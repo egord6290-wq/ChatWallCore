@@ -1072,16 +1072,18 @@ public final class NativeGraphics {
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() {
                     if (sessionId == 0L) return Boolean.FALSE;
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null) return Boolean.FALSE;
+                    try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
+                    catch (Throwable ignored) {}
                     long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId);
                     if (outputTexture == 0L
                             || !NativeGraphics.nativeDeleteTexture(sessionId, outputTexture)) return Boolean.FALSE;
-                    VideoSourceState state;
                     synchronized (videoSurfaceTextures) {
-                        state = videoSurfaceTextures.remove(Long.valueOf(sourceId));
-                    }
-                    if (state != null) {
-                        try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
-                        catch (Throwable ignored) {}
+                        videoSurfaceTextures.remove(Long.valueOf(sourceId));
                     }
                     return Boolean.TRUE;
                 }
