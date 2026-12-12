@@ -44,9 +44,9 @@ def main() -> None:
         "nativeUpdateVideoSource", "nativeDeleteVideoSource",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)",
-        "textureDrawRegionFit", "NativeGraphics.frameEnd", "videoSurfaceTextures.clear()")
+        "frameListener", "handler.getClass().getMethod(\"post\", runnableClass)", "videoSurfaceTextures.clear()")
     require(video,
-        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)",
+        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Object frameListener",
         "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source)",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(public_api,
