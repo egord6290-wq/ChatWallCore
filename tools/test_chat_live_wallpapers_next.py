@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.10-unsupported-format-toast-build1"',
-    '__build_marker__ = "20261213-unsupported-format-toast-001"',
+    '__version__ = "0.6.11-round-video-fullscreen-hide-build1"',
+    '__build_marker__ = "20261213-round-video-fullscreen-hide-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -60,7 +60,11 @@ REQUIRED_SOURCE = (
     "def clear_logs",
     "Отладка и логи",
     "class _ChatLifecycleHook(MethodHook):",
+    "class _PhotoViewerFullscreenHook(MethodHook):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
+    "def _install_photo_viewer_hooks",
+    "def _on_photo_viewer_fullscreen_state",
+    "def _set_fullscreen_video_active",
     "get_runtime_api",
     "api_version",
     "native_api",
@@ -651,7 +655,7 @@ def test_surface_host_contract(source):
         raise AssertionError("TextureView host is missing")
     methods = {node.name for node in host.body if isinstance(node, ast.FunctionDef)}
     required = {
-        "attach", "fit", "on_surface_available", "on_surface_size_changed",
+        "attach", "fit", "set_visible", "on_surface_available", "on_surface_size_changed",
         "on_surface_destroyed", "set_asset", "_attach_worker",
         "_refresh_worker", "_cleanup_worker", "close",
     }
@@ -661,6 +665,23 @@ def test_surface_host_contract(source):
         raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
     if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
         raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
+    visibility_method = next(
+        node for node in host.body
+        if isinstance(node, ast.FunctionDef) and node.name == "set_visible"
+    )
+    visibility_source = ast.get_source_segment(source, visibility_method) or ""
+    if ("run_on_ui_thread(apply_visibility)" not in visibility_source
+            or "box.setAlpha" not in visibility_source
+            or "_visible" not in visibility_source):
+        raise AssertionError("Wallpaper visibility must be changed on UI thread using alpha")
+    if any(token in visibility_source for token in ("detach_surface", "_cleanup_worker", "on_surface_destroyed")):
+        raise AssertionError("Fullscreen visibility must not detach or destroy the GPU Surface")
+    present_method = next(
+        node for node in host.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_present_locked"
+    )
+    if "_visible" not in (ast.get_source_segment(source, present_method) or ""):
+        raise AssertionError("Asynchronous frame presentation must preserve fullscreen visibility state")
     worker = next(
         node for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
@@ -695,6 +716,36 @@ def test_surface_host_contract(source):
         raise AssertionError("Unsupported decoded media formats must be classified before notification")
     if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
         raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
+
+
+def test_photo_viewer_fullscreen_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    hook = classes.get("_PhotoViewerFullscreenHook")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if hook is None or plugin is None:
+        raise AssertionError("PhotoViewer fullscreen hook integration is missing")
+    hook_methods = {node.name for node in hook.body if isinstance(node, ast.FunctionDef)}
+    if "after_hooked_method" not in hook_methods:
+        raise AssertionError("PhotoViewer state must be observed after Telegram transitions")
+    plugin_methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {"_install_photo_viewer_hooks", "_on_photo_viewer_fullscreen_state",
+                "_set_fullscreen_video_active"}
+    if not required.issubset(plugin_methods):
+        raise AssertionError("PhotoViewer fullscreen observer methods are incomplete")
+    install_source = ast.get_source_segment(source, plugin_methods["_install_photo_viewer_hooks"]) or ""
+    state_source = ast.get_source_segment(source, plugin_methods["_on_photo_viewer_fullscreen_state"]) or ""
+    active_source = ast.get_source_segment(source, plugin_methods["_set_fullscreen_video_active"]) or ""
+    for token in ("org.telegram.ui.PhotoViewer", "openPhoto", "closePhoto", "switchToPip",
+                  "PhotoViewerProvider", "self.hook_method(method, callback)"):
+        if token not in install_source:
+            raise AssertionError("PhotoViewer lifecycle hook contract is missing: " + token)
+    if "isOpenedFullScreenVideo()" not in state_source:
+        raise AssertionError("Fullscreen state must come from Telegram PhotoViewer's explicit API")
+    if "host.set_visible(not active)" not in active_source:
+        raise AssertionError("Fullscreen state must hide and restore wallpaper hosts")
+    if "_fullscreen_video_active" not in active_source:
+        raise AssertionError("Fullscreen visibility state must be retained for recreated hosts")
 
 
 def main() -> None:
@@ -747,6 +798,8 @@ def main() -> None:
     print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")
     test_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
+    test_photo_viewer_fullscreen_contract(source)
+    print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
     test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
