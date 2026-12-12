@@ -97,7 +97,8 @@ def main() -> None:
         "0.36.9-video-texture-bridge-build2",
         "0.44.10-video-texture-bridge-build3",
         "20261213-engine-video-texture-bridge-003",
-        "Быстрая проверка EGL (автозакрытие)")
+        "Быстрая проверка EGL (автозакрытие)",
+        "Расширенная GPU-регрессия (долгая)")
     require(native_workflow,
         "ChatWallNative-0.36.9-video-texture-bridge-build2",
         "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
