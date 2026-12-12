@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.8.1-lifecycle-soak-summary-build1"',
-    '__build_marker__ = "20261212-stress-lifecycle-soak-summary-001"',
+    '__version__ = "0.8.2-lifecycle-summary-label-build1"',
+    '__build_marker__ = "20261212-stress-lifecycle-summary-label-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -143,7 +143,7 @@ REQUIRED = (
     'Lifecycle + Texture Soak texture ledger:',
     'self.lifecycle_soak_summaries = []',
     'self.lifecycle_soak_summaries.append({',
-    'Lifecycle Soak run %d: %s',
+    '"%s run %d: %s" % (item["suite"], index, item["suite_status"])',
     'Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d',
     'Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s',
     'Suite cleanup errors: %d | Elapsed: %.2fs',
