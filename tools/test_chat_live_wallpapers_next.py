@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.0-static-image-import-build1"',
-    '__build_marker__ = "20261212-live-static-import-001"',
+    '__version__ = "0.6.1-static-picker-hook-build1"',
+    '__build_marker__ = "20261212-live-picker-hook-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -16,6 +16,9 @@ REQUIRED_SOURCE = (
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
     "def open_media_picker",
+    "def _find_activity_result_method",
+    "class _MediaPickerResultHook(MethodHook):",
+    "self.hook_method(method, callback)",
     "def _import_source_worker",
     "def _decode_static_bitmap",
     "ACTION_OPEN_DOCUMENT",
@@ -426,6 +429,8 @@ def main() -> None:
     args = parser.parse_args()
     source = args.source.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(args.source))
+    if "hook_private(" in source:
+        raise SystemExit("Consumer must use BasePlugin.hook_method, not hook_private")
 
     missing = [item for item in REQUIRED_SOURCE if item not in source]
     forbidden = [item for item in FORBIDDEN_SOURCE if item in source]
