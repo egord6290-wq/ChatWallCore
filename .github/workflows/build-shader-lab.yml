@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build41"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-lifecycle-race-stress-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build42"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-long-lifecycle-soak-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -118,6 +118,10 @@ jobs:
           assert 'COMBINED TEXTUREVIEW RECOVERY PASS:' in plugin
           assert 'COMBINED DIALOG SHUTDOWN PASS:' in plugin
           assert 'DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS:' in plugin
+          assert 'def run_long_lifecycle_soak_test(self):' in plugin
+          assert 'LONG LIFECYCLE SOAK PASS:' in plugin
+          assert 'LONG LIFECYCLE STEADY RENDER PASS:' in plugin
+          assert 'Long Lifecycle Soak · 10 окон × 3 Surface recovery' in plugin
           assert 'def run_lifecycle_race_stress_test(self):' in plugin
           assert 'def _run_lifecycle_race_stress_worker(self):' in plugin
           assert 'class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):' in plugin
@@ -300,7 +304,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build41
+          name: ChatWallShaderLab-0.3.0-custom-shader-build42
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
