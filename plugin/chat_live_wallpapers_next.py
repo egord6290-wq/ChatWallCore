@@ -2332,14 +2332,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 ViewGroup = jclass("android.view.ViewGroup")
                 View = jclass("android.view.View")
                 LayoutParams = jclass("android.view.ViewGroup$LayoutParams")
-                detach = ViewGroup.class_.getDeclaredMethod(
-                    "detachViewFromParent", jarray(jclass("java.lang.Class"), [View.class_])
-                )
-                attach = ViewGroup.class_.getDeclaredMethod(
-                    "attachViewToParent",
-                    jarray(jclass("java.lang.Class"), [
-                        View.class_, jclass("java.lang.Integer").TYPE, LayoutParams.class_
-                    ])
+                detach = ViewGroup.getDeclaredMethod("detachViewFromParent", View)
+                attach = ViewGroup.getDeclaredMethod(
+                    "attachViewToParent", View, jclass("java.lang.Integer").TYPE, LayoutParams
                 )
                 detach.setAccessible(True)
                 attach.setAccessible(True)
