@@ -181,3 +181,10 @@ Consumer 0.6.4 registers a native ExteraGram CHAT_ACTION_MENU item labelled “�
 Newly imported media is automatically persisted as the selected source. This removes the prior requirement to reopen the selector before shared settings actions can use it. The settings UI remains staged around implemented Consumer capabilities; dim/matte/blur/glass controls are not exposed as functional controls until their Engine presentation path exists.
 
 Host/package CI now asserts the native chat menu registration, chat action menu entry points and per-chat import action. Real-device verification is still required for the ExteraGram menu item visibility, Android picker return callback, direct per-chat assignment and assignment persistence. This stage still does not display wallpaper: GPU upload and visible rendering remain outstanding.
+
+
+## 14. Consumer 0.6.5 — SAF callback deduplication and settings layout
+
+Consumer 0.6.5 deduplicates repeated Android SAF result callbacks by request code, result code and content URI inside a short monotonic-time window. The duplicate check runs under the import lock and before consuming the pending assignment target, allocating a source ID or starting a worker. The same URI remains eligible for import after the window expires. Host tests cover repeated, different, expired and non-monotonic timestamps.
+
+The settings screen is reorganized into familiar legacy-style sections: global wallpapers, individual chat wallpapers, media library, Engine integration and diagnostics. It preserves the single selected-media selector and shared actions; it does not create per-image buttons. Per-chat assignment remains available from the chat three-dot menu. Controls for dim, matte, blur and glass are intentionally not shown as functional settings until their Engine presentation path is implemented. No legacy implementation, Engine, Native Core or Shader Lab code is changed.
