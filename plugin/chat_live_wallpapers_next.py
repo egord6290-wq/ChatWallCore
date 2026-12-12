@@ -721,17 +721,32 @@ _SourcePickerClickIface = jclass("android.content.DialogInterface$OnClickListene
 class _SourcePickerDialogClick(dynamic_proxy(_SourcePickerClickIface)):
     """Keeps a typed Android list-dialog callback alive while the picker is shown."""
 
-    def __init__(self, plugin, source_ids):
+    def __init__(self, plugin, source_ids, assignment_target=None):
         super().__init__()
         self.plugin = plugin
         self.source_ids = list(source_ids)
+        self.assignment_target = assignment_target
 
     def onClick(self, dialog, which):
         try:
             index = int(which)
             if index < 0 or index >= len(self.source_ids):
                 return
-            self.plugin._select_media_source(self.source_ids[index])
+            source_id = self.source_ids[index]
+            if not self.plugin._select_media_source(source_id):
+                return
+            if self.assignment_target == "global":
+                self.plugin.set_global_assignment(source_id)
+                message = "Обои назначены для всех чатов"
+            elif self.assignment_target is not None:
+                self.plugin.set_chat_assignment(int(self.assignment_target), source_id)
+                message = "Обои назначены для этого чата"
+            else:
+                return
+            jclass("android.widget.Toast").makeText(self.plugin.ctx, message, 0).show()
+            self.plugin.log("Chat menu assignment applied: target=%s source=%s" % (
+                str(self.assignment_target), str(source_id)
+            ))
         except Exception as error:
             self.plugin.log_exception("media source selection callback", error)
 
@@ -750,6 +765,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.asset_client = None
         self.source_catalog = None
         self._source_picker_callback = None
+        self._chat_menu_item = None
+        self._chat_menu_registered = False
         self._picker_hooked_classes = set()
         self._picker_hooks = []
         self._import_generation = 0
@@ -878,6 +895,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         )
         self.refresh_engine_runtime()
         self._install_chat_hooks()
+        self._register_chat_menu_item()
         self._seed_current_chat()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
 
@@ -1086,7 +1104,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return
         try:
             self.source_catalog.add(record)
-            self.log("Media source imported: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
+            # Newly imported media becomes the current selection so the shared
+            # settings actions work immediately without reopening the selector.
+            self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+            self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
                 record["source_id"], record["display_name"], record["mime_type"],
                 record["size_bytes"], record["width"], record["height"],
             ))
@@ -1448,7 +1469,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             pass
         return True
 
-    def _show_media_source_selector(self):
+    def _show_media_source_selector(self, assignment_target=None):
         sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
         if not sources:
             self.log("Media source selector opened with an empty catalog")
@@ -1482,14 +1503,171 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 source_ids = [source["source_id"] for source in sources]
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
                 builder.setTitle("Выбрать изображение")
-                callback = _SourcePickerDialogClick(self, source_ids)
+                builder.setTitle(
+                    "Выбрать общие обои" if assignment_target == "global"
+                    else "Выбрать обои для чата" if assignment_target is not None
+                    else "Выбрать изображение"
+                )
+                callback = _SourcePickerDialogClick(self, source_ids, assignment_target)
                 self._source_picker_callback = callback
                 builder.setItems(jarray(jclass("java.lang.String"))(labels), callback)
                 builder.setNegativeButton("Отмена", None)
                 builder.show()
-                self.log("Media source selector shown: sources=%d" % len(sources))
+                self.log("Media source selector shown: sources=%d target=%s" % (
+                    len(sources), str(assignment_target)
+                ))
             except Exception as error:
                 self.log_exception("show media source selector failed", error)
+        run_on_ui_thread(show)
+
+    def _current_chat_dialog_id(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is not None and str(fragment.getClass().getSimpleName()) == "ChatActivity":
+                dialog_id = int(fragment.getDialogId())
+                return dialog_id if dialog_id != 0 else None
+        except Exception as error:
+            self.log("Current chat lookup failed: " + str(error))
+        state = self.chat_registry.snapshot()
+        return state["active_dialog"] if state["active_dialog"] is not None else state["last_dialog"]
+
+    def _register_chat_menu_item(self):
+        """Expose the Consumer in Telegram's native per-chat three-dot action menu."""
+        try:
+            from base_plugin import MenuItemData, MenuItemType
+
+            def on_click(context):
+                dialog_id = None
+                try:
+                    if isinstance(context, dict) and context.get("dialog_id") is not None:
+                        dialog_id = int(context.get("dialog_id"))
+                except Exception:
+                    dialog_id = None
+                if dialog_id is None:
+                    dialog_id = self._current_chat_dialog_id()
+                if dialog_id is None or int(dialog_id) == 0:
+                    self.log("Chat action menu clicked without a resolvable dialog ID")
+                    return
+                run_on_ui_thread(lambda: self.open_chat_menu(int(dialog_id)))
+
+            try:
+                item = MenuItemData(
+                    menu_type=MenuItemType.CHAT_ACTION_MENU,
+                    text="Живые обои",
+                    on_click=on_click,
+                    item_id="chat_live_wallpapers_next_menu",
+                    icon="msg_photos",
+                )
+            except TypeError:
+                item = MenuItemData(
+                    menu_type=MenuItemType.CHAT_ACTION_MENU,
+                    text="Живые обои",
+                    on_click=on_click,
+                )
+            self._chat_menu_item = item
+            self.add_menu_item(item)
+            self._chat_menu_registered = True
+            self.log("Chat action menu item registered: Живые обои")
+            return True
+        except Exception as error:
+            self._chat_menu_registered = False
+            self.log_exception("chat action menu registration failed", error)
+            return False
+
+    def _dialog_title(self, dialog_id):
+        try:
+            user_config = jclass("org.telegram.messenger.UserConfig")
+            messages_controller = jclass("org.telegram.messenger.MessagesController")
+            controller = messages_controller.getInstance(user_config.selectedAccount)
+            if int(dialog_id) > 0:
+                user = controller.getUser(jclass("java.lang.Long").valueOf(int(dialog_id)))
+                if user is not None:
+                    name = ((str(user.first_name or "")) + " " + (str(user.last_name or ""))).strip()
+                    if name:
+                        return name
+            else:
+                chat = controller.getChat(jclass("java.lang.Long").valueOf(-int(dialog_id)))
+                if chat is not None and chat.title:
+                    return str(chat.title)
+        except Exception:
+            pass
+        return "ID " + str(int(dialog_id))
+
+    def open_chat_menu(self, dialog_id):
+        dialog_id = int(dialog_id)
+        if dialog_id == 0:
+            self.log("Refusing to open chat wallpaper menu for dialog_id=0")
+            return
+        override = self.assignment_store.get_chat_override(dialog_id)
+        effective = self.assignment_store.resolve(dialog_id)
+        source = self.source_catalog.get(effective) if effective and self.source_catalog is not None else None
+        if override == ChatAssignmentStore.OFF:
+            state = "отключены"
+        elif override is not None:
+            state = "индивидуальные"
+        elif effective is not None:
+            state = "общие"
+        else:
+            state = "не заданы"
+        title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
+        items = []
+        if self.source_catalog is not None and self.source_catalog.list_sources():
+            items.append(("🎨 Выбрать обои для этого чата", lambda d=dialog_id: self._show_media_source_selector(d)))
+            items.append(("🌐 Выбрать общие обои", lambda: self._show_media_source_selector("global")))
+        else:
+            items.append(("Импортируй PNG/JPEG в настройках плагина", lambda: None))
+        if override is not None:
+            items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
+        if override != ChatAssignmentStore.OFF:
+            items.append(("🚫 Отключить обои в этом чате", lambda d=dialog_id: self._disable_chat_from_menu(d)))
+        else:
+            items.append(("▶️ Включить наследование общих обоев", lambda d=dialog_id: self._clear_chat_from_menu(d)))
+        if source is not None:
+            items.append(("Сейчас: " + str(source["display_name"]), lambda: None))
+        self._show_action_menu(title, items)
+
+    def _clear_chat_from_menu(self, dialog_id):
+        self.clear_chat_assignment(dialog_id)
+        jclass("android.widget.Toast").makeText(self.ctx, "Чат использует общие обои", 0).show()
+
+    def _disable_chat_from_menu(self, dialog_id):
+        self.assignment_store.set_chat(dialog_id, ChatAssignmentStore.OFF)
+        self.log("Assignment changed from chat menu: dialog=%d state=off" % int(dialog_id))
+        jclass("android.widget.Toast").makeText(self.ctx, "Обои отключены в этом чате", 0).show()
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id) and self.asset_client is not None:
+            self.asset_client.remove(dialog_id)
+
+    def _show_action_menu(self, title, items):
+        def show():
+            try:
+                fragment = get_last_fragment()
+                activity = fragment.getParentActivity() if fragment is not None else None
+                if activity is None:
+                    activity = jclass("org.telegram.ui.LaunchActivity").instance
+                if activity is None:
+                    raise RuntimeError("Не удалось получить Activity для меню обоев")
+                labels = [label for label, callback in items]
+                callbacks = [callback for label, callback in items]
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle(title)
+                callback = _SourcePickerDialogClick(self, [], None)
+                # Keep the Java listener strongly referenced for the lifetime of the dialog.
+                listener_iface = jclass("android.content.DialogInterface$OnClickListener")
+                class MenuClick(dynamic_proxy(listener_iface)):
+                    def __init__(self, actions):
+                        super().__init__()
+                        self.actions = actions
+                    def onClick(self, dialog, which):
+                        index = int(which)
+                        if 0 <= index < len(self.actions):
+                            self.actions[index]()
+                self._chat_menu_callback = MenuClick(callbacks)
+                builder.setItems(jarray(jclass("java.lang.String"))(labels), self._chat_menu_callback)
+                builder.setNegativeButton("Отмена", None)
+                builder.show()
+                self.log("Chat wallpaper menu shown: entries=%d" % len(items))
+            except Exception as error:
+                self.log_exception("chat wallpaper menu display failed", error)
         run_on_ui_thread(show)
 
     def _assign_selected_globally(self):
@@ -1734,6 +1912,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.assignment_store = None
         self.source_catalog = None
         self._source_picker_callback = None
+        self._chat_menu_item = None
+        self._chat_menu_callback = None
+        self._chat_menu_registered = False
         self._picker_hooked_classes.clear()
         self._picker_hooks[:] = []
         self.ctx = None
