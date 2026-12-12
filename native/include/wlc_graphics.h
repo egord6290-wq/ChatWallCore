@@ -44,10 +44,9 @@ WLC_GRAPHICS_API WlcVideoSourceId wlc_graphics_video_source_create(
 WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
         WlcSessionId session_id, WlcVideoSourceId source_id,
         WlcVideoFrameUpdateCallback update_callback, void* user_data);
-/** Deletes the private OES source and returns its ordinary RGBA output texture for caller-side release. */
+/** Deletes the private OES source and its ordinary RGBA output render target. */
 WLC_GRAPHICS_API bool wlc_graphics_video_source_delete(
-        WlcSessionId session_id, WlcVideoSourceId source_id,
-        WlcTextureId* output_texture_id);
+        WlcSessionId session_id, WlcVideoSourceId source_id);
 /** Render targets are pooled on deletion (up to 4 entries / 32 MiB per session); exact-size targets are reused. Pool memory counts toward the 128 MiB session budget. */
 /** Begins drawing into a render target inside an active frame; nesting is limited to four levels. */
 WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(WlcSessionId session_id, WlcTextureId target_id, float red, float green, float blue, float alpha);
