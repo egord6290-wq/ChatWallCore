@@ -128,3 +128,8 @@ The production `wlc_graphics_attach_window` path remains automatic: it prefers a
 Forced mode selects an ES2-capable EGL config and creates an ES2 context directly. It does not probe ES3 and must fail explicitly if the ES2 config or context cannot be created; it must never silently fall back to ES3. EGL display, context, window surface, and native-window references continue to be owned and released by the existing platform/session lifecycle.
 
 The diagnostic consumer must detach its current session and release all session-local GPU handles before switching profiles. After the forced GLES2 session is detached, the consumer may reattach the same renderer and Surface through the unchanged automatic path. Texture, render-target, and shader handles are context/session-local and must be recreated after each attach. No EGL handles or Android window types are exposed through the public C API or passed across the DEX/JNI boundary.
+
+
+## Platform context diagnostics
+
+The private `WlcGraphicsPlatform` contract may expose an optional `get_diagnostics` callback. Graphics Core invokes it only after the platform has made its context current, then appends the returned snapshot to the existing internal renderer-context diagnostics. The Android EGL adapter reports the requested client version, `eglQueryContext(EGL_CONTEXT_CLIENT_VERSION)`, current display/context/draw/read-surface identity, EGL vendor/version/extensions, selected config ID/renderable type/native visual ID, and native-window dimensions/format before and after the existing buffer-geometry operation. This is diagnostic-only: automatic production context selection and the forced-ES2 diagnostic attach policy are unchanged.
