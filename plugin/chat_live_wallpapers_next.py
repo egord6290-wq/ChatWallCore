@@ -18,8 +18,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.0-engine-asset-cache-build1"
-__build_marker__ = "20261212-live-asset-pipeline-001"
+__version__ = "0.5.1-engine-asset-cache-build2"
+__build_marker__ = "20261212-live-asset-pipeline-002"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -372,13 +372,13 @@ class EngineAssetCacheClient(object):
         if binding is None or binding["lease"] is None:
             return True
         lease = binding["lease"]
-        binding["lease"] = None
         released = bool(self._invoke(
             "deactivate",
             self._String(binding["chat_key"]),
             self._Long(binding["generation"]),
             self._Long(lease),
         ))
+        binding["lease"] = None
         if not released:
             self._log("Asset cache lease was already stale: dialog=%d generation=%d lease=%d" % (
                 dialog_id, binding["generation"], lease
@@ -390,7 +390,14 @@ class EngineAssetCacheClient(object):
         binding = self._bindings.get(dialog_id)
         if binding is None:
             return False
-        self.release(dialog_id)
+        try:
+            self.release(dialog_id)
+        except Exception as error:
+            # remove_assignment also clears Engine-side active leases; do not leak
+            # this Consumer's assignment if a separate deactivate call fails.
+            self._log("Asset cache lease release warning before removal: dialog=%d error=%s" % (
+                dialog_id, error
+            ))
         self._invoke("remove_assignment", self._String(binding["chat_key"]))
         self._bindings.pop(dialog_id, None)
         self._callables.pop((
@@ -918,7 +925,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.engine_runtime = None
         self.assignment_store = None
         self.ctx = None
-        self.log("Unloaded; lifecycle callbacks are inert and no Engine-owned resources were touched.")
+        self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 
 
 __all__ = ["ChatLiveWallpapersNextPlugin"]
