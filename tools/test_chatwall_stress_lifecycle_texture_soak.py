@@ -44,14 +44,36 @@ def main() -> None:
         "texture_totals[key] += stats[key]", "cleanup_errors_at_start",
         'texture_totals["created"] != texture_totals["deleted"]',
         "Lifecycle + Texture Soak texture ledger:",
+        "completed_rounds = 0", "self.lifecycle_soak_summaries.append({",
+        '"rounds_completed": completed_rounds', '"surface_rebinds": completed_rebinds',
+        '"renderer_recreations": completed_renderer_restarts', '"visual_checks": visual_checks',
+        '"textures_created": texture_totals["created"]', '"texture_uploads": texture_totals["uploads"]',
+        '"texture_draws": texture_totals["draws"]', '"textures_deleted": texture_totals["deleted"]',
+        '"cleanup_errors": max(0, len(self.cleanup_errors) - cleanup_errors_at_start)',
+        '"elapsed_seconds": max(0.0, time.time() - self.lifecycle_soak_started_at)',
+        "Lifecycle Soak run %d: %s", "Ledger: %s", "Suite cleanup errors: %d | Elapsed: %.2fs",
         "_LIFECYCLE_SOAK_MAX_DURATION_SECONDS",
     ):
         assert token in runner, "combined soak contract missing: " + token
+    runner_ast = methods["_run_lifecycle_soak"]
+    summary_append_in_finally = any(
+        isinstance(node, ast.Try) and any(
+            isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+            and call.func.attr == "append"
+            and isinstance(call.func.value, ast.Attribute)
+            and call.func.value.attr == "lifecycle_soak_summaries"
+            for statement in node.finalbody for call in ast.walk(statement)
+        )
+        for node in ast.walk(runner_ast)
+    )
+    assert summary_append_in_finally, "partial lifecycle results must be retained from finally"
+    assert "session.lifecycle_soak_summaries" in source
+    assert '"texture_ledger_balanced": texture_totals["created"] == texture_totals["deleted"]' in runner
     texture = ast.get_source_segment(source, methods["_run_texture_stress"])
     for token in ("nested=False", '"created": created_total', '"uploads": uploads_total',
                   '"draws": draws_total', '"deleted": deleted_total', "delete_texture"):
         assert token in texture, "texture accounting contract missing: " + token
-    print("Combined Lifecycle + Texture Soak guards PASS: 12 rounds, 24 visual attach checks with up to two verified redraw retries, texture upload/draw/delete accounting, bounded deadline, and cleanup error detection.")
+    print("Combined Lifecycle + Texture Soak guards PASS: 12 rounds, 24 visual attach checks with up to two verified redraw retries, per-run quick summary (including partial failures), texture ledger, bounded deadline, and cleanup error detection.")
 
 
 if __name__ == "__main__":
