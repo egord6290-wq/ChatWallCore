@@ -147,6 +147,12 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
         }
     }
 
+    backend->config = config;
+    backend->requested_gles_version = requested_gles_version;
+    backend->window_width_before_geometry = ANativeWindow_getWidth(backend->window);
+    backend->window_height_before_geometry = ANativeWindow_getHeight(backend->window);
+    backend->window_format_before_geometry = ANativeWindow_getFormat(backend->window);
+
     EGLint native_visual_id = 0;
     if (eglGetConfigAttrib(backend->display, config, EGL_NATIVE_VISUAL_ID,
                            &native_visual_id) != EGL_TRUE) {
@@ -163,6 +169,10 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
         wlc_egl_backend_destroy(backend);
         return false;
     }
+
+    backend->window_width_after_geometry = ANativeWindow_getWidth(backend->window);
+    backend->window_height_after_geometry = ANativeWindow_getHeight(backend->window);
+    backend->window_format_after_geometry = ANativeWindow_getFormat(backend->window);
 
     backend->surface = eglCreateWindowSurface(
         backend->display, config, backend->window, nullptr);
@@ -231,6 +241,49 @@ int32_t wlc_egl_backend_width(const WlcEglBackend* backend) {
 int32_t wlc_egl_backend_height(const WlcEglBackend* backend) {
     return backend == nullptr || backend->window == nullptr
             ? 0 : ANativeWindow_getHeight(backend->window);
+}
+
+bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
+                                     char* output, uint32_t capacity) {
+    if (backend == nullptr || output == nullptr || capacity == 0
+            || backend->display == EGL_NO_DISPLAY
+            || backend->context == EGL_NO_CONTEXT || backend->config == nullptr) return false;
+
+    EGLint clientVersion = -1;
+    EGLint queryError = EGL_SUCCESS;
+    if (eglQueryContext(backend->display, backend->context,
+                        EGL_CONTEXT_CLIENT_VERSION, &clientVersion) != EGL_TRUE) {
+        queryError = eglGetError();
+    }
+    EGLint configId = -1, renderableType = -1, nativeVisualId = -1;
+    const bool configIdOk = eglGetConfigAttrib(backend->display, backend->config,
+            EGL_CONFIG_ID, &configId) == EGL_TRUE;
+    const bool renderableOk = eglGetConfigAttrib(backend->display, backend->config,
+            EGL_RENDERABLE_TYPE, &renderableType) == EGL_TRUE;
+    const bool visualOk = eglGetConfigAttrib(backend->display, backend->config,
+            EGL_NATIVE_VISUAL_ID, &nativeVisualId) == EGL_TRUE;
+    const char* vendor = eglQueryString(backend->display, EGL_VENDOR);
+    const char* eglVersion = eglQueryString(backend->display, EGL_VERSION);
+    const char* extensions = eglQueryString(backend->display, EGL_EXTENSIONS);
+    std::snprintf(output, capacity,
+            "EGL_REQUESTED_CLIENT_VERSION=%d; EGL_CONTEXT_CLIENT_VERSION=%d; "
+            "EGL_QUERY_ERROR=0x%04x; EGL_VENDOR=%s; EGL_VERSION=%s; "
+            "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s); "
+            "EGL_NATIVE_VISUAL_ID=%d(%s); EGL_EXTENSIONS=%s; "
+            "WINDOW_BEFORE_GEOMETRY=%dx%d format=%d; "
+            "WINDOW_AFTER_GEOMETRY=%dx%d format=%d",
+            backend->requested_gles_version, clientVersion,
+            static_cast<unsigned int>(queryError),
+            vendor == nullptr ? "unavailable" : vendor,
+            eglVersion == nullptr ? "unavailable" : eglVersion,
+            configId, configIdOk ? "ok" : "query_failed",
+            static_cast<unsigned int>(renderableType), renderableOk ? "ok" : "query_failed",
+            nativeVisualId, visualOk ? "ok" : "query_failed",
+            extensions == nullptr ? "unavailable" : extensions,
+            backend->window_width_before_geometry, backend->window_height_before_geometry,
+            backend->window_format_before_geometry, backend->window_width_after_geometry,
+            backend->window_height_after_geometry, backend->window_format_after_geometry);
+    return true;
 }
 
 EGLint wlc_egl_backend_take_error(WlcEglBackend* backend,
