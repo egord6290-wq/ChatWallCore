@@ -2,11 +2,13 @@
 """New Chat Live Wallpapers Consumer; graphics and media engines stay in ChatWallEngine."""
 import datetime
 import json
+import os
 import sys
+import uuid
 import threading
 import traceback
 
-from java import jclass
+from java import jclass, dynamic_proxy
 from base_plugin import BasePlugin, MethodHook
 from client_utils import get_last_fragment
 from org.telegram.messenger import ApplicationLoader
@@ -14,12 +16,38 @@ from ui.settings import Divider, Header, Text
 from android_utils import run_on_ui_thread
 
 
+MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
+MAX_DECODE_DIMENSION = 4096
+SOURCE_PICKER_REQUEST = 0xC7A1
+
+
+def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
+                               max_bytes=MAX_DECODED_BITMAP_BYTES):
+    width = int(width)
+    height = int(height)
+    max_dimension = int(max_dimension)
+    max_bytes = int(max_bytes)
+    if width <= 0 or height <= 0 or max_dimension <= 0 or max_bytes < 4:
+        raise ValueError("Invalid image bounds or decode budget")
+    sample = 1
+    while True:
+        decoded_width = (width + sample - 1) // sample
+        decoded_height = (height + sample - 1) // sample
+        if (decoded_width <= max_dimension and decoded_height <= max_dimension
+                and decoded_width * decoded_height * 4 <= max_bytes):
+            return sample
+        sample *= 2
+        if sample > (1 << 30):
+            raise ValueError("Image dimensions exceed supported decode bounds")
+
+
 __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.5.1-engine-asset-cache-build2"
-__build_marker__ = "20261212-live-asset-pipeline-002"
+__version__ = "0.6.0-static-image-import-build1"
+__build_marker__ = "20261212-live-static-import-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -215,6 +243,13 @@ class ChatAssignmentStore(object):
             return None
         return own if own is not None else self.load()["global"]
 
+    def is_referenced(self, asset_id):
+        value = self._asset_key(asset_id)
+        if value is None:
+            return False
+        data = self.load()
+        return data["global"] == value or value in data["chats"].values()
+
     def snapshot(self):
         data = self.load()
         return {
@@ -223,6 +258,126 @@ class ChatAssignmentStore(object):
             "chat_overrides": len(data["chats"]),
             "global": data["global"],
         }
+
+
+class MediaSourceCatalog(object):
+    """Persistent catalog of app-private imported static PNG/JPEG sources."""
+    SCHEMA_VERSION = 1
+    MAX_SOURCES = 128
+    MAX_SOURCE_BYTES = 64 * 1024 * 1024
+    ALLOWED_MIME = ("image/png", "image/jpeg")
+    ROOT = "chat_live_wallpapers_next/sources/"
+
+    def __init__(self, getter, setter, logger=None):
+        self._get = getter
+        self._set = setter
+        self._log = logger or (lambda message: None)
+        self._data = None
+
+    @classmethod
+    def _validate(cls, record):
+        if not isinstance(record, dict):
+            raise ValueError("source record is not an object")
+        source_id = str(record.get("source_id", "")).strip().lower()
+        if len(source_id) != 32 or any(ch not in "0123456789abcdef" for ch in source_id):
+            raise ValueError("source_id must be a 32-character hexadecimal ID")
+        relative_path = str(record.get("relative_path", "")).replace("\\", "/")
+        parts = relative_path.split("/")
+        if (not relative_path.startswith(cls.ROOT) or ".." in parts
+                or len(parts) != 3 or not parts[-1].startswith(source_id + ".")):
+            raise ValueError("source path is outside the private media catalog")
+        mime_type = str(record.get("mime_type", "")).lower()
+        if mime_type not in cls.ALLOWED_MIME:
+            raise ValueError("unsupported static image MIME type: " + mime_type)
+        size_bytes = int(record.get("size_bytes", 0))
+        width = int(record.get("width", 0))
+        height = int(record.get("height", 0))
+        if size_bytes <= 0 or size_bytes > cls.MAX_SOURCE_BYTES:
+            raise ValueError("source file size is outside the import limit")
+        if width <= 0 or height <= 0 or width > 32768 or height > 32768:
+            raise ValueError("source image dimensions are invalid or excessive")
+        display_name = str(record.get("display_name", "Imported image")).replace("\\", "/").split("/")[-1][:128]
+        return {
+            "source_id": source_id,
+            "relative_path": relative_path,
+            "mime_type": mime_type,
+            "display_name": display_name or "Imported image",
+            "size_bytes": size_bytes,
+            "width": width,
+            "height": height,
+            "created_at": str(record.get("created_at", ""))[:64],
+        }
+
+    def load(self):
+        if self._data is not None:
+            return self._data
+        data = {"schema_version": self.SCHEMA_VERSION, "sources": []}
+        try:
+            raw = self._get() or ""
+            if raw:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ValueError("catalog root is not an object")
+                if int(parsed.get("schema_version", 0)) != self.SCHEMA_VERSION:
+                    raise ValueError("unsupported media catalog schema")
+                records = parsed.get("sources", [])
+                if not isinstance(records, list):
+                    raise ValueError("catalog sources is not a list")
+                valid = []
+                seen = set()
+                for item in records:
+                    try:
+                        record = self._validate(item)
+                        if record["source_id"] in seen:
+                            continue
+                        seen.add(record["source_id"])
+                        valid.append(record)
+                    except Exception as error:
+                        self._log("MediaSourceCatalog: skipped invalid source: %s" % error)
+                data = {"schema_version": self.SCHEMA_VERSION, "sources": valid[:self.MAX_SOURCES]}
+        except Exception as error:
+            self._log("MediaSourceCatalog: stored data could not be loaded; using empty defaults: %s" % error)
+        self._data = data
+        return self._data
+
+    def _save(self):
+        data = self.load()
+        self._set(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+    def add(self, record):
+        value = self._validate(record)
+        data = self.load()
+        if any(item["source_id"] == value["source_id"] for item in data["sources"]):
+            raise ValueError("source_id already exists")
+        if len(data["sources"]) >= self.MAX_SOURCES:
+            raise ValueError("media catalog capacity reached")
+        data["sources"].append(value)
+        self._save()
+        return dict(value)
+
+    def get(self, source_id):
+        key = str(source_id)
+        for record in self.load()["sources"]:
+            if record["source_id"] == key:
+                return dict(record)
+        return None
+
+    def list_sources(self):
+        return [dict(item) for item in self.load()["sources"]]
+
+    def remove(self, source_id):
+        data = self.load()
+        key = str(source_id)
+        for index, record in enumerate(data["sources"]):
+            if record["source_id"] == key:
+                removed = data["sources"].pop(index)
+                self._save()
+                return dict(removed)
+        return None
+
+    def snapshot(self):
+        data = self.load()
+        return {"schema_version": data["schema_version"], "source_count": len(data["sources"])}
 
 
 
