@@ -1196,6 +1196,16 @@ public final class NativeGraphics {
             });
         }
 
+        /** Returns the GL context strings captured during session initialization. */
+        public synchronized Future<String> getGlesContextInfo() {
+            return executor.submit(new Callable<String>() {
+                @Override public String call() {
+                    return sessionId == 0L ? "unavailable"
+                            : NativeGraphics.nativeGetGlesContextInfo(sessionId);
+                }
+            });
+        }
+
         /**
          * Recreates a lost EGL session against the still-valid Android Surface.
          * All old GPU handles become invalid; callers must recreate and re-upload them.
@@ -1364,6 +1374,7 @@ public final class NativeGraphics {
     private static native String nativeGetLastError();
     private static native int nativeGetActiveSessionCount();
     private static native int nativeGetSessionState(long sessionId);
+    private static native String nativeGetGlesContextInfo(long sessionId);
     private static native long nativeAttachSurface(Object surface);
     private static native long nativeAttachSurfaceGles2Diagnostic(Object surface);
     private static native boolean nativeRenderTestFrame(
