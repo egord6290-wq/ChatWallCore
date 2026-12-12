@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build25"
-__build_marker__ = "20261212-shader-lab-gles2-only-probe-001"
+__version__ = "0.3.0-custom-shader-build26"
+__build_marker__ = "20261212-shader-lab-gles2-context-info-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -99,7 +99,7 @@ uniform sampler2D uTexture;
 uniform float uParam_amount;
 void main() {
     vec4 source = texture2D(uTexture, vTexCoord);
-    vec3 profileMarker = vec3(source.r, 0.0, 0.0);
+    vec3 profileMarker = vec3(1.0, 0.0, 0.0);
     vec3 result = mix(source.rgb, profileMarker, clamp(uParam_amount, 0.0, 1.0));
     gl_FragColor = vec4(result, source.a);
 }
@@ -113,7 +113,7 @@ uniform float uParam_amount;
 out vec4 fragColor;
 void main() {
     vec4 source = texture(uTexture, vTexCoord);
-    vec3 profileMarker = vec3(0.0, source.g, 0.0);
+    vec3 profileMarker = vec3(0.0, 1.0, 0.0);
     vec3 result = mix(source.rgb, profileMarker, clamp(uParam_amount, 0.0, 1.0));
     fragColor = vec4(result, source.a);
 }
@@ -736,6 +736,15 @@ class ShaderLabSession(object):
             self.surface_detached = False
             gles2_session_attached = True
             self.log("GLES2-only EGL session attached: session_id=%d requested_client_version=2" % attached)
+            context_info = str(self._future(
+                "get_gles_context_info", Integer(self.renderer_id)))
+            self.log("GLES2-only actual context: " + context_info)
+            if ("GL_VERSION=unavailable" in context_info
+                    or "GL_SHADING_LANGUAGE_VERSION=unavailable" in context_info):
+                raise RuntimeError("Forced GLES2 context diagnostics are incomplete: " + context_info)
+            if "shader_profile=GLES2" not in context_info:
+                raise RuntimeError("Forced GLES2 attach selected a non-GLES2 Shader Manager profile: "
+                                   + context_info)
 
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
@@ -773,7 +782,8 @@ class ShaderLabSession(object):
 
             self.set_status("GLES2-only Probe · red expected")
             time.sleep(2.5)
-            self.log("GLES2-ONLY PROFILE PROBE PASS: forced_client_version=2 shader_executions=1 "
+            self.log("GLES2-ONLY PROFILE PROBE PASS: forced_client_version=2 "
+                     "actual_shader_profile=GLES2 shader_executions=1 "
                      "descriptor=%d revision=%d marker=red expected fallback=disabled" %
                      (shader_id, revision))
             completed = True
