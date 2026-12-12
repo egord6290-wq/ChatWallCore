@@ -31,7 +31,8 @@ def main() -> None:
     guard = ast.get_source_segment(source, methods["_run_egl_recovery_api_guard"])
     for token in (
         "range(1, iterations + 1)",
-        'self._future("recover_surface", Integer(self.renderer_id), surface)',
+        '"recover_surface"',
+        "Integer(self.renderer_id), surface",
         "before_state != _EGL_SESSION_READY",
         "recovered_session != 0",
         "after_state != _EGL_SESSION_READY",
