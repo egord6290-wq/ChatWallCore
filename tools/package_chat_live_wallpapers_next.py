@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.14-round-video-layer-order-fix-build1"',
-    '__build_marker__ = "20261213-round-video-layer-order-fix-001"',
+    '__version__ = "0.6.15-round-video-layer-order-fix-build2"',
+    '__build_marker__ = "20261213-round-video-layer-order-fix-002"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
