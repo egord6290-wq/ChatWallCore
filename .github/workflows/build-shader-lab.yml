@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build39"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-textureview-layout-slot-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build40"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-dialog-textureview-combined-stress-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -111,6 +111,13 @@ jobs:
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
           assert 'self.surface_texture = None' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
+          assert 'def run_dialog_textureview_lifecycle_stress_test(self):' in plugin
+          assert 'def _run_dialog_textureview_lifecycle_stress_worker(self):' in plugin
+          assert 'dialogs=3 textureview_cycles_per_dialog=3' in plugin
+          assert 'COMBINED LIFECYCLE SHADER BASELINE PASS:' in plugin
+          assert 'COMBINED TEXTUREVIEW RECOVERY PASS:' in plugin
+          assert 'COMBINED DIALOG SHUTDOWN PASS:' in plugin
+          assert 'DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS:' in plugin
           assert 'def run_custom_shader_pipeline_validation(self):' in plugin
           assert 'def _run_custom_shader_pipeline_validation(self, inject_failure=False, release_busy=True):' in plugin
           assert 'custom.shader_lab.pipeline.invert' in plugin
@@ -281,7 +288,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build39
+          name: ChatWallShaderLab-0.3.0-custom-shader-build40
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
