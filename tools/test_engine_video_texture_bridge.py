@@ -49,6 +49,12 @@ def main() -> None:
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
         "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
+    require(video, "private boolean prepareAsync()", "return prepareAsync()")
+    source_session = video.split("createSessionFromSource", 1)[1].split(
+        "private boolean installFrameAvailableListener", 1)[0]
+    assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
+        "SurfaceTexture frame listener must be installed before MediaPlayer starts preparing")
+
     require(public_api,
         "WlcVideoSourceId", "WlcVideoFrameUpdateCallback",
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
