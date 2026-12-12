@@ -747,7 +747,7 @@ def test_photo_viewer_fullscreen_contract(source):
         raise AssertionError("Every PhotoViewer hook invocation must log the pre-transition fullscreen state")
     if "isOpenedFullScreenVideo()" not in state_source or '"after"' not in state_source:
         raise AssertionError("PhotoViewer fullscreen state must be logged after the transition")
-    if "PhotoViewer hook observed:" not in state_source:
+    if '_log_photo_viewer_hook(param, event, "after")' not in state_source:
         raise AssertionError("Post-transition hook invocation diagnostics are missing")
     if "host.set_visible(not active)" not in active_source:
         raise AssertionError("Fullscreen state must hide and restore wallpaper hosts")
