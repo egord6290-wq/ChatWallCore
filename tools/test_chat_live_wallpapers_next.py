@@ -22,8 +22,11 @@ REQUIRED_SOURCE = (
     '"onResume"',
     '"onPause"',
     '"onFragmentDestroy"',
+    "def _find_chat_method",
     "def _install_chat_hooks",
     "def _on_chat_lifecycle",
+    "getSuperclass()",
+    'getSimpleName()) != "ChatActivity"',
     "def on_plugin_unload",
 )
 FORBIDDEN_SOURCE = (
