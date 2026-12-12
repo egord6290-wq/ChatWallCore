@@ -1036,7 +1036,8 @@ public final class NativeGraphics {
         }
 
         /** Coalesces decoder callbacks and performs update, composition and swap as one render-thread task. */
-        public synchronized void scheduleVideoFrame(final long sourceId) {
+        public synchronized void scheduleVideoFrame(final long sourceId,
+                final Object frameListener, final Object frameHandler) {
             final VideoSourceState state;
             synchronized (videoSurfaceTextures) {
                 state = videoSurfaceTextures.get(Long.valueOf(sourceId));
@@ -1049,13 +1050,15 @@ public final class NativeGraphics {
                         if (closed || sessionId == 0L
                                 || !NativeGraphics.nativeUpdateVideoSource(
                                         sessionId, sourceId, state.surfaceTexture)) return;
-                        if (!NativeGraphics.frameBegin(sessionId, 0.0f, 0.0f, 0.0f, 1.0f)) return;
-                        boolean drawn = NativeGraphics.textureDrawRegionFit(
-                                sessionId, state.outputTextureId,
-                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 2);
-                        boolean presented = NativeGraphics.frameEnd(sessionId);
-                        if (!drawn || !presented) {
-                            // The native renderer records the precise GLES failure.
+                        // Conversion updates the ordinary RGBA texture only. The
+                        // Consumer is notified on the main looper to submit its full
+                        // scene, preserving all other compositor layers and effects.
+                        if (frameListener != null && frameHandler != null) {
+                            try {
+                                Class<?> runnableClass = Class.forName("java.lang.Runnable");
+                                frameHandler.getClass().getMethod("post", runnableClass)
+                                        .invoke(frameHandler, frameListener);
+                            } catch (Throwable ignored) {}
                         }
                     } finally {
                         state.framePending.set(false);
