@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed additive Engine capability. This document defines the ownership and lifecycle contract before native/API implementation. It does not claim that video playback is implemented.
+Implemented additive Engine capability on `engine/video-texture-bridge-v1`. Native/DEX builds are being validated; real-device playback and compositor integration remain unverified.
 
 ## Goal
 
@@ -12,7 +12,7 @@ Feed decoded Android video frames into the existing ChatWallEngine compositor as
 
 - ChatWallEngine owns the external GPU texture, SurfaceTexture, Surface, frame handoff, conversion target, and all EGL/GLES work.
 - VideoEngine owns MediaPlayer configuration and playback state. It writes decoded frames only to the Engine-provided Surface.
-- Consumer owns media assignment, chat identity, user settings, and chat lifecycle signals. It never creates SurfaceTexture/Surface, accesses EGL/GLES, or draws video itself.
+- Consumer owns media assignment, chat identity, user settings, and chat lifecycle signals. It never creates SurfaceTexture/Surface or accesses EGL/GLES. It may submit the ordinary Engine output texture through `native_api` as part of its complete scene.
 - Native Core owns external-texture allocation, frame conversion, resource accounting, and publication of the resulting ordinary texture.
 - The OES texture is private to the video-source implementation. It is not exposed as a regular WlcTextureId and cannot be passed to ordinary sampler2D draw operations.
 
@@ -22,8 +22,8 @@ Feed decoded Android video frames into the existing ChatWallEngine compositor as
 2. Engine creates the matching SurfaceTexture on the renderer's serialized render thread and binds a MediaPlayer Surface to it.
 3. MediaPlayer decodes into that Surface. Frame-available notifications are coalesced and submitted to the same renderer executor; decoder callbacks never issue GLES calls.
 4. A single render-thread transaction makes the owning EGL context current, calls SurfaceTexture.updateTexImage(), reads its 4x4 transform matrix, and blits the external image into an Engine-owned RGBA8 texture.
-5. The RGBA8 texture is registered as a normal Engine render-target texture and is presented through the existing NativeGraphics texture-draw API. The output handle can also be consumed by the Engine's ordinary effects and scene APIs; automatic effect-graph/scene-layer wiring is a follow-up integration step.
-6. Presentation and frame scheduling remain Engine-owned. The current source-backed VideoEngine path uses cover-fit full-screen presentation; Consumer only starts, pauses, resumes, or releases a video session through Runtime API.
+5. The RGBA8 texture is registered as a normal Engine render-target texture and returned to the Consumer as an ordinary output texture handle. It can be passed to the existing `native_api` texture-draw operations and composed with other Consumer-submitted scene layers.
+6. The Engine coalesces decoder notifications, updates the RGBA target and posts the optional frame `Runnable` to the main looper. The Consumer responds by submitting its complete scene through Runtime API; Engine still owns all EGL/GLES execution.
 
 
 ## Runtime API v1 additions
@@ -37,7 +37,7 @@ The Engine adds these methods without removing the existing VideoEngine compatib
 - `video_api.deleteSource(rendererId, sourceId)` releases a source that has not been transferred to a VideoEngine session.
 - The existing VideoEngine start/pause/resume/release/destroy controls remain available. A source-backed session installs an Engine-owned frame-available listener; callbacks are coalesced and submitted to the renderer executor.
 
-The source-backed playback path currently presents the converted RGBA target with cover fit. The Consumer does not receive a SurfaceTexture, Surface, EGL object, GL name, or native pointer.
+The source-backed playback path does not draw directly to the Surface or add a separate Android overlay. The Consumer receives only the ordinary RGBA output texture handle and frame notifications; it never receives a SurfaceTexture, Surface, EGL object, external OES name, or native pointer.
 
 ## Resource bounds
 
