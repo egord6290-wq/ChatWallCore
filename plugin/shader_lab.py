@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build44"
-__build_marker__ = "20261213-shader-lab-surface-texture-release-001"
+__version__ = "0.3.0-custom-shader-build45"
+__build_marker__ = "20261213-shader-lab-engine-gles2-shader-manager-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1367,9 +1367,19 @@ void main() {
         original_amount = float(self.custom_shader_amount)
         original_effect = self.effect
         original_shader_was_registered = self.custom_shader_id > 0
+        if original_effect == "pipeline_preview":
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError(
+                "GLES2-only Probe cannot preserve a generated Pipeline Preview; "
+                "switch to another effect before running this diagnostic")
+
         completed = False
-        self.log("GLES2-only Profile Probe started: forced_client_version=2 fallback=disabled")
+        self.log("GLES2-only Profile Probe started: forced_client_version=2 "
+                 "engine_shader_manager=true inactive_GLES3_source_rejection=true")
         try:
+            # Release every context-local resource before replacing the automatic
+            # GLES3 session. CPU-side source/settings are restored after reattach.
             self._delete_texture_worker()
             detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
             if not detached:
@@ -1386,6 +1396,7 @@ void main() {
             self.surface_detached = False
             self.log("GLES2-only EGL session attached: session_id=%d requested_client_version=2" %
                      attached)
+
             context_info = str(self._future(
                 "get_gles_context_info", Integer(self.renderer_id)))
             self.log("GLES2-only Engine context: " + context_info)
@@ -1393,13 +1404,12 @@ void main() {
                     or "GL_SHADING_LANGUAGE_VERSION=unavailable" in context_info):
                 raise RuntimeError("Forced GLES2 Engine context diagnostics are incomplete: " +
                                    context_info)
-            reported_profile = "unknown"
-            if "shader_profile=GLES2" in context_info:
-                reported_profile = "GLES2"
-            elif "shader_profile=GLES3" in context_info:
-                reported_profile = "GLES3"
-            self.log("GLES2 Engine context diagnostics: EGL client version=2; "
-                     "reported Shader Manager profile=" + reported_profile)
+            if "shader_profile=GLES2" not in context_info:
+                raise RuntimeError(
+                    "Forced EGL client version 2 did not initialize the Engine Shader Manager "
+                    "with the GLES2 profile: " + context_info)
+            self.log("GLES2 ENGINE PROFILE VERIFIED: shader_profile=GLES2 "
+                     "manager_profile_matches_context=true")
 
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
@@ -1409,20 +1419,64 @@ void main() {
             if not uploaded:
                 raise RuntimeError("GLES2 diagnostic source texture upload failed: " +
                                    self._read_last_error())
-            with self.lock:
-                self.effect = "normal"
-            self._render()
-            self.log("GLES2 forced Engine session baseline render completed")
+            self.log("GLES2 source texture uploaded: texture_id=%d size=%dx%d" %
+                     (self.texture_id, self.texture_size, self.texture_size))
 
-            # A matched GLSL ES 1.00 pair runs in an isolated pbuffer context on
-            # this same process EGL display/driver, outside Engine Shader Manager.
-            self.set_status("GLSL ES 1.00 isolated pbuffer probe running")
+            # The GLES2 variant is valid GLSL ES 1.00 and paints the output red.
+            # The paired GLES3 variant is intentionally invalid on purpose: a
+            # successful Engine execution proves the Shader Manager selected the
+            # active GLES2 source rather than silently compiling the other branch.
+            invalid_gles3_source = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    gl_FragColor = vec4(0.0, 1.0, 0.0, 1.0);
+}
+"""
+            self.custom_shader_gles2_source = _PROFILE_PROBE_GLES2_SOURCE
+            self.custom_shader_gles3_source = invalid_gles3_source
+            self.custom_shader_amount = 1.0
+            with self.lock:
+                self.effect = "custom_shader"
+
+            if not self._register_custom_shader_worker():
+                raise RuntimeError("GLES2 Engine Shader Manager descriptor registration failed")
+            shader_id = int(self.custom_shader_id)
+            shader_revision = int(self.custom_shader_revision)
+            if shader_id <= 0 or not bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id),
+                    Long(shader_id), Integer(shader_revision))):
+                raise RuntimeError("GLES2 Engine Shader Manager descriptor lookup failed")
+
+            executions_before = int(self.custom_shader_execution_count)
+            self._render()
+            execution_delta = int(self.custom_shader_execution_count) - executions_before
+            if execution_delta != 1:
+                raise RuntimeError(
+                    "GLES2 Engine Shader Manager execution count mismatch: expected=1 actual=%d" %
+                    execution_delta)
+            if self.custom_shader_target_id <= 0:
+                raise RuntimeError("GLES2 Engine Shader Manager output Render Target is missing")
+            if not bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id),
+                    Long(shader_id), Integer(shader_revision))):
+                raise RuntimeError("GLES2 Engine Shader Manager descriptor disappeared after execution")
+
+            self.log("GLES2 SHADER MANAGER EXECUTION PASS: profile=GLES2 "
+                     "active_source=GLSL_ES_1_00 inactive_GLES3_source=deliberately_invalid "
+                     "wrong_profile_rejected_by_compile_contract=true executions=1 "
+                     "descriptor_registered=true output_target=true frame_presented=true")
+            self.set_status("GLES2 Engine Shader Manager · PASS")
+
+            # Retain the independent low-level pbuffer probe as a separate check;
+            # it validates driver GLSL ES 1.00 support, not Engine Shader Manager.
             self._run_isolated_glsl100_pbuffer_probe()
-            self.set_status("GLSL ES 1.00 PASS · red pixel readback")
             self.log("GLES2 EGL/GLSL 1.00 PROBE PASS: Engine forced attach=PASS "
+                     "Engine Shader Manager execution=PASS "
                      "isolated_pbuffer_client_version=2 vertex_compile=PASS "
-                     "fragment_compile=PASS link=PASS draw=PASS red_pixel_readback=PASS "
-                     "engine_shader_manager_not_used=true")
+                     "fragment_compile=PASS link=PASS draw=PASS red_pixel_readback=PASS")
             completed = True
         finally:
             try:
@@ -1433,11 +1487,13 @@ void main() {
                         raise RuntimeError("GLES2 diagnostic EGL detach failed")
                     self.session_id = 0
                     self.surface_detached = True
+
                 self.custom_shader_gles2_source = original_sources[0]
                 self.custom_shader_gles3_source = original_sources[1]
                 self.custom_shader_amount = original_amount
                 with self.lock:
                     self.effect = original_effect
+
                 if self.surface is not None and not self.closed:
                     restored = int(self._future(
                         "attach_surface", Integer(self.renderer_id), self.surface))
@@ -1458,14 +1514,16 @@ void main() {
                         self._register_custom_shader_worker()
                     self._render()
                     self.log("GLES2-only Probe restoration PASS: automatic EGL session=%d "
-                             "renderer_identity_preserved=true" % restored)
+                             "renderer_identity_preserved=true source_reuploaded=true "
+                             "effect_restored=%s" % (restored, original_effect))
             except Exception as cleanup_error:
+                completed = False
                 self.log("WARNING: GLES2-only Probe cleanup/restoration failed: " +
                          str(cleanup_error))
             with self.lock:
                 self.texture_benchmark_running = False
             if not completed:
-                self.log("GLES2 EGL/GLSL 1.00 PROBE INCOMPLETE: inspect the first ERROR above")
+                self.log("GLES2 ENGINE SHADER MANAGER PROBE INCOMPLETE: inspect the first ERROR above")
 
     def set_custom_shader_sources(self, gles2_source, gles3_source):
         source2 = str(gles2_source).strip()
