@@ -115,6 +115,8 @@ jobs:
           assert 'SurfaceTexture release PASS: EGL detached before manual release' in plugin
           assert 'SurfaceTexture shutdown release PASS: renderer teardown completed' in plugin
           assert 'Engine rejected EGL Surface detach' in plugin
+          assert 'self.surface_detached = False' in plugin
+          assert 'SurfaceTexture shutdown release DEFERRED: Engine teardown was not confirmed' in plugin
           assert 'platform SurfaceTexture destruction and confirmed EGL detach' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
           assert 'def run_dialog_textureview_lifecycle_stress_test(self):' in plugin
