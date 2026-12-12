@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build38"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-dialog-layout-trace-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build39"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-textureview-layout-slot-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -281,7 +281,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build38
+          name: ChatWallShaderLab-0.3.0-custom-shader-build39
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
