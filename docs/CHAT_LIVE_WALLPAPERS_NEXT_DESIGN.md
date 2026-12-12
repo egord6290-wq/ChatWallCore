@@ -202,3 +202,10 @@ The existing versioned assignment store and Engine Asset Cache ownership remain 
 ## 15. Consumer 0.6.7 — action-only settings
 
 Consumer 0.6.7 removes passive status-only rows from the settings screen: global assignment status, per-chat assignment counters, active/last chat status and the clickable Engine status row. Settings remain focused on actual user actions: choose/reset global wallpaper and view/export/clear diagnostics. Per-chat wallpaper selection remains exclusively in the chat's native three-dot action menu. Lifecycle tracking, Engine Runtime API validation and diagnostic logging remain active internally; only their passive settings presentation was removed. Host/package CI asserts that these status-only labels do not return and that functional diagnostic actions remain present.
+
+
+## 16. Consumer 0.6.8 — Engine Native Presentation adapter
+
+Consumer 0.6.8 introduces `EngineNativeRendererClient`, a narrow adapter over the existing Runtime API v1 `native_api`. It owns only the Consumer renderer ID, texture handle and Surface attachment lifecycle; the Engine retains its renderer executor, EGL/GLES implementation, GPU objects and JNI/native ownership. The adapter performs Surface attach, Bitmap upload from the Engine Asset Cache, one COVER frame submission, texture deletion, Surface detach and renderer destruction through the already exposed Engine methods. All asynchronous Engine operations are awaited through their returned Java Futures; callers must invoke this adapter from a Consumer worker, never the Android UI thread.
+
+This is an isolated host-tested bridge foundation only. It does not yet create or insert a chat Surface host, does not upload a prepared Bitmap on a real device, and does not provide visible wallpaper output. The next step is a separate lifecycle-safe TextureView host integration into the chat's background layer, followed by real-device verification. No Engine Runtime API/ABI changes are required by the audited v1 method set. Engine and Native Core sources remain unchanged.
