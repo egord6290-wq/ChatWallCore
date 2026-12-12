@@ -16,10 +16,12 @@ struct WlcEglBackend {
     uint32_t failure_kind = 0;
 };
 
+// requested_gles_version: 0=automatic (ES3 then ES2 fallback), 2=force ES2.
 bool wlc_egl_backend_initialize(WlcEglBackend* backend,
                                 ANativeWindow* window,
                                 char* error,
-                                uint32_t error_capacity);
+                                uint32_t error_capacity,
+                                int32_t requested_gles_version = 0);
 void wlc_egl_backend_destroy(WlcEglBackend* backend);
 bool wlc_egl_backend_make_current(WlcEglBackend* backend);
 bool wlc_egl_backend_swap_buffers(WlcEglBackend* backend);
