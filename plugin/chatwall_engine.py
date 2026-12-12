@@ -43,8 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.2-resource-pool-soak-visual-status-build1"
-__build_marker__ = "20261212-resource-pool-soak-ui-001"
+__version__ = "0.44.3-resource-pool-soak-visual-status-fix1"
+__build_marker__ = "20261212-resource-pool-soak-ui-fix1"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -886,10 +886,10 @@ class ChatWallEngineDiagnostics(object):
             return
 
         colors = {
-            "running": (0xD91B2733 | 0),
-            "success": (0xE0206A3B | 0),
-            "error": (0xE0A52D32 | 0),
-            "cancelled": (0xD97A6428 | 0),
+            "running": -652531917,
+            "success": -534746565,
+            "error": -526045902,
+            "cancelled": -646290392,
         }
 
         def update():
@@ -954,7 +954,7 @@ class ChatWallEngineDiagnostics(object):
                     status_view.setTextColor(-1)
                     status_view.setGravity(Gravity.CENTER_VERTICAL)
                     status_view.setPadding(24, 18, 24, 18)
-                    status_view.setBackgroundColor(0xD91B2733 | 0)
+                    status_view.setBackgroundColor(-652531917)
                     status_view.setClickable(False)
                     status_view.setFocusable(False)
                     status_params = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM)
