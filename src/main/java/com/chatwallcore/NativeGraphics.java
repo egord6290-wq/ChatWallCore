@@ -1037,7 +1037,7 @@ public final class NativeGraphics {
 
         /** Coalesces decoder callbacks and performs update, composition and swap as one render-thread task. */
         public synchronized void scheduleVideoFrame(final long sourceId,
-                final Object frameListener, final Object frameHandler) {
+                final Runnable frameListener, final Object frameHandler) {
             final VideoSourceState state;
             synchronized (videoSurfaceTextures) {
                 state = videoSurfaceTextures.get(Long.valueOf(sourceId));
@@ -1055,8 +1055,7 @@ public final class NativeGraphics {
                         // scene, preserving all other compositor layers and effects.
                         if (frameListener != null && frameHandler != null) {
                             try {
-                                Class<?> runnableClass = Class.forName("java.lang.Runnable");
-                                frameHandler.getClass().getMethod("post", runnableClass)
+                                frameHandler.getClass().getMethod("post", Runnable.class)
                                         .invoke(frameHandler, frameListener);
                             } catch (Throwable ignored) {}
                         }
