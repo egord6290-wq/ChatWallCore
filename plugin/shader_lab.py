@@ -13,15 +13,15 @@ from android.content import ClipData
 from java import dynamic_proxy, jclass
 from java.lang import Float, Integer, Long, String
 from org.telegram.messenger import ApplicationLoader
-from ui.settings import Divider, Header, Text
+from ui.settings import Divider, Header, Switch, Text
 
 
 __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build49"
-__build_marker__ = "20261213-shader-lab-icon-7-001"
+__version__ = "0.3.0-custom-shader-build50"
+__build_marker__ = "20261213-shader-lab-switch-setting-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/7"
@@ -4685,8 +4685,12 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self._refresh_log_view()
 
     def _set_logging_enabled(self, enabled):
+        enabled = bool(enabled)
+        # Match the host settings API used by ChatLiveWallpapers: persist the
+        # Switch value explicitly, then update the live logging gate.
+        self.set_setting("diagnostic_logging", enabled)
         with self._log_lock:
-            self._logging_enabled = bool(enabled)
+            self._logging_enabled = enabled
         if enabled:
             self.log("Diagnostic recording enabled by user")
         self._refresh_log_view()
@@ -4912,6 +4916,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
             self.log_exception("Не удалось открыть просмотр логов", error)
 
     def on_plugin_load(self):
+        try:
+            self._logging_enabled = bool(self.get_setting("diagnostic_logging", False))
+        except Exception:
+            self._logging_enabled = False
         self.ctx = ApplicationLoader.applicationContext
         self.log("Shader Lab plugin loaded; version " + str(__version__))
 
@@ -5971,12 +5979,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 on_click=lambda *args: self._open_tests_from_settings(),
             ),
             Divider(),
-            Text(
-                text=("Остановить запись диагностических логов" if self._logging_enabled
-                      else "Включить запись диагностических логов"),
-                subtext=("Запись включена. Нажмите, чтобы остановить." if self._logging_enabled
-                         else "Запись выключена по умолчанию. Нажмите, чтобы начать сбор."),
-                on_click=lambda *args: self._set_logging_enabled(not self._logging_enabled),
+            Switch(
+                key="diagnostic_logging",
+                text="Запись диагностических логов",
+                default=False,
+                on_change=lambda value: self._set_logging_enabled(value),
             ),
             Text(
                 text="Просмотр диагностических логов",
