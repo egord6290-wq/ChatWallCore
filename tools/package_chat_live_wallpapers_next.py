@@ -7,11 +7,16 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.3.0-diagnostics-build1"',
-    '__build_marker__ = "20261212-live-chat-diagnostics-001"',
+    '__version__ = "0.4.0-chat-assignments-build1"',
+    '__build_marker__ = "20261212-live-chat-assignments-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
+    "class ChatAssignmentStore(object):",
+    'self.get_setting("assignments_v1", "")',
+    "def set_global_assignment",
+    "def set_chat_assignment",
+    "def clear_chat_assignment",
     "def show_logs_dialog",
     "def copy_logs_to_clipboard",
     "def copy_compact_logs_to_clipboard",
