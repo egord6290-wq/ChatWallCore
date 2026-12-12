@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.13-round-video-hierarchy-diagnostics-build1"',
-    '__build_marker__ = "20261213-round-video-hierarchy-diagnostics-001"',
+    '__version__ = "0.6.14-round-video-layer-order-fix-build1"',
+    '__build_marker__ = "20261213-round-video-layer-order-fix-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -25,6 +25,12 @@ REQUIRED = (
     "def _poll_round_video_diagnostics",
     "def _round_diag_media_state",
     "def _round_diag_hierarchy",
+    "def _round_diag_is_round_video_for_chat",
+    "def _round_diag_find_round_container",
+    "def _round_layer_move_host",
+    "def _ensure_round_video_layer_order",
+    "detachViewFromParent",
+    "attachViewToParent",
     "def set_visible",
     "def normalize_media_mime",
     "def media_extension_for_detected_mime",
