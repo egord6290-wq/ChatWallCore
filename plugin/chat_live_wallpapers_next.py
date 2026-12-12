@@ -1817,22 +1817,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 active_assignment = "Активный чат использует общие обои."
 
         # Familiar legacy-style sections: global wallpapers, individual chats,
-        # then the shared media library. Controls only expose implemented actions.
+        # then one shared media selector. No per-image action rows are created.
         rows = [
             Header(text="Общие обои (для всех чатов)"),
             Text(
                 text="Состояние общих обоев: " + ("назначены" if assignments["has_global"] else "не заданы"),
                 subtext="Одно глобальное изображение используется в чатах без собственного назначения.",
-            ),
-            Text(
-                text="Импортировать изображение для медиатеки (PNG/JPEG)",
-                subtext="Файл сохраняется в приватном хранилище приложения.",
-                on_click=self._make_source_action_handler("import_picker"),
-            ),
-            Text(
-                text="Выбрать изображение",
-                subtext=selected_label + " · в медиатеке: %d" % len(sources),
-                on_click=self._make_source_action_handler("select_source"),
             ),
             Text(
                 text="Назначить выбранное изображение для всех чатов",
@@ -1867,8 +1857,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Header(text="Медиатека"),
             Text(
-                text="Выбранный файл: " + selected_label,
-                subtext="%d изображений · PNG/JPEG" % len(sources),
+                text="Импортировать изображение (PNG/JPEG)",
+                subtext="Файл сохраняется в приватном хранилище приложения.",
+                on_click=self._make_source_action_handler("import_picker"),
+            ),
+            Text(
+                text="Выбранное изображение: " + selected_label,
+                subtext="%d изображений в медиатеке · нажми, чтобы выбрать другое" % len(sources),
                 on_click=self._make_source_action_handler("select_source"),
             ),
             Text(
@@ -1878,7 +1873,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             ),
         ]
         if not sources:
-            rows.insert(3, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
+            rows.insert(len(rows) - 2, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
         return rows
 
     def _refresh_active_asset(self):
