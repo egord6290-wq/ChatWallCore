@@ -964,8 +964,7 @@ public final class NativeGraphics {
         /**
          * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
          * conversion target. Result: [sourceId, outputTextureId]. SurfaceTexture
-         * and the external OES name never leave the Engine. Frame notifications
-         * are delivered to the supplied Runnable on the main looper after conversion.
+         * and the external OES name never leave the Engine.
          */
         public synchronized Future<long[]> createVideoSource(final int width, final int height) {
             if (width <= 0 || height <= 0 || width > 4096 || height > 4096
@@ -1035,7 +1034,7 @@ public final class NativeGraphics {
             }
         }
 
-        /** Coalesces decoder callbacks and performs update, composition and swap as one render-thread task. */
+        /** Coalesces decoder callbacks, updates the RGBA target and posts the Consumer callback. */
         public synchronized void scheduleVideoFrame(final long sourceId,
                 final Runnable frameListener, final Object frameHandler) {
             final VideoSourceState state;
