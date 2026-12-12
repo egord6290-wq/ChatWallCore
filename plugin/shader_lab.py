@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build34"
-__build_marker__ = "20261212-shader-lab-multipass-source-cleanup-guard-001"
+__version__ = "0.3.0-custom-shader-build35"
+__build_marker__ = "20261212-shader-lab-multipass-resource-soak-120-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -2064,6 +2064,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         cleanup_ok = True
         original_effect = self.effect
         original_preview = int(self.pipeline_output_target_id)
+        previous_preview_released = original_preview <= 0
         if self.session_id <= 0 or self.texture_id <= 0:
             with self.lock:
                 self.texture_benchmark_running = False
@@ -2221,7 +2222,7 @@ void main() {
                 return source_id
 
             def publish_preview(candidate_id, label):
-                nonlocal retained_preview, last_good_preview, last_good_effect
+                nonlocal retained_preview, last_good_preview, last_good_effect, previous_preview_released
                 previous_id = int(self.pipeline_output_target_id)
                 previous_effect = self.effect
                 self.pipeline_output_target_id = int(candidate_id)
@@ -2243,6 +2244,8 @@ void main() {
                         targets.remove(previous_id)
                     if previous_id in created_target_ids:
                         released_target_ids.append(previous_id)
+                    if previous_id == original_preview:
+                        previous_preview_released = True
                     self.log("COMPOSITION PREVIOUS PREVIEW RELEASED: id=%d" % previous_id)
                 self.log("COMPOSITION PREVIEW PUBLISHED: label=%s texture_id=%d" % (label, retained_preview))
 
@@ -2336,6 +2339,9 @@ void main() {
                     cleanup_ok = False
                     self.log("WARNING: composition descriptor state query failed: id=%d error=%s" %
                              (descriptor_id, str(error)))
+            if completed and original_preview > 0 and not previous_preview_released:
+                cleanup_ok = False
+                self.log("WARNING: previous published preview was not released: id=%d" % original_preview)
             created_set = set(created_target_ids)
             released_set = set(released_target_ids)
             retained_set = set([retained_preview]) if retained_preview > 0 else set()
@@ -2348,6 +2354,8 @@ void main() {
             self.pipeline_last_cleanup_snapshot = {
                 "target_size": size,
                 "source_texture_id": source_texture_id,
+                "previous_preview_id": original_preview,
+                "previous_preview_released": previous_preview_released,
                 "descriptor_ids": [item[0] for item in registered_descriptor_ids],
                 "descriptors_absent": descriptors_absent,
                 "created_target_ids": list(created_target_ids),
@@ -2516,6 +2524,170 @@ void main() {
                 self.texture_benchmark_running = False
             if completed != cycles:
                 self.log("MULTI-PASS SHADER COMPOSITION EXTENDED SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
+                         (completed, cycles))
+
+    def run_custom_shader_multipass_resource_soak_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multipass_resource_soak_test)
+
+    def _run_custom_shader_multipass_resource_soak_test(self):
+        cycles = 120
+        round_size = 24
+        target_sizes = (256, 512, 768, 1024)
+        completed = 0
+        size_counts = {}
+        source_allocations = 0
+        source_releases = 0
+        target_allocations = 0
+        target_releases = 0
+        descriptor_registrations = 0
+        previous_preview_releases = 0
+        memory_samples = []
+        started = time.perf_counter()
+        try:
+            if self.session_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Multi-Pass Resource Soak requires an attached GLES session")
+            baseline_memory = self._read_memory_snapshot()
+            memory_samples.append((0, baseline_memory))
+            self.log("MULTI-PASS RESOURCE SOAK STARTED: cycles=%d rounds=%d cycles_per_round=%d target_sizes=%s stages=3 replacement=true failure_probe=true recovery=true resource_audit=true forced_gc=false" %
+                     (cycles, cycles // round_size, round_size, ",".join([str(value) for value in target_sizes])))
+            self.log("MULTI-PASS RESOURCE SOAK MEMORY BASELINE: java_heap_used_kb=%d java_heap_total_kb=%d native_heap_allocated_kb=%d native_heap_size_kb=%d" %
+                     (baseline_memory.get("java_heap_used_bytes", 0) // 1024,
+                      baseline_memory.get("java_heap_total_bytes", 0) // 1024,
+                      baseline_memory.get("native_heap_allocated_bytes", 0) // 1024,
+                      baseline_memory.get("native_heap_size_bytes", 0) // 1024))
+            for cycle in range(1, cycles + 1):
+                with self.lock:
+                    if self.closed:
+                        raise RuntimeError("Shader Lab session closed during Multi-Pass Resource Soak")
+                size = target_sizes[(cycle - 1) % len(target_sizes)]
+                round_number = ((cycle - 1) // round_size) + 1
+                previous_preview_id = int(self.pipeline_output_target_id)
+                cycle_bitmap = None
+                cycle_source_texture_id = 0
+                source_released = False
+                self.log("MULTI-PASS RESOURCE SOAK CYCLE %d/%d START: round=%d/5 target_size=%dx%d previous_preview=%d" %
+                         (cycle, cycles, round_number, size, size, previous_preview_id))
+                try:
+                    cycle_bitmap = self._make_test_bitmap(size)
+                    cycle_source_texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
+                    if cycle_source_texture_id <= 0:
+                        raise RuntimeError("Resource soak source texture allocation failed: " + self._read_last_error())
+                    source_allocations += 1
+                    uploaded = bool(self._future("upload_bitmap", Integer(self.renderer_id),
+                                                 Long(cycle_source_texture_id), cycle_bitmap))
+                    if not uploaded:
+                        raise RuntimeError("Resource soak source upload failed at %dx%d: %s" %
+                                           (size, size, self._read_last_error()))
+                    self.log("MULTI-PASS RESOURCE SOAK SOURCE READY: texture_id=%d size=%dx%d rgba8=true" %
+                             (cycle_source_texture_id, size, size))
+                    passed = self._run_custom_shader_multipass_composition_test(
+                        release_busy=False, target_size=size, source_texture_id=cycle_source_texture_id)
+                    if not passed:
+                        raise RuntimeError("Composition lifecycle failed during resource soak cycle %d" % cycle)
+                finally:
+                    if cycle_source_texture_id > 0:
+                        try:
+                            if self.session_id > 0:
+                                source_released = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                                                    Long(cycle_source_texture_id)))
+                            else:
+                                self.log("WARNING: resource soak source cleanup skipped because Engine session is detached")
+                        except Exception as cleanup_error:
+                            self.log("WARNING: resource soak source texture cleanup failed: " + str(cleanup_error))
+                        self.log("MULTI-PASS RESOURCE SOAK SOURCE CLEANUP: texture_id=%d released=%s" %
+                                 (cycle_source_texture_id, str(source_released)))
+                    if cycle_bitmap is not None:
+                        try:
+                            cycle_bitmap.recycle()
+                        except Exception as recycle_error:
+                            self.log("WARNING: resource soak Bitmap recycle failed: " + str(recycle_error))
+                if cycle_source_texture_id <= 0 or not source_released:
+                    raise RuntimeError("Resource soak source texture cleanup failed during cycle %d" % cycle)
+                source_releases += 1
+                snapshot = getattr(self, "pipeline_last_cleanup_snapshot", None)
+                if not snapshot or not snapshot.get("cleanup_ok"):
+                    raise RuntimeError("Composition cleanup failed during resource soak cycle %d" % cycle)
+                if int(snapshot.get("source_texture_id", 0)) != cycle_source_texture_id:
+                    raise RuntimeError("Composition source texture audit mismatch during cycle %d" % cycle)
+                if int(snapshot.get("target_size", 0)) != size:
+                    raise RuntimeError("Render Target size mismatch during resource soak cycle %d" % cycle)
+                if not snapshot.get("descriptors_absent") or not snapshot.get("target_cleanup_verified"):
+                    raise RuntimeError("Descriptor/Render Target cleanup audit failed during cycle %d" % cycle)
+                if int(snapshot.get("previous_preview_id", -1)) != previous_preview_id:
+                    raise RuntimeError("Previous preview identity mismatch during cycle %d" % cycle)
+                if previous_preview_id > 0 and not snapshot.get("previous_preview_released"):
+                    raise RuntimeError("Previous preview was not released during cycle %d" % cycle)
+                if int(snapshot.get("retained_preview", 0)) != int(self.pipeline_output_target_id):
+                    raise RuntimeError("Published preview does not match retained target after cycle %d" % cycle)
+                if int(self.pipeline_output_target_id) <= 0 or int(self.pipeline_output_target_id) == previous_preview_id:
+                    raise RuntimeError("Preview was not replaced with a fresh target during cycle %d" % cycle)
+                created_count = len(snapshot.get("created_target_ids", []))
+                released_count = len(snapshot.get("released_target_ids", []))
+                descriptor_count = len(snapshot.get("descriptor_ids", []))
+                if created_count != 8 or released_count != 7 or descriptor_count != 4:
+                    raise RuntimeError("Unexpected per-cycle resource accounting at cycle %d: targets=%d/%d descriptors=%d" %
+                                       (cycle, created_count, released_count, descriptor_count))
+                target_allocations += created_count
+                target_releases += released_count
+                descriptor_registrations += descriptor_count
+                if previous_preview_id > 0:
+                    previous_preview_releases += 1
+                completed += 1
+                size_counts[size] = size_counts.get(size, 0) + 1
+                self.log("MULTI-PASS RESOURCE SOAK CYCLE %d/%d PASS: round=%d/5 target_size=%dx%d source=%d source_released=true descriptors_registered=%d descriptors_absent=true targets_created=%d targets_released=%d previous_preview=%d previous_preview_released=%s retained_preview=%d target_accounting=PASS cleanup_ok=true" %
+                         (cycle, cycles, round_number, size, size, cycle_source_texture_id,
+                          descriptor_count, created_count, released_count, previous_preview_id,
+                          str(snapshot.get("previous_preview_released")), int(snapshot["retained_preview"])))
+                if cycle % round_size == 0:
+                    memory = self._read_memory_snapshot()
+                    memory_samples.append((cycle, memory))
+                    ju = memory.get("java_heap_used_bytes", -1)
+                    nu = memory.get("native_heap_allocated_bytes", -1)
+                    jb = baseline_memory.get("java_heap_used_bytes", -1)
+                    nb = baseline_memory.get("native_heap_allocated_bytes", -1)
+                    jd = (ju - jb) // 1024 if ju >= 0 and jb >= 0 else None
+                    nd = (nu - nb) // 1024 if nu >= 0 and nb >= 0 else None
+                    self.log("MULTI-PASS RESOURCE SOAK MEMORY CHECKPOINT: cycles=%d/120 java_heap_used_kb=%s java_delta_from_start_kb=%s native_heap_allocated_kb=%s native_delta_from_start_kb=%s native_heap_size_kb=%d" %
+                             (cycle, str(ju // 1024 if ju >= 0 else "unavailable"), str(jd),
+                              str(nu // 1024 if nu >= 0 else "unavailable"), str(nd),
+                              memory.get("native_heap_size_bytes", 0) // 1024))
+                    self.log("MULTI-PASS RESOURCE SOAK ROUND PASS: round=%d/5 completed_cycles=%d source_allocations=%d source_releases=%d target_allocations=%d target_releases=%d descriptor_registrations=%d previous_preview_releases=%d" %
+                             (round_number, completed, source_allocations, source_releases,
+                              target_allocations, target_releases, descriptor_registrations, previous_preview_releases))
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            final_memory = memory_samples[-1][1]
+            jb = baseline_memory.get("java_heap_used_bytes", -1)
+            ju = final_memory.get("java_heap_used_bytes", -1)
+            nb = baseline_memory.get("native_heap_allocated_bytes", -1)
+            nu = final_memory.get("native_heap_allocated_bytes", -1)
+            java_delta = (ju - jb) // 1024 if jb >= 0 and ju >= 0 else -1
+            native_delta = (nu - nb) // 1024 if nb >= 0 and nu >= 0 else -1
+            size_summary = ",".join(["%s:%s" % (key, size_counts[key]) for key in sorted(size_counts)])
+            if source_allocations != cycles or source_releases != cycles:
+                raise RuntimeError("Source texture allocation/release totals do not balance")
+            if target_allocations != cycles * 8 or target_releases != cycles * 7:
+                raise RuntimeError("Render Target allocation/release totals do not balance")
+            if descriptor_registrations != cycles * 4:
+                raise RuntimeError("Descriptor registration total mismatch")
+            self.log("MULTI-PASS SHADER COMPOSITION RESOURCE SOAK PASS: cycles=%d rounds=5 valid_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d source_allocations=%d source_releases=%d target_allocations=%d target_releases=%d descriptor_registrations=%d descriptors_absent=true previous_preview_releases=%d target_accounting=PASS cleanup_ok=true size_cycles=%s java_heap_delta_kb=%d native_heap_delta_kb=%d elapsed_ms=%.2f final_preview=%d" %
+                     (completed, completed * 9, completed, completed, completed,
+                      source_allocations, source_releases, target_allocations, target_releases,
+                      descriptor_registrations, previous_preview_releases, size_summary,
+                      java_delta, native_delta, elapsed_ms, int(self.pipeline_output_target_id)))
+            self.log("MULTI-PASS RESOURCE SOAK MEMORY NOTE: Java heap and Android native heap are process-level diagnostics only; GPU/driver allocation size is not exposed by this Engine API; no forced GC was requested.")
+            self.set_status("Multi-Pass Resource Soak · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Multi-Pass Shader Composition Resource Soak FAILED", error)
+            self.set_status("Multi-Pass Resource Soak · FAIL")
+        finally:
+            with self.lock:
+                self.texture_benchmark_running = False
+            if completed != cycles:
+                self.log("MULTI-PASS SHADER COMPOSITION RESOURCE SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
                          (completed, cycles))
 
     def run_custom_shader_multi_descriptor_test(self):
@@ -2979,6 +3151,31 @@ void main() {
             "draw_texture_tint", renderer, texture,
             zero, zero, one, one, zero, one,
             one, one, one, one))
+
+    def _read_memory_snapshot(self):
+        snapshot = {}
+        errors = []
+        try:
+            Runtime = _J("java.lang.Runtime")
+            runtime = Runtime.getRuntime()
+            total = int(runtime.totalMemory())
+            free = int(runtime.freeMemory())
+            snapshot["java_heap_used_bytes"] = max(0, total - free)
+            snapshot["java_heap_total_bytes"] = total
+        except Exception as error:
+            errors.append("java_heap=" + str(error))
+        try:
+            Debug = _J("android.os.Debug")
+            snapshot["native_heap_allocated_bytes"] = int(Debug.getNativeHeapAllocatedSize())
+            snapshot["native_heap_free_bytes"] = int(Debug.getNativeHeapFreeSize())
+            snapshot["native_heap_size_bytes"] = int(Debug.getNativeHeapSize())
+        except Exception as error:
+            errors.append("native_heap=" + str(error))
+        if errors:
+            self.log("WARNING: memory snapshot partially unavailable: " + "; ".join(errors))
+        if not snapshot:
+            raise RuntimeError("Java/native heap snapshot unavailable: " + "; ".join(errors))
+        return snapshot
 
     def _read_last_error(self):
         try:
@@ -4221,6 +4418,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Extended Soak · 24 cycles / 4 sizes", session.run_custom_shader_multipass_extended_soak_test)
+            add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Resource Soak · 120 cycles / 5 rounds", session.run_custom_shader_multipass_resource_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
