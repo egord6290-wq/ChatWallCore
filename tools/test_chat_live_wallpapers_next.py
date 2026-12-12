@@ -7,10 +7,16 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.3.0-diagnostics-build1"',
-    '__build_marker__ = "20261212-live-chat-diagnostics-001"',
+    '__version__ = "0.4.0-chat-assignments-build1"',
+    '__build_marker__ = "20261212-live-chat-assignments-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
+    "class ChatAssignmentStore(object):",
+    'self.get_setting("assignments_v1", "")',
+    "def set_global_assignment",
+    "def set_chat_assignment",
+    "def clear_chat_assignment",
+    'dialog=%d fragment=%d',
     "class DiagnosticLogBuffer(object):",
     "def copy_logs_to_clipboard",
     "def copy_compact_logs_to_clipboard",
@@ -99,6 +105,57 @@ def test_registry(registry_class) -> None:
     assert cleared["known_fragments"] == 0
 
 
+def load_assignment_store(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "ChatAssignmentStore"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"json": __import__("json")}
+    exec(compile(ast.fix_missing_locations(module), "<ChatAssignmentStore>", "exec"), namespace)
+    return namespace["ChatAssignmentStore"]
+
+
+def test_assignment_store(store_class) -> None:
+    persisted = {"value": ""}
+    events = []
+    store = store_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert store.resolve(101) is None
+    store.set_global("asset:global")
+    assert store.resolve(101) == "asset:global"
+    store.set_chat(-100123, "asset:private")
+    assert store.resolve(-100123) == "asset:private"
+    assert store.resolve(101) == "asset:global"
+    store.set_chat(202, store_class.OFF)
+    assert store.resolve(202) is None
+    store.clear_chat(202)
+    assert store.resolve(202) == "asset:global"
+
+    restored = store_class(
+        lambda: persisted["value"],
+        lambda raw: persisted.__setitem__("value", raw),
+        logger=events.append,
+    )
+    assert restored.resolve(-100123) == "asset:private"
+    assert restored.resolve(202) == "asset:global"
+    assert restored.snapshot()["chat_overrides"] == 1
+
+    restored.set_global(None)
+    assert restored.resolve(202) is None
+    assert restored.resolve(-100123) == "asset:private"
+    try:
+        restored.set_chat(0, "asset:invalid")
+        raise AssertionError("dialog_id=0 must be rejected")
+    except ValueError:
+        pass
+    assert events == []
+
+
 def test_log_buffer(buffer_class) -> None:
     buffer = buffer_class(3)
     buffer.append("boot")
@@ -154,6 +211,8 @@ def main() -> None:
             raise SystemExit("Runtime method contract is missing: " + group)
 
     test_registry(load_registry(source))
+    test_assignment_store(load_assignment_store(source))
+    print("PASS: versioned global/per-chat assignments, explicit OFF, fallback and persistence round-trip.")
     log_node = next(
         item for item in tree.body
         if isinstance(item, ast.ClassDef) and item.name == "DiagnosticLogBuffer"
@@ -163,6 +222,7 @@ def main() -> None:
     exec(compile(ast.fix_missing_locations(log_module), "<DiagnosticLogBuffer>", "exec"), log_namespace)
     test_log_buffer(log_namespace["DiagnosticLogBuffer"])
     print("PASS: bounded, thread-safe log buffer, compact export and clear are checked.")
+    print("PASS: stable dialog_id validation and isolated BasePlugin settings namespace are present.")
     print("PASS: Runtime API v1 native, Asset Cache and VideoEngine contracts are checked.")
     print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
     print("PASS: stale pause/destroy events cannot clear a different active chat.")
