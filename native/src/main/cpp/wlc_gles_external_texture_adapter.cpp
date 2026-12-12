@@ -160,7 +160,8 @@ GLuint wlc_gles_external_texture_create(
     glTexParameteri(kTextureExternalOes, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(kTextureExternalOes, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(kTextureExternalOes, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glBindTexture(kTextureExternalOes, 0);
+    // Keep this target bound until the Java owner constructs SurfaceTexture(texName).
+    // Android requires the supplied GL_TEXTURE_EXTERNAL_OES name to be bound at construction.
     if (!checkError(context, "External OES texture allocation failed")) {
         glDeleteTextures(1, &texture);
         return 0;
