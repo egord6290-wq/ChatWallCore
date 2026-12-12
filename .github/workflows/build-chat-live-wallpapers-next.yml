@@ -1,4 +1,5 @@
 name: Build Chat Live Wallpapers Consumer
+# Artifact source marker: 20261213-round-video-layer-order-fix-002
 
 on:
   push:
