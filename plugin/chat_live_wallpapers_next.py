@@ -753,8 +753,9 @@ class _SourcePickerDialogClick(dynamic_proxy(_SourcePickerClickIface)):
 
 class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
     """Retains callbacks for the per-chat wallpaper action dialog."""
-    def __init__(self, actions):
+    def __init__(self, plugin, actions):
         super().__init__()
+        self.plugin = plugin
         self.actions = list(actions)
     def onClick(self, dialog, which):
         try:
@@ -762,15 +763,7 @@ class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
             if 0 <= index < len(self.actions):
                 self.actions[index]()
         except Exception as error:
-            self.actions_error(error)
-
-    def actions_error(self, error):
-        # The listener is intentionally self-contained; the caller's action
-        # handlers already log their own failures when they cross plugin APIs.
-        try:
-            print("[ChatLiveWallpapersNext] chat menu callback failed: " + str(error))
-        except Exception:
-            pass
+            self.plugin.log_exception("chat menu callback", error)
 
 
 class ChatLiveWallpapersNextPlugin(BasePlugin):
@@ -1689,7 +1682,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
                 builder.setTitle(title)
                 # Keep the Java listener strongly referenced for the lifetime of the dialog.
-                self._chat_menu_callback = _ActionMenuDialogClick(callbacks)
+                self._chat_menu_callback = _ActionMenuDialogClick(self, callbacks)
                 builder.setItems(jarray(jclass("java.lang.String"))(labels), self._chat_menu_callback)
                 builder.setNegativeButton("Отмена", None)
                 builder.show()
