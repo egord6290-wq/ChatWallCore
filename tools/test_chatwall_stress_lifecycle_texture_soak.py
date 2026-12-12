@@ -51,7 +51,6 @@ def main() -> None:
         '"texture_draws": texture_totals["draws"]', '"textures_deleted": texture_totals["deleted"]',
         '"cleanup_errors": max(0, len(self.cleanup_errors) - cleanup_errors_at_start)',
         '"elapsed_seconds": max(0.0, time.time() - self.lifecycle_soak_started_at)',
-        "Lifecycle Soak run %d: %s", "Ledger: %s", "Suite cleanup errors: %d | Elapsed: %.2fs",
         "_LIFECYCLE_SOAK_MAX_DURATION_SECONDS",
     ):
         assert token in runner, "combined soak contract missing: " + token
@@ -68,6 +67,14 @@ def main() -> None:
     )
     assert summary_append_in_finally, "partial lifecycle results must be retained from finally"
     assert "session.lifecycle_soak_summaries" in source
+    for token in (
+        "Lifecycle Soak run %d: %s",
+        "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d",
+        "Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s",
+        "Suite cleanup errors: %d | Elapsed: %.2fs",
+        "Resource scope: StressTest-owned transient handles only",
+    ):
+        assert token in source, "quick summary output missing: " + token
     assert '"texture_ledger_balanced": texture_totals["created"] == texture_totals["deleted"]' in runner
     texture = ast.get_source_segment(source, methods["_run_texture_stress"])
     for token in ("nested=False", '"created": created_total', '"uploads": uploads_total',
