@@ -88,7 +88,7 @@ class ConsumerSession(object):
     def __init__(self, plugin, runtime_api, dialog):
         self.plugin = plugin
         self.api = runtime_api["native_api"]
-        self.engine_version = str(runtime_api.get("version", "unknown"))
+        self.native_core_version = str(runtime_api.get("version", "unknown"))
         self.dialog = dialog
         self.renderer_id = int(self.api["create_renderer"].invoke(None))
         if self.renderer_id <= 0:
@@ -113,7 +113,7 @@ class ConsumerSession(object):
         self.dismiss_callback = _DialogDismiss(self)
         self.click_callbacks = []
         self.log("Renderer created; renderer_id=%d; Engine=%s" %
-                 (self.renderer_id, self.engine_version))
+                 (self.renderer_id, self.native_core_version))
 
     def log(self, message):
         self.plugin.log("[TestConsumer] " + str(message))
@@ -237,7 +237,7 @@ class ConsumerSession(object):
             if state != self.SESSION_READY:
                 raise RuntimeError("New Engine session is not READY; state=%d" % state)
             self._render_frame(0)
-            self.set_status("Engine READY · renderer=%d · session=%d" %
+            self.set_status("EGL session READY · renderer=%d · session=%d" %
                             (self.renderer_id, self.session_id))
             self.log("ATTACH PASS: renderer_id=%d session_id=%d state=READY" %
                      (self.renderer_id, self.session_id))
@@ -327,7 +327,7 @@ class ConsumerSession(object):
         self.log("QUICK SUMMARY")
         self.log("Plugin: " + __version__ + " | Build: " + __build_marker__)
         self.log("Run ID: " + run_id)
-        self.log("Engine: " + self.engine_version + " | API: 1")
+        self.log("Native Core: " + self.native_core_version + " | Runtime API: 1")
         self.log("Renderer ID: " + str(self.renderer_id) +
                  " | Session ID: " + str(self.session_id))
         self.log("Suite: " + suite + " | Frames: %d/%d" %
@@ -444,7 +444,7 @@ class ChatWallTestConsumerPlugin(BasePlugin):
         if missing:
             raise RuntimeError("ChatWallEngine API is missing: " + ", ".join(missing))
         if not runtime.get("version"):
-            raise RuntimeError("ChatWallEngine did not report its version")
+            raise RuntimeError("Native Core did not report its version")
         return runtime
 
     def _activity(self):
@@ -549,7 +549,7 @@ class ChatWallTestConsumerPlugin(BasePlugin):
                 dialog.getWindow().setLayout(-1, -2)
             except Exception:
                 pass
-            self.log("Opened test consumer; Engine=" + str(runtime.get("version")))
+            self.log("Opened test consumer; Native Core=" + str(runtime.get("version")))
         except Exception as error:
             self.log_exception("Unable to open test consumer", error)
             if session is not None:
