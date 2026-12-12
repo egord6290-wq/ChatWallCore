@@ -23,5 +23,5 @@ void wlc_c_api_video_source_header_smoke(WlcSessionId session_id) {
             session_id, 64, 64, &external_texture_name, &output_texture_id);
     (void) wlc_graphics_video_source_update(
             session_id, source_id, wlc_video_frame_update_smoke, 0);
-    (void) wlc_graphics_video_source_delete(session_id, source_id, &output_texture_id);
+    (void) wlc_graphics_video_source_delete(session_id, source_id);
 }
