@@ -11,7 +11,7 @@ REQUIRED_SOURCE = (
     '__build_marker__ = "20261212-live-wallpapers-foundation-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
-    "def get_runtime_api",
+    "get_runtime_api",
     "api_version",
     "native_api",
     "asset_api",
