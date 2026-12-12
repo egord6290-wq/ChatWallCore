@@ -136,6 +136,7 @@ if(NOT ANDROID)
         src/main/cpp/wlc_gles_shader_manager.cpp
         src/main/cpp/wlc_gles_program.cpp
         src/main/cpp/wlc_gles_texture_pipeline_adapter.cpp
+        src/main/cpp/wlc_gles_external_texture_adapter.cpp
     )
     target_include_directories(wlc_gles_shader_manager_smoke PRIVATE
         src/test/gles_shader_manager_stubs
