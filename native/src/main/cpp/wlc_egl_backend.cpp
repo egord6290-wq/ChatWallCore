@@ -10,12 +10,12 @@ constexpr EGLint kEglEs3Bit = 0x0040;
 constexpr EGLint kEglContextMinorVersionKhr = 0x30FB;
 
 bool hasExtension(const char* extensions, const char* name) {
-    if (extensions == nullptr || name == nullptr || *name == '\\0') return false;
+    if (extensions == nullptr || name == nullptr || *name == '\0') return false;
     const size_t length = std::strlen(name);
     const char* current = extensions;
     while ((current = std::strstr(current, name)) != nullptr) {
         const bool left = current == extensions || current[-1] == ' ';
-        const bool right = current[length] == '\\0' || current[length] == ' ';
+        const bool right = current[length] == '\0' || current[length] == ' ';
         if (left && right) return true;
         current += length;
     }
@@ -295,7 +295,7 @@ bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
             "EGL_CURRENT_DISPLAY_MATCH=%s; EGL_CURRENT_CONTEXT_MATCH=%s; "
             "EGL_DRAW_SURFACE_MATCH=%s; EGL_READ_SURFACE_MATCH=%s; "
             "EGL_VENDOR=%s; EGL_VERSION=%s; "
-            "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s);
+            "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s); "
             "EGL_NATIVE_VISUAL_ID=%d(%s); EGL_EXTENSIONS=%s; "
             "WINDOW_BEFORE_GEOMETRY=%dx%d format=%d; "
             "WINDOW_AFTER_GEOMETRY=%dx%d format=%d",
