@@ -43,8 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.7-egl-context-query-build1"
-__build_marker__ = "20261212-engine-egl-context-query-001"
+__version__ = "0.44.8-video-texture-bridge-build1"
+__build_marker__ = "20261213-engine-video-texture-bridge-001"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -180,6 +180,11 @@ class ChatWallEnginePlugin(BasePlugin):
             init.invoke(None)
 
             video_api = {
+                "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
+                "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, Double.TYPE),
+                "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
+                "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
+                "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
                 "create": core.getDeclaredMethod("createVideoEngine"),
                 "createSession": core.getDeclaredMethod("videoCreateSession", Integer.TYPE, String, Object, Object, Object, Object, Double.TYPE),
                 "start": core.getDeclaredMethod("videoStart", Integer.TYPE),

@@ -2,6 +2,7 @@ package com.chatwallcore;
 
 import java.nio.ByteBuffer;
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 import java.io.InputStream;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -9,6 +10,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.Locale;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
@@ -460,10 +464,21 @@ public final class NativeGraphics {
      * High-level renderer API. Futures complete on the render thread; callers
      * should not wait on them from Android's UI thread.
      */
+    private static final class VideoSourceState {
+        final Object surfaceTexture;
+        final long outputTextureId;
+        final AtomicBoolean framePending = new AtomicBoolean(false);
+        VideoSourceState(Object texture, long output) {
+            surfaceTexture = texture;
+            outputTextureId = output;
+        }
+    }
+
     public static final class Renderer implements AutoCloseable {
         private final ExecutorService executor;
         private long sessionId;
         private volatile boolean closed;
+        private final Map<Long, VideoSourceState> videoSurfaceTextures = new HashMap<Long, VideoSourceState>();
 
         private Renderer() {
             executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -946,6 +961,130 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
+         * conversion target. Result: [sourceId, outputTextureId]. SurfaceTexture
+         * and the external OES name never leave the Engine.
+         */
+        public synchronized Future<long[]> createVideoSource(final int width, final int height) {
+            if (width <= 0 || height <= 0 || width > 4096 || height > 4096
+                    || (long) width * (long) height * 4L > 64L * 1024L * 1024L) {
+                throw new IllegalArgumentException("Video source dimensions exceed the 4096px / 64 MiB limit");
+            }
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    if (sessionId == 0L) return null;
+                    long[] handles = NativeGraphics.nativeCreateVideoSource(sessionId, width, height);
+                    if (handles == null || handles.length != 3
+                            || handles[0] == 0L || handles[1] == 0L || handles[2] == 0L) return null;
+                    Object surfaceTexture = null;
+                    try {
+                        Class<?> textureClass = Class.forName("android.graphics.SurfaceTexture");
+                        Constructor<?> constructor = textureClass.getConstructor(int.class);
+                        surfaceTexture = constructor.newInstance(Integer.valueOf((int) handles[1]));
+                        Method setSize = textureClass.getMethod("setDefaultBufferSize",
+                                int.class, int.class);
+                        setSize.invoke(surfaceTexture, Integer.valueOf(width), Integer.valueOf(height));
+                        synchronized (videoSurfaceTextures) {
+                            videoSurfaceTextures.put(Long.valueOf(handles[0]), new VideoSourceState(surfaceTexture, handles[2]));
+                        }
+                        return new long[] { handles[0], handles[2] };
+                    } catch (Throwable failure) {
+                        if (surfaceTexture != null) {
+                            try { surfaceTexture.getClass().getMethod("release").invoke(surfaceTexture); }
+                            catch (Throwable ignored) {}
+                        }
+                        NativeGraphics.nativeDeleteVideoSource(sessionId, handles[0]);
+                        return null;
+                    }
+                }
+            });
+        }
+
+        /** Updates SurfaceTexture and copies its newest frame into the Engine RGBA target. */
+        public synchronized Future<Boolean> updateVideoSource(final long sourceId) {
+            if (sourceId == 0L) {
+                throw new IllegalArgumentException("Video source handle must not be zero");
+            }
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    return Boolean.valueOf(state != null
+                            && NativeGraphics.nativeUpdateVideoSource(sessionId, sourceId, state.surfaceTexture));
+                }
+            });
+        }
+
+        // Engine-internal access only; this object never crosses the Python Runtime API boundary.
+        synchronized Object getVideoSourceSurfaceTexture(long sourceId) {
+            synchronized (videoSurfaceTextures) {
+                VideoSourceState state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                return state == null ? null : state.surfaceTexture;
+            }
+        }
+
+        synchronized long getVideoSourceOutputTexture(long sourceId) {
+            synchronized (videoSurfaceTextures) {
+                VideoSourceState state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                return state == null ? 0L : state.outputTextureId;
+            }
+        }
+
+        /** Coalesces decoder callbacks and performs update, composition and swap as one render-thread task. */
+        public synchronized void scheduleVideoFrame(final long sourceId) {
+            final VideoSourceState state;
+            synchronized (videoSurfaceTextures) {
+                state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+            }
+            if (closed || sessionId == 0L || state == null
+                    || !state.framePending.compareAndSet(false, true)) return;
+            executor.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (closed || sessionId == 0L
+                                || !NativeGraphics.nativeUpdateVideoSource(
+                                        sessionId, sourceId, state.surfaceTexture)) return;
+                        if (!NativeGraphics.frameBegin(sessionId, 0.0f, 0.0f, 0.0f, 1.0f)) return;
+                        boolean drawn = NativeGraphics.textureDrawRegionFit(
+                                sessionId, state.outputTextureId,
+                                0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f, 2);
+                        boolean presented = NativeGraphics.frameEnd(sessionId);
+                        if (!drawn || !presented) {
+                            // The native renderer records the precise GLES failure.
+                        }
+                    } finally {
+                        state.framePending.set(false);
+                    }
+                }
+            });
+        }
+
+        /** Deletes the private OES source and its Engine-owned RGBA conversion target. */
+        public synchronized Future<Boolean> deleteVideoSource(final long sourceId) {
+            if (sourceId == 0L) throw new IllegalArgumentException("Video source handle must not be zero");
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null) return Boolean.FALSE;
+                    try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
+                    catch (Throwable ignored) {}
+                    if (!NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId)) return Boolean.FALSE;
+                    synchronized (videoSurfaceTextures) {
+                        videoSurfaceTextures.remove(Long.valueOf(sourceId));
+                    }
+                    return Boolean.TRUE;
+                }
+            });
+        }
+
         /** Creates an independently owned GPU texture and returns its opaque handle. */
         public synchronized Future<Long> createTexture() {
             return executor.submit(new Callable<Long>() {
@@ -1250,6 +1389,15 @@ public final class NativeGraphics {
             executor.execute(new Runnable() {
                 @Override
                 public void run() {
+                    synchronized (videoSurfaceTextures) {
+                        for (VideoSourceState state : videoSurfaceTextures.values()) {
+                            try {
+                                state.surfaceTexture.getClass().getMethod("release")
+                                        .invoke(state.surfaceTexture);
+                            } catch (Throwable ignored) {}
+                        }
+                        videoSurfaceTextures.clear();
+                    }
                     if (sessionId != 0L) {
                         NativeGraphics.detachSurface(sessionId);
                         sessionId = 0L;
@@ -1383,6 +1531,9 @@ public final class NativeGraphics {
     private static native boolean nativeRenderRgba(
             long sessionId, ByteBuffer pixels, int width, int height);
     private static native String nativeGetTextureStats(long sessionId);
+    private static native long[] nativeCreateVideoSource(long sessionId, int width, int height);
+    private static native boolean nativeUpdateVideoSource(long sessionId, long sourceId, Object surfaceTexture);
+    private static native boolean nativeDeleteVideoSource(long sessionId, long sourceId);
     private static native long nativeCreateTexture(long sessionId);
     private static native long[] nativeCreateTextures(long sessionId, int count);
     private static native long nativeRenderTargetCreate(long sessionId, int width, int height);

@@ -63,9 +63,11 @@ void WlcGlesRendererSession::shutdown() noexcept {
         shaderManager_.shutdown(false);
         blur_ = {};
         texturePipeline_ = {};
+        externalTexturePipeline_ = {};
     } else {
         releaseBlurResources();
         wlc_gles_texture_pipeline_destroy(&texturePipeline_);
+        wlc_gles_external_texture_pipeline_destroy(&externalTexturePipeline_);
         shaderManager_.shutdown(true);
     }
     // CPU shader descriptors remain available across context loss, but a
@@ -183,6 +185,10 @@ WlcGlesTextureResourceContext WlcGlesRendererSession::textureResourceContext() n
 
 WlcGlesTexturePipelineContext WlcGlesRendererSession::texturePipelineContext() noexcept {
     return {this, setErrorCallback, logMessageCallback, checkErrorCallback, &shaderManager_};
+}
+
+WlcGlesExternalTextureContext WlcGlesRendererSession::externalTextureContext() noexcept {
+    return {this, setErrorCallback, checkErrorCallback, supportsEs3_};
 }
 
 WlcGlesTextureDrawContext WlcGlesRendererSession::textureDrawContext() noexcept {
@@ -317,6 +323,46 @@ bool WlcGlesRendererSession::drawRenderTargetTexture(
     return wlc_gles_texture_draw_fullscreen(textureDrawContext(), texturePipeline_,
             static_cast<GLuint>(texture), viewportWidth, viewportHeight,
             "Render-target texture draw failed", true);
+}
+
+
+bool WlcGlesRendererSession::createExternalTexture(WlcBackendTextureHandle* output) {
+    if (output == nullptr) return false;
+    *output = 0;
+    if (!initialized_ || !wlc_gles_external_texture_ensure(
+            externalTextureContext(), &externalTexturePipeline_)) return false;
+    const GLuint texture = wlc_gles_external_texture_create(externalTextureContext());
+    if (texture == 0) return false;
+    *output = static_cast<WlcBackendTextureHandle>(texture);
+    return true;
+}
+
+bool WlcGlesRendererSession::destroyExternalTexture(WlcBackendTextureHandle texture) {
+    if (!initialized_ || texture == 0
+            || texture > static_cast<WlcBackendTextureHandle>(
+                    std::numeric_limits<GLuint>::max())) return false;
+    wlc_gles_external_texture_delete(static_cast<GLuint>(texture));
+    return checkErrorCallback(this, "External OES texture deletion failed");
+}
+
+bool WlcGlesRendererSession::copyExternalTextureToRenderTarget(
+        WlcBackendTextureHandle externalTexture,
+        WlcBackendFramebufferHandle framebuffer,
+        uint32_t width, uint32_t height,
+        int32_t parentWidth, int32_t parentHeight,
+        const float transform[16]) {
+    if (!initialized_ || externalTexture == 0 || framebuffer == 0
+            || externalTexture > static_cast<WlcBackendTextureHandle>(
+                    std::numeric_limits<GLuint>::max())
+            || framebuffer > static_cast<WlcBackendFramebufferHandle>(
+                    std::numeric_limits<GLuint>::max())) return false;
+    if (!wlc_gles_external_texture_ensure(
+            externalTextureContext(), &externalTexturePipeline_)) return false;
+    return wlc_gles_external_texture_copy(
+            externalTextureContext(), externalTexturePipeline_,
+            static_cast<GLuint>(externalTexture),
+            static_cast<GLuint>(framebuffer), width, height,
+            parentWidth, parentHeight, transform);
 }
 
 bool WlcGlesRendererSession::uploadPreviewRgba(

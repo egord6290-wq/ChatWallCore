@@ -21,6 +21,47 @@ constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr jsize kMaxCustomParameters = 16;
 #define WLC_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "ChatWallNative", __VA_ARGS__)
 
+struct SurfaceTextureUpdateContext {
+    JNIEnv* env = nullptr;
+    jobject surfaceTexture = nullptr;
+};
+
+bool updateSurfaceTextureFrame(void* userData, float transform[16]) {
+    auto* context = static_cast<SurfaceTextureUpdateContext*>(userData);
+    if (context == nullptr || context->env == nullptr
+            || context->surfaceTexture == nullptr || transform == nullptr) return false;
+    JNIEnv* env = context->env;
+    jclass textureClass = env->GetObjectClass(context->surfaceTexture);
+    if (textureClass == nullptr) return false;
+    const jmethodID updateMethod = env->GetMethodID(textureClass, "updateTexImage", "()V");
+    const jmethodID matrixMethod = env->GetMethodID(textureClass, "getTransformMatrix", "([F)V");
+    if (updateMethod == nullptr || matrixMethod == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    jfloatArray matrix = env->NewFloatArray(16);
+    if (matrix == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (matrix != nullptr) env->DeleteLocalRef(matrix);
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    env->CallVoidMethod(context->surfaceTexture, updateMethod);
+    if (!env->ExceptionCheck()) {
+        env->CallVoidMethod(context->surfaceTexture, matrixMethod, matrix);
+    }
+    bool ok = !env->ExceptionCheck();
+    if (ok) {
+        env->GetFloatArrayRegion(matrix, 0, 16, transform);
+        ok = !env->ExceptionCheck();
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(matrix);
+    env->DeleteLocalRef(textureClass);
+    return ok;
+}
+
 bool copyJavaString(JNIEnv* env, jstring input, size_t maximumBytes,
                     std::string* output) {
     if (env == nullptr || input == nullptr || output == nullptr) return false;
@@ -84,6 +125,57 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetVersion(
         JNIEnv* env, jclass /* clazz */) {
     return env->NewStringUTF(wlc_graphics_version());
+}
+
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource(
+        JNIEnv* env, jclass /* clazz */, jlong sessionId, jint width, jint height) {
+    uint32_t externalTextureName = 0;
+    WlcTextureId outputTextureId = 0;
+    const WlcVideoSourceId sourceId = wlc_graphics_video_source_create(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+            &externalTextureName, &outputTextureId);
+    if (sourceId == 0 || externalTextureName == 0 || outputTextureId == 0) return nullptr;
+    const jlong values[3] = {
+        static_cast<jlong>(sourceId),
+        static_cast<jlong>(externalTextureName),
+        static_cast<jlong>(outputTextureId)
+    };
+    jlongArray result = env->NewLongArray(3);
+    if (result == nullptr) {
+        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId), sourceId);
+        return nullptr;
+    }
+    env->SetLongArrayRegion(result, 0, 3, values);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId), sourceId);
+        env->DeleteLocalRef(result);
+        return nullptr;
+    }
+    return result;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource(
+        JNIEnv* env, jclass /* clazz */, jlong sessionId,
+        jlong sourceId, jobject surfaceTexture) {
+    if (surfaceTexture == nullptr) return JNI_FALSE;
+    SurfaceTextureUpdateContext context{env, surfaceTexture};
+    return wlc_graphics_video_source_update(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcVideoSourceId>(sourceId),
+            updateSurfaceTextureFrame, &context) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource(
+        JNIEnv* /* env */, jclass /* clazz */, jlong sessionId, jlong sourceId) {
+    return wlc_graphics_video_source_delete(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcVideoSourceId>(sourceId)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jlong JNICALL

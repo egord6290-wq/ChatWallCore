@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Static contract guards for the Engine-owned SurfaceTexture/GPU video bridge."""
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def require(source: str, *tokens: str) -> None:
+    for token in tokens:
+        assert token in source, "missing video bridge contract token: " + token
+
+
+def main() -> None:
+    engine = read("plugin/chatwall_engine.py")
+    core = read("src/main/java/com/chatwallcore/ChatWallCore.java")
+    graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
+    video = read("src/main/java/com/chatwallcore/VideoEngine.java")
+    public_api = read("native/include/wlc_graphics.h")
+    native_core = read("native/src/main/cpp/native_graphics.cpp")
+    jni = read("native/src/main/cpp/native_graphics_jni.cpp")
+    adapter = read("native/src/main/cpp/wlc_gles_external_texture_adapter.cpp")
+    cmake = read("native/CMakeLists.txt")
+    engine_workflow = read(".github/workflows/build-engine-plugin.yml")
+    native_workflow = read(".github/workflows/build-native.yml")
+
+    require(engine,
+        '__version__ = "0.44.8-video-texture-bridge-build1"',
+        '__build_marker__ = "20261213-engine-video-texture-bridge-001"',
+        '"createForRenderer"', '"createSessionFromSource"',
+        '"createSource"', '"updateSource"', '"deleteSource"')
+    require(core,
+        'VERSION = "0.28.2-video-texture-bridge-build1"',
+        "createVideoEngineForRenderer", "videoCreateSessionFromSource",
+        "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
+        "isBoundToRenderer", "entry.getValue().release()")
+    require(graphics,
+        "class VideoSourceState", "createVideoSource", "updateVideoSource",
+        "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
+        "nativeUpdateVideoSource", "nativeDeleteVideoSource",
+        "newInstance(Integer.valueOf((int) handles[1]))",
+        "setDefaultBufferSize", "framePending.compareAndSet(false, true)",
+        "textureDrawRegionFit", "NativeGraphics.frameEnd", "videoSurfaceTextures.clear()")
+    require(video,
+        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)",
+        "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source)",
+        "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
+    require(public_api,
+        "WlcVideoSourceId", "WlcVideoFrameUpdateCallback",
+        "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete")
+    require(native_core,
+        "kMaxSessionVideoSources = 2", "videoSources",
+        "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete", "copyExternalTextureToRenderTarget")
+    require(jni,
+        "nativeCreateVideoSource", "nativeUpdateVideoSource", "nativeDeleteVideoSource",
+        "updateTexImage", "getTransformMatrix", "updateSurfaceTextureFrame")
+    require(adapter,
+        "GL_TEXTURE_EXTERNAL_OES", "GL_OES_EGL_image_external",
+        "GL_OES_EGL_image_external_essl3", "samplerExternalOES",
+        "uTextureMatrix", "eglGetProcAddress", "wlc_gles_external_texture_copy")
+    android_target = cmake.split("if(ANDROID)", 1)[1]
+    require(android_target, "src/main/cpp/wlc_gles_external_texture_adapter.cpp")
+    host_shader_smoke = cmake.split("add_executable(wlc_gles_shader_manager_smoke", 1)[1].split(")", 1)[0]
+    assert "wlc_gles_external_texture_adapter.cpp" not in host_shader_smoke, (
+        "Android-only external image adapter must not enter the host GLES stub target")
+
+    require(engine_workflow,
+        "0.36.8-video-texture-bridge-build1",
+        "0.44.8-video-texture-bridge-build1",
+        "20261213-engine-video-texture-bridge-001",
+        "Быстрая проверка EGL (автозакрытие)")
+    require(native_workflow, "ChatWallNative-0.36.8-video-texture-bridge-build1")
+
+    print("Engine video texture bridge static guards: PASS")
+
+
+if __name__ == "__main__":
+    main()

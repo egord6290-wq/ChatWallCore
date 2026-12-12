@@ -2,18 +2,106 @@ package com.chatwallcore;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
 
 /** Creates and owns Android MediaPlayer + Surface without compile-time Android dependencies. */
 public final class VideoEngine {
     public static final int IDLE=0, PREPARING=1, READY=2, PLAYING=3, PAUSED=4, ERROR=5, RELEASED=6;
     private Object player, surface;
+    private Object surfaceTexture, frameListenerProxy, frameHandler;
+    private NativeGraphics.Renderer renderer;
+    private long sourceId;
     private boolean active=true, prepared, rendering;
     private int state=IDLE, videoWidth, videoHeight;
     private long generation;
 
+    public VideoEngine() {}
+
+    public VideoEngine(NativeGraphics.Renderer renderer) {
+        this.renderer = renderer;
+    }
+
+    public synchronized boolean isBoundToRenderer(NativeGraphics.Renderer candidate) {
+        return renderer != null && renderer == candidate;
+    }
+
+    /** Creates MediaPlayer output for an Engine-owned SurfaceTexture source. */
+    public synchronized boolean createSessionFromSource(String path, long videoSourceId,
+            Object preparedListener, Object sizeListener, Object errorListener, float volume) {
+        if (renderer == null || videoSourceId == 0L) return false;
+        Object texture = renderer.getVideoSourceSurfaceTexture(videoSourceId);
+        if (texture == null) return false;
+        if (sourceId == videoSourceId) {
+            generation++;
+            releaseObjects(true);
+            prepared = false;
+            rendering = false;
+            active = false;
+            state = RELEASED;
+        } else {
+            release();
+        }
+        sourceId = videoSourceId;
+        surfaceTexture = texture;
+        if (!createSessionInternal(path, texture, preparedListener,
+                sizeListener, errorListener, volume)) return false;
+        if (!installFrameAvailableListener()) {
+            release();
+            return false;
+        }
+        return true;
+    }
+
+    private boolean installFrameAvailableListener() {
+        try {
+            final long source = sourceId;
+            final long sourceGeneration = generation;
+            Class<?> listenerClass = Class.forName(
+                    "android.graphics.SurfaceTexture$OnFrameAvailableListener");
+            Class<?> looperClass = Class.forName("android.os.Looper");
+            Class<?> handlerClass = Class.forName("android.os.Handler");
+            Object looper = looperClass.getMethod("getMainLooper").invoke(null);
+            Object handler = handlerClass.getConstructor(looperClass).newInstance(looper);
+            InvocationHandler invocation = new InvocationHandler() {
+                @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                    if ("hashCode".equals(method.getName())) return Integer.valueOf(System.identityHashCode(proxy));
+                    if ("equals".equals(method.getName())) return Boolean.valueOf(
+                            args != null && args.length == 1 && proxy == args[0]);
+                    if ("toString".equals(method.getName())) return "ChatWallEngineVideoFrameListener";
+                    if ("onFrameAvailable".equals(method.getName())) {
+                        synchronized (VideoEngine.this) {
+                            if (player == null || !active || generation != sourceGeneration
+                                    || sourceId != source) return null;
+                        }
+                        renderer.scheduleVideoFrame(source);
+                    }
+                    return null;
+                }
+            };
+            Object proxy = Proxy.newProxyInstance(listenerClass.getClassLoader(),
+                    new Class<?>[] { listenerClass }, invocation);
+            Method setListener = surfaceTexture.getClass().getMethod(
+                    "setOnFrameAvailableListener", listenerClass, handlerClass);
+            setListener.invoke(surfaceTexture, proxy, handler);
+            frameListenerProxy = proxy;
+            frameHandler = handler;
+            return true;
+        } catch (Throwable failure) {
+            markError();
+            return false;
+        }
+    }
+
     public synchronized boolean createSession(String path,Object texture,Object preparedListener,
             Object sizeListener,Object errorListener,float volume) {
         release();
+        return createSessionInternal(path, texture, preparedListener,
+                sizeListener, errorListener, volume);
+    }
+
+    private boolean createSessionInternal(String path,Object texture,Object preparedListener,
+            Object sizeListener,Object errorListener,float volume) {
         try {
             Class<?> textureClass=Class.forName("android.graphics.SurfaceTexture");
             Class<?> surfaceClass=Class.forName("android.view.Surface");
@@ -33,7 +121,7 @@ public final class VideoEngine {
             invoke(mp,"prepareAsync",new Class<?>[0],new Object[0]);
             return true;
         } catch(Throwable failure) {
-            state=ERROR; releaseObjects(); return false;
+            state=ERROR; releaseObjects(false); return false;
         }
     }
 
@@ -65,10 +153,21 @@ public final class VideoEngine {
     public synchronized boolean resume(){active=true;return start();}
     public synchronized void markError(){rendering=false;prepared=false;state=ERROR;}
     public synchronized void release(){
-        generation++;releaseObjects();prepared=false;rendering=false;active=false;state=RELEASED;
+        generation++;releaseObjects(false);prepared=false;rendering=false;active=false;state=RELEASED;
     }
-    private void releaseObjects(){
-        Object old=player, oldSurface=surface;player=null;surface=null;
+    private void releaseObjects(boolean keepSource){
+        Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
+        player=null;surface=null;
+        if(!keepSource)surfaceTexture=null;
+        if(oldTexture!=null){
+            try{
+                Class<?> listenerClass=Class.forName("android.graphics.SurfaceTexture$OnFrameAvailableListener");
+                Class<?> handlerClass=Class.forName("android.os.Handler");
+                oldTexture.getClass().getMethod("setOnFrameAvailableListener",
+                        listenerClass, handlerClass).invoke(oldTexture, new Object[]{null, frameHandler});
+            }catch(Throwable ignored){}
+        }
+        frameListenerProxy=null;frameHandler=null;
         if(old!=null){
             try{setListener(old,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",null);}catch(Throwable ignored){}
             try{setListener(old,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",null);}catch(Throwable ignored){}
@@ -76,6 +175,10 @@ public final class VideoEngine {
             try{invoke(old,"release",new Class<?>[0],new Object[0]);}catch(Throwable ignored){}
         }
         if(oldSurface!=null)try{invoke(oldSurface,"release",new Class<?>[0],new Object[0]);}catch(Throwable ignored){}
+        if(!keepSource){
+            long oldSource=sourceId;sourceId=0L;
+            if(renderer!=null&&oldSource!=0L)try{renderer.deleteVideoSource(oldSource);}catch(Throwable ignored){}
+        }
     }
     public synchronized boolean isPrepared(){return prepared;}
     public synchronized boolean isRendering(){return rendering;}

@@ -28,10 +28,18 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.7-egl-context-query-build1";
+constexpr char kVersion[] = "0.36.8-video-texture-bridge-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
+constexpr size_t kMaxSessionVideoSources = 2;
+
+struct VideoSourceResource {
+    WlcBackendTextureHandle externalTexture = 0;
+    WlcTextureId outputTexture = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
 
 
 struct RenderSession {
@@ -50,6 +58,8 @@ struct RenderSession {
     char contextDiagnostics[3072] = "renderer_context_info=unavailable";
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
+    std::unordered_map<WlcVideoSourceId, VideoSourceResource> videoSources;
+    WlcVideoSourceId nextVideoSourceId = 1;
 };
 
 std::mutex gSessionsMutex;
@@ -148,6 +158,12 @@ void destroySession(RenderSession* session) {
     }
     if (contextCurrent) {
         if (session->renderer) {
+            for (auto& source : session->videoSources) {
+                if (source.second.externalTexture != 0) {
+                    session->renderer->destroyExternalTexture(source.second.externalTexture);
+                }
+            }
+            session->videoSources.clear();
             for (auto& target : session->resources.renderTargets) {
                 // Framebuffer objects are released here; their textures are released
                 // by the following ResourceManager texture-registry loop.
@@ -175,6 +191,8 @@ void destroySession(RenderSession* session) {
             session->renderer->shutdown();
         }
     }
+
+    session->videoSources.clear();
 
     // Destroy the backend object before its platform context. shutdown() is
     // responsible for graphics-resource release when the context is current;
@@ -733,6 +751,184 @@ extern "C" WLC_GRAPHICS_API WlcTextureId wlc_graphics_render_target_create(
     session->resources.add_active_bytes(bytes);
     gLiveIndependentTextures.fetch_add(1);
     return handle;
+}
+
+
+extern "C" WLC_GRAPHICS_API WlcVideoSourceId wlc_graphics_video_source_create(
+        WlcSessionId id, uint32_t width, uint32_t height,
+        uint32_t* externalTextureName, WlcTextureId* outputTextureId) {
+    clearLastError();
+    if (externalTextureName == nullptr || outputTextureId == nullptr) {
+        setLastError("Video source creation requires output handles");
+        return 0;
+    }
+    *externalTextureName = 0;
+    *outputTextureId = 0;
+
+    // Reuse the normal ResourceManager path so the RGBA conversion target is
+    // budgeted, pooled, and drawable by every existing compositor operation.
+    const WlcTextureId output = wlc_graphics_render_target_create(id, width, height);
+    if (output == 0) return 0;
+
+    WlcVideoSourceId sourceId = 0;
+    bool registered = false;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Invalid session or thread for video source create");
+        } else if (session->frameActive || !session->renderTargetStack.empty()) {
+            setLastError("Video source creation is not allowed during an active render pass");
+        } else if (session->videoSources.size() >= kMaxSessionVideoSources) {
+            setLastError("Session video source limit reached (2)");
+        } else if (!platformMakeCurrent(session)) {
+            setPlatformError(session, "Platform make-current during video source create failed");
+        } else if (session->nextVideoSourceId == 0
+                || session->nextVideoSourceId == static_cast<WlcVideoSourceId>(-1)) {
+            setLastError("Video source handle space exhausted");
+        } else {
+            WlcBackendTextureHandle external = 0;
+            if (session->renderer->createExternalTexture(&external)
+                    && external != 0 && external <= UINT32_MAX) {
+                sourceId = session->nextVideoSourceId++;
+                try {
+                    const auto inserted = session->videoSources.emplace(
+                            sourceId, VideoSourceResource{external, output, width, height});
+                    registered = inserted.second;
+                } catch (const std::bad_alloc&) {
+                    setLastError("Unable to register video source");
+                }
+                if (!registered) {
+                    session->renderer->destroyExternalTexture(external);
+                    sourceId = 0;
+                } else {
+                    *externalTextureName = static_cast<uint32_t>(external);
+                    *outputTextureId = output;
+                }
+            } else if (external != 0) {
+                session->renderer->destroyExternalTexture(external);
+                setLastError("External OES texture name exceeds the Android SurfaceTexture ABI");
+            }
+        }
+    }
+    if (!registered) {
+        wlc_graphics_texture_delete(id, output);
+        return 0;
+    }
+    return sourceId;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
+        WlcSessionId id, WlcVideoSourceId sourceId,
+        WlcVideoFrameUpdateCallback updateCallback, void* userData) {
+    clearLastError();
+    if (sourceId == 0 || updateCallback == nullptr) {
+        setLastError("Invalid video source update callback or handle");
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for video source update");
+        return false;
+    }
+    if (session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Video frame conversion cannot overlap an active compositor render pass");
+        return false;
+    }
+    const auto source = session->videoSources.find(sourceId);
+    if (source == session->videoSources.end() || source->second.externalTexture == 0) {
+        setLastError("Unknown or stale video source handle");
+        return false;
+    }
+    const auto texture = session->resources.textures.find(source->second.outputTexture);
+    const auto framebuffer = session->resources.renderTargets.find(source->second.outputTexture);
+    if (texture == session->resources.textures.end()
+            || framebuffer == session->resources.renderTargets.end()) {
+        setLastError("Video source output render target is no longer registered");
+        return false;
+    }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during video frame update failed");
+        return false;
+    }
+    float transform[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    if (!updateCallback(userData, transform)) {
+        setLastError("SurfaceTexture frame update callback failed");
+        return false;
+    }
+    if (!session->renderer->copyExternalTextureToRenderTarget(
+            source->second.externalTexture, framebuffer->second,
+            source->second.width, source->second.height,
+            platformWidth(session), platformHeight(session), transform)) {
+        return false;
+    }
+    ++texture->second.updates;
+    return true;
+}
+
+extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_delete(
+        WlcSessionId id, WlcVideoSourceId sourceId) {
+    clearLastError();
+    if (sourceId == 0) {
+        setLastError("Video source deletion requires a valid source handle");
+        return false;
+    }
+
+    WlcTextureId outputTexture = 0;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Invalid session or thread for video source delete");
+            return false;
+        }
+        if (session->frameActive || !session->renderTargetStack.empty()) {
+            setLastError("Video source deletion is not allowed during an active render pass");
+            return false;
+        }
+        const auto source = session->videoSources.find(sourceId);
+        if (source == session->videoSources.end()) {
+            setLastError("Unknown or stale video source handle");
+            return false;
+        }
+        if (source->second.externalTexture != 0) {
+            if (!platformMakeCurrent(session)) {
+                setPlatformError(session, "Platform make-current during video source delete failed");
+                return false;
+            }
+            if (!session->renderer->destroyExternalTexture(source->second.externalTexture)) {
+                return false;
+            }
+            source->second.externalTexture = 0;
+        }
+        outputTexture = source->second.outputTexture;
+    }
+
+    // Delete through the normal ResourceManager path outside the session lock.
+    // Keep the source entry until this succeeds so a failed release can be retried.
+    if (outputTexture != 0 && !wlc_graphics_texture_delete(id, outputTexture)) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Session changed while deleting video source");
+            return false;
+        }
+        const auto source = session->videoSources.find(sourceId);
+        if (source != session->videoSources.end()
+                && source->second.externalTexture == 0
+                && source->second.outputTexture == outputTexture) {
+            session->videoSources.erase(source);
+        }
+    }
+    return true;
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_render_target_begin(
