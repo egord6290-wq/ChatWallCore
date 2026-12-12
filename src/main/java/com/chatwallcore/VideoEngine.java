@@ -54,7 +54,7 @@ public final class VideoEngine {
             release();
             return false;
         }
-        return true;
+        return prepareAsync();
     }
 
     private boolean installFrameAvailableListener() {
@@ -100,8 +100,9 @@ public final class VideoEngine {
     public synchronized boolean createSession(String path,Object texture,Object preparedListener,
             Object sizeListener,Object errorListener,float volume) {
         release();
-        return createSessionInternal(path, texture, preparedListener,
-                sizeListener, errorListener, volume);
+        if (!createSessionInternal(path, texture, preparedListener,
+                sizeListener, errorListener, volume)) return false;
+        return prepareAsync();
     }
 
     private boolean createSessionInternal(String path,Object texture,Object preparedListener,
@@ -122,10 +123,21 @@ public final class VideoEngine {
             setListener(mp,"setOnErrorListener","android.media.MediaPlayer$OnErrorListener",errorListener);
             player=mp; surface=newSurface; active=true; prepared=false; rendering=false;
             videoWidth=videoHeight=0; state=PREPARING; generation++;
-            invoke(mp,"prepareAsync",new Class<?>[0],new Object[0]);
             return true;
         } catch(Throwable failure) {
             state=ERROR; releaseObjects(false); return false;
+        }
+    }
+
+    private boolean prepareAsync() {
+        try {
+            if (player == null) return false;
+            invoke(player, "prepareAsync", new Class<?>[0], new Object[0]);
+            return true;
+        } catch (Throwable failure) {
+            state = ERROR;
+            releaseObjects(false);
+            return false;
         }
     }
 
