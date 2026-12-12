@@ -78,7 +78,7 @@ The Engine cache is CPU-side and stores decoded/prepared assets; it does not own
 5. release its own GPU texture handles on chat switch, Surface loss, renderer teardown and unload;
 6. never recycle or mutate a Bitmap while it may still be shared by the Engine cache or another subscriber.
 
-The Consumer must not independently change the shared Engine CPU cache budget or duplicate the cache.
+The Consumer must not independently change the shared Engine CPU cache budget or duplicate the cache. It uses only the documented Runtime API and never calls the optional budget/foreground/background controls.
 
 ## 4. Resource and lifecycle model
 
@@ -120,7 +120,7 @@ The current Runtime API surface must be audited for the exact operations needed 
 4. Consumer diagnostics: bounded 500-entry log, on-device viewer, full/compact clipboard export and clear action. (implemented; host-tested)
 5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; device persistence validation pending)
 6. Chat integration: assignment editing and UI after media selection exists.
-7. Asset pipeline: namespaced keys, generation-safe preload, cache leases and GPU texture lifecycle.
+7. Engine Asset Cache adapter: namespaced chat/asset keys, generation-safe assignment, priority-aware preload forwarding, cache state access and exact active-lease cleanup. (Consumer adapter implemented; host-tested; media URI decoder and GPU upload remain pending)
 8. Media pipeline: static images, GIF/WebP and video with bounded resource use.
 9. Effects: dim, matte and blur through Engine.
 10. Glass preview, bubbles and panels after compositor contract verification.
@@ -130,7 +130,7 @@ Each stage is a small, independently reviewable change. The legacy plugin, Engin
 
 ## 8. Verification requirements
 
-- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, compact export, clearing, assignment schema validation, explicit per-chat OFF, global fallback and persistence round-trip. Asset key/lease tests are added with the assignment and preload stage.
+- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, compact export, clearing, assignment schema validation, explicit per-chat OFF, global fallback and persistence round-trip. Asset adapter tests validate namespaced keys, generation tokens, priority forwarding, stale lease rejection and cleanup. Android URI decoding and actual Bitmap preparation require a later device-tested media stage.
 - CI verifies that the Consumer contains no Engine payload and no direct EGL/GLES calls.
 - Android tests verify actual ExteraGram hooks, media decoding, Surface lifecycle, chat switching and unload.
 - Real-device GPU behavior is reported separately from CI and host tests.
@@ -144,3 +144,10 @@ Each stage is a small, independently reviewable change. The legacy plugin, Engin
 - No private Engine DEX/native copy inside the Consumer.
 - No merging of the Engine diagnostic modes or replacement of their existing workflows.
 - No PR merge without explicit user approval.
+
+
+## 10. Current Asset Cache adapter boundary
+
+The Consumer-side `EngineAssetCacheClient` is a narrow adapter over the Runtime API map. It namespaces chat IDs and asset keys, retains Engine generation tokens, forwards priority-tagged Java `Callable` decoders, tracks exact active lease tokens, exposes cache state/Bitmap/failure/statistics, and removes only its own namespaced assignments on chat destruction or plugin unload.
+
+The adapter does not create decoder callables yet because no media source catalog or URI permission flow exists at this stage. No preload is submitted until a selected source can be resolved into a safe decoder. The next media stage must provide a bounded Android Bitmap decoder and source lifecycle; only then may the Consumer upload the prepared Bitmap through the Engine's native Runtime API. No Bitmap is recycled or mutated by the Consumer while it may remain shared in the Engine cache.
