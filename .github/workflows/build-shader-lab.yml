@@ -40,8 +40,14 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build47"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-release-ui-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build48"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-logging-settings-001"' in plugin
+          assert 'Включить запись диагностических логов' in plugin
+          assert 'Остановить запись диагностических логов' in plugin
+          assert 'Просмотр диагностических логов' in plugin
+          logs_dialog = plugin[plugin.index('    def _show_logs_dialog(self, context):'):plugin.index('    def _copy_logs(self, context):')]
+          assert 'ToggleLogsClickListener' not in logs_dialog
+          assert 'toggle_button' not in logs_dialog
           assert 'def _show_tests_dialog(self, context):' in plugin
           assert 'Тесты и диагностика' in plugin
           assert 'self._logging_enabled = False' in plugin
@@ -329,7 +335,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build47
+          name: ChatWallShaderLab-0.3.0-custom-shader-build48
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
