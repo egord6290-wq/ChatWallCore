@@ -124,7 +124,7 @@ The current Runtime API surface must be audited for the exact operations needed 
 5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; persistence device validation pending)
 6. Chat integration: settings controls for global/current-chat source assignment and reset. (implemented; end-to-end rendering awaits GPU presentation)
 7. Engine Asset Cache adapter: namespaced chat/asset keys, generation-safe assignment, priority-aware preload forwarding, cache state access and exact active-lease cleanup. (implemented and host-tested)
-8. Static image source catalog/import: SAF selection, private atomic copy, PNG/JPEG validation, bounded Bitmap decoder and Engine cache preload. (implemented; host-tested; real-device validation pending)
+8. Static image source catalog/import: SAF selection, private atomic copy, PNG/JPEG validation, bounded Bitmap decoder and Engine cache preload. (implemented; host-tested; picker hook corrected in 0.6.1; real-device import validation pending)
 9. GPU presentation: upload prepared Bitmap through Engine Runtime API and render through Consumer-owned presentation resources.
 10. Animated images/video with bounded resource use.
 11. Effects: dim, matte and blur through Engine.
@@ -135,7 +135,7 @@ Each stage is a small, independently reviewable change. The legacy plugin, Engin
 
 ### Device validation already completed
 
-On 2026-12-12 the user validated the Consumer lifecycle hooks on a real ExteraGram device. Logs confirmed create/resume/pause/destroy callbacks and stable dialog IDs, including negative Telegram dialog IDs. This validates lifecycle observation only; it does not validate media import, persistence across app restart, decoding, GPU upload or rendering.
+On 2026-12-12 the user validated the Consumer lifecycle hooks on a real ExteraGram device. A subsequent real-device test exposed a picker registration defect: the Consumer called a nonexistent `hook_private` method. Build 0.6.1 replaces it with the supported `BasePlugin.hook_method` API, resolves the exact callback signature through the fragment superclass chain, and retains the callback object for the hook lifetime. The corrected picker still requires a real-device SAF selection/import test. Logs confirmed create/resume/pause/destroy callbacks and stable dialog IDs, including negative Telegram dialog IDs. This validates lifecycle observation only; it does not validate media import, persistence across app restart, decoding, GPU upload or rendering.
 
 ## 8. Verification requirements
 
