@@ -70,6 +70,14 @@ def main() -> None:
     assert "wlc_gles_external_texture_adapter.cpp" not in host_shader_smoke, (
         "Android-only external image adapter must not enter the host GLES stub target")
 
+    video_frame_scheduler = graphics.split(
+        "public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized Future<Boolean> deleteVideoSource", 1)[0]
+    assert "NativeGraphics.frameBegin(" not in video_frame_scheduler, (
+        "video updates must not bypass Consumer scene composition")
+    assert "textureDrawRegionFit(" not in video_frame_scheduler, (
+        "video updates must not draw a fullscreen overlay outside the scene")
+
     require(engine_workflow,
         "0.36.8-video-texture-bridge-build1",
         "0.44.9-video-texture-bridge-build2",
