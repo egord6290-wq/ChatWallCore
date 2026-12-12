@@ -39,15 +39,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001
+          name: ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin
-            build/plugin/ChatLiveWallpapersNext-0.6.13-round-video-hierarchy-diagnostics-build1-20261213-round-video-hierarchy-diagnostics-001.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin
+            build/plugin/ChatLiveWallpapersNext-0.6.14-round-video-layer-order-fix-build1-20261213-round-video-layer-order-fix-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
