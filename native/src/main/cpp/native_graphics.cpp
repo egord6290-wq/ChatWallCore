@@ -837,7 +837,7 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
         return false;
     }
     const auto source = session->videoSources.find(sourceId);
-    if (source == session->videoSources.end()) {
+    if (source == session->videoSources.end() || source->second.externalTexture == 0) {
         setLastError("Unknown or stale video source handle");
         return false;
     }
@@ -873,38 +873,61 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_delete(
-        WlcSessionId id, WlcVideoSourceId sourceId,
-        WlcTextureId* outputTextureId) {
+        WlcSessionId id, WlcVideoSourceId sourceId) {
     clearLastError();
-    if (sourceId == 0 || outputTextureId == nullptr) {
-        setLastError("Video source deletion requires a valid source and output handle");
+    if (sourceId == 0) {
+        setLastError("Video source deletion requires a valid source handle");
         return false;
     }
-    *outputTextureId = 0;
-    std::lock_guard<std::mutex> lock(gSessionsMutex);
-    RenderSession* session = findSessionLocked(id);
-    if (!session || session->ownerThread != std::this_thread::get_id()) {
-        setLastError("Invalid session or thread for video source delete");
-        return false;
+
+    WlcTextureId outputTexture = 0;
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Invalid session or thread for video source delete");
+            return false;
+        }
+        if (session->frameActive || !session->renderTargetStack.empty()) {
+            setLastError("Video source deletion is not allowed during an active render pass");
+            return false;
+        }
+        const auto source = session->videoSources.find(sourceId);
+        if (source == session->videoSources.end()) {
+            setLastError("Unknown or stale video source handle");
+            return false;
+        }
+        if (source->second.externalTexture != 0) {
+            if (!platformMakeCurrent(session)) {
+                setPlatformError(session, "Platform make-current during video source delete failed");
+                return false;
+            }
+            if (!session->renderer->destroyExternalTexture(source->second.externalTexture)) {
+                return false;
+            }
+            source->second.externalTexture = 0;
+        }
+        outputTexture = source->second.outputTexture;
     }
-    if (session->frameActive || !session->renderTargetStack.empty()) {
-        setLastError("Video source deletion is not allowed during an active render pass");
-        return false;
+
+    // Delete through the normal ResourceManager path outside the session lock.
+    // Keep the source entry until this succeeds so a failed release can be retried.
+    if (outputTexture != 0 && !wlc_graphics_texture_delete(id, outputTexture)) return false;
+
+    {
+        std::lock_guard<std::mutex> lock(gSessionsMutex);
+        RenderSession* session = findSessionLocked(id);
+        if (!session || session->ownerThread != std::this_thread::get_id()) {
+            setLastError("Session changed while deleting video source");
+            return false;
+        }
+        const auto source = session->videoSources.find(sourceId);
+        if (source != session->videoSources.end()
+                && source->second.externalTexture == 0
+                && source->second.outputTexture == outputTexture) {
+            session->videoSources.erase(source);
+        }
     }
-    const auto source = session->videoSources.find(sourceId);
-    if (source == session->videoSources.end()) {
-        setLastError("Unknown or stale video source handle");
-        return false;
-    }
-    if (!platformMakeCurrent(session)) {
-        setPlatformError(session, "Platform make-current during video source delete failed");
-        return false;
-    }
-    if (!session->renderer->destroyExternalTexture(source->second.externalTexture)) {
-        return false;
-    }
-    *outputTextureId = source->second.outputTexture;
-    session->videoSources.erase(source);
     return true;
 }
 
