@@ -39,15 +39,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001
+          name: ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin
-            build/plugin/ChatLiveWallpapersNext-0.6.8-native-presentation-adapter-build1-20261213-native-presentation-adapter-001.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin
+            build/plugin/ChatLiveWallpapersNext-0.6.9-mime-and-surface-host-build1-20261213-mime-and-surface-host-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
