@@ -7,11 +7,12 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.4.0-chat-assignments-build1"',
-    '__build_marker__ = "20261212-live-chat-assignments-001"',
+    '__version__ = "0.5.0-engine-asset-cache-build1"',
+    '__build_marker__ = "20261212-live-asset-pipeline-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
+    "class EngineAssetCacheClient(object):",
     'self.get_setting("assignments_v1", "")',
     "def set_global_assignment",
     "def set_chat_assignment",
@@ -156,7 +157,123 @@ def test_assignment_store(store_class) -> None:
     assert events == []
 
 
-def test_log_buffer(buffer_class) -> None:
+
+
+def load_asset_cache_client(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "EngineAssetCacheClient"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<EngineAssetCacheClient>", "exec"), namespace)
+    return namespace["EngineAssetCacheClient"]
+
+
+def test_asset_cache_client(client_class) -> None:
+    assignments = {}
+    active = {}
+    states = {}
+    queued = []
+    generations = [0]
+    leases = [0]
+
+    class FakeMethod:
+        def __init__(self, callback):
+            self.callback = callback
+
+        def invoke(self, target, *args):
+            return self.callback(*args)
+
+    def assign(chat_id, cache_key):
+        generations[0] += 1
+        assignments[chat_id] = (cache_key, generations[0])
+        return generations[0]
+
+    def remove_assignment(chat_id):
+        assignments.pop(chat_id, None)
+        active.pop(chat_id, None)
+
+    def activate(chat_id, generation):
+        current = assignments.get(chat_id)
+        if current is None or current[1] != generation:
+            return 0
+        leases[0] += 1
+        active[chat_id] = (generation, leases[0])
+        return leases[0]
+
+    def deactivate(chat_id, generation, lease):
+        if active.get(chat_id) != (generation, lease):
+            return False
+        active.pop(chat_id, None)
+        return True
+
+    def preload(chat_id, key, generation, priority, decoder):
+        current = assignments.get(chat_id)
+        if current != (key, generation):
+            return False
+        queued.append((chat_id, key, generation, priority, decoder))
+        states[key] = 1
+        return True
+
+    api = {
+        "assign": FakeMethod(assign),
+        "remove_assignment": FakeMethod(remove_assignment),
+        "activate": FakeMethod(activate),
+        "deactivate": FakeMethod(deactivate),
+        "preload": FakeMethod(preload),
+        "get": FakeMethod(lambda key: "prepared:" + key if states.get(key) == 3 else None),
+        "state": FakeMethod(lambda key: states.get(key, 0)),
+        "failure": FakeMethod(lambda key: None),
+        "invalidate": FakeMethod(lambda key: states.pop(key, None)),
+        "stats": FakeMethod(lambda: "entries=0 queued=%d" % len(queued)),
+    }
+    events = []
+    client = client_class(api, events.append, str, int, int)
+    binding = client.activate(-100123, "asset:wallpaper")
+    assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
+    assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
+    assert binding["generation"] > 0 and binding["lease"] > 0
+
+    decoder = object()
+    assert client.preload(-100123, "asset:wallpaper", decoder, client_class.PRIORITY_IMMEDIATE)
+    assert queued[-1][3] == client_class.PRIORITY_IMMEDIATE
+    assert queued[-1][4] is decoder
+    assert client.state_name(-100123) == "queued"
+    assert client.get(-100123) is None
+
+    old_generation, old_lease = binding["generation"], binding["lease"]
+    assert client.release(-100123)
+    assert not api["deactivate"].invoke(None, binding["chat_key"], old_generation, old_lease)
+
+    rebound = client.activate(-100123, "asset:wallpaper")
+    assert rebound["generation"] == old_generation
+    assert rebound["lease"] != old_lease
+    assert active[binding["chat_key"]] == (rebound["generation"], rebound["lease"])
+
+    try:
+        client.preload(-100123, "asset:wallpaper", decoder, 3)
+        raise AssertionError("priority outside Engine contract must be rejected")
+    except ValueError:
+        pass
+
+    assert client.remove(-100123)
+    assert binding["chat_key"] not in assignments
+    assert binding["chat_key"] not in active
+
+    client.activate(456, "asset:second")
+    client.close()
+    assert assignments == {}
+    assert active == {}
+    assert any("Asset cache assignment removed" in event for event in events)
+    try:
+        client.chat_key(0)
+        raise AssertionError("dialog_id=0 must be rejected by the Engine adapter")
+    except ValueError:
+        pass
+
+\ndef test_log_buffer(buffer_class) -> None:
     buffer = buffer_class(3)
     buffer.append("boot")
     buffer.append("chat resumed")
