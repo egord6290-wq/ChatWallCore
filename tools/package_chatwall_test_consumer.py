@@ -22,7 +22,7 @@ REQUIRED = (
     "def _run_isolation_test(self):",
     "def _shutdown_worker(self):",
     "External consumer continuity: MANUAL",
-    "CLEANUP PASS: only owned renderer destroyed",
+    "CLEANUP PASS: Surface detach confirmed; destroy_renderer queued",
 )
 FORBIDDEN = (
     "CHATWALL DEX BEGIN",
