@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_stress_test"',
-    '__version__ = "0.7.7-egl-recovery-guard-soak-build1"',
-    '__build_marker__ = "20261212-stress-egl-recovery-guard-soak-001"',
+    '__version__ = "0.7.8-egl-recovery-summary-debounce-build1"',
+    '__build_marker__ = "20261212-stress-egl-recovery-summary-debounce-001"',
     'sys.modules.get("chatwall_engine")',
     'get_runtime_api',
     '"create_renderer"',
@@ -36,6 +36,11 @@ REQUIRED = (
     '_EGL_RECOVERY_API_GUARD_ITERATIONS = 12',
     'def request_egl_context_recreate(self):',
     'def _run_egl_context_recreate(self):',
+    'egl_context_recreate_summaries',
+    'EGL Context Recreate run %d: %s',
+    'Recovery API guard: %d/%d | %s',
+    'Renderer/EGL recreation: %d/%d | Elapsed: %.2fs',
+    'duplicate tap debounce (3-second post-run cooldown)',
     'def _run_egl_recovery_api_guard(self, iterations=_EGL_RECOVERY_API_GUARD_ITERATIONS):',
     'EGL_RECOVERY_API_GUARD',
     'EGL_RECOVERY_API_GUARD completed',
