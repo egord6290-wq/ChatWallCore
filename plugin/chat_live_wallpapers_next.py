@@ -1642,7 +1642,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             record = {
                 "source_id": source_id,
                 "relative_path": relative_path,
-                "mime_type": mime_type,
+                "mime_type": actual_mime,
                 "display_name": display_name,
                 "size_bytes": total,
                 "width": width,
