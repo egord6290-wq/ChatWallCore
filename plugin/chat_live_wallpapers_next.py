@@ -3,7 +3,9 @@
 import sys
 import traceback
 
-from base_plugin import BasePlugin
+from java import jclass
+from base_plugin import BasePlugin, MethodHook
+from client_utils import get_last_fragment
 from org.telegram.messenger import ApplicationLoader
 from ui.settings import Divider, Header, Text
 
@@ -12,8 +14,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0-foundation-build1"
-__build_marker__ = "20261212-live-wallpapers-foundation-001"
+__version__ = "0.2.0-chat-lifecycle-build1"
+__build_marker__ = "20261212-live-chat-lifecycle-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -21,6 +23,84 @@ __icon__ = "ChatWallCorePlugins/1"
 
 class RuntimeContractError(RuntimeError):
     """Raised when the installed Engine does not satisfy Runtime API v1."""
+
+
+class ChatSessionRegistry(object):
+    """Small, graphics-free state model for active Telegram chat fragments."""
+
+    def __init__(self):
+        self.fragments = {}
+        self.active_fragment = None
+        self.active_dialog = None
+        self.generation = 0
+
+    def on_create(self, fragment_key, dialog_id):
+        self.fragments[int(fragment_key)] = int(dialog_id)
+
+    def on_resume(self, fragment_key, dialog_id):
+        fragment_key, dialog_id = int(fragment_key), int(dialog_id)
+        self.fragments[fragment_key] = dialog_id
+        if self.active_fragment != fragment_key or self.active_dialog != dialog_id:
+            self.generation += 1
+        self.active_fragment = fragment_key
+        self.active_dialog = dialog_id
+        return self.snapshot()
+
+    def on_pause(self, fragment_key):
+        fragment_key = int(fragment_key)
+        if self.active_fragment == fragment_key:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+        return self.snapshot()
+
+    def on_destroy(self, fragment_key):
+        fragment_key = int(fragment_key)
+        self.fragments.pop(fragment_key, None)
+        if self.active_fragment == fragment_key:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+        return self.snapshot()
+
+    def clear(self):
+        self.fragments.clear()
+        if self.active_fragment is not None:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+
+    def snapshot(self):
+        return {
+            "active_fragment": self.active_fragment,
+            "active_dialog": self.active_dialog,
+            "generation": self.generation,
+            "known_fragments": len(self.fragments),
+        }
+
+
+class _ChatLifecycleHook(MethodHook):
+    """Dispatches a single lifecycle callback without changing Telegram behavior."""
+
+    def __init__(self, plugin, event, phase):
+        super().__init__()
+        self.plugin = plugin
+        self.event = event
+        self.phase = phase
+
+    def before_hooked_method(self, param):
+        if self.phase == "before":
+            self._dispatch(param)
+
+    def after_hooked_method(self, param):
+        if self.phase == "after":
+            self._dispatch(param)
+
+    def _dispatch(self, param):
+        try:
+            self.plugin._on_chat_lifecycle(self.event, param)
+        except Exception as error:
+            self.plugin.log_exception("chat lifecycle " + self.event, error)
 
 
 class EngineRuntime(object):
@@ -112,6 +192,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.ctx = None
         self.engine_runtime = None
         self.engine_status = "Engine ещё не проверен"
+        self.chat_registry = ChatSessionRegistry()
+        self._hooks = []
+        self._hook_status = {}
+        self._unloading = False
 
     def log(self, message):
         try:
@@ -127,8 +211,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self.log("TRACE: " + line)
 
     def on_plugin_load(self):
+        self._unloading = False
         self.ctx = ApplicationLoader.applicationContext
         self.refresh_engine_runtime()
+        self._install_chat_hooks()
+        self._seed_current_chat()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
 
     def refresh_engine_runtime(self):
@@ -147,7 +234,98 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
+    def _install_chat_hooks(self):
+        """Install only lifecycle observers; never modify a ChatActivity or its views."""
+        try:
+            loader = self.ctx.getClassLoader()
+            chat_class = loader.loadClass("org.telegram.ui.ChatActivity")
+            context_class = jclass("android.content.Context")
+            specs = (
+                ("createView", [context_class], "create", "after", True),
+                ("onResume", [], "resume", "after", True),
+                ("onPause", [], "pause", "before", False),
+                ("onFragmentDestroy", [], "destroy", "before", False),
+            )
+            for method_name, parameter_types, event, phase, required in specs:
+                try:
+                    method = chat_class.getDeclaredMethod(method_name, *parameter_types)
+                    callback = _ChatLifecycleHook(self, event, phase)
+                    self.hook_method(method, callback)
+                    self._hooks.append(callback)
+                    self._hook_status[method_name] = True
+                    self.log("Chat hook installed: ChatActivity." + method_name)
+                except Exception as error:
+                    self._hook_status[method_name] = False
+                    self.log("Chat hook unavailable: ChatActivity.%s: %s" % (method_name, error))
+                    if required:
+                        raise
+            if not self._hook_status.get("createView") or not self._hook_status.get("onResume"):
+                raise RuntimeError("Required ChatActivity lifecycle hooks are incomplete")
+            self.log("Chat lifecycle observers ready; pause/destroy availability=%s/%s" % (
+                self._hook_status.get("onPause"), self._hook_status.get("onFragmentDestroy")
+            ))
+            return True
+        except Exception as error:
+            self.log_exception("Chat lifecycle hook installation failed", error)
+            return False
+
+    @staticmethod
+    def _fragment_key(fragment):
+        return int(jclass("java.lang.System").identityHashCode(fragment))
+
+    @staticmethod
+    def _dialog_id(fragment):
+        return int(fragment.getDialogId())
+
+    def _on_chat_lifecycle(self, event, param):
+        if self._unloading:
+            return
+        fragment = param.thisObject
+        fragment_key = self._fragment_key(fragment)
+        dialog_id = self._dialog_id(fragment)
+
+        if event == "create":
+            self.chat_registry.on_create(fragment_key, dialog_id)
+        elif event == "resume":
+            self.chat_registry.on_resume(fragment_key, dialog_id)
+        elif event == "pause":
+            self.chat_registry.on_pause(fragment_key)
+        elif event == "destroy":
+            self.chat_registry.on_destroy(fragment_key)
+        else:
+            return
+
+        state = self.chat_registry.snapshot()
+        self.log(
+            "Chat lifecycle: event=%s fragment=%d active=%s generation=%d tracked=%d" % (
+                event,
+                fragment_key,
+                str(state["active_fragment"]),
+                state["generation"],
+                state["known_fragments"],
+            )
+        )
+
+    def _seed_current_chat(self):
+        """Cover the case where the plugin is enabled while a chat is already open."""
+        try:
+            fragment = get_last_fragment()
+            if fragment is None or str(fragment.getClass().getSimpleName()) != "ChatActivity":
+                return
+            self._on_chat_lifecycle("create", type("HookParam", (), {"thisObject": fragment})())
+            self._on_chat_lifecycle("resume", type("HookParam", (), {"thisObject": fragment})())
+        except Exception as error:
+            self.log_exception("initial active chat detection", error)
+
     def create_settings(self):
+        state = self.chat_registry.snapshot()
+        active = "нет"
+        if state["active_dialog"] is not None:
+            active = "да · fragment " + str(state["active_fragment"])
+        hook_summary = " · ".join(
+            name + "=" + ("OK" if ready else "нет")
+            for name, ready in sorted(self._hook_status.items())
+        ) or "хуки ещё не установлены"
         return [
             Header(text="Chat Live Wallpapers"),
             Text(
@@ -156,22 +334,31 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 on_click=lambda *args: self.refresh_engine_runtime(),
             ),
             Divider(),
+            Header(text="Жизненный цикл чатов"),
+            Text(
+                text="Активный чат: " + active,
+                subtext=(
+                    "Поколение: %d · Отслеживается фрагментов: %d · %s"
+                    % (state["generation"], state["known_fragments"], hook_summary)
+                ),
+            ),
+            Divider(),
             Text(text="Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Этап 1: архитектурная основа",
+                text="Этап 2: наблюдение за жизненным циклом",
                 subtext=(
-                    "Пока нет назначения обоев и перехвата чатов. "
-                    "Следующий этап — безопасная интеграция жизненного цикла чата."
+                    "Назначение обоев, декодирование и графические слои пока не включены. "
+                    "Consumer только отслеживает создание, открытие, паузу и уничтожение чатов."
                 ),
             ),
         ]
 
     def on_plugin_unload(self):
-        # This stage owns no renderer, Surface, media player, cache lease or Engine handle.
-        # Never shut down the process-shared Engine from a Consumer unload callback.
+        self._unloading = True
+        self.chat_registry.clear()
         self.engine_runtime = None
         self.ctx = None
-        self.log("Unloaded; no Engine-owned resources were touched.")
+        self.log("Unloaded; lifecycle callbacks are inert and no Engine-owned resources were touched.")
 
 
 __all__ = ["ChatLiveWallpapersNextPlugin"]
