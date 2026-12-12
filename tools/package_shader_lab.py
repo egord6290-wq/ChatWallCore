@@ -212,7 +212,7 @@ REQUIRED = (
     "self.surface_texture = None",
     "def run_shader_session_stress_test(self):",
     "def run_dialog_textureview_lifecycle_stress_test(self):",
-    "def _run_dialog_textureview_lifecycle_stress_worker(self):",
+    "def _run_dialog_textureview_lifecycle_stress_worker(",
     "dialogs=3 textureview_cycles_per_dialog=3",
     "COMBINED LIFECYCLE SHADER BASELINE PASS:",
     "COMBINED TEXTUREVIEW RECOVERY PASS:",
