@@ -297,6 +297,8 @@ REQUIRED = (
     "TYPED GLSL RANGE REJECTION PASS:",
     "TYPED GLSL TYPE REJECTION PASS:",
     "Float,Int,Vec2,Vec4",
+    "parameter_types = (0, 1, 2, 3)",
+    "parameter_flags = (3, 12, 3, 3)",
     "custom.shader_lab.typed_params",
     "def _prepare_custom_shader(self):",
     "def set_custom_shader_amount(self, amount, update_status=True):",
