@@ -1040,12 +1040,6 @@ class ChatWallEngineDiagnostics(object):
     def _open_surface_test(self, extended=False, pool_soak=False, video_bridge=False):
         self._extended_diagnostics = bool(extended)
         self._pool_soak_diagnostics = bool(pool_soak)
-        self._video_bridge_diagnostics = bool(video_bridge)
-        if self._video_bridge_diagnostics and self._selected_video_uri is None:
-            self.log("VIDEO_TEXTURE_BRIDGE: сначала выбери MP4 в настройках Engine.")
-            self._status = "Сначала выбери MP4 для проверки Video Texture Bridge."
-            self._refresh_status()
-            return
         with self._lock:
             current_dialog = self._dialog
         if current_dialog is not None:
@@ -1055,6 +1049,12 @@ class ChatWallEngineDiagnostics(object):
                     return
             except Exception:
                 pass
+        self._video_bridge_diagnostics = bool(video_bridge)
+        if self._video_bridge_diagnostics and self._selected_video_uri is None:
+            self.log("VIDEO_TEXTURE_BRIDGE: сначала выбери MP4 в настройках Engine.")
+            self._status = "Сначала выбери MP4 для проверки Video Texture Bridge."
+            self._refresh_status()
+            return
         if self._video_bridge_diagnostics:
             launch_label = "Engine Video Texture Bridge."
         elif self._pool_soak_diagnostics:
