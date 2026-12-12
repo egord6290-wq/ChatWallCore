@@ -8,6 +8,7 @@ on:
       - 'src/main/java/**'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
+      - 'tools/test_engine_video_texture_bridge.py'
       - 'tools/package_chatwall_engine.py'
       - '.github/workflows/build-engine-plugin.yml'
       - 'build.gradle'
@@ -108,7 +109,7 @@ jobs:
           set -euo pipefail
           python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.8-video-texture-bridge-build1-20261213-engine-video-texture-bridge-001.plugin
           python3 -m py_compile build/plugin/ChatWallEngine-0.44.8-video-texture-bridge-build1-20261213-engine-video-texture-bridge-001.plugin
-          grep -q '0.28.1-gles-context-info-build2' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q '0.28.2-video-texture-bridge-build1' src/main/java/com/chatwallcore/ChatWallCore.java
           PLUGIN='build/plugin/ChatWallEngine-0.44.8-video-texture-bridge-build1-20261213-engine-video-texture-bridge-001.plugin'
           grep -q '0.44.8-video-texture-bridge-build1' "$PLUGIN"
           grep -q '20261213-engine-video-texture-bridge-001' "$PLUGIN"
