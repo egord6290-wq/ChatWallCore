@@ -2,6 +2,7 @@ package com.chatwallcore;
 
 import java.nio.ByteBuffer;
 import java.lang.reflect.Method;
+import java.lang.reflect.Constructor;
 import java.io.InputStream;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -9,6 +10,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.Locale;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
@@ -464,6 +467,7 @@ public final class NativeGraphics {
         private final ExecutorService executor;
         private long sessionId;
         private volatile boolean closed;
+        private final Map<Long, Object> videoSurfaceTextures = new HashMap<Long, Object>();
 
         private Renderer() {
             executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
@@ -958,24 +962,60 @@ public final class NativeGraphics {
             }
             return executor.submit(new Callable<long[]>() {
                 @Override public long[] call() {
-                    return sessionId == 0L ? null
-                            : NativeGraphics.nativeCreateVideoSource(sessionId, width, height);
+                    if (sessionId == 0L) return null;
+                    long[] handles = NativeGraphics.nativeCreateVideoSource(sessionId, width, height);
+                    if (handles == null || handles.length != 3
+                            || handles[0] == 0L || handles[1] == 0L || handles[2] == 0L) return null;
+                    Object surfaceTexture = null;
+                    try {
+                        Class<?> textureClass = Class.forName("android.graphics.SurfaceTexture");
+                        Constructor<?> constructor = textureClass.getConstructor(int.class);
+                        surfaceTexture = constructor.newInstance(Integer.valueOf((int) handles[1]));
+                        Method setSize = textureClass.getMethod("setDefaultBufferSize",
+                                int.class, int.class);
+                        setSize.invoke(surfaceTexture, Integer.valueOf(width), Integer.valueOf(height));
+                        synchronized (videoSurfaceTextures) {
+                            videoSurfaceTextures.put(Long.valueOf(handles[0]), surfaceTexture);
+                        }
+                        return new long[] { handles[0], handles[2] };
+                    } catch (Throwable failure) {
+                        if (surfaceTexture != null) {
+                            try { surfaceTexture.getClass().getMethod("release").invoke(surfaceTexture); }
+                            catch (Throwable ignored) {}
+                        }
+                        long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, handles[0]);
+                        if (outputTexture != 0L) {
+                            NativeGraphics.nativeDeleteTexture(sessionId, outputTexture);
+                        }
+                        return null;
+                    }
                 }
             });
         }
 
         /** Updates SurfaceTexture and copies its newest frame into the Engine RGBA target. */
-        public synchronized Future<Boolean> updateVideoSource(
-                final long sourceId, final Object surfaceTexture) {
-            if (sourceId == 0L || surfaceTexture == null) {
-                throw new IllegalArgumentException("Video source and SurfaceTexture are required");
+        public synchronized Future<Boolean> updateVideoSource(final long sourceId) {
+            if (sourceId == 0L) {
+                throw new IllegalArgumentException("Video source handle must not be zero");
             }
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() {
-                    return Boolean.valueOf(sessionId != 0L
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    Object surfaceTexture;
+                    synchronized (videoSurfaceTextures) {
+                        surfaceTexture = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    return Boolean.valueOf(surfaceTexture != null
                             && NativeGraphics.nativeUpdateVideoSource(sessionId, sourceId, surfaceTexture));
                 }
             });
+        }
+
+        // Engine-internal access only; this object never crosses the Python Runtime API boundary.
+        synchronized Object getVideoSourceSurfaceTexture(long sourceId) {
+            synchronized (videoSurfaceTextures) {
+                return videoSurfaceTextures.get(Long.valueOf(sourceId));
+            }
         }
 
         /** Deletes the private OES source and its Engine-owned RGBA conversion target. */
@@ -985,8 +1025,17 @@ public final class NativeGraphics {
                 @Override public Boolean call() {
                     if (sessionId == 0L) return Boolean.FALSE;
                     long outputTexture = NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId);
-                    return Boolean.valueOf(outputTexture != 0L
-                            && NativeGraphics.nativeDeleteTexture(sessionId, outputTexture));
+                    if (outputTexture == 0L
+                            || !NativeGraphics.nativeDeleteTexture(sessionId, outputTexture)) return Boolean.FALSE;
+                    Object surfaceTexture;
+                    synchronized (videoSurfaceTextures) {
+                        surfaceTexture = videoSurfaceTextures.remove(Long.valueOf(sourceId));
+                    }
+                    if (surfaceTexture != null) {
+                        try { surfaceTexture.getClass().getMethod("release").invoke(surfaceTexture); }
+                        catch (Throwable ignored) {}
+                    }
+                    return Boolean.TRUE;
                 }
             });
         }
