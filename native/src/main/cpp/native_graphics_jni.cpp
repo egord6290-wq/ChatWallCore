@@ -145,21 +145,13 @@ Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource(
     };
     jlongArray result = env->NewLongArray(3);
     if (result == nullptr) {
-        WlcTextureId unusedOutput = 0;
-        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId),
-                sourceId, &unusedOutput);
-        if (unusedOutput != 0) wlc_graphics_texture_delete(
-                static_cast<WlcSessionId>(sessionId), unusedOutput);
+        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId), sourceId);
         return nullptr;
     }
     env->SetLongArrayRegion(result, 0, 3, values);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
-        WlcTextureId unusedOutput = 0;
-        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId),
-                sourceId, &unusedOutput);
-        if (unusedOutput != 0) wlc_graphics_texture_delete(
-                static_cast<WlcSessionId>(sessionId), unusedOutput);
+        wlc_graphics_video_source_delete(static_cast<WlcSessionId>(sessionId), sourceId);
         env->DeleteLocalRef(result);
         return nullptr;
     }
@@ -178,14 +170,12 @@ Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource(
             updateSurfaceTextureFrame, &context) ? JNI_TRUE : JNI_FALSE;
 }
 
-extern "C" JNIEXPORT jlong JNICALL
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource(
         JNIEnv* /* env */, jclass /* clazz */, jlong sessionId, jlong sourceId) {
-    WlcTextureId outputTextureId = 0;
-    if (!wlc_graphics_video_source_delete(
+    return wlc_graphics_video_source_delete(
             static_cast<WlcSessionId>(sessionId),
-            static_cast<WlcVideoSourceId>(sourceId), &outputTextureId)) return 0;
-    return static_cast<jlong>(outputTextureId);
+            static_cast<WlcVideoSourceId>(sourceId)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jlong JNICALL
