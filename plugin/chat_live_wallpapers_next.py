@@ -2127,7 +2127,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             str(active), len(hosts)
         ))
 
-    @staticmethod
     def _start_round_video_diagnostics(self):
         """Start read-only MediaController/View hierarchy sampling on Android's main thread."""
         try:
@@ -2304,6 +2303,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 except Exception as error:
                     self.log("Round-video diagnostics reschedule failed: " + str(error))
 
+    @staticmethod
     def _fragment_key(fragment):
         return int(jclass("java.lang.System").identityHashCode(fragment))
 
