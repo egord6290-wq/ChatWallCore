@@ -66,7 +66,7 @@ jobs:
         run: python3 tools/test_chatwall_stress_egl_context_recreate.py --source plugin/chatwall_stress_test.py
       - name: Verify repeated healthy-session EGL recovery guard
         run: python3 tools/test_chatwall_stress_egl_recovery_guard.py --source plugin/chatwall_stress_test.py
-      - name: Verify combined lifecycle and texture soak
+      - name: Verify combined lifecycle, texture soak and quick summary
         run: python3 tools/test_chatwall_stress_lifecycle_texture_soak.py --source plugin/chatwall_stress_test.py
       - name: Verify EGL recovery Runtime API bridge contract
         run: python3 tools/test_chatwall_stress_egl_runtime_bridge.py --stress-source plugin/chatwall_stress_test.py --engine-source plugin/chatwall_engine.py --core-java src/main/java/com/chatwallcore/ChatWallCore.java --graphics-java src/main/java/com/chatwallcore/NativeGraphics.java --jni-source native/src/main/cpp/native_graphics_jni.cpp --android-source native/src/main/cpp/native_graphics_android.cpp --native-source native/src/main/cpp/native_graphics.cpp
