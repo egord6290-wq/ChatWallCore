@@ -46,8 +46,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.3-library-selector-build1"
-__build_marker__ = "20261212-live-library-selector-001"
+__version__ = "0.6.4-chat-action-menu-build1"
+__build_marker__ = "20261212-chat-action-menu-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -757,9 +757,20 @@ class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
         super().__init__()
         self.actions = list(actions)
     def onClick(self, dialog, which):
-        index = int(which)
-        if 0 <= index < len(self.actions):
-            self.actions[index]()
+        try:
+            index = int(which)
+            if 0 <= index < len(self.actions):
+                self.actions[index]()
+        except Exception as error:
+            self.actions_error(error)
+
+    def actions_error(self, error):
+        # The listener is intentionally self-contained; the caller's action
+        # handlers already log their own failures when they cross plugin APIs.
+        try:
+            print("[ChatLiveWallpapersNext] chat menu callback failed: " + str(error))
+        except Exception:
+            pass
 
 
 class ChatLiveWallpapersNextPlugin(BasePlugin):
@@ -964,6 +975,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log("Media picker opened: PNG/JPEG import.")
             return True
         except Exception as error:
+            self._pending_assignment_target = None
             self.log_exception("media picker open failed", error)
             return False
 
@@ -973,6 +985,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if int(request_code) != SOURCE_PICKER_REQUEST:
                 return
             if int(result_code) != -1 or data is None:
+                self._pending_assignment_target = None
                 self.log("Media import cancelled.")
                 return
             uri = data.getData()
