@@ -29,13 +29,13 @@ def main() -> None:
     native_workflow = read(".github/workflows/build-native.yml")
 
     require(engine,
-        '__version__ = "0.44.9-video-texture-bridge-build2"',
-        '__build_marker__ = "20261213-engine-video-texture-bridge-002"',
+        '__version__ = "0.44.10-video-texture-bridge-build3"',
+        '__build_marker__ = "20261213-engine-video-texture-bridge-003"',
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))')
     require(core,
-        'VERSION = "0.28.3-video-texture-bridge-build2"',
+        'VERSION = "0.28.4-video-texture-bridge-build3"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "isBoundToRenderer", "entry.getValue().release()")
@@ -93,11 +93,11 @@ def main() -> None:
         "video updates must not draw a fullscreen overlay outside the scene")
 
     require(engine_workflow,
-        "0.36.8-video-texture-bridge-build1",
-        "0.44.9-video-texture-bridge-build2",
-        "20261213-engine-video-texture-bridge-002",
+        "0.36.9-video-texture-bridge-build2",
+        "0.44.10-video-texture-bridge-build3",
+        "20261213-engine-video-texture-bridge-003",
         "Быстрая проверка EGL (автозакрытие)")
-    require(native_workflow, "ChatWallNative-0.36.8-video-texture-bridge-build1")
+    require(native_workflow, "ChatWallNative-0.36.9-video-texture-bridge-build2")
 
     print("Engine video texture bridge static guards: PASS")
 
