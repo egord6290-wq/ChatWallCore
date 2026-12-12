@@ -30,6 +30,7 @@ REQUIRED = (
     "def _make_source_action_handler",
     "Settings action clicked:",
     "on_click=self._make_source_action_handler(",
+    "def handle_click(view)",
     "def set_chat_assignment",
     "def clear_chat_assignment",
     "def show_logs_dialog",
