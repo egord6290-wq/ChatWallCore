@@ -71,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.10-unsupported-format-toast-build1"
-__build_marker__ = "20261213-unsupported-format-toast-001"
+__version__ = "0.6.11-round-video-fullscreen-hide-build1"
+__build_marker__ = "20261213-round-video-fullscreen-hide-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -643,6 +643,23 @@ class _ChatLifecycleHook(MethodHook):
             self.plugin.log_exception("chat lifecycle " + self.event, error)
 
 
+class _PhotoViewerFullscreenHook(MethodHook):
+    """Observes Telegram PhotoViewer fullscreen-video state without changing playback."""
+
+    def __init__(self, plugin, event):
+        super().__init__()
+        self.plugin = plugin
+        self.event = event
+
+    def after_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._on_photo_viewer_fullscreen_state(param, self.event)
+        except Exception as error:
+            self.plugin.log_exception("PhotoViewer fullscreen " + self.event, error)
+
+
 class _MediaPickerResultHook(MethodHook):
     """Receives Android SAF results through the supported BasePlugin hook API."""
 
@@ -996,6 +1013,7 @@ class ChatWallpaperSurfaceHost(object):
         self.generation = 0
         self.asset_generation = 0
         self.closed = False
+        self._visible = True
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
 
@@ -1073,6 +1091,28 @@ class ChatWallpaperSurfaceHost(object):
             box.setPivotY(float(anchor.getPivotY()))
         except Exception as error:
             self.plugin.log("GPU chat host fit failed: " + str(error))
+
+    def set_visible(self, visible):
+        """Hide/show the Android wrapper without detaching its Surface or Engine renderer."""
+        with self._lock:
+            if self.closed:
+                return
+            self._visible = bool(visible)
+            box = self.box
+        if box is None:
+            return
+
+        def apply_visibility():
+            with self._lock:
+                if self.closed or self.box is not box:
+                    return
+                current_visible = self._visible
+            try:
+                box.setAlpha(1.0 if current_visible else 0.0)
+            except Exception as error:
+                self.plugin.log("GPU chat host visibility update failed: " + str(error))
+
+        run_on_ui_thread(apply_visibility)
 
     def _spawn(self, name, target, *args):
         worker = threading.Thread(target=target, args=args, name=name)
@@ -1241,8 +1281,15 @@ class ChatWallpaperSurfaceHost(object):
             ))
             box = self.box
             if box is not None:
-                run_on_ui_thread(lambda: box.setAlpha(1.0) if self._is_current(
-                    generation, asset_generation) else None)
+                def reveal_presented_frame():
+                    if not self._is_current(generation, asset_generation):
+                        return
+                    with self._lock:
+                        current_visible = self._visible
+                        current_box = self.box
+                    if current_box is box:
+                        box.setAlpha(1.0 if current_visible else 0.0)
+                run_on_ui_thread(reveal_presented_frame)
         except Exception as error:
             self.plugin.log_exception("GPU wallpaper presentation failed", error)
 
@@ -1314,6 +1361,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.asset_client = None
         self.source_catalog = None
         self._surface_hosts = {}
+        self._fullscreen_video_active = False
         self._source_picker_callback = None
         self._pending_assignment_target = None
         self._last_picker_result_signature = None
@@ -1449,6 +1497,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         )
         self.refresh_engine_runtime()
         self._install_chat_hooks()
+        self._install_photo_viewer_hooks()
         self._register_chat_menu_item()
         self._seed_current_chat()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
@@ -1916,6 +1965,86 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return False
 
     @staticmethod
+    def _find_photo_viewer_method(viewer_class, method_name, expected_parameters):
+        """Find a specific PhotoViewer overload by stable Java parameter names."""
+        current = viewer_class
+        while current is not None:
+            for method in current.getDeclaredMethods():
+                if str(method.getName()) != method_name:
+                    continue
+                parameters = method.getParameterTypes()
+                if len(parameters) != len(expected_parameters):
+                    continue
+                matched = True
+                for index, expected in enumerate(expected_parameters):
+                    parameter = parameters[index]
+                    actual = (str(parameter.getSimpleName()) if expected == "PhotoViewerProvider"
+                              else str(parameter.getName()))
+                    if actual != expected:
+                        matched = False
+                        break
+                if matched:
+                    return method
+            current = current.getSuperclass()
+        raise AttributeError("No matching PhotoViewer method: " + method_name)
+
+    def _install_photo_viewer_hooks(self):
+        """Observe only the full-screen video PhotoViewer overload and its close/PiP exits."""
+        try:
+            loader = self.ctx.getClassLoader()
+            viewer_class = loader.loadClass("org.telegram.ui.PhotoViewer")
+            specs = (
+                ("openPhoto", (
+                    "org.telegram.messenger.MessageObject", "long", "long", "long",
+                    "PhotoViewerProvider", "boolean"
+                ), "open"),
+                ("closePhoto", ("boolean", "boolean"), "close"),
+                ("switchToPip", (), "pip"),
+            )
+            required = {"openPhoto", "closePhoto"}
+            installed = set()
+            for method_name, signature, event in specs:
+                try:
+                    method = self._find_photo_viewer_method(viewer_class, method_name, signature)
+                    callback = _PhotoViewerFullscreenHook(self, event)
+                    self.hook_method(method, callback)
+                    self._hooks.append(callback)
+                    installed.add(method_name)
+                    self.log("PhotoViewer hook installed: %s" % method_name)
+                except Exception as error:
+                    self.log("PhotoViewer hook unavailable: %s: %s" % (method_name, error))
+            ready = required.issubset(installed)
+            self._hook_status["photoViewerFullscreen"] = ready
+            self.log("PhotoViewer fullscreen observer %s; PiP=%s" % (
+                "ready" if ready else "partial",
+                "available" if "switchToPip" in installed else "unavailable",
+            ))
+            return ready
+        except Exception as error:
+            self._hook_status["photoViewerFullscreen"] = False
+            self.log_exception("PhotoViewer hook installation failed", error)
+            return False
+
+    def _on_photo_viewer_fullscreen_state(self, param, event):
+        if self._unloading:
+            return
+        viewer = param.thisObject
+        active = bool(viewer.isOpenedFullScreenVideo())
+        self._set_fullscreen_video_active(active, event)
+
+    def _set_fullscreen_video_active(self, active, event):
+        active = bool(active)
+        if self._fullscreen_video_active == active:
+            return
+        self._fullscreen_video_active = active
+        hosts = list(self._surface_hosts.items())
+        for dialog_id, host in hosts:
+            host.set_visible(not active)
+        self.log("Fullscreen video state: active=%s event=%s affected_hosts=%d" % (
+            str(active), str(event), len(hosts)
+        ))
+
+    @staticmethod
     def _fragment_key(fragment):
         return int(jclass("java.lang.System").identityHashCode(fragment))
 
@@ -2003,6 +2132,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if current is not None:
             current.close()
         host = ChatWallpaperSurfaceHost(self, fragment, dialog_id, asset_id)
+        if self._fullscreen_video_active:
+            host.set_visible(False)
         self._surface_hosts[int(dialog_id)] = host
 
         def attach():
@@ -2502,6 +2633,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         with self._import_lock:
             self._import_generation += 1
         self.chat_registry.clear()
+        self._fullscreen_video_active = False
         for dialog_id in list(self._surface_hosts.keys()):
             self._release_chat_surface(dialog_id)
         self._surface_hosts.clear()
