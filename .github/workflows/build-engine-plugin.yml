@@ -126,6 +126,7 @@ jobs:
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
           grep -q 'VIDEO_TEXTURE_BRIDGE PASS:' "$PLUGIN"
+          grep -q 'VIDEO_TEXTURE_BRIDGE FAIL:' "$PLUGIN"
           grep -q '_run_video_texture_bridge_test' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
