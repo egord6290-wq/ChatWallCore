@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build28"
-__build_marker__ = "20261212-shader-lab-gles2-pbuffer-glsl100-001"
+__version__ = "0.3.0-custom-shader-build29"
+__build_marker__ = "20261212-shader-lab-profile-probe-sources-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -48,6 +48,31 @@ void main() {
     vec4 source = texture(uTexture, vTexCoord);
     vec3 inverted = vec3(1.0) - source.rgb;
     fragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+
+
+_PROFILE_PROBE_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    vec4 source = texture2D(uTexture, vTexCoord);
+    vec3 marker = vec3(1.0, 0.0, 0.0);
+    gl_FragColor = vec4(mix(source.rgb, marker, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+
+_PROFILE_PROBE_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    vec4 source = texture(uTexture, vTexCoord);
+    vec3 marker = vec3(0.0, 1.0, 0.0);
+    fragColor = vec4(mix(source.rgb, marker, clamp(uParam_amount, 0.0, 1.0)), source.a);
 }
 """
 
