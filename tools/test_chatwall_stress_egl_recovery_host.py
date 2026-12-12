@@ -4,6 +4,7 @@ import argparse
 import ast
 import unittest
 import sys
+import threading
 from pathlib import Path
 
 
@@ -22,6 +23,8 @@ class RecoveryHarness:
     def __init__(self, recover_result=41, texture_result=73, upload_result=True,
                  states=None, visual_error=None):
         self.surface = FakeSurface()
+        self.lock = threading.RLock()
+        self.visual_result = {"passed": True, "matches": 16, "unique_colors": 16}
         self.renderer_id = 9
         self.session_id = 17
         self.texture_id = 23
