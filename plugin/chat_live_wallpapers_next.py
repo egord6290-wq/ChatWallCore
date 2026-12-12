@@ -9,7 +9,7 @@ import threading
 import time
 import traceback
 
-from java import jclass, jarray, dynamic_proxy
+from java import jclass, jarray, jint, dynamic_proxy
 from base_plugin import BasePlugin, MethodHook
 from client_utils import get_last_fragment
 from org.telegram.messenger import ApplicationLoader
@@ -71,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.13-round-video-hierarchy-diagnostics-build1"
-__build_marker__ = "20261213-round-video-hierarchy-diagnostics-001"
+__version__ = "0.6.14-round-video-layer-order-fix-build1"
+__build_marker__ = "20261213-round-video-layer-order-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1387,6 +1387,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._round_diag_callback = None
         self._round_diag_last_signature = None
         self._round_diag_poll_count = 0
+        self._round_layer_methods = None
+        self._round_layer_moves = {}
+        self._round_layer_last_attempt = {}
         self._source_picker_callback = None
         self._pending_assignment_target = None
         self._last_picker_result_signature = None
@@ -2156,6 +2159,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             except Exception as error:
                 self.log("Round-video diagnostics callback cleanup failed: " + str(error))
         self._round_diag_last_signature = None
+        self._round_layer_methods = None
+        self._round_layer_moves.clear()
+        self._round_layer_last_attempt.clear()
 
     @staticmethod
     def _round_diag_class_name(view):
@@ -2262,6 +2268,123 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             return "hierarchy-query-error=" + str(error), None
 
+    def _round_diag_is_round_video_for_chat(self, fragment):
+        try:
+            controller = jclass("org.telegram.messenger.MediaController").getInstance()
+            message = controller.getPlayingMessageObject() if controller is not None else None
+            if message is None or not bool(message.isRoundVideo()):
+                return False
+            return int(message.getDialogId()) == int(fragment.getDialogId())
+        except Exception as error:
+            self.log("Round-video layer state unavailable: " + str(error))
+            return False
+
+    def _round_diag_find_round_container(self, fragment, host):
+        parent = host.parent
+        if parent is None or host.box is None:
+            return None, "parent-or-host-missing"
+        host_index = int(parent.indexOfChild(host.box))
+        if host_index < 0:
+            return None, "wallpaper-not-attached"
+        round_view = self._round_diag_field(fragment, "roundVideoContainer")
+        if round_view is not None:
+            try:
+                if round_view.getParent() == parent and int(parent.indexOfChild(round_view)) >= 0:
+                    return round_view, "roundVideoContainer"
+            except Exception:
+                pass
+        try:
+            parent_width = int(parent.getWidth())
+            for index in range(host_index):
+                candidate = parent.getChildAt(index)
+                if candidate is None:
+                    continue
+                name = self._round_diag_class_name(candidate)
+                width, height = int(candidate.getWidth()), int(candidate.getHeight())
+                if ("ChatActivity$" in name and width > 0
+                        and abs(width - height) <= 2
+                        and width >= parent_width * 0.4
+                        and int(candidate.getVisibility()) == 0):
+                    return candidate, "geometry-fallback"
+        except Exception as error:
+            self.log("Round-video container fallback failed: " + str(error))
+        return None, "container-not-found"
+
+    def _round_layer_move_host(self, host, target_index, reason):
+        parent, box = host.parent, host.box
+        if parent is None or box is None:
+            return False
+        current_index = int(parent.indexOfChild(box))
+        target_index = int(target_index)
+        if current_index < 0 or target_index < 0 or target_index >= current_index:
+            return False
+        dialog_id = int(host.dialog_id)
+        if self._round_layer_moves.get(dialog_id, 0) >= 8:
+            return False
+        signature = "%s:%d:%d:%s" % (
+            str(host.fragment_key), current_index, target_index, str(reason)
+        )
+        if self._round_layer_last_attempt.get(dialog_id) == signature:
+            return False
+        self._round_layer_last_attempt[dialog_id] = signature
+        try:
+            if self._round_layer_methods is None:
+                ViewGroup = jclass("android.view.ViewGroup")
+                View = jclass("android.view.View")
+                LayoutParams = jclass("android.view.ViewGroup$LayoutParams")
+                detach = ViewGroup.class_.getDeclaredMethod(
+                    "detachViewFromParent", jarray(jclass("java.lang.Class"), [View.class_])
+                )
+                attach = ViewGroup.class_.getDeclaredMethod(
+                    "attachViewToParent",
+                    jarray(jclass("java.lang.Class"), [
+                        View.class_, jclass("java.lang.Integer").TYPE, LayoutParams.class_
+                    ])
+                )
+                detach.setAccessible(True)
+                attach.setAccessible(True)
+                self._round_layer_methods = (detach, attach)
+            detach, attach = self._round_layer_methods
+            layout_params = box.getLayoutParams()
+            detach.invoke(parent, box)
+            attach.invoke(parent, box, jint(target_index), layout_params)
+            parent.requestLayout()
+            parent.invalidate()
+            self._round_layer_moves[dialog_id] = self._round_layer_moves.get(dialog_id, 0) + 1
+            self.log("Round-video layer order corrected: dialog=%d wallpaper=%d->%d below=%s moves=%d" % (
+                dialog_id, current_index, target_index, str(reason),
+                self._round_layer_moves[dialog_id],
+            ))
+            return True
+        except Exception as error:
+            self.log_exception("Round-video wallpaper host reorder failed; Surface left attached", error)
+            return False
+
+    def _ensure_round_video_layer_order(self, fragment):
+        if not self._round_diag_is_round_video_for_chat(fragment):
+            try:
+                dialog_id = int(fragment.getDialogId())
+                self._round_layer_moves.pop(dialog_id, None)
+                self._round_layer_last_attempt.pop(dialog_id, None)
+            except Exception:
+                pass
+            return
+        try:
+            dialog_id = int(fragment.getDialogId())
+            host = self._surface_hosts.get(dialog_id)
+            if host is None or host.box is None or host.fragment_key != self._fragment_key(fragment):
+                return
+            round_view, reason = self._round_diag_find_round_container(fragment, host)
+            if round_view is None:
+                return
+            parent = host.parent
+            round_index = int(parent.indexOfChild(round_view))
+            wallpaper_index = int(parent.indexOfChild(host.box))
+            if round_index >= 0 and wallpaper_index > round_index:
+                self._round_layer_move_host(host, round_index, reason)
+        except Exception as error:
+            self.log_exception("Round-video layer ordering check failed", error)
+
     def _poll_round_video_diagnostics(self):
         """Sample playback identity and the host's sibling ViewGroup; never mutates the hierarchy."""
         handler = self._round_diag_handler
@@ -2278,6 +2401,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             else:
                 media = self._round_diag_media_state(fragment)
                 hierarchy, round_view = self._round_diag_hierarchy(fragment)
+                self._ensure_round_video_layer_order(fragment)
                 try:
                     round_geometry = (
                         "%s:%dx%d:%d,%d:visibility=%d" % (
@@ -2299,7 +2423,17 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         finally:
             if not self._unloading and self._round_diag_handler is handler:
                 try:
-                    handler.postDelayed(callback, 250)
+                    active = False
+                    try:
+                        current = get_last_fragment()
+                        active = (
+                            current is not None
+                            and str(current.getClass().getSimpleName()) == "ChatActivity"
+                            and self._round_diag_is_round_video_for_chat(current)
+                        )
+                    except Exception:
+                        pass
+                    handler.postDelayed(callback, 100 if active else 250)
                 except Exception as error:
                     self.log("Round-video diagnostics reschedule failed: " + str(error))
 
