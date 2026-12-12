@@ -14,6 +14,7 @@ using EGLConfig = void*;
 #define EGL_TRUE 1
 #define EGL_SUCCESS 0x3000
 #define EGL_BAD_DISPLAY 0x3008
+#define EGL_BAD_ATTRIBUTE 0x3004
 #define EGL_BAD_CONTEXT 0x3006
 #define EGL_BAD_SURFACE 0x300D
 #define EGL_CONTEXT_LOST 0x300E
@@ -27,6 +28,13 @@ using EGLConfig = void*;
 #define EGL_ALPHA_SIZE 0x3021
 #define EGL_NONE 0x3038
 #define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#define EGL_CONTEXT_MINOR_VERSION_KHR 0x30FB
+#define EGL_CONFIG_ID 0x3028
+#define EGL_VENDOR 0x3053
+#define EGL_VERSION 0x3054
+#define EGL_EXTENSIONS 0x3055
+#define EGL_DRAW 0x3059
+#define EGL_READ 0x305A
 #define EGL_NATIVE_VISUAL_ID 0x302E
 EGLDisplay eglGetDisplay(void* displayId);
 EGLBoolean eglInitialize(EGLDisplay display, EGLint* major, EGLint* minor);
@@ -44,4 +52,10 @@ EGLBoolean eglSwapBuffers(EGLDisplay display, EGLSurface surface);
 EGLBoolean eglDestroySurface(EGLDisplay display, EGLSurface surface);
 EGLBoolean eglDestroyContext(EGLDisplay display, EGLContext context);
 EGLBoolean eglTerminate(EGLDisplay display);
+EGLBoolean eglQueryContext(EGLDisplay display, EGLContext context,
+                           EGLint attribute, EGLint* value);
+const char* eglQueryString(EGLDisplay display, EGLint name);
+EGLDisplay eglGetCurrentDisplay();
+EGLContext eglGetCurrentContext();
+EGLSurface eglGetCurrentSurface(EGLint readdraw);
 EGLint eglGetError();
