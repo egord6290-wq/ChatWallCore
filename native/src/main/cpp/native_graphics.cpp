@@ -28,7 +28,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.7-egl-context-query-build1";
+constexpr char kVersion[] = "0.36.8-video-texture-bridge-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
