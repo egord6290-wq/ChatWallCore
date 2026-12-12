@@ -234,6 +234,17 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
+    @staticmethod
+    def _find_chat_method(chat_class, method_name, parameter_types):
+        """Find lifecycle methods declared on ChatActivity or its Telegram superclasses."""
+        current = chat_class
+        while current is not None:
+            try:
+                return current.getDeclaredMethod(method_name, *parameter_types)
+            except Exception:
+                current = current.getSuperclass()
+        raise AttributeError("No matching lifecycle method: " + method_name)
+
     def _install_chat_hooks(self):
         """Install only lifecycle observers; never modify a ChatActivity or its views."""
         try:
@@ -241,30 +252,32 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             chat_class = loader.loadClass("org.telegram.ui.ChatActivity")
             context_class = jclass("android.content.Context")
             specs = (
-                ("createView", [context_class], "create", "after", True),
-                ("onResume", [], "resume", "after", True),
-                ("onPause", [], "pause", "before", False),
-                ("onFragmentDestroy", [], "destroy", "before", False),
+                ("createView", [context_class], "create", "after"),
+                ("onResume", [], "resume", "after"),
+                ("onPause", [], "pause", "before"),
+                ("onFragmentDestroy", [], "destroy", "before"),
             )
-            for method_name, parameter_types, event, phase, required in specs:
+            for method_name, parameter_types, event, phase in specs:
                 try:
-                    method = chat_class.getDeclaredMethod(method_name, *parameter_types)
+                    method = self._find_chat_method(chat_class, method_name, parameter_types)
                     callback = _ChatLifecycleHook(self, event, phase)
                     self.hook_method(method, callback)
                     self._hooks.append(callback)
                     self._hook_status[method_name] = True
-                    self.log("Chat hook installed: ChatActivity." + method_name)
+                    self.log("Chat hook installed: %s.%s" % (
+                        str(method.getDeclaringClass().getSimpleName()), method_name
+                    ))
                 except Exception as error:
                     self._hook_status[method_name] = False
                     self.log("Chat hook unavailable: ChatActivity.%s: %s" % (method_name, error))
-                    if required:
-                        raise
-            if not self._hook_status.get("createView") or not self._hook_status.get("onResume"):
-                raise RuntimeError("Required ChatActivity lifecycle hooks are incomplete")
-            self.log("Chat lifecycle observers ready; pause/destroy availability=%s/%s" % (
+            required_ok = bool(
+                self._hook_status.get("createView") and self._hook_status.get("onResume")
+            )
+            self.log("Chat lifecycle observers %s; pause/destroy availability=%s/%s" % (
+                "ready" if required_ok else "partial",
                 self._hook_status.get("onPause"), self._hook_status.get("onFragmentDestroy")
             ))
-            return True
+            return required_ok
         except Exception as error:
             self.log_exception("Chat lifecycle hook installation failed", error)
             return False
@@ -281,6 +294,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if self._unloading:
             return
         fragment = param.thisObject
+        if str(fragment.getClass().getSimpleName()) != "ChatActivity":
+            return
         fragment_key = self._fragment_key(fragment)
         dialog_id = self._dialog_id(fragment)
 
