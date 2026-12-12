@@ -755,6 +755,45 @@ def test_photo_viewer_fullscreen_contract(source):
         raise AssertionError("Unchanged fullscreen states must still be logged for diagnosis")
 
 
+def test_round_video_hierarchy_diagnostics_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    runnable = classes.get("_RoundVideoDiagnosticRunnable")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if runnable is None or plugin is None:
+        raise AssertionError("Round-video diagnostic callback or plugin is missing")
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_start_round_video_diagnostics", "_stop_round_video_diagnostics",
+        "_round_diag_class_name", "_round_diag_field", "_round_diag_media_state",
+        "_round_diag_hierarchy", "_poll_round_video_diagnostics",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Round-video diagnostic methods are incomplete: " + repr(sorted(required - set(methods))))
+    start = ast.get_source_segment(source, methods["_start_round_video_diagnostics"]) or ""
+    stop = ast.get_source_segment(source, methods["_stop_round_video_diagnostics"]) or ""
+    media = ast.get_source_segment(source, methods["_round_diag_media_state"]) or ""
+    hierarchy = ast.get_source_segment(source, methods["_round_diag_hierarchy"]) or ""
+    poll = ast.get_source_segment(source, methods["_poll_round_video_diagnostics"]) or ""
+    for token in ("android.os.Handler", "android.os.Looper", "postDelayed", "250"):
+        if token not in start:
+            raise AssertionError("Main-thread round-video poll scheduling is missing: " + token)
+    if "removeCallbacks" not in stop:
+        raise AssertionError("Round-video diagnostic callback must be cancelled on unload")
+    for token in ("org.telegram.messenger.MediaController", "getPlayingMessageObject", "isRoundVideo", "getDialogId"):
+        if token not in media:
+            raise AssertionError("MediaController diagnostic is missing: " + token)
+    for token in ("roundVideoContainer", "getChildCount", "indexOfChild", "getWidth", "getHeight", "BackgroundView"):
+        if token not in hierarchy:
+            raise AssertionError("View hierarchy diagnostic is missing: " + token)
+    for forbidden in ("addView(", "removeView(", "detachViewFromParent", "attachViewToParent", "setAlpha(", "setVisibility("):
+        if forbidden in hierarchy or forbidden in poll:
+            raise AssertionError("Diagnostic-only observer must not mutate view hierarchy/visibility: " + forbidden)
+    if "Round-video diagnostic state changed:" not in poll or "postDelayed(callback, 250)" not in poll:
+        raise AssertionError("Round-video diagnostic must log state transitions and continue sampling")
+    print("PASS: read-only MediaController and roundVideoContainer/ViewGroup diagnostics are lifecycle-bound.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -807,6 +846,7 @@ def main() -> None:
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
     print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
+    test_round_video_hierarchy_diagnostics_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
