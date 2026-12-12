@@ -329,7 +329,7 @@ class MediaSourceCatalog(object):
         return {
             "source_id": source_id,
             "relative_path": relative_path,
-            "mime_type": mime_type,
+            "mime_type": actual_mime,
             "display_name": display_name or "Imported image",
             "size_bytes": size_bytes,
             "width": width,
