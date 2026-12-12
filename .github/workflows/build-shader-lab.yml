@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build36"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-multipass-surface-recovery-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build37"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-textureview-destroy-recreate-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -197,6 +197,14 @@ jobs:
           assert "MULTI-PASS SURFACE RECOVERY REATTACH PASS:" in plugin
           assert "MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS:" in plugin
           assert "Multi-Pass Surface Recovery · 3 detach/reattach cycles" in plugin
+          assert "def run_texture_view_destroy_recreate_test(self):" in plugin
+          assert "def _run_texture_view_destroy_recreate_test_worker(self):" in plugin
+          assert "surface_available_callback_count" in plugin
+          assert "surface_destroy_callback_count" in plugin
+          assert "TEXTUREVIEW DESTROY PASS:" in plugin
+          assert "TEXTUREVIEW RECREATE PASS:" in plugin
+          assert "SHADER LAB TEXTUREVIEW DESTROY / RECREATE PASS:" in plugin
+          assert "TextureView Destroy / Recreate · 3 cycles" in plugin
           assert 'def _run_custom_shader_multipass_extended_soak_test(self):' in plugin
           assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None, source_texture_id=None):' in plugin
           assert 'source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)' in plugin
