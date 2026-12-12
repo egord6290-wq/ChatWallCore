@@ -913,6 +913,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             source_state["schema_version"], source_state["source_count"]
         ))
         assignment_state = self.assignment_store.snapshot()
+        self._cleanup_unreferenced_media_sources()
         self.log(
             "AssignmentStore ready: schema=%d global=%s chat_overrides=%d" % (
                 assignment_state["schema_version"],
@@ -1155,9 +1156,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return
         try:
             self.source_catalog.add(record)
-            # Newly imported media becomes the current selection so the shared
-            # settings actions work immediately without reopening the selector.
-            self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+            # A picker result is always committed directly to exactly one slot.
+            # The previous source remains intact until the new assignment succeeds.
             if assignment_target == "global":
                 self.set_global_assignment(record["source_id"])
                 self.log("Imported image assigned globally: source=%s" % str(record["source_id"]))
@@ -1166,6 +1166,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self.log("Imported image assigned to chat: dialog=%d source=%s" % (
                     int(assignment_target), str(record["source_id"])
                 ))
+            else:
+                raise RuntimeError("Media picker requires an explicit global or chat target")
+            self._cleanup_unreferenced_media_sources()
             self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
                 record["source_id"], record["display_name"], record["mime_type"],
                 record["size_bytes"], record["width"], record["height"],
@@ -1244,6 +1247,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return False
         self.set_chat_assignment(dialog_id, source_id)
         return True
+
+    def _cleanup_unreferenced_media_sources(self):
+        """Remove replaced imports only after no global/chat slot references them."""
+        if self.source_catalog is None or self.assignment_store is None:
+            return
+        for source in self.source_catalog.list_sources():
+            source_id = source["source_id"]
+            if not self.assignment_store.is_referenced(source_id):
+                self._remove_media_source(source_id)
 
     def _remove_media_source(self, source_id):
         if self.source_catalog is None:
@@ -1669,11 +1681,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             state = "не заданы"
         title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
         items = []
-        items.append(("📁 Импортировать и назначить этому чату", lambda d=dialog_id: self.open_media_picker(d)))
-        items.append(("🌐 Импортировать общие обои", lambda: self.open_media_picker("global")))
-        if self.source_catalog is not None and self.source_catalog.list_sources():
-            items.append(("🎨 Выбрать из медиатеки для этого чата", lambda d=dialog_id: self._show_media_source_selector(d)))
-            items.append(("🌐 Выбрать общие из медиатеки", lambda: self._show_media_source_selector("global")))
+        items.append(("📁 Выбрать обои для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
         if override is not None:
             items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
         if override != ChatAssignmentStore.OFF:
@@ -1751,10 +1759,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log("Settings action clicked: %s" % str(action))
             try:
                 if action == "import_picker":
-                    self.open_media_picker()
-                    return
-                elif action == "select_source":
-                    self._show_media_source_selector()
+                    self.open_media_picker("global")
                     return
                 elif action == "refresh_last_chat":
                     self._refresh_active_asset()
@@ -1790,17 +1795,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return handle_click
 
     def _media_settings_rows(self):
-        sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
-        selected = self._selected_media_source()
-        if selected is None:
-            selected_label = "Изображение не выбрано"
-        else:
-            selected_label = "%s · %dx%d" % (
-                selected["display_name"], selected["width"], selected["height"]
-            )
         state = self.chat_registry.snapshot()
-        last_dialog = state["last_dialog"]
-        last_chat_label = ("dialog_id=" + str(last_dialog)) if last_dialog is not None else "не выбран"
         assignments = self.assignment_store.snapshot() if self.assignment_store is not None else {
             "has_global": False, "chat_overrides": 0, "schema_version": 1
         }
@@ -1816,17 +1811,18 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             else:
                 active_assignment = "Активный чат использует общие обои."
 
-        # Familiar legacy-style sections: global wallpapers, individual chats,
-        # then one shared media selector. No per-image action rows are created.
-        rows = [
+        # Each picker immediately replaces one assignment slot. There is no
+        # user-facing media library or cross-chat source selector.
+        return [
             Header(text="Общие обои (для всех чатов)"),
             Text(
                 text="Состояние общих обоев: " + ("назначены" if assignments["has_global"] else "не заданы"),
-                subtext="Одно глобальное изображение используется в чатах без собственного назначения.",
+                subtext="Один файл для всех чатов без индивидуального назначения.",
             ),
             Text(
-                text="Назначить выбранное изображение для всех чатов",
-                on_click=self._make_source_action_handler("assign_global_selected"),
+                text="Выбрать общие обои",
+                subtext="Выбор PNG/JPEG сразу применит файл и заменит предыдущие общие обои.",
+                on_click=self._make_source_action_handler("import_picker"),
             ),
             Text(
                 text="Сбросить общие обои",
@@ -1835,46 +1831,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Header(text="Обои отдельных чатов"),
             Text(
-                text="Последний открытый чат: " + last_chat_label,
-                subtext=active_assignment + " Индивидуальные назначения сохраняются отдельно.",
+                text=active_assignment,
+                subtext="Индивидуальный файл выбирается только в меню ⋮ → «Живые обои» нужного чата.",
             ),
             Text(
-                text="Назначить выбранное изображение последнему открытому чату",
-                on_click=self._make_source_action_handler("assign_last_chat_selected"),
-            ),
-            Text(
-                text="Сбросить обои последнего открытого чата",
-                on_click=self._make_source_action_handler("clear_last_chat"),
-            ),
-            Text(
-                text="Проверить подготовку обоев последнего чата",
-                on_click=self._make_source_action_handler("refresh_last_chat"),
-            ),
-            Text(
-                text="Для настройки конкретного чата используй его меню ⋮ → «Живые обои».",
-                subtext="Там доступны назначение, отключение и возврат к общим обоям.",
-            ),
-            Divider(),
-            Header(text="Медиатека"),
-            Text(
-                text="Импортировать изображение (PNG/JPEG)",
-                subtext="Файл сохраняется в приватном хранилище приложения.",
-                on_click=self._make_source_action_handler("import_picker"),
-            ),
-            Text(
-                text="Выбранное изображение: " + selected_label,
-                subtext="%d изображений в медиатеке · нажми, чтобы выбрать другое" % len(sources),
-                on_click=self._make_source_action_handler("select_source"),
-            ),
-            Text(
-                text="Удалить выбранное изображение",
-                subtext="Удаление недоступно, пока файл назначен глобально или одному из чатов.",
-                on_click=self._make_source_action_handler("remove_selected"),
+                text="Назначения отдельных чатов: " + str(assignments["chat_overrides"]),
+                subtext="Каждый чат хранит не более одного собственного файла; новый выбор заменяет старый.",
             ),
         ]
-        if not sources:
-            rows.insert(len(rows) - 2, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
-        return rows
 
     def _refresh_active_asset(self):
         state = self.chat_registry.snapshot()
