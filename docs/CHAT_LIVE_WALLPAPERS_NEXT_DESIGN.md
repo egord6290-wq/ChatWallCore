@@ -119,10 +119,10 @@ The current Runtime API surface must be audited for the exact operations needed 
 
 1. Architecture contract and Runtime API compatibility audit.
 2. Consumer foundation: plugin identity, Engine discovery/version validation, lifecycle-safe ownership. (implemented)
-3. Chat lifecycle observers: ChatActivity createView/onResume/onPause/onFragmentDestroy, active fragment identity and generation-safe state transitions. (host-tested; device validation pending)
+3. Chat lifecycle observers: ChatActivity createView/onResume/onPause/onFragmentDestroy, active fragment identity and generation-safe state transitions. (host-tested and validated on-device; positive and negative dialog IDs observed in logs)
 4. Consumer diagnostics: bounded 500-entry log, on-device viewer, full/compact clipboard export and clear action. (implemented; host-tested)
-5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; device persistence validation pending)
-6. Chat integration: assignment editing and UI after media selection exists.
+5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; persistence device validation pending)
+6. Chat integration: settings controls for global/current-chat source assignment and reset. (implemented; end-to-end rendering awaits GPU presentation)
 7. Engine Asset Cache adapter: namespaced chat/asset keys, generation-safe assignment, priority-aware preload forwarding, cache state access and exact active-lease cleanup. (implemented and host-tested)
 8. Static image source catalog/import: SAF selection, private atomic copy, PNG/JPEG validation, bounded Bitmap decoder and Engine cache preload. (implemented; host-tested; real-device validation pending)
 9. GPU presentation: upload prepared Bitmap through Engine Runtime API and render through Consumer-owned presentation resources.
@@ -132,6 +132,10 @@ The current Runtime API surface must be audited for the exact operations needed 
 13. Feature parity, packaging, CI and device regression.
 
 Each stage is a small, independently reviewable change. The legacy plugin, Engine and Shader Lab remain unchanged unless a separately reviewed dependency is required.
+
+### Device validation already completed
+
+On 2026-12-12 the user validated the Consumer lifecycle hooks on a real ExteraGram device. Logs confirmed create/resume/pause/destroy callbacks and stable dialog IDs, including negative Telegram dialog IDs. This validates lifecycle observation only; it does not validate media import, persistence across app restart, decoding, GPU upload or rendering.
 
 ## 8. Verification requirements
 
