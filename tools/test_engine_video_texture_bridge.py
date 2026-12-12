@@ -47,7 +47,7 @@ def main() -> None:
         "videoSurfaceTextures.clear()")
     require(video,
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Object frameListener",
-        "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source)",
+        "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
         "handler.getClass().getMethod(\"post\", runnableClass)",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(public_api,
