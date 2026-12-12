@@ -728,7 +728,12 @@ def main() -> None:
         ) for node in runtime.body):
             raise SystemExit("Runtime method contract is missing: " + group)
 
-    normalize_mime, extension_for_mime = load_media_mime_helpers(source)\n    test_media_mime_helpers(normalize_mime, extension_for_mime)\n    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")\n    test_surface_host_contract(source)\n    print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")\n    test_native_presentation_client(load_native_presentation_client(source))
+    normalize_mime, extension_for_mime = load_media_mime_helpers(source)
+    test_media_mime_helpers(normalize_mime, extension_for_mime)
+    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")
+    test_surface_host_contract(source)
+    print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
+    test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
     test_picker_result_deduplication(load_picker_result_deduplicator(source))
