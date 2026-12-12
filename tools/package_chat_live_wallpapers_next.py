@@ -7,10 +7,15 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.2.0-chat-lifecycle-build1"',
-    '__build_marker__ = "20261212-live-chat-lifecycle-001"',
+    '__version__ = "0.3.0-diagnostics-build1"',
+    '__build_marker__ = "20261212-live-chat-diagnostics-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
+    "class DiagnosticLogBuffer(object):",
+    "def show_logs_dialog",
+    "def copy_logs_to_clipboard",
+    "def copy_compact_logs_to_clipboard",
+    "def clear_logs",
     "get_runtime_api",
     "api_version",
     "native_api",
