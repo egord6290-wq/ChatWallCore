@@ -50,7 +50,7 @@ The Engine plugin exposes a separate **Engine Video Texture Bridge** diagnostic.
 5. The diagnostic verifies prepare/start, at least 12 presented frames, pause/resume and source deletion. It removes its temporary MP4 from app cache.
 6. Renderer teardown remains the final cleanup guard for EGL and any session-owned resources.
 
-The diagnostic requires a device-supported MP4 video codec. Its successful log result is \`VIDEO_TEXTURE_BRIDGE PASS\`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
+The diagnostic requires a device-supported MP4 video codec. Its successful log result is `VIDEO_TEXTURE_BRIDGE PASS`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
 
 ## Resource bounds
 
