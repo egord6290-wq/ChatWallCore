@@ -479,7 +479,7 @@ def test_settings_action_callbacks(plugin_node) -> None:
                 raise SystemExit("Every interactive media row must use the explicit callback factory")
             actions.add(value.args[0].value)
     for section in ("Общие обои (для всех чатов)", "Обои отдельных чатов", "Медиатека"):
-        if section not in ast.get_source_segment(source, rows):
+        if section not in ast.unparse(rows):
             raise SystemExit("Legacy-style settings section is missing: " + section)
     expected = {"import_picker", "select_source", "refresh_last_chat",
                 "assign_global_selected", "assign_last_chat_selected",
