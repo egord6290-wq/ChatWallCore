@@ -71,6 +71,11 @@ def main() -> None:
         "GL_TEXTURE_EXTERNAL_OES", "GL_OES_EGL_image_external",
         "GL_OES_EGL_image_external_essl3", "samplerExternalOES",
         "uTextureMatrix", "eglGetProcAddress", "wlc_gles_external_texture_copy")
+    external_create = adapter.split("GLuint wlc_gles_external_texture_create", 1)[1].split(
+        "bool wlc_gles_external_texture_copy", 1)[0]
+    assert "glBindTexture(kTextureExternalOes, 0)" not in external_create, (
+        "SurfaceTexture constructor requires its external texture name to remain bound")
+
     android_target = cmake.split("if(ANDROID)", 1)[1]
     require(android_target, "src/main/cpp/wlc_gles_external_texture_adapter.cpp")
     host_shader_smoke = cmake.split("add_executable(wlc_gles_shader_manager_smoke", 1)[1].split(")", 1)[0]
