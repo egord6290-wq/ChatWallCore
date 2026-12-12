@@ -46,7 +46,7 @@ struct RenderSession {
     uint32_t blurScratchHeight = 0;
     bool frameActive = false;
     WlcGraphicsSessionState state = WLC_GRAPHICS_SESSION_READY;
-    char contextDiagnostics[512] = "renderer_context_info=unavailable";
+    char contextDiagnostics[3072] = "renderer_context_info=unavailable";
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
 };
@@ -434,6 +434,17 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
     }
     session->renderer->getContextDiagnostics(
             session->contextDiagnostics, sizeof(session->contextDiagnostics));
+    if (session->platform.get_diagnostics != nullptr) {
+        char platformDiagnostics[2048] = {};
+        if (session->platform.get_diagnostics(session->platform.context,
+                platformDiagnostics, sizeof(platformDiagnostics))) {
+            char combinedDiagnostics[3072] = {};
+            std::snprintf(combinedDiagnostics, sizeof(combinedDiagnostics),
+                    "%s; %s", platformDiagnostics, session->contextDiagnostics);
+            std::snprintf(session->contextDiagnostics,
+                    sizeof(session->contextDiagnostics), "%s", combinedDiagnostics);
+        }
+    }
 
     const WlcSessionId id = gNextSessionId.fetch_add(1);
     if (id == 0) {
