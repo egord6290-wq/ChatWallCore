@@ -1394,6 +1394,15 @@ public final class NativeGraphics {
             executor.execute(new Runnable() {
                 @Override
                 public void run() {
+                    synchronized (videoSurfaceTextures) {
+                        for (VideoSourceState state : videoSurfaceTextures.values()) {
+                            try {
+                                state.surfaceTexture.getClass().getMethod("release")
+                                        .invoke(state.surfaceTexture);
+                            } catch (Throwable ignored) {}
+                        }
+                        videoSurfaceTextures.clear();
+                    }
                     if (sessionId != 0L) {
                         NativeGraphics.detachSurface(sessionId);
                         sessionId = 0L;
