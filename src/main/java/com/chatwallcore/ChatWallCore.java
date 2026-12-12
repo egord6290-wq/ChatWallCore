@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.28.0-custom-shader-runtime-api-build2";
+    public static final String VERSION = "0.28.1-gles-context-info-build2";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -339,9 +339,21 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.attachSurface(surface);
     }
 
+    /** Diagnostic-only GLES2 attach. Does not change the default renderer path. */
+    public static synchronized Future<Long> nativeAttachSurfaceGles2Diagnostic(int id, Object surface) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.attachSurfaceGles2Diagnostic(surface);
+    }
+
     public static synchronized Future<Integer> nativeGetSessionState(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.getSessionState();
+    }
+
+    /** Returns the captured GL/GLSL strings and the Shader Manager's selected profile. */
+    public static synchronized Future<String> nativeGetGlesContextInfo(int id) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getGlesContextInfo();
     }
 
     public static synchronized Future<Long> nativeRecoverSurface(int id, Object surface) {

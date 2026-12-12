@@ -12,6 +12,10 @@
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
 
 namespace {
+EGLDisplay gCurrentDisplay = EGL_NO_DISPLAY;
+EGLContext gCurrentContext = EGL_NO_CONTEXT;
+EGLSurface gCurrentDrawSurface = EGL_NO_SURFACE;
+EGLSurface gCurrentReadSurface = EGL_NO_SURFACE;
 struct Trace {
     std::vector<std::string> events;
     bool displayAvailable = true;
@@ -128,20 +132,30 @@ EGLContext eglCreateContext(EGLDisplay, EGLConfig, EGLContext, const EGLint* att
     if (!g->es2ContextSucceeds) { g->error = EGL_BAD_CONTEXT; return EGL_NO_CONTEXT; }
     return reinterpret_cast<EGLContext>(static_cast<uintptr_t>(4));
 }
-EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint, EGLint* value) {
-    record("get_visual");
+EGLBoolean eglGetConfigAttrib(EGLDisplay, EGLConfig, EGLint attribute, EGLint* value) {
+    record("get_config_attribute");
     if (!g->visualSucceeds) { g->error = EGL_BAD_DISPLAY; return EGL_FALSE; }
-    *value = 42; return EGL_TRUE;
+    if (attribute == EGL_NATIVE_VISUAL_ID) *value = 42;
+    else if (attribute == EGL_CONFIG_ID) *value = 7;
+    else if (attribute == EGL_RENDERABLE_TYPE) *value = 0x0044;
+    else *value = 8;
+    return EGL_TRUE;
 }
 EGLSurface eglCreateWindowSurface(EGLDisplay, EGLConfig, void*, const EGLint*) {
     record("create_window_surface");
     if (!g->surfaceSucceeds) { g->error = EGL_BAD_SURFACE; return EGL_NO_SURFACE; }
     return reinterpret_cast<EGLSurface>(static_cast<uintptr_t>(5));
 }
-EGLBoolean eglMakeCurrent(EGLDisplay, EGLSurface, EGLSurface, EGLContext context) {
+EGLBoolean eglMakeCurrent(EGLDisplay display, EGLSurface draw, EGLSurface read, EGLContext context) {
     record(context == EGL_NO_CONTEXT ? "egl_unbind" : "egl_make_current");
-    if (context == EGL_NO_CONTEXT) return EGL_TRUE;
+    if (context == EGL_NO_CONTEXT) {
+        gCurrentDisplay = EGL_NO_DISPLAY; gCurrentContext = EGL_NO_CONTEXT;
+        gCurrentDrawSurface = EGL_NO_SURFACE; gCurrentReadSurface = EGL_NO_SURFACE;
+        return EGL_TRUE;
+    }
     if (!g->makeCurrentSucceeds) { if (g->error == EGL_SUCCESS) g->error = EGL_BAD_CONTEXT; return EGL_FALSE; }
+    gCurrentDisplay = display; gCurrentContext = context;
+    gCurrentDrawSurface = draw; gCurrentReadSurface = read;
     return EGL_TRUE;
 }
 EGLBoolean eglSwapBuffers(EGLDisplay, EGLSurface) {
@@ -158,6 +172,25 @@ EGLBoolean eglDestroyContext(EGLDisplay, EGLContext) {
 EGLBoolean eglTerminate(EGLDisplay) {
     record("terminate_display"); ++g->terminateCount; return EGL_TRUE;
 }
+EGLBoolean eglQueryContext(EGLDisplay, EGLContext context, EGLint attribute, EGLint* value) {
+    record("egl_query_context");
+    if (attribute == 0x30FB /* EGL_CONTEXT_MINOR_VERSION_KHR */) { *value = 0; return EGL_TRUE; }
+    if (attribute != EGL_CONTEXT_CLIENT_VERSION) { g->error = EGL_BAD_ATTRIBUTE; return EGL_FALSE; }
+    *value = context == reinterpret_cast<EGLContext>(static_cast<uintptr_t>(4)) ? 2 : 3;
+    return EGL_TRUE;
+}
+const char* eglQueryString(EGLDisplay, EGLint name) {
+    record("egl_query_string");
+    if (name == EGL_VENDOR) return "Mock EGL Vendor";
+    if (name == EGL_VERSION) return "1.5 Mock EGL";
+    if (name == EGL_EXTENSIONS) return "EGL_KHR_create_context EGL_ANDROID_native_fence_sync";
+    return nullptr;
+}
+EGLDisplay eglGetCurrentDisplay() { return gCurrentDisplay; }
+EGLContext eglGetCurrentContext() { return gCurrentContext; }
+EGLSurface eglGetCurrentSurface(EGLint which) {
+    return which == EGL_DRAW ? gCurrentDrawSurface : gCurrentReadSurface;
+}
 EGLint eglGetError() { const EGLint e = g->error; g->error = EGL_SUCCESS; return e; }
 
 void ANativeWindow_acquire(ANativeWindow* w) {
@@ -171,6 +204,7 @@ int ANativeWindow_setBuffersGeometry(ANativeWindow*, int32_t, int32_t, int32_t) 
 }
 int32_t ANativeWindow_getWidth(ANativeWindow* w) { return w->width; }
 int32_t ANativeWindow_getHeight(ANativeWindow* w) { return w->height; }
+int32_t ANativeWindow_getFormat(ANativeWindow*) { return 42; }
 
 int main() {
     wlc_graphics_internal_set_logger(logIgnore);
@@ -191,6 +225,15 @@ int main() {
 
     const WlcSessionId session = wlc_graphics_internal_attach_platform(&platform, createRenderer);
     CHECK(session != 0 && success.rendererInitializeCount == 1);
+    char diagnostics[3072]{};
+    CHECK(wlc_graphics_internal_session_gl_info(session, diagnostics, sizeof(diagnostics)));
+    CHECK(std::string(diagnostics).find("EGL_CONTEXT_CLIENT_VERSION=3") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_VENDOR=Mock EGL Vendor") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_CONFIG_ID=7(ok)") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_CONTEXT_MINOR_VERSION_KHR=0") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_CURRENT_CONTEXT_MATCH=true") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_DRAW_SURFACE_MATCH=true") != std::string::npos);
+    CHECK(indexOf("renderer_initialize") < indexOf("egl_query_context"));
     CHECK(indexOf("egl_make_current") < indexOf("renderer_factory"));
     CHECK(indexOf("renderer_factory") < indexOf("renderer_initialize"));
     CHECK(wlc_graphics_internal_detach_platform(session));
@@ -202,6 +245,24 @@ int main() {
     CHECK(indexOf("destroy_context") < indexOf("terminate_display"));
     CHECK(indexOf("terminate_display") < indexOf("window_release"));
     CHECK(window.references == 1 && success.windowReleaseCount == 1);
+
+    // Forced GLES2 diagnostic mode must never probe or silently create ES3.
+    Trace forcedEs2;
+    g = &forcedEs2;
+    ANativeWindow es2Window{480, 320, 1};
+    WlcGraphicsPlatform es2Platform{};
+    CHECK(wlc_android_egl_platform_create(
+            &es2Window, &es2Platform, error, sizeof(error), 2));
+    CHECK(forcedEs2.es3ContextRequests == 0
+            && forcedEs2.es2ContextRequests == 1);
+    CHECK(indexOf("choose_es2_config") < indexOf("create_es2_context"));
+    char es2Diagnostics[2048]{};
+    CHECK(es2Platform.get_diagnostics(es2Platform.context, es2Diagnostics, sizeof(es2Diagnostics)));
+    CHECK(std::string(es2Diagnostics).find("EGL_CONTEXT_CLIENT_VERSION=2") != std::string::npos);
+    CHECK(std::string(es2Diagnostics).find("WINDOW_BEFORE_GEOMETRY=480x320 format=42") != std::string::npos);
+    es2Platform.destroy(es2Platform.context);
+    CHECK(es2Window.references == 1 && forcedEs2.windowReleaseCount == 1);
+    CHECK(forcedEs2.contextDestroyCount == 1 && forcedEs2.terminateCount == 1);
 
     // ES3 context failure is drained and falls back to a real ES2 config/context.
     Trace fallback;

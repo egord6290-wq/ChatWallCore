@@ -23,6 +23,7 @@ public:
     bool initialize(const WlcRendererBackendContext& context) override;
     void shutdown() noexcept override;
     bool supportsPixelFormat(WlcPixelFormat format) const noexcept override;
+    bool getContextDiagnostics(char* output, uint32_t capacity) const noexcept override;
     void* queryCapability(uint32_t capability) noexcept override;
     bool registerCustomShader(const WlcCustomShaderDescriptor& descriptor,
                               WlcCustomShaderId* output) override;
@@ -117,6 +118,8 @@ private:
     bool initialized_ = false;
     bool supportsEs3_ = false;
     bool contextLost_ = false;
+    char glVersion_[128] = "unavailable";
+    char glslVersion_[128] = "unavailable";
     WlcGlesShaderManager shaderManager_;
     WlcCustomShaderRegistry customShaderRegistry_;
     WlcGlesTexturePipeline texturePipeline_{};

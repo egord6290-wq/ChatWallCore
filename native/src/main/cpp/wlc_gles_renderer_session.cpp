@@ -8,11 +8,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <GLES2/gl2.h>
 #include <limits>
 #include <new>
 
 namespace {
+constexpr GLenum kGlShadingLanguageVersion = 0x8B8C;
 std::atomic<uint64_t> gNextShaderContextGeneration{1};
 }
 
@@ -29,6 +31,12 @@ bool WlcGlesRendererSession::initialize(
     }
     context_ = context;
     const GLubyte* version = glGetString(GL_VERSION);
+    const GLubyte* shadingLanguage = glGetString(kGlShadingLanguageVersion);
+    std::snprintf(glVersion_, sizeof(glVersion_), "%s",
+            version == nullptr ? "unavailable" : reinterpret_cast<const char*>(version));
+    std::snprintf(glslVersion_, sizeof(glslVersion_), "%s",
+            shadingLanguage == nullptr ? "unavailable"
+                    : reinterpret_cast<const char*>(shadingLanguage));
     supportsEs3_ = wlc_gles_version_supports_es3(
             reinterpret_cast<const char*>(version));
     contextLost_ = false;
@@ -67,6 +75,15 @@ void WlcGlesRendererSession::shutdown() noexcept {
     supportsEs3_ = false;
     contextLost_ = false;
     initialized_ = false;
+}
+
+bool WlcGlesRendererSession::getContextDiagnostics(
+        char* output, uint32_t capacity) const noexcept {
+    if (output == nullptr || capacity == 0) return false;
+    std::snprintf(output, capacity,
+            "GL_VERSION=%s; GL_SHADING_LANGUAGE_VERSION=%s; shader_profile=%s",
+            glVersion_, glslVersion_, supportsEs3_ ? "GLES3" : "GLES2");
+    return true;
 }
 
 bool WlcGlesRendererSession::supportsPixelFormat(WlcPixelFormat format) const noexcept {

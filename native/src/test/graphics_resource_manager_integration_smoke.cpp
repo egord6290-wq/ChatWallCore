@@ -147,7 +147,7 @@ WlcRendererBackend* rendererFactory() noexcept {
 
 WlcGraphicsPlatform makePlatform(Trace* trace) {
     return {trace, platformMakeCurrent, platformSwapBuffers, platformWidth,
-            platformHeight, platformTakeError, platformDestroy};
+            platformHeight, platformTakeError, platformDestroy, nullptr};
 }
 
 WlcSessionId attach(Trace* trace) {

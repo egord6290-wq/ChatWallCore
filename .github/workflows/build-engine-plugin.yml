@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -44,10 +44,10 @@ jobs:
           cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --config Release --parallel 2
           test -s build/native/libwlc_graphics.so
-          strings build/native/libwlc_graphics.so | grep -Fx '0.36.4-resource-pool-diagnostics-build2'
+          strings build/native/libwlc_graphics.so | grep -Fx '0.36.7-egl-context-query-build1'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-${{ matrix.abi }}
+          name: ChatWallNative-0.36.7-egl-context-query-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -75,6 +75,13 @@ jobs:
         run: |
           set -euo pipefail
           gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke
+          grep -q 'attachSurfaceGles2Diagnostic' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'nativeAttachSurfaceGles2Diagnostic' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q 'getGlesContextInfo' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'nativeGetGlesContextInfo' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q 'wlc_graphics_internal_session_gl_info' native/src/main/cpp/native_graphics_jni.cpp
+          grep -q 'getContextDiagnostics' native/src/main/cpp/wlc_gles_renderer_session.cpp
+          grep -q 'get_gles_context_info' plugin/chatwall_engine.py
           mkdir -p build/dex
           JAR="$(find build/libs -maxdepth 1 -name 'ChatWallCore-*.jar' | head -n 1)"
           test -s "$JAR"
@@ -83,13 +90,13 @@ jobs:
       - name: Download native ABI libraries
         uses: actions/download-artifact@v4
         with:
-          pattern: ChatWallNative-0.36.4-resource-pool-diagnostics-build2-*
+          pattern: ChatWallNative-0.36.7-egl-context-query-build1-*
           path: build/native-download
       - name: Assemble native ABI bundle
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-download/ChatWallNative-0.36.4-resource-pool-diagnostics-build2-$abi/libwlc_graphics.so"
+            source="build/native-download/ChatWallNative-0.36.7-egl-context-query-build1-$abi/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
@@ -99,30 +106,30 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-          grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin'
-          grep -q '0.44.4-resource-pool-soak-status-selftest-build1' "$PLUGIN"
-          grep -q '20261212-resource-pool-soak-status-selftest-001' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+          grep -q '0.28.1-gles-context-info-build2' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin'
+          grep -q '0.44.7-egl-context-query-build1' "$PLUGIN"
+          grep -q '20261212-engine-egl-context-query-001' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin > ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin > ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001
+          name: ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001
           path: |
-            build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin
-            build/plugin/ChatWallEngine-0.44.4-resource-pool-soak-status-selftest-build1-20261212-resource-pool-soak-status-selftest-001.plugin.sha256
+            build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin
+            build/plugin/ChatWallEngine-0.44.7-egl-context-query-build1-20261212-engine-egl-context-query-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30

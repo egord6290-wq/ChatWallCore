@@ -43,8 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.4-resource-pool-soak-status-selftest-build1"
-__build_marker__ = "20261212-resource-pool-soak-status-selftest-001"
+__version__ = "0.44.7-egl-context-query-build1"
+__build_marker__ = "20261212-engine-egl-context-query-001"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -203,7 +203,9 @@ class ChatWallEnginePlugin(BasePlugin):
                 "version": core.getDeclaredMethod("nativeGraphicsVersion"),
                 "last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
+                "attach_surface_gles2_diagnostic": core.getDeclaredMethod("nativeAttachSurfaceGles2Diagnostic", Integer.TYPE, Object),
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
+                "get_gles_context_info": core.getDeclaredMethod("nativeGetGlesContextInfo", Integer.TYPE),
                 "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
                 "create_render_target": core.getDeclaredMethod("nativeRenderTargetCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),

@@ -28,6 +28,10 @@ uint32_t takePlatformError(void* context, uint32_t* failureKind) {
             static_cast<WlcEglBackend*>(context), failureKind));
 }
 
+bool getPlatformDiagnostics(void* context, char* output, uint32_t capacity) {
+    return wlc_egl_backend_get_diagnostics(static_cast<WlcEglBackend*>(context), output, capacity);
+}
+
 void destroyPlatform(void* context) {
     auto* backend = static_cast<WlcEglBackend*>(context);
     if (backend == nullptr) return;
@@ -46,7 +50,8 @@ void writeError(char* output, uint32_t capacity, const char* message) {
 bool wlc_android_egl_platform_create(ANativeWindow* window,
                                      WlcGraphicsPlatform* output,
                                      char* error,
-                                     uint32_t error_capacity) {
+                                     uint32_t error_capacity,
+                                     int32_t requested_gles_version) {
     if (output == nullptr) {
         writeError(error, error_capacity, "Android EGL platform output is null");
         return false;
@@ -63,7 +68,8 @@ bool wlc_android_egl_platform_create(ANativeWindow* window,
         return false;
     }
 
-    if (!wlc_egl_backend_initialize(backend, window, error, error_capacity)) {
+    if (!wlc_egl_backend_initialize(backend, window, error, error_capacity,
+                                       requested_gles_version)) {
         delete backend;
         return false;
     }
@@ -75,7 +81,8 @@ bool wlc_android_egl_platform_create(ANativeWindow* window,
         surfaceWidth,
         surfaceHeight,
         takePlatformError,
-        destroyPlatform
+        destroyPlatform,
+        getPlatformDiagnostics
     };
     return true;
 }

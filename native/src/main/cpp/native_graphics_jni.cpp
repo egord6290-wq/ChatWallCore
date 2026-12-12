@@ -62,6 +62,17 @@ Java_com_chatwallcore_NativeGraphics_nativeGetSessionState(
 }
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeGetGlesContextInfo(
+        JNIEnv* env, jclass /* clazz */, jlong sessionId) {
+    char info[3072] = {};
+    if (!wlc_graphics_internal_session_gl_info(
+            static_cast<WlcSessionId>(sessionId), info, sizeof(info))) {
+        return env->NewStringUTF("unavailable");
+    }
+    return env->NewStringUTF(info);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeGetLastError(
         JNIEnv* env, jclass /* clazz */) {
     char message[512] = {};
@@ -91,6 +102,27 @@ Java_com_chatwallcore_NativeGraphics_nativeAttachSurface(
     }
 
     const WlcSessionId id = wlc_graphics_attach_window(window);
+    ANativeWindow_release(window);
+    return static_cast<jlong>(id);
+}
+
+extern "C" WlcSessionId wlc_graphics_attach_window_gles2_diagnostic(
+        ANativeWindow* window);
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeAttachSurfaceGles2Diagnostic(
+        JNIEnv* env, jclass /* clazz */, jobject surfaceObject) {
+    if (surfaceObject == nullptr) {
+        WLC_LOGE("GLES2 diagnostic attach received null Surface");
+        return 0;
+    }
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surfaceObject);
+    if (window == nullptr) {
+        WLC_LOGE("ANativeWindow_fromSurface failed for GLES2 diagnostic");
+        wlc_graphics_internal_set_last_error("ANativeWindow_fromSurface failed for GLES2 diagnostic");
+        return 0;
+    }
+    const WlcSessionId id = wlc_graphics_attach_window_gles2_diagnostic(window);
     ANativeWindow_release(window);
     return static_cast<jlong>(id);
 }

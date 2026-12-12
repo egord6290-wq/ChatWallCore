@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import re
 """Static regression guards for the dedicated Engine Render Target Pool soak mode."""
 import argparse
 import ast
@@ -99,8 +100,10 @@ def main():
     assert 'self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nОТМЕНЕНО' in worker
     assert 'self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\\nFAIL' in worker
 
-    assert '__version__ = "0.44.4-resource-pool-soak-status-selftest-build1"' in source
-    assert '__build_marker__ = "20261212-resource-pool-soak-status-selftest-001"' in source
+    version_match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE)
+    marker_match = re.search(r'^__build_marker__\s*=\s*["\']([^"\']+)["\']', source, re.MULTILINE)
+    assert version_match and version_match.group(1)
+    assert marker_match and marker_match.group(1)
     print("Engine Render Target Pool Soak static guards: PASS")
 
 

@@ -114,6 +114,12 @@ public final class NativeGraphics {
         return nativeAttachSurface(surface);
     }
 
+    /** Diagnostic-only: creates a GLES2 context without ES3 fallback. */
+    public static long attachSurfaceGles2Diagnostic(Object surface) {
+        if (!AVAILABLE || surface == null) return 0L;
+        return nativeAttachSurfaceGles2Diagnostic(surface);
+    }
+
     /**
      * Clears and presents one diagnostic frame.
      * All color channels must be in the inclusive range [0, 1].
@@ -476,6 +482,17 @@ public final class NativeGraphics {
                 public Long call() {
                     if (closed || sessionId != 0L) return Long.valueOf(0L);
                     sessionId = NativeGraphics.attachSurface(surface);
+                    return Long.valueOf(sessionId);
+                }
+            });
+        }
+
+        public synchronized Future<Long> attachSurfaceGles2Diagnostic(final Object surface) {
+            return executor.submit(new Callable<Long>() {
+                @Override
+                public Long call() {
+                    if (closed || sessionId != 0L) return Long.valueOf(0L);
+                    sessionId = NativeGraphics.attachSurfaceGles2Diagnostic(surface);
                     return Long.valueOf(sessionId);
                 }
             });
@@ -1179,6 +1196,16 @@ public final class NativeGraphics {
             });
         }
 
+        /** Returns the GL context strings captured during session initialization. */
+        public synchronized Future<String> getGlesContextInfo() {
+            return executor.submit(new Callable<String>() {
+                @Override public String call() {
+                    return sessionId == 0L ? "unavailable"
+                            : NativeGraphics.nativeGetGlesContextInfo(sessionId);
+                }
+            });
+        }
+
         /**
          * Recreates a lost EGL session against the still-valid Android Surface.
          * All old GPU handles become invalid; callers must recreate and re-upload them.
@@ -1347,7 +1374,9 @@ public final class NativeGraphics {
     private static native String nativeGetLastError();
     private static native int nativeGetActiveSessionCount();
     private static native int nativeGetSessionState(long sessionId);
+    private static native String nativeGetGlesContextInfo(long sessionId);
     private static native long nativeAttachSurface(Object surface);
+    private static native long nativeAttachSurfaceGles2Diagnostic(Object surface);
     private static native boolean nativeRenderTestFrame(
             long sessionId, float red, float green, float blue, float alpha);
     private static native boolean nativeRenderTestTexture(long sessionId);

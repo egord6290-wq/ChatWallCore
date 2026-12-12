@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdint>
 #include <mutex>
 #include <new>
@@ -27,7 +28,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.36.4-resource-pool-diagnostics-build2";
+constexpr char kVersion[] = "0.36.7-egl-context-query-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -46,6 +47,7 @@ struct RenderSession {
     uint32_t blurScratchHeight = 0;
     bool frameActive = false;
     WlcGraphicsSessionState state = WLC_GRAPHICS_SESSION_READY;
+    char contextDiagnostics[3072] = "renderer_context_info=unavailable";
     ResourceManager resources;
     std::vector<WlcTextureId> renderTargetStack;
 };
@@ -430,6 +432,20 @@ extern "C" WlcSessionId wlc_graphics_internal_attach_platform(
         setLastError("Unable to initialize the renderer backend");
         destroySession(session);
         return 0;
+    }
+    session->renderer->getContextDiagnostics(
+            session->contextDiagnostics, sizeof(session->contextDiagnostics));
+    if (session->platform.get_diagnostics != nullptr) {
+        char platformDiagnostics[2048] = {};
+        if (session->platform.get_diagnostics(session->platform.context,
+                platformDiagnostics, sizeof(platformDiagnostics))) {
+            const size_t diagnosticsLength = std::strlen(session->contextDiagnostics);
+            if (diagnosticsLength < sizeof(session->contextDiagnostics) - 1) {
+                std::snprintf(session->contextDiagnostics + diagnosticsLength,
+                        sizeof(session->contextDiagnostics) - diagnosticsLength,
+                        "; %s", platformDiagnostics);
+            }
+        }
     }
 
     const WlcSessionId id = gNextSessionId.fetch_add(1);
@@ -1748,6 +1764,16 @@ extern "C" bool wlc_graphics_internal_session_stats(
             static_cast<unsigned long long>(kMaxSessionTextureBytes));
     return true;
 }
+extern "C" bool wlc_graphics_internal_session_gl_info(
+        WlcSessionId id, char* output, size_t capacity) {
+    if (output == nullptr || capacity == 0) return false;
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionAnyLocked(id);
+    if (session == nullptr) return false;
+    std::snprintf(output, capacity, "%s", session->contextDiagnostics);
+    return true;
+}
+
 extern "C" bool wlc_graphics_internal_texture_stats(
         WlcSessionId id, WlcTextureId handle, char* output, size_t capacity) {
     if (output == nullptr || capacity == 0) return false;
