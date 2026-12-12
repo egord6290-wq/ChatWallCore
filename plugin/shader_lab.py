@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build47"
-__build_marker__ = "20261213-shader-lab-release-ui-001"
+__version__ = "0.3.0-custom-shader-build48"
+__build_marker__ = "20261213-shader-lab-logging-settings-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4733,14 +4733,10 @@ class ChatWallShaderLabPlugin(BasePlugin):
         root = LinearLayout(context)
         root.setOrientation(LinearLayout.VERTICAL)
         heading = TextView(context)
-        heading.setText(String("Запись диагностических логов"))
+        heading.setText(String("Диагностические логи Shader Lab"))
         heading.setTextSize(18)
-        heading.setPadding(24, 20, 16, 8)
+        heading.setPadding(24, 20, 16, 16)
         root.addView(heading, LayoutParams(-1, -2))
-        logging_status = TextView(context)
-        logging_status.setTextSize(13)
-        logging_status.setPadding(24, 0, 24, 12)
-        root.addView(logging_status, LayoutParams(-1, -2))
         scroll = ScrollView(context)
         text_view = TextView(context)
         text_view.setTextSize(12)
@@ -4750,34 +4746,17 @@ class ChatWallShaderLabPlugin(BasePlugin):
         root.addView(scroll, LayoutParams(-1, 0, 1.0))
         buttons = LinearLayout(context)
         buttons.setOrientation(LinearLayout.HORIZONTAL)
-        toggle_button = Button(context)
-        toggle_button.setAllCaps(False)
         copy_button = Button(context)
         copy_button.setText(String("Копировать"))
         copy_button.setAllCaps(False)
         close_button = Button(context)
         close_button.setText(String("Закрыть"))
         close_button.setAllCaps(False)
-        buttons.addView(toggle_button, LayoutParams(0, -2, 1.0))
         buttons.addView(copy_button, LayoutParams(0, -2, 1.0))
         buttons.addView(close_button, LayoutParams(0, -2, 1.0))
         root.addView(buttons, LayoutParams(-1, -2))
 
         plugin = self
-        def update_logging_controls():
-            enabled = bool(plugin._logging_enabled)
-            logging_status.setText(String(
-                "Запись включена. Логи собираются только после явного включения."
-                if enabled else
-                "Запись выключена. Никакие диагностические логи не сохраняются."
-            ))
-            toggle_button.setText(String("Остановить запись" if enabled else "Включить запись"))
-
-        class ToggleLogsClickListener(dynamic_proxy(_ClickListener)):
-            def onClick(self, clicked_view):
-                plugin._set_logging_enabled(not plugin._logging_enabled)
-                update_logging_controls()
-
         class CopyLogsClickListener(dynamic_proxy(_ClickListener)):
             def onClick(self, clicked_view):
                 plugin._copy_logs(context)
@@ -4793,10 +4772,8 @@ class ChatWallShaderLabPlugin(BasePlugin):
                     plugin._log_view = None
                     plugin._log_scroll = None
 
-        toggle_listener = ToggleLogsClickListener()
         copy_listener = CopyLogsClickListener()
         close_listener = CloseLogsClickListener()
-        toggle_button.setOnClickListener(toggle_listener)
         copy_button.setOnClickListener(copy_listener)
         close_button.setOnClickListener(close_listener)
         dialog.setContentView(root)
@@ -4807,9 +4784,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
         self._logs_dialog = dialog
         self._logs_close_listener = close_listener
         self._logs_copy_listener = copy_listener
-        self._logs_toggle_listener = toggle_listener
         self._log_view = text_view
-        update_logging_controls()
         self._log_scroll = scroll
         self._refresh_log_view()
         self.log("Открыт просмотр логов.")
@@ -5997,8 +5972,15 @@ class ChatWallShaderLabPlugin(BasePlugin):
             ),
             Divider(),
             Text(
-                text="Диагностические логи · запись выключена",
-                subtext="Запись по умолчанию отключена. Здесь можно явно включить её, просмотреть и скопировать логи.",
+                text=("Остановить запись диагностических логов" if self._logging_enabled
+                      else "Включить запись диагностических логов"),
+                subtext=("Запись включена. Нажмите, чтобы остановить." if self._logging_enabled
+                         else "Запись выключена по умолчанию. Нажмите, чтобы начать сбор."),
+                on_click=lambda *args: self._set_logging_enabled(not self._logging_enabled),
+            ),
+            Text(
+                text="Просмотр диагностических логов",
+                subtext="Открыть накопленные записи и скопировать их.",
                 icon="msg_info",
                 on_click=lambda *args: self._open_logs_from_settings(),
             ),
