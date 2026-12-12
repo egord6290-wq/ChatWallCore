@@ -44,6 +44,13 @@ public:
     virtual void shutdown() noexcept = 0;
     virtual bool supportsPixelFormat(WlcPixelFormat format) const noexcept = 0;
 
+    // Optional renderer diagnostics are copied into a caller-owned buffer.
+    // Backends that do not expose graphics-context details may keep the default.
+    virtual bool getContextDiagnostics(char* output, uint32_t capacity) const noexcept {
+        if (output != nullptr && capacity > 0) output[0] = '\0';
+        return false;
+    }
+
     // Optional backend capabilities are queried by stable numeric IDs. The
     // renderer-neutral core does not depend on any extension's concrete type.
     virtual void* queryCapability(uint32_t capability) noexcept {
