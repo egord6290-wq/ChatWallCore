@@ -162,9 +162,12 @@ jobs:
           assert "active_profile=visual_confirmation_required" in plugin
           assert "def run_gles2_only_profile_probe(self):" in plugin
           assert "GLES2 GLSL ES 1.00 PBUFFER PASS:" in plugin
+          assert "def _run_isolated_glsl100_pbuffer_probe(self):" in plugin
+          assert "red_pixel_readback=PASS" in plugin
+          assert "engine_shader_manager_not_used=true" in plugin
           assert "attach_surface_gles2_diagnostic" in plugin
           assert '"get_gles_context_info"' in plugin
-          assert "GLES2-only actual context:" in plugin
+          assert "GLES2-only Engine context:" in plugin
           assert "red_pixel_readback=PASS" in plugin
           assert "GLES2 GLSL 1.00 Probe · isolated EGL" in plugin
           assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
