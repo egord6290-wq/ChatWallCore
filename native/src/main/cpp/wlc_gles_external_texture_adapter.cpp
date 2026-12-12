@@ -11,7 +11,7 @@
 
 namespace {
 
-constexpr GLenum kTextureExternalOes = 0x8D65;
+constexpr GLenum kTextureExternalOes = GL_TEXTURE_EXTERNAL_OES;
 
 void setError(const WlcGlesExternalTextureContext& context, const char* message) {
     if (context.setError != nullptr) context.setError(context.userData, message);
