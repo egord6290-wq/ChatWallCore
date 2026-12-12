@@ -40,9 +40,16 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build49"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-icon-7-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build50"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-switch-setting-001"' in plugin
           assert '__icon__ = "ChatWallCorePlugins/7"' in plugin
+          assert 'from ui.settings import Divider, Header, Switch, Text' in plugin
+          assert 'Switch(\n                key="diagnostic_logging",' in plugin
+          assert 'default=False,' in plugin
+          assert 'on_change=lambda value: self._set_logging_enabled(value)' in plugin
+          assert 'self.set_setting("diagnostic_logging", enabled)' in plugin
+          assert 'self._logging_enabled = bool(self.get_setting("diagnostic_logging", False))' in plugin
+          assert 'text=("Остановить запись диагностических логов"' not in plugin
           assert '__icon__ = "ChatWallCorePlugins/0"' not in plugin
           assert 'Включить запись диагностических логов' in plugin
           assert 'Остановить запись диагностических логов' in plugin
@@ -337,7 +344,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build49
+          name: ChatWallShaderLab-0.3.0-custom-shader-build50
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
