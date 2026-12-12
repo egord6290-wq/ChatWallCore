@@ -197,3 +197,8 @@ Consumer 0.6.6 removes the user-facing media library and source selector. Settin
 Each assignment slot contains at most one source: one global source and at most one override per chat. Different chats may retain different individual sources. A newly selected file is copied and validated before the slot changes. The previous assignment is retained if import/assignment fails. After a successful replacement, any source no longer referenced by the global slot or any chat override is removed from the catalog and private storage. Sources shared by another assignment are retained. Startup cleanup also removes legacy orphan catalog entries that are not assigned anywhere.
 
 The existing versioned assignment store and Engine Asset Cache ownership remain unchanged. Global fallback, explicit per-chat OFF and reset-to-global inheritance remain supported. The media catalog is now an internal store for currently assigned sources, not a user-facing collection. Consumer 0.6.6 does not change Engine, Native Core, Shader Lab or the legacy plugin.
+
+
+## 15. Consumer 0.6.7 — action-only settings
+
+Consumer 0.6.7 removes passive status-only rows from the settings screen: global assignment status, per-chat assignment counters, active/last chat status and the clickable Engine status row. Settings remain focused on actual user actions: choose/reset global wallpaper and view/export/clear diagnostics. Per-chat wallpaper selection remains exclusively in the chat's native three-dot action menu. Lifecycle tracking, Engine Runtime API validation and diagnostic logging remain active internally; only their passive settings presentation was removed. Host/package CI asserts that these status-only labels do not return and that functional diagnostic actions remain present.
