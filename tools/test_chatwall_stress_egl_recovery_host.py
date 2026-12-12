@@ -110,7 +110,7 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         parser = argparse.ArgumentParser()
         parser.add_argument("--source", required=True, type=Path)
         args, _ = parser.parse_known_args()
-        cls.recovery_method = load_recovery_method(args.source)
+        cls.recovery_method = staticmethod(load_recovery_method(args.source))
 
     def harness(self, **kwargs):
         instance = RecoveryHarness(**kwargs)
