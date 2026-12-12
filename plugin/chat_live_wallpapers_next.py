@@ -863,6 +863,293 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
+    def open_media_picker(self):
+        """Open SAF picker; selected bytes are copied into app-private storage."""
+        try:
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("Нет активного Telegram fragment")
+            fragment_class = fragment.getClass()
+            class_name = str(fragment_class.getName())
+            if class_name not in self._picker_hooked_classes:
+                hooked = self.hook_private(
+                    fragment_class,
+                    "onActivityResultFragment",
+                    ("int", "int", "android.content.Intent"),
+                    self._on_media_picker_result,
+                )
+                if not hooked:
+                    raise RuntimeError("Не удалось подключить onActivityResultFragment для выбора файла")
+                self._picker_hooked_classes.add(class_name)
+                self.log("Media picker result hook installed: " + class_name)
+            intent_class = jclass("android.content.Intent")
+            intent = intent_class(intent_class.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(intent_class.CATEGORY_OPENABLE)
+            intent.setType("image/*")
+            intent.addFlags(intent_class.FLAG_GRANT_READ_URI_PERMISSION)
+            run_on_ui_thread(lambda: fragment.startActivityForResult(intent, SOURCE_PICKER_REQUEST))
+            self.log("Media picker opened: PNG/JPEG import.")
+            return True
+        except Exception as error:
+            self.log_exception("media picker open failed", error)
+            return False
+
+    def _on_media_picker_result(self, param):
+        try:
+            request_code, result_code, data = param.args
+            if int(request_code) != SOURCE_PICKER_REQUEST:
+                return
+            if int(result_code) != -1 or data is None:
+                self.log("Media import cancelled.")
+                return
+            uri = data.getData()
+            if uri is None:
+                raise RuntimeError("Android вернул пустой URI")
+            resolver = self.ctx.getContentResolver()
+            mime_type = str(resolver.getType(uri) or "").lower()
+            if mime_type == "image/jpg":
+                mime_type = "image/jpeg"
+            if mime_type not in MediaSourceCatalog.ALLOWED_MIME:
+                raise ValueError("Поддерживаются только статические PNG/JPEG; MIME=" + (mime_type or "unknown"))
+            source_id = uuid.uuid4().hex
+            display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
+            with self._import_lock:
+                self._import_generation += 1
+                generation = self._import_generation
+            worker = threading.Thread(
+                target=self._import_source_worker,
+                args=(self.ctx, uri, mime_type, source_id, display_name, generation),
+                name="ChatWallMediaImport",
+            )
+            worker.daemon = True
+            worker.start()
+            self.log("Media import started: source=%s mime=%s" % (source_id, mime_type))
+        except Exception as error:
+            self.log_exception("media picker result failed", error)
+
+    def _import_source_worker(self, context, uri, mime_type, source_id, display_name, generation):
+        temp_path = None
+        final_path = None
+        input_stream = None
+        output_stream = None
+        try:
+            root = os.path.join(
+                str(context.getFilesDir().getAbsolutePath()),
+                "chat_live_wallpapers_next",
+                "sources",
+            )
+            os.makedirs(root, exist_ok=True)
+            extension = ".png" if mime_type == "image/png" else ".jpg"
+            final_path = os.path.join(root, source_id + extension)
+            temp_path = final_path + ".tmp"
+            input_stream = context.getContentResolver().openInputStream(uri)
+            if input_stream is None:
+                raise RuntimeError("ContentResolver returned no input stream")
+            channels = jclass("java.nio.channels.Channels")
+            byte_buffer = jclass("java.nio.ByteBuffer")
+            source_channel = channels.newChannel(input_stream)
+            output_stream = jclass("java.io.FileOutputStream")(temp_path)
+            output_channel = output_stream.getChannel()
+            buffer = byte_buffer.allocate(65536)
+            total = 0
+            zero_reads = 0
+            while True:
+                with self._import_lock:
+                    if self._unloading or generation != self._import_generation:
+                        raise RuntimeError("media import cancelled by lifecycle change")
+                buffer.clear()
+                count = int(source_channel.read(buffer))
+                if count < 0:
+                    break
+                if count == 0:
+                    zero_reads += 1
+                    if zero_reads > 100:
+                        raise RuntimeError("ContentResolver stream stopped making progress")
+                    continue
+                zero_reads = 0
+                total += count
+                if total > MAX_SOURCE_BYTES:
+                    raise ValueError("Исходный файл превышает лимит 64 MiB")
+                buffer.flip()
+                while buffer.hasRemaining():
+                    written = int(output_channel.write(buffer))
+                    if written <= 0:
+                        raise RuntimeError("Unable to write imported media bytes")
+            output_stream.flush()
+            output_stream.close()
+            output_stream = None
+            input_stream.close()
+            input_stream = None
+            if total <= 0:
+                raise ValueError("Выбран пустой файл")
+
+            options_class = jclass("android.graphics.BitmapFactory$Options")
+            bitmap_factory = jclass("android.graphics.BitmapFactory")
+            bounds = options_class()
+            bounds.inJustDecodeBounds = True
+            bitmap_factory.decodeFile(temp_path, bounds)
+            width = int(bounds.outWidth)
+            height = int(bounds.outHeight)
+            actual_mime = str(bounds.outMimeType or "").lower()
+            if width <= 0 or height <= 0:
+                raise ValueError("Файл не является корректным PNG/JPEG изображением")
+            if width > 32768 or height > 32768 or width * height > 536870912:
+                raise ValueError("Размеры изображения превышают безопасные пределы")
+            if actual_mime and actual_mime != mime_type:
+                raise ValueError("MIME содержимого не совпадает с типом выбранного файла")
+            with self._import_lock:
+                if self._unloading or generation != self._import_generation:
+                    raise RuntimeError("media import cancelled before catalog commit")
+            os.replace(temp_path, final_path)
+            temp_path = None
+            relative_path = "chat_live_wallpapers_next/sources/" + source_id + extension
+            record = {
+                "source_id": source_id,
+                "relative_path": relative_path,
+                "mime_type": mime_type,
+                "display_name": display_name,
+                "size_bytes": total,
+                "width": width,
+                "height": height,
+                "created_at": datetime.datetime.utcnow().isoformat(),
+            }
+            run_on_ui_thread(lambda: self._finish_source_import(record, final_path, generation))
+        except Exception as error:
+            for path in (temp_path, final_path):
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except Exception:
+                        pass
+            with self._import_lock:
+                cancelled = self._unloading or generation != self._import_generation
+            if not cancelled:
+                self.log_exception("media import worker failed", error)
+        finally:
+            for stream in (input_stream, output_stream):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+    def _finish_source_import(self, record, final_path, generation):
+        with self._import_lock:
+            stale = self._unloading or generation != self._import_generation
+        if stale or self.source_catalog is None:
+            try:
+                if os.path.exists(final_path):
+                    os.remove(final_path)
+            except Exception:
+                pass
+            return
+        try:
+            self.source_catalog.add(record)
+            self.log("Media source imported: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
+                record["source_id"], record["display_name"], record["mime_type"],
+                record["size_bytes"], record["width"], record["height"],
+            ))
+        except Exception as error:
+            try:
+                if os.path.exists(final_path):
+                    os.remove(final_path)
+            except Exception:
+                pass
+            self.log_exception("media catalog commit failed", error)
+
+    def _absolute_source_path(self, relative_path):
+        if self.ctx is None:
+            raise RuntimeError("Consumer context is unavailable")
+        files_dir = str(self.ctx.getFilesDir().getAbsolutePath())
+        root = os.path.abspath(os.path.join(files_dir, "chat_live_wallpapers_next", "sources"))
+        candidate = os.path.abspath(os.path.join(files_dir, *str(relative_path).split("/")))
+        if not candidate.startswith(root + os.sep):
+            raise ValueError("Media source path escaped the private catalog")
+        return candidate
+
+    @staticmethod
+    def _decode_static_bitmap(path):
+        bitmap_factory = jclass("android.graphics.BitmapFactory")
+        options_class = jclass("android.graphics.BitmapFactory$Options")
+        bounds = options_class()
+        bounds.inJustDecodeBounds = True
+        bitmap_factory.decodeFile(path, bounds)
+        width = int(bounds.outWidth)
+        height = int(bounds.outHeight)
+        if width <= 0 or height <= 0:
+            raise ValueError("BitmapFactory could not read source dimensions")
+        sample = compute_bitmap_sample_size(width, height)
+        options = options_class()
+        options.inSampleSize = sample
+        options.inPreferredConfig = jclass("android.graphics.Bitmap$Config").ARGB_8888
+        options.inMutable = False
+        bitmap = bitmap_factory.decodeFile(path, options)
+        if bitmap is None:
+            raise RuntimeError("BitmapFactory returned null for imported static image")
+        try:
+            size_bytes = int(bitmap.getAllocationByteCount())
+        except Exception:
+            size_bytes = int(bitmap.getByteCount())
+        if size_bytes <= 0 or size_bytes > MAX_DECODED_BITMAP_BYTES:
+            try:
+                bitmap.recycle()
+            except Exception:
+                pass
+            raise RuntimeError("Decoded Bitmap exceeded the 16 MiB preparation budget")
+        return bitmap
+
+    def _create_bitmap_decoder(self, dialog_id, asset_id, source_path):
+        client = self.asset_client
+        binding = client._bindings[int(dialog_id)]
+        generation = binding["generation"]
+        cache_key = binding["cache_key"]
+        callable_class = jclass("java.util.concurrent.Callable")
+        plugin = self
+
+        class StaticBitmapDecoder(dynamic_proxy(callable_class)):
+            def call(self):
+                try:
+                    return plugin._decode_static_bitmap(source_path)
+                finally:
+                    client.decoder_finished(dialog_id, generation, cache_key)
+
+        return StaticBitmapDecoder()
+
+    def _assign_source_to_active_chat(self, source_id):
+        state = self.chat_registry.snapshot()
+        dialog_id = state["active_dialog"]
+        if dialog_id is None:
+            self.log("Cannot assign media source: no active chat.")
+            return False
+        self.set_chat_assignment(dialog_id, source_id)
+        return True
+
+    def _remove_media_source(self, source_id):
+        if self.source_catalog is None:
+            return False
+        if self.assignment_store is not None and self.assignment_store.is_referenced(source_id):
+            self.log("Media source removal blocked: clear its global/per-chat assignments first.")
+            return False
+        record = self.source_catalog.get(source_id)
+        if record is None:
+            return False
+        if self.asset_client is not None:
+            for dialog_id, binding in list(self.asset_client._bindings.items()):
+                if binding["asset_id"] == source_id:
+                    self.asset_client.remove(dialog_id)
+            self.asset_client.invalidate(source_id)
+        removed = self.source_catalog.remove(source_id)
+        if removed is None:
+            return False
+        try:
+            path = self._absolute_source_path(removed["relative_path"])
+            if os.path.exists(path):
+                os.remove(path)
+        except Exception as error:
+            self.log_exception("media source file removal failed", error)
+        self.log("Media source removed: " + str(source_id))
+        return True
+
     @staticmethod
     def _find_chat_method(chat_class, method_name, parameter_types):
         """Find lifecycle methods declared on ChatActivity or its Telegram superclasses."""
