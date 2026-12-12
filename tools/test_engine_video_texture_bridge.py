@@ -44,10 +44,11 @@ def main() -> None:
         "nativeUpdateVideoSource", "nativeDeleteVideoSource",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)",
-        "frameListener", "handler.getClass().getMethod(\"post\", runnableClass)", "videoSurfaceTextures.clear()")
+        "videoSurfaceTextures.clear()")
     require(video,
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Object frameListener",
         "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source)",
+        "handler.getClass().getMethod(\"post\", runnableClass)",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(public_api,
         "WlcVideoSourceId", "WlcVideoFrameUpdateCallback",
