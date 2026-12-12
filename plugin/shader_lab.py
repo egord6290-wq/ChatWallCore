@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build37"
-__build_marker__ = "20261213-shader-lab-textureview-destroy-recreate-001"
+__version__ = "0.3.0-custom-shader-build38"
+__build_marker__ = "20261213-shader-lab-dialog-layout-trace-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1924,6 +1924,56 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         self.log("TEXTUREVIEW DESTROY / RECREATE STARTED: cycles=%d renderer_id=%d initial_session=%d" %
                  (cycles, renderer_id, self.session_id))
 
+        def capture_dialog_layout(stage, view=None, parent_override=None):
+            completed = threading.Event()
+
+            def read_layout():
+                try:
+                    dialog = self.dialog
+                    window = dialog.getWindow() if dialog is not None else None
+                    decor = window.getDecorView() if window is not None else None
+                    root = getattr(self, "dialog_root", None)
+                    parent = parent_override
+                    if parent is None and view is not None:
+                        parent = view.getParent()
+
+                    def describe(candidate):
+                        if candidate is None:
+                            return "none"
+                        try:
+                            return "%dx%d@%d,%d" % (
+                                int(candidate.getWidth()), int(candidate.getHeight()),
+                                int(candidate.getLeft()), int(candidate.getTop()))
+                        except Exception:
+                            return "unavailable"
+
+                    attrs = window.getAttributes() if window is not None else None
+                    window_state = ("w=%d,h=%d,x=%d,y=%d" % (
+                        int(attrs.width), int(attrs.height), int(attrs.x), int(attrs.y)
+                    )) if attrs is not None else "unavailable"
+                    self.log(
+                        "TEXTUREVIEW WINDOW LAYOUT: phase=%s window{%s} decor{%s} root{%s} parent{%s} texture{%s}" %
+                        (stage, window_state, describe(decor), describe(root),
+                         describe(parent), describe(view)))
+                except Exception as error:
+                    self.log("TEXTUREVIEW WINDOW LAYOUT WARNING: phase=%s error=%s" %
+                             (stage, str(error)))
+                finally:
+                    completed.set()
+
+            def schedule_snapshot():
+                dialog = self.dialog
+                window = dialog.getWindow() if dialog is not None else None
+                decor = window.getDecorView() if window is not None else None
+                if decor is None:
+                    read_layout()
+                else:
+                    decor.postOnAnimation(_PostRunnable(read_layout))
+
+            self.plugin._session_stress_ui_call(schedule_snapshot, timeout=12.0)
+            if not completed.wait(5.0):
+                self.log("TEXTUREVIEW WINDOW LAYOUT WARNING: phase=%s snapshot timed out" % stage)
+
         def install_replacement_view():
             TextureView = _J("android.view.TextureView")
             parent = slot["parent"]
@@ -1988,6 +2038,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.log("TEXTUREVIEW DESTROY BEGIN: cycle=%d/%d session=%d source_texture=%d surface_identity=%d" %
                          (cycle, cycles, old_session_id, old_source_texture_id,
                           old_surface_identity))
+                capture_dialog_layout("cycle_%d_before_remove" % cycle,
+                                      old_view, old_view.getParent())
 
                 removed = []
                 def remove_current_view():
@@ -2008,6 +2060,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.plugin._session_stress_ui_call(remove_current_view, timeout=12.0)
                 if not removed:
                     raise RuntimeError("TextureView removal did not complete")
+                capture_dialog_layout("cycle_%d_after_remove" % cycle,
+                                      old_view, slot["parent"])
                 wait_until(lambda: (
                     self.surface_destroy_callback_count > destroy_count
                     and self.session_id == 0
@@ -2025,6 +2079,8 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                 self.plugin._session_stress_ui_call(install_replacement_view, timeout=12.0)
                 if not self.surface_ready.wait(20.0):
                     raise RuntimeError("Replacement TextureView did not attach and present a frame")
+                capture_dialog_layout("cycle_%d_after_recreate" % cycle,
+                                      self.texture_view, self.texture_view.getParent())
                 wait_until(lambda: self.surface_available_callback_count > available_count,
                            2.0, "replacement TextureView availability callback")
 
@@ -4895,11 +4951,13 @@ class ChatWallShaderLabPlugin(BasePlugin):
             root.addView(texture_view, LayoutParams(-1, 0, 1.0))
             root.addView(session.status_view, LayoutParams(-1, -2))
             dialog.setContentView(root)
+            session.dialog_root = root
             dialog.setOnDismissListener(session.dismiss_callback)
             session.dialog = dialog
             self.session = session
             dialog.show()
             window = dialog.getWindow()
+            session.dialog_window = window
             if window is not None:
                 decor = window.getDecorView()
                 def lock_dialog_width():
