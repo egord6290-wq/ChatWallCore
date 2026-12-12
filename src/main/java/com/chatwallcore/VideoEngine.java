@@ -32,12 +32,20 @@ public final class VideoEngine {
         if (renderer == null || videoSourceId == 0L) return false;
         Object texture = renderer.getVideoSourceSurfaceTexture(videoSourceId);
         if (texture == null) return false;
-        if (!createSession(path, texture, preparedListener, sizeListener, errorListener, volume)) {
-            renderer.deleteVideoSource(videoSourceId);
-            return false;
+        if (sourceId == videoSourceId) {
+            generation++;
+            releaseObjects(true);
+            prepared = false;
+            rendering = false;
+            active = false;
+            state = RELEASED;
+        } else {
+            release();
         }
         sourceId = videoSourceId;
         surfaceTexture = texture;
+        if (!createSessionInternal(path, texture, preparedListener,
+                sizeListener, errorListener, volume)) return false;
         if (!installFrameAvailableListener()) {
             release();
             return false;
@@ -88,6 +96,12 @@ public final class VideoEngine {
     public synchronized boolean createSession(String path,Object texture,Object preparedListener,
             Object sizeListener,Object errorListener,float volume) {
         release();
+        return createSessionInternal(path, texture, preparedListener,
+                sizeListener, errorListener, volume);
+    }
+
+    private boolean createSessionInternal(String path,Object texture,Object preparedListener,
+            Object sizeListener,Object errorListener,float volume) {
         try {
             Class<?> textureClass=Class.forName("android.graphics.SurfaceTexture");
             Class<?> surfaceClass=Class.forName("android.view.Surface");
@@ -107,7 +121,7 @@ public final class VideoEngine {
             invoke(mp,"prepareAsync",new Class<?>[0],new Object[0]);
             return true;
         } catch(Throwable failure) {
-            state=ERROR; releaseObjects(); return false;
+            state=ERROR; releaseObjects(false); return false;
         }
     }
 
@@ -139,11 +153,12 @@ public final class VideoEngine {
     public synchronized boolean resume(){active=true;return start();}
     public synchronized void markError(){rendering=false;prepared=false;state=ERROR;}
     public synchronized void release(){
-        generation++;releaseObjects();prepared=false;rendering=false;active=false;state=RELEASED;
+        generation++;releaseObjects(false);prepared=false;rendering=false;active=false;state=RELEASED;
     }
-    private void releaseObjects(){
+    private void releaseObjects(boolean keepSource){
         Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
-        player=null;surface=null;surfaceTexture=null;
+        player=null;surface=null;
+        if(!keepSource)surfaceTexture=null;
         if(oldTexture!=null){
             try{
                 Class<?> listenerClass=Class.forName("android.graphics.SurfaceTexture$OnFrameAvailableListener");
@@ -160,8 +175,10 @@ public final class VideoEngine {
             try{invoke(old,"release",new Class<?>[0],new Object[0]);}catch(Throwable ignored){}
         }
         if(oldSurface!=null)try{invoke(oldSurface,"release",new Class<?>[0],new Object[0]);}catch(Throwable ignored){}
-        long oldSource=sourceId;sourceId=0L;
-        if(renderer!=null&&oldSource!=0L)try{renderer.deleteVideoSource(oldSource);}catch(Throwable ignored){}
+        if(!keepSource){
+            long oldSource=sourceId;sourceId=0L;
+            if(renderer!=null&&oldSource!=0L)try{renderer.deleteVideoSource(oldSource);}catch(Throwable ignored){}
+        }
     }
     public synchronized boolean isPrepared(){return prepared;}
     public synchronized boolean isRendering(){return rendering;}
