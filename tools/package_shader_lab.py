@@ -7,9 +7,15 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build49"',
-    '__build_marker__ = "20261213-shader-lab-icon-7-001"',
+    '__version__ = "0.3.0-custom-shader-build50"',
+    '__build_marker__ = "20261213-shader-lab-switch-setting-001"',
     '__icon__ = "ChatWallCorePlugins/7"',
+    'from ui.settings import Divider, Header, Switch, Text',
+    'Switch(\n                key="diagnostic_logging",',
+    'default=False,',
+    'on_change=lambda value: self._set_logging_enabled(value)',
+    'self.set_setting("diagnostic_logging", enabled)',
+    'self._logging_enabled = bool(self.get_setting("diagnostic_logging", False))',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
