@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build33"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-multipass-source-size-fix-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build34"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-multipass-source-cleanup-guard-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -185,6 +185,7 @@ jobs:
           assert 'source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)' in plugin
           assert 'MULTI-PASS EXTENDED SOAK SOURCE READY:' in plugin
           assert 'MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:' in plugin
+          assert 'WARNING: extended soak source texture cleanup failed:' in plugin
           assert 'source_released=true' in plugin
           assert 'source_texture_id' in plugin
           assert 'cycles = 24' in plugin
@@ -200,6 +201,7 @@ jobs:
           assert 'source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)' in plugin
           assert 'MULTI-PASS EXTENDED SOAK SOURCE READY:' in plugin
           assert 'MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:' in plugin
+          assert 'WARNING: extended soak source texture cleanup failed:' in plugin
           assert 'source_released=true' in plugin
           assert 'source_texture_id' in plugin
           assert 'release_busy=False' in plugin
@@ -254,7 +256,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build33
+          name: ChatWallShaderLab-0.3.0-custom-shader-build34
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
