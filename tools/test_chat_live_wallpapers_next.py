@@ -794,6 +794,46 @@ def test_round_video_hierarchy_diagnostics_contract(source):
     print("PASS: read-only MediaController and roundVideoContainer/ViewGroup diagnostics are lifecycle-bound.")
 
 
+def test_round_video_layer_order_contract(source):
+    tree = ast.parse(source)
+    plugin = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_round_diag_is_round_video_for_chat", "_round_diag_find_round_container",
+        "_round_layer_move_host", "_ensure_round_video_layer_order",
+        "_poll_round_video_diagnostics", "_stop_round_video_diagnostics",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Round-video layer ordering methods missing: " + repr(sorted(required - set(methods))))
+    active = ast.get_source_segment(source, methods["_round_diag_is_round_video_for_chat"]) or ""
+    finder = ast.get_source_segment(source, methods["_round_diag_find_round_container"]) or ""
+    mover = ast.get_source_segment(source, methods["_round_layer_move_host"]) or ""
+    ensure = ast.get_source_segment(source, methods["_ensure_round_video_layer_order"]) or ""
+    poll = ast.get_source_segment(source, methods["_poll_round_video_diagnostics"]) or ""
+    for token in ("MediaController", "getPlayingMessageObject", "isRoundVideo", "getDialogId"):
+        if token not in active:
+            raise AssertionError("Layer fix must be gated by matching active round video: " + token)
+    for token in ("roundVideoContainer", "ChatActivity$", "getWidth", "getHeight", "getVisibility"):
+        if token not in finder:
+            raise AssertionError("Round-video container identification is incomplete: " + token)
+    for token in ("detachViewFromParent", "attachViewToParent", "getLayoutParams", "requestLayout", "invalidate", "jint(target_index)"):
+        if token not in mover:
+            raise AssertionError("Surface-preserving ViewGroup reorder is incomplete: " + token)
+    for forbidden in ("removeView(", "addView(", "setAlpha(", "setVisibility(", "detach_surface", "on_surface_destroyed"):
+        if forbidden in mover:
+            raise AssertionError("Layer reorder must not detach Surface or use remove/add fallback: " + forbidden)
+    if "wallpaper_index > round_index" not in ensure or "_round_layer_move_host" not in ensure:
+        raise AssertionError("Wallpaper must move only when it is above the active round-video container")
+    if "self._ensure_round_video_layer_order(fragment)" not in poll:
+        raise AssertionError("Round-video layer ordering is not integrated into the main-thread sampler")
+    if "removeCallbacks" not in (ast.get_source_segment(source, methods["_stop_round_video_diagnostics"]) or ""):
+        raise AssertionError("Round-video polling must be cancelled on unload")
+    print("PASS: round-video layer ordering is gated, bounded, and preserves the existing TextureView Surface.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -847,6 +887,7 @@ def main() -> None:
     test_photo_viewer_fullscreen_contract(source)
     print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
     test_round_video_hierarchy_diagnostics_contract(source)
+    test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
     test_registry(load_registry(source))
