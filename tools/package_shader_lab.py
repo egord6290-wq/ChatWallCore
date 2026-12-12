@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build41"',
-    '__build_marker__ = "20261213-shader-lab-lifecycle-race-stress-001"',
+    '__version__ = "0.3.0-custom-shader-build42"',
+    '__build_marker__ = "20261213-shader-lab-long-lifecycle-soak-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -105,6 +105,10 @@ REQUIRED = (
     "TEXTUREVIEW RECREATE PASS:",
     "TEXTUREVIEW RESTORE/CLOSE RACE PASS:",
     "SHADER LAB TEXTUREVIEW RESTORE/CLOSE RACE PASS:",
+    "def run_long_lifecycle_soak_test(self):",
+    "LONG LIFECYCLE SOAK PASS:",
+    "LONG LIFECYCLE STEADY RENDER PASS:",
+    "Long Lifecycle Soak · 10 окон × 3 Surface recovery",
     "def run_lifecycle_race_stress_test(self):",
     "def _run_lifecycle_race_stress_worker(self):",
     "class _ActivityLifecycleTrace(dynamic_proxy(_ActivityLifecycleCallbacks)):",
