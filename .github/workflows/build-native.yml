@@ -168,7 +168,7 @@ jobs:
       - name: Upload native library
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.7-egl-context-query-build1-${{ matrix.abi }}
+          name: ChatWallNative-0.36.8-video-texture-bridge-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -191,19 +191,19 @@ jobs:
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-bundle/downloaded/ChatWallNative-0.36.7-egl-context-query-build1-${abi}/libwlc_graphics.so"
+            source="build/native-bundle/downloaded/ChatWallNative-0.36.8-video-texture-bridge-build1-${abi}/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/${abi}"
             cp "$source" "build/native-bundle/lib/${abi}/libwlc_graphics.so"
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.36.7-egl-context-query-build1-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.36.8-video-texture-bridge-build1-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.7-egl-context-query-build1-all-abis
-          path: build/ChatWallNative-0.36.7-egl-context-query-build1-all-abis.zip
+          name: ChatWallNative-0.36.8-video-texture-bridge-build1-all-abis
+          path: build/ChatWallNative-0.36.8-video-texture-bridge-build1-all-abis.zip
           if-no-files-found: error
           retention-days: 30
