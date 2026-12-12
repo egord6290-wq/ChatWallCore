@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build43"' in plugin
-          assert '__build_marker__ = "20261213-shader-lab-typed-parameters-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build44"' in plugin
+          assert '__build_marker__ = "20261213-shader-lab-surface-texture-release-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -110,6 +110,12 @@ jobs:
           assert 'def run_custom_shader_failure_recovery_test(self):' in plugin
           assert 'def run_custom_shader_lifecycle_stability_test(self):' in plugin
           assert 'self.surface_texture = None' in plugin
+          assert 'def _detach_surface_and_release_texture_worker(self, surface_texture):' in plugin
+          assert 'deferred_release=true' in plugin
+          assert 'SurfaceTexture release PASS: EGL detached before manual release' in plugin
+          assert 'SurfaceTexture shutdown release PASS: renderer teardown completed' in plugin
+          assert 'Engine rejected EGL Surface detach' in plugin
+          assert 'platform SurfaceTexture destruction and confirmed EGL detach' in plugin
           assert 'def run_shader_session_stress_test(self):' in plugin
           assert 'def run_dialog_textureview_lifecycle_stress_test(self):' in plugin
           assert 'def _run_dialog_textureview_lifecycle_stress_worker(' in plugin
@@ -310,7 +316,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build43
+          name: ChatWallShaderLab-0.3.0-custom-shader-build44
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
