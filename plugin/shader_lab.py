@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build29"
-__build_marker__ = "20261212-shader-lab-profile-probe-sources-fix-001"
+__version__ = "0.3.0-custom-shader-build30"
+__build_marker__ = "20261212-shader-lab-profile-branch-gate-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -707,6 +707,161 @@ class ShaderLabSession(object):
                 self.texture_benchmark_running = False
             if not completed:
                 self.log("GLES PROFILE PROBE INCOMPLETE: inspect the first ERROR above")
+
+
+    def run_custom_shader_profile_branch_gate(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_profile_branch_gate)
+
+    def _run_custom_shader_profile_branch_gate(self):
+        if self.session_id <= 0 or self.texture_id <= 0:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("GLES Profile Branch Gate requires an attached GLES session")
+
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_effect = self.effect
+        original_shader_was_registered = self.custom_shader_id > 0
+        selected_profiles = []
+        completed = False
+        self.log("GLES Profile Branch Gate started: two mutually exclusive shader-source trials")
+
+        invalid_gles2 = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+void main() {
+    gl_FragColor = vec4(wlc_profile_gate_undefined_symbol, 0.0, 0.0, 1.0);
+}
+"""
+        invalid_gles3 = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+out vec4 fragColor;
+void main() {
+    fragColor = vec4(wlc_profile_gate_undefined_symbol, 0.0, 0.0, 1.0);
+}
+"""
+        trials = (
+            ("GLES2", _PROFILE_PROBE_GLES2_SOURCE, invalid_gles3),
+            ("GLES3", invalid_gles2, _PROFILE_PROBE_GLES3_SOURCE),
+        )
+
+        try:
+            if self.custom_shader_id > 0:
+                self._unregister_custom_shader_worker()
+            self.custom_shader_amount = 1.0
+            with self.lock:
+                self.effect = "custom_shader"
+
+            for candidate, source2, source3 in trials:
+                self.custom_shader_gles2_source = source2
+                self.custom_shader_gles3_source = source3
+                registered_id = 0
+                registered_revision = 0
+                try:
+                    if not self._register_custom_shader_worker():
+                        raise RuntimeError("Profile branch gate descriptor registration failed")
+                    registered_id = int(self.custom_shader_id)
+                    registered_revision = int(self.custom_shader_revision)
+                    before_execution = int(self.custom_shader_execution_count)
+                    try:
+                        self._render()
+                    except Exception as error:
+                        error_text = str(error)
+                        native_error = self._read_last_error()
+                        diagnostic = (error_text + " " + native_error).lower()
+                        if "compile" not in diagnostic and "link" not in diagnostic:
+                            raise RuntimeError(
+                                "Profile branch gate encountered a non-compile failure "
+                                "for %s: %s; native=%s" %
+                                (candidate, error_text, native_error))
+                        self.log(
+                            "GLES PROFILE BRANCH GATE candidate=%s outcome=REJECTED "
+                            "reason=inactive_profile_shader_compile_or_link_failure "
+                            "error=%s native=%s" %
+                            (candidate, error_text, native_error))
+                    else:
+                        execution_delta = (
+                            int(self.custom_shader_execution_count) - before_execution)
+                        if execution_delta != 1:
+                            raise RuntimeError(
+                                "Profile branch gate execution count mismatch for %s: %d" %
+                                (candidate, execution_delta))
+                        if (self.custom_shader_last_executed_amount is None
+                                or abs(float(self.custom_shader_last_executed_amount) - 1.0) > 0.0001):
+                            raise RuntimeError(
+                                "Profile branch gate parameter mismatch for " + candidate)
+                        if self.custom_shader_target_id <= 0:
+                            raise RuntimeError(
+                                "Profile branch gate output target missing for " + candidate)
+                        selected_profiles.append(candidate)
+                        self.log(
+                            "GLES PROFILE BRANCH GATE candidate=%s outcome=SELECTED "
+                            "render_executions=1 marker=%s" %
+                            (candidate, "red" if candidate == "GLES2" else "green"))
+                        self.set_status("GLES Profile Branch Gate · " + candidate)
+                        time.sleep(1.0)
+                finally:
+                    if self.custom_shader_id > 0:
+                        self._unregister_custom_shader_worker()
+                    if registered_id > 0:
+                        still_present = bool(self._future(
+                            "has_custom_shader", Integer(self.renderer_id),
+                            Long(registered_id), Integer(registered_revision)))
+                        if still_present:
+                            raise RuntimeError(
+                                "Profile branch gate descriptor remained after release: " +
+                                candidate)
+                        self.log(
+                            "GLES PROFILE BRANCH GATE RELEASE PASS: candidate=%s "
+                            "descriptor=%d absent=true" % (candidate, registered_id))
+
+            if len(selected_profiles) != 1:
+                raise RuntimeError(
+                    "Profile branch gate is ambiguous: selected_profiles=%s; expected exactly one" %
+                    repr(selected_profiles))
+            completed = True
+            selected = selected_profiles[0]
+            self.log(
+                "GLES PROFILE BRANCH GATE PASS: selected_profile=%s "
+                "exclusive_source_execution=true opposite_source_rejected=true "
+                "descriptor_releases=2" % selected)
+            self.set_status("GLES Profile Branch Gate PASS · " + selected)
+        finally:
+            try:
+                if self.custom_shader_id > 0:
+                    self._unregister_custom_shader_worker()
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+                if self.session_id > 0 and (
+                        original_effect == "custom_shader" or original_shader_was_registered):
+                    self._register_custom_shader_worker()
+                if self.session_id > 0:
+                    self._render()
+                self.log(
+                    "GLES Profile Branch Gate restoration PASS: "
+                    "original_sources_restored=true original_effect=%s" % original_effect)
+            except Exception as cleanup_error:
+                completed = False
+                self.log(
+                    "WARNING: GLES Profile Branch Gate restoration failed: " +
+                    str(cleanup_error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log(
+                    "GLES PROFILE BRANCH GATE INCOMPLETE: inspect the first ERROR above")
 
     def _run_isolated_glsl100_pbuffer_probe(self):
         EGL14 = _J("android.opengl.EGL14")
@@ -3915,6 +4070,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
+            add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
