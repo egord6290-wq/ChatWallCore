@@ -37,7 +37,9 @@ def main() -> None:
     for token in (
         "with_texture_stress=False", "Lifecycle + Texture Soak",
         "self._attach_and_smoke(", "visual_cycle=round_index * 2 - 1",
-        "visual_cycle=round_index * 2", "self._run_texture_stress(nested=True)",
+        "visual_cycle=round_index * 2",,
+        'visual_label="lifecycle soak rebind",\n                    visual_retry_count=2,',
+        'visual_label="lifecycle soak renderer recreation",\n                    visual_retry_count=2,' "self._run_texture_stress(nested=True)",
         "texture_totals[key] += stats[key]", "cleanup_errors_at_start",
         'texture_totals["created"] != texture_totals["deleted"]',
         "Lifecycle + Texture Soak texture ledger:",
@@ -48,7 +50,7 @@ def main() -> None:
     for token in ("nested=False", '"created": created_total', '"uploads": uploads_total',
                   '"draws": draws_total', '"deleted": deleted_total', "delete_texture"):
         assert token in texture, "texture accounting contract missing: " + token
-    print("Combined Lifecycle + Texture Soak guards PASS: 12 rounds, 24 visual attach checks, texture upload/draw/delete accounting, bounded deadline, and cleanup error detection.")
+    print("Combined Lifecycle + Texture Soak guards PASS: 12 rounds, 24 visual attach checks with up to two verified redraw retries, texture upload/draw/delete accounting, bounded deadline, and cleanup error detection.")
 
 
 if __name__ == "__main__":

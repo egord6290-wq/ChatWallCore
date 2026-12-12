@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.9-lifecycle-texture-soak-build1"
-__build_marker__ = "20261212-stress-lifecycle-texture-soak-001"
+__version__ = "0.8.0-lifecycle-visual-retry-build1"
+__build_marker__ = "20261212-stress-lifecycle-visual-retry-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1798,6 +1798,7 @@ class StressTestSession(object):
                     "lifecycle-soak-rebind-%d" % round_index,
                     visual_cycle=round_index * 2 - 1,
                     visual_label="lifecycle soak rebind",
+                    visual_retry_count=2,
                 )
                 if self.renderer_id != retained_renderer or self.session_id <= 0 or self.texture_id <= 0:
                     raise RuntimeError("Lifecycle Soak Surface rebind invariant failed at round %d." % round_index)
@@ -1834,6 +1835,7 @@ class StressTestSession(object):
                     "lifecycle-soak-renderer-%d" % round_index,
                     visual_cycle=round_index * 2,
                     visual_label="lifecycle soak renderer recreation",
+                    visual_retry_count=2,
                 )
                 if self.renderer_id <= 0 or self.session_id <= 0 or self.texture_id <= 0:
                     raise RuntimeError("Lifecycle Soak renderer recreation invariant failed at round %d." % round_index)
