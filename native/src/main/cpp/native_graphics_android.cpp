@@ -29,7 +29,7 @@ WlcSessionId attachWindowWithGlesVersion(ANativeWindow* window,
     char error[192] = {};
     if (!wlc_android_egl_platform_create(
             window, &platform, error, sizeof(error), requestedGlesVersion)) {
-        const char* message = error[0] == '\\0'
+        const char* message = error[0] == '\0'
                 ? "Android EGL platform initialization failed" : error;
         androidLogError(message);
         wlc_graphics_internal_set_last_error(message);
