@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build23"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-multipass-soak-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build24"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-profile-probe-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -155,6 +155,11 @@ jobs:
           assert 'Custom Shader Multi-Descriptor Isolation' in plugin
           assert 'def run_custom_shader_multipass_composition_test(self):' in plugin
           assert 'def run_custom_shader_multipass_soak_test(self):' in plugin
+          assert "def run_custom_shader_profile_probe(self):" in plugin
+          assert "def _run_custom_shader_profile_probe(self):" in plugin
+          assert "GLES PROFILE PROBE PASS:" in plugin
+          assert "GLES2_marker=red_channel GLES3_marker=green_channel" in plugin
+          assert "active_profile=visual_confirmation_required" in plugin
           assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
           assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True):' in plugin
           assert 'release_busy=False' in plugin
