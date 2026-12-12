@@ -293,6 +293,14 @@ class FakePlugin:
         self.finished = True
 
 
+class FakeQueue:
+    def __init__(self):
+        self.items = []
+
+    def put(self, item):
+        self.items.append(item)
+
+
 class ShutdownHarness:
     def __init__(self, detach_ok=True):
         self.detach_ok = detach_ok
@@ -306,6 +314,7 @@ class ShutdownHarness:
         self.shutdown_complete = False
         self.egl_recovery_events = [{"index": 1}]
         self.plugin = FakePlugin()
+        self.ops = FakeQueue()
         self.calls = []
         self.reports = []
 
