@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.11-round-video-fullscreen-hide-build1"',
-    '__build_marker__ = "20261213-round-video-fullscreen-hide-001"',
+    '__version__ = "0.6.12-fullscreen-hook-diagnostics-build1"',
+    '__build_marker__ = "20261213-fullscreen-hook-diagnostics-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
