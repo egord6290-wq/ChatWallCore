@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build38"',
-    '__build_marker__ = "20261213-shader-lab-dialog-layout-trace-001"',
+    '__version__ = "0.3.0-custom-shader-build39"',
+    '__build_marker__ = "20261213-shader-lab-textureview-layout-slot-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -106,6 +106,10 @@ REQUIRED = (
     "SHADER LAB TEXTUREVIEW DESTROY / RECREATE PASS:",
     "TextureView Destroy / Recreate · 3 cycles",
     "TEXTUREVIEW WINDOW LAYOUT: phase=",
+    "TEXTUREVIEW LAYOUT SLOT RESERVED:",
+    "placeholder.setFocusable(False)",
+    "weight_preserved=true",
+    "Replacement TextureView swapped into reserved layout slot",
     "cycle_%d_before_remove",
     "cycle_%d_after_remove",
     "cycle_%d_after_recreate",
