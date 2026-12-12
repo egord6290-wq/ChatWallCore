@@ -28,6 +28,10 @@ uint32_t takePlatformError(void* context, uint32_t* failureKind) {
             static_cast<WlcEglBackend*>(context), failureKind));
 }
 
+bool getPlatformDiagnostics(void* context, char* output, uint32_t capacity) {
+    return wlc_egl_backend_get_diagnostics(static_cast<WlcEglBackend*>(context), output, capacity);
+}
+
 void destroyPlatform(void* context) {
     auto* backend = static_cast<WlcEglBackend*>(context);
     if (backend == nullptr) return;
@@ -77,7 +81,8 @@ bool wlc_android_egl_platform_create(ANativeWindow* window,
         surfaceWidth,
         surfaceHeight,
         takePlatformError,
-        destroyPlatform
+        destroyPlatform,
+        getPlatformDiagnostics
     };
     return true;
 }
