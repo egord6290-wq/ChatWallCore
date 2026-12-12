@@ -127,14 +127,44 @@ def main() -> None:
     require_all(jni, (
         "Java_com_chatwallcore_NativeGraphics_nativeGetSessionState(",
         "wlc_graphics_internal_session_state(",
+        "Java_com_chatwallcore_NativeGraphics_nativeAttachSurface(",
+        "ANativeWindow_fromSurface(env, surfaceObject)",
+        "wlc_graphics_attach_window(window)",
+        "ANativeWindow_release(window)",
         "Java_com_chatwallcore_NativeGraphics_nativeDetachSurface(",
         "wlc_graphics_detach_surface(",
     ), "NativeGraphics JNI")
+    attach_jni = java_block(
+        jni, "Java_com_chatwallcore_NativeGraphics_nativeAttachSurface("
+    )
+    require_all(attach_jni, (
+        "ANativeWindow_fromSurface(env, surfaceObject)",
+        "wlc_graphics_attach_window(window)",
+        "ANativeWindow_release(window)",
+    ), "NativeGraphics attach JNI")
+    attach_adapter = java_block(
+        android, 'extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window('
+    )
+    require_all(attach_adapter, (
+        "wlc_android_egl_platform_create(",
+        "wlc_graphics_internal_attach_platform(",
+        "wlc_gles_renderer_create",
+    ), "Android EGL attach adapter")
     detach_adapter = java_block(
-        android, "extern \"C\" WLC_GRAPHICS_API bool wlc_graphics_detach_surface("
+        android, 'extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface('
     )
     require_all(detach_adapter, ("wlc_graphics_internal_detach_platform(session_id)",),
                 "Android detach adapter")
+    native_attach = java_block(
+        native, "extern \"C\" WlcSessionId wlc_graphics_internal_attach_platform("
+    )
+    require_all(native_attach, (
+        "platformMakeCurrent(session)",
+        "session->renderer.reset(rendererFactory())",
+        "session->renderer->initialize(rendererBackendContext(session))",
+        "gSessions.emplace(id, session)",
+        "return id",
+    ), "native EGL session attach")
 
     # Lost sessions are destroyed without trying to make the lost context current
     # or issuing renderer/GLES resource cleanup.
