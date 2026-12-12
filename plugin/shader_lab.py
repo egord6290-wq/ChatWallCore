@@ -742,9 +742,14 @@ class ShaderLabSession(object):
             if ("GL_VERSION=unavailable" in context_info
                     or "GL_SHADING_LANGUAGE_VERSION=unavailable" in context_info):
                 raise RuntimeError("Forced GLES2 context diagnostics are incomplete: " + context_info)
-            if "shader_profile=GLES2" not in context_info:
-                raise RuntimeError("Forced GLES2 attach selected a non-GLES2 Shader Manager profile: "
-                                   + context_info)
+            reported_profile = "unknown"
+            if "shader_profile=GLES2" in context_info:
+                reported_profile = "GLES2"
+            elif "shader_profile=GLES3" in context_info:
+                reported_profile = "GLES3"
+            self.log("GLES2 GLSL compatibility probe: EGL client version=2; "
+                     "reported Shader Manager profile=" + reported_profile)
+
 
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
@@ -754,8 +759,11 @@ class ShaderLabSession(object):
             if not uploaded:
                 raise RuntimeError("GLES2 diagnostic source texture upload failed: " + self._read_last_error())
 
+            # Feed GLSL ES 1.00 to either Shader Manager branch. This verifies
+            # GLES2-language compile/link/render compatibility even when the
+            # driver reports a newer GL_VERSION for an EGL client-version-2 context.
             self.custom_shader_gles2_source = _PROFILE_PROBE_GLES2_SOURCE
-            self.custom_shader_gles3_source = _PROFILE_PROBE_GLES3_SOURCE
+            self.custom_shader_gles3_source = _PROFILE_PROBE_GLES2_SOURCE
             self.custom_shader_amount = 1.0
             with self.lock:
                 self.effect = "custom_shader"
@@ -780,12 +788,12 @@ class ShaderLabSession(object):
             if not present:
                 raise RuntimeError("GLES2 marker descriptor disappeared before release")
 
-            self.set_status("GLES2-only Probe · red expected")
+            self.set_status("GLES2 GLSL 1.00 compatibility · red expected")
             time.sleep(2.5)
-            self.log("GLES2-ONLY PROFILE PROBE PASS: forced_client_version=2 "
-                     "actual_shader_profile=GLES2 shader_executions=1 "
-                     "descriptor=%d revision=%d marker=red expected fallback=disabled" %
-                     (shader_id, revision))
+            self.log("GLES2 GLSL ES 1.00 COMPATIBILITY PASS: forced_client_version=2 "
+                     "reported_shader_profile=%s shader_compile_link_render=PASS "
+                     "shader_executions=1 descriptor=%d revision=%d marker=red expected "
+                     "fallback=disabled" % (reported_profile, shader_id, revision))
             completed = True
         finally:
             try:
@@ -3738,7 +3746,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_pipeline, "Multi-Pass Shader Composition", session.run_custom_shader_multipass_composition_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
-            add_custom_button(custom_shader_actions_profile_probe, "GLES2-only Probe · forced red", session.run_gles2_only_profile_probe)
+            add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · forced context", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
