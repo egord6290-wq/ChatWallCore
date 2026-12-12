@@ -9,7 +9,8 @@ import java.lang.reflect.Proxy;
 public final class VideoEngine {
     public static final int IDLE=0, PREPARING=1, READY=2, PLAYING=3, PAUSED=4, ERROR=5, RELEASED=6;
     private Object player, surface;
-    private Object surfaceTexture, frameListenerProxy, frameHandler, frameListener;
+    private Object surfaceTexture, frameListenerProxy;
+    private volatile Object frameHandler, frameListener;
     private NativeGraphics.Renderer renderer;
     private long sourceId;
     private boolean active=true, prepared, rendering;
