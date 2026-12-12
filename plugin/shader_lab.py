@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build38"
-__build_marker__ = "20261213-shader-lab-dialog-layout-trace-001"
+__version__ = "0.3.0-custom-shader-build39"
+__build_marker__ = "20261213-shader-lab-textureview-layout-slot-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1977,15 +1977,25 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
         def install_replacement_view():
             TextureView = _J("android.view.TextureView")
             parent = slot["parent"]
-            if parent is None:
-                raise RuntimeError("TextureView parent is unavailable for recovery")
+            placeholder = slot.get("placeholder")
+            if parent is None or placeholder is None:
+                raise RuntimeError("TextureView placeholder is unavailable for recovery")
+            index = int(parent.indexOfChild(placeholder))
+            if index < 0:
+                raise RuntimeError("TextureView placeholder is no longer attached")
             view = TextureView(slot["context"])
             view.setOpaque(True)
             view.setSurfaceTextureListener(self.texture_callbacks)
-            parent.addView(view, int(slot["index"]), slot["params"])
+            parent.removeView(placeholder)
+            try:
+                parent.addView(view, index, slot["params"])
+            except Exception:
+                parent.addView(placeholder, index, slot["params"])
+                raise
+            slot["placeholder"] = None
             self.texture_view = view
-            self.log("Replacement TextureView inserted at original child index=%d" %
-                     int(slot["index"]))
+            self.log("Replacement TextureView swapped into reserved layout slot at child index=%d" %
+                     index)
 
         def wait_until(predicate, timeout, description):
             deadline = time.time() + float(timeout)
@@ -2043,6 +2053,7 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
 
                 removed = []
                 def remove_current_view():
+                    View = _J("android.view.View")
                     parent = old_view.getParent()
                     if parent is None:
                         raise RuntimeError("Current TextureView has no parent")
@@ -2051,17 +2062,29 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                         raise RuntimeError("Current TextureView is not attached to its parent")
                     params = old_view.getLayoutParams()
                     context = old_view.getContext()
+                    placeholder = View(context)
+                    placeholder.setFocusable(False)
+                    placeholder.setClickable(False)
                     parent.removeView(old_view)
-                    self.texture_view = None
+                    try:
+                        # Keep the weighted TextureView slot occupied while Android
+                        # delivers onSurfaceTextureDestroyed and EGL resources detach.
+                        parent.addView(placeholder, index, params)
+                    except Exception:
+                        parent.addView(old_view, index, params)
+                        raise
                     slot.update({"parent": parent, "index": index,
-                                 "params": params, "context": context})
+                                 "params": params, "context": context,
+                                 "placeholder": placeholder})
+                    self.texture_view = None
                     removed.append(True)
 
                 self.plugin._session_stress_ui_call(remove_current_view, timeout=12.0)
                 if not removed:
                     raise RuntimeError("TextureView removal did not complete")
+                self.log("TEXTUREVIEW LAYOUT SLOT RESERVED: cycle=%d placeholder=true weight_preserved=true" % cycle)
                 capture_dialog_layout("cycle_%d_after_remove" % cycle,
-                                      old_view, slot["parent"])
+                                      slot.get("placeholder"), slot["parent"])
                 wait_until(lambda: (
                     self.surface_destroy_callback_count > destroy_count
                     and self.session_id == 0
