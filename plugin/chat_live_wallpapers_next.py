@@ -945,6 +945,361 @@ class EngineNativeRendererClient(object):
                 )
                 self._renderer_id = 0
 
+
+_SurfaceTextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
+
+
+class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        self.host.on_surface_available(surface_texture, width, height)
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        self.host.on_surface_size_changed(surface_texture, width, height)
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        self.host.on_surface_destroyed()
+        return True
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
+
+
+class _ChatWallpaperLayoutCallback(dynamic_proxy(_ViewLayoutChangeListenerIface)):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    def onLayoutChange(self, view, left, top, right, bottom,
+                       old_left, old_top, old_right, old_bottom):
+        self.host.fit()
+
+
+class ChatWallpaperSurfaceHost(object):
+    """TextureView host only; renderer, EGL/GLES and GPU resources remain Engine-owned."""
+
+    def __init__(self, plugin, fragment, dialog_id, asset_id):
+        self.plugin = plugin
+        self.fragment = fragment
+        self.dialog_id = int(dialog_id)
+        self.fragment_key = plugin._fragment_key(fragment)
+        self.asset_id = str(asset_id)
+        self.root = self.parent = self.anchor = None
+        self.box = self.view = self.texture_callback = self.layout_callback = None
+        self.surface = None
+        self.renderer = None
+        self.renderer_generation = -1
+        self.generation = 0
+        self.asset_generation = 0
+        self.closed = False
+        self._lock = threading.RLock()
+        self._render_lock = threading.Lock()
+
+    def attach(self):
+        if self.closed or self.box is not None:
+            return
+        root = self.fragment.getFragmentView()
+        if root is None:
+            raise RuntimeError("ChatActivityFragmentView is not available")
+        anchor = self.plugin._find_background_anchor(root)
+        if anchor is None:
+            raise RuntimeError("Telegram BackgroundView anchor was not found")
+        parent = anchor.getParent()
+        if parent is None:
+            raise RuntimeError("Telegram BackgroundView has no parent ViewGroup")
+
+        FrameLayout = jclass("android.widget.FrameLayout")
+        FrameLP = jclass("android.widget.FrameLayout$LayoutParams")
+        ViewGroupLP = jclass("android.view.ViewGroup$LayoutParams")
+        TextureView = jclass("android.view.TextureView")
+        box = FrameLayout(root.getContext())
+        box.setBackgroundColor(jclass("android.graphics.Color").BLACK)
+        box.setAlpha(0.0)
+        view = TextureView(root.getContext())
+        view.setOpaque(True)
+        view.setFocusable(False)
+        view.setFocusableInTouchMode(False)
+        view.setClickable(False)
+        callback = _ChatWallpaperTextureCallback(self)
+        view.setSurfaceTextureListener(callback)
+        box.addView(view, FrameLP(-1, -1))
+
+        index = int(parent.indexOfChild(anchor))
+        if index < 0:
+            raise RuntimeError("Telegram BackgroundView is no longer attached")
+        parent.addView(box, index + 1, ViewGroupLP(-1, -1))
+        layout_callback = _ChatWallpaperLayoutCallback(self)
+        anchor.addOnLayoutChangeListener(layout_callback)
+        box.addOnLayoutChangeListener(layout_callback)
+        self.root, self.parent, self.anchor = root, parent, anchor
+        self.box, self.view = box, view
+        self.texture_callback, self.layout_callback = callback, layout_callback
+        self.fit()
+        self.plugin.log("GPU chat host inserted: dialog=%d anchor=%s index=%d" % (
+            self.dialog_id, str(anchor.getClass().getName()), index
+        ))
+        try:
+            if bool(view.isAvailable()):
+                texture = view.getSurfaceTexture()
+                if texture is not None:
+                    self.on_surface_available(texture, int(view.getWidth()), int(view.getHeight()))
+        except Exception as error:
+            self.plugin.log("GPU TextureView initial availability check: " + str(error))
+
+    def fit(self):
+        box, anchor, parent = self.box, self.anchor, self.parent
+        if box is None or anchor is None or parent is None or self.closed:
+            return
+        try:
+            if anchor.getParent() is not parent:
+                return
+            width, height = int(anchor.getWidth()), int(anchor.getHeight())
+            if width <= 0 or height <= 0:
+                return
+            lp = box.getLayoutParams()
+            if lp is not None and (int(lp.width) != width or int(lp.height) != height):
+                lp.width, lp.height = width, height
+                box.setLayoutParams(lp)
+            box.setTranslationX(float(anchor.getX()) - float(box.getLeft()))
+            box.setTranslationY(float(anchor.getY()) - float(box.getTop()))
+            box.setScaleX(float(anchor.getScaleX()))
+            box.setScaleY(float(anchor.getScaleY()))
+            box.setRotation(float(anchor.getRotation()))
+            box.setPivotX(float(anchor.getPivotX()))
+            box.setPivotY(float(anchor.getPivotY()))
+        except Exception as error:
+            self.plugin.log("GPU chat host fit failed: " + str(error))
+
+    def _spawn(self, name, target, *args):
+        worker = threading.Thread(target=target, args=args, name=name)
+        worker.daemon = True
+        worker.start()
+
+    def on_surface_available(self, surface_texture, width, height):
+        try:
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+            surface = jclass("android.view.Surface")(surface_texture)
+            with self._lock:
+                if self.closed:
+                    surface.release()
+                    return
+                self.generation += 1
+                generation = self.generation
+                self.surface = surface
+                asset_generation = self.asset_generation
+            self.plugin.log("GPU Surface available: dialog=%d size=%dx%d generation=%d" % (
+                self.dialog_id, int(width), int(height), generation
+            ))
+            self._spawn("ChatWallpaperGPUAttach", self._attach_worker,
+                        generation, asset_generation, surface)
+        except Exception as error:
+            self.plugin.log_exception("GPU Surface creation failed", error)
+
+    def on_surface_size_changed(self, surface_texture, width, height):
+        try:
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+        except Exception as error:
+            self.plugin.log("GPU Surface buffer resize failed: " + str(error))
+        with self._lock:
+            if self.closed:
+                return
+            generation, asset_generation = self.generation, self.asset_generation
+        self._spawn("ChatWallpaperGPURedraw", self._refresh_worker,
+                    generation, asset_generation)
+
+    def on_surface_destroyed(self):
+        with self._lock:
+            if self.closed:
+                return
+            old_generation = self.generation
+            old_surface = self.surface
+            self.surface = None
+            self.generation += 1
+            next_generation = self.generation
+        self.plugin.log("GPU Surface destroyed: dialog=%d generation=%d" % (
+            self.dialog_id, next_generation
+        ))
+        self._spawn("ChatWallpaperGPUDetach", self._cleanup_worker,
+                    old_generation, old_surface, False)
+
+    def set_asset(self, asset_id):
+        with self._lock:
+            if self.closed:
+                return
+            self.asset_id = str(asset_id)
+            self.asset_generation += 1
+            generation, asset_generation = self.generation, self.asset_generation
+        self._spawn("ChatWallpaperGPURefresh", self._refresh_worker,
+                    generation, asset_generation)
+
+    def _is_current(self, generation, asset_generation):
+        with self._lock:
+            return (not self.closed and self.generation == generation
+                    and self.asset_generation == asset_generation)
+
+    def _wait_for_bitmap(self, generation, asset_generation):
+        for _ in range(200):
+            if not self._is_current(generation, asset_generation):
+                return None
+            client = self.plugin.asset_client
+            if client is None:
+                return None
+            state = client.state(self.dialog_id)
+            if state == 3:
+                bitmap = client.get(self.dialog_id)
+                if bitmap is not None:
+                    return bitmap
+            elif state == 4:
+                raise RuntimeError("Engine Asset Cache decode failed: " + str(client.failure(self.dialog_id)))
+            elif state == 0:
+                raise RuntimeError("Engine Asset Cache binding disappeared before GPU upload")
+            time.sleep(0.1)
+        raise RuntimeError("Timed out waiting for Engine Asset Cache Bitmap preparation")
+
+    def _native_types(self):
+        return (
+            jclass("java.lang.Integer"),
+            jclass("java.lang.Long"),
+            jclass("java.lang.Float"),
+        )
+
+    def _attach_worker(self, generation, asset_generation, surface):
+        with self._render_lock:
+            if not self._is_current(generation, asset_generation):
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+                return
+            with self._lock:
+                renderer = self.renderer
+                renderer_generation = self.renderer_generation
+            if renderer is not None and renderer_generation != generation:
+                try:
+                    renderer.close()
+                except Exception as error:
+                    self.plugin.log("GPU stale renderer cleanup failed: " + str(error))
+                with self._lock:
+                    if self.renderer is renderer:
+                        self.renderer = None
+                        self.renderer_generation = -1
+                renderer = None
+            if renderer is None:
+                try:
+                    Integer, Long, Float = self._native_types()
+                    runtime = self.plugin.engine_runtime
+                    if runtime is None:
+                        raise RuntimeError("ChatWallEngine Runtime API is unavailable")
+                    renderer = EngineNativeRendererClient(
+                        runtime.native_api, self.plugin.log, Integer, Long, Float
+                    )
+                    renderer.attach_surface(surface)
+                    if not self._is_current(generation, asset_generation):
+                        renderer.close()
+                        surface.release()
+                        return
+                    with self._lock:
+                        self.renderer = renderer
+                        self.renderer_generation = generation
+                except Exception as error:
+                    self.plugin.log_exception("GPU renderer attach failed", error)
+                    try:
+                        if renderer is not None:
+                            renderer.close()
+                    except Exception:
+                        pass
+                    try:
+                        surface.release()
+                    except Exception:
+                        pass
+                    return
+            self._present_locked(renderer, generation, asset_generation)
+
+    def _refresh_worker(self, generation, asset_generation):
+        with self._render_lock:
+            if not self._is_current(generation, asset_generation):
+                return
+            with self._lock:
+                renderer = self.renderer
+                renderer_generation = self.renderer_generation
+            if renderer is None or renderer_generation != generation:
+                return
+            self._present_locked(renderer, generation, asset_generation)
+
+    def _present_locked(self, renderer, generation, asset_generation):
+        try:
+            bitmap = self._wait_for_bitmap(generation, asset_generation)
+            if bitmap is None or not self._is_current(generation, asset_generation):
+                return
+            renderer.present_bitmap(bitmap)
+            self.plugin.log("GPU wallpaper frame presented: dialog=%d bitmap=%dx%d generation=%d" % (
+                self.dialog_id, int(bitmap.getWidth()), int(bitmap.getHeight()), generation
+            ))
+            box = self.box
+            if box is not None:
+                run_on_ui_thread(lambda: box.setAlpha(1.0) if self._is_current(
+                    generation, asset_generation) else None)
+        except Exception as error:
+            self.plugin.log_exception("GPU wallpaper presentation failed", error)
+
+    def _cleanup_worker(self, renderer_generation, surface, force):
+        with self._render_lock:
+            with self._lock:
+                renderer = self.renderer
+                should_close = renderer is not None and (
+                    force or self.renderer_generation == renderer_generation
+                )
+                if should_close:
+                    self.renderer = None
+                    self.renderer_generation = -1
+            if should_close:
+                try:
+                    renderer.close()
+                except Exception as error:
+                    self.plugin.log("GPU renderer cleanup failed: " + str(error))
+            if surface is not None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+
+    def close(self):
+        with self._lock:
+            if self.closed:
+                return
+            self.closed = True
+            old_generation = self.generation
+            old_surface = self.surface
+            self.surface = None
+            self.generation += 1
+        try:
+            if self.view is not None and self.texture_callback is not None:
+                self.view.setSurfaceTextureListener(None)
+            if self.anchor is not None and self.layout_callback is not None:
+                self.anchor.removeOnLayoutChangeListener(self.layout_callback)
+            if self.box is not None and self.layout_callback is not None:
+                self.box.removeOnLayoutChangeListener(self.layout_callback)
+        except Exception as error:
+            self.plugin.log("GPU chat host listener cleanup: " + str(error))
+        box = self.box
+        if box is not None:
+            def remove_view():
+                try:
+                    parent = box.getParent()
+                    if parent is not None:
+                        parent.removeView(box)
+                except Exception as error:
+                    self.plugin.log("GPU chat host view removal failed: " + str(error))
+            run_on_ui_thread(remove_view)
+        self._spawn("ChatWallpaperGPUClose", self._cleanup_worker,
+                    old_generation, old_surface, True)
+        self.plugin.log("GPU chat host closed: dialog=%d" % self.dialog_id)
+
+
 class ChatLiveWallpapersNextPlugin(BasePlugin):
     """Consumer foundation. It never loads, shuts down or owns the Engine."""
 
