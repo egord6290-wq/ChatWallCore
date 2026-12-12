@@ -31,6 +31,22 @@ def is_duplicate_picker_result(signature, now, previous_signature, previous_time
     return 0.0 <= elapsed <= float(window_seconds)
 
 
+def normalize_media_mime(value):
+    """Normalize provider/decoder MIME strings without trusting them as file identity."""
+    value = str(value or "").split(";", 1)[0].strip().lower()
+    return "image/jpeg" if value == "image/jpg" else value
+
+
+def media_extension_for_detected_mime(value):
+    """Choose a private source extension only from the decoder-confirmed format."""
+    mime_type = normalize_media_mime(value)
+    if mime_type == "image/png":
+        return ".png"
+    if mime_type == "image/jpeg":
+        return ".jpg"
+    raise ValueError("Поддерживаются только статические PNG/JPEG; detected MIME=" + (mime_type or "unknown"))
+
+
 def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
                                max_bytes=MAX_DECODED_BITMAP_BYTES):
     width = int(width)
@@ -55,8 +71,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.8-native-presentation-adapter-build1"
-__build_marker__ = "20261213-native-presentation-adapter-001"
+__version__ = "0.6.9-mime-and-surface-host-build1"
+__build_marker__ = "20261213-mime-and-surface-host-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1171,25 +1187,25 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._pending_assignment_target = None
 
             resolver = self.ctx.getContentResolver()
-            mime_type = str(resolver.getType(uri) or "").lower()
-            if mime_type == "image/jpg":
-                mime_type = "image/jpeg"
-            if mime_type not in MediaSourceCatalog.ALLOWED_MIME:
-                raise ValueError("Поддерживаются только статические PNG/JPEG; MIME=" + (mime_type or "unknown"))
+            try:
+                declared_mime = normalize_media_mime(resolver.getType(uri))
+            except Exception as mime_error:
+                declared_mime = ""
+                self.log("Media provider MIME unavailable; content decoder will determine format: " + str(mime_error))
             source_id = uuid.uuid4().hex
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
             worker = threading.Thread(
                 target=self._import_source_worker,
-                args=(self.ctx, uri, mime_type, source_id, display_name, generation, assignment_target),
+                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target),
                 name="ChatWallMediaImport",
             )
             worker.daemon = True
             worker.start()
-            self.log("Media import started: source=%s mime=%s" % (source_id, mime_type))
+            self.log("Media import started: source=%s declared_mime=%s" % (source_id, declared_mime or "unknown"))
         except Exception as error:
             self.log_exception("media picker result failed", error)
 
-    def _import_source_worker(self, context, uri, mime_type, source_id, display_name, generation,
+    def _import_source_worker(self, context, uri, declared_mime, source_id, display_name, generation,
                               assignment_target=None):
         temp_path = None
         final_path = None
@@ -1202,9 +1218,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 "sources",
             )
             os.makedirs(root, exist_ok=True)
-            extension = ".png" if mime_type == "image/png" else ".jpg"
-            final_path = os.path.join(root, source_id + extension)
-            temp_path = final_path + ".tmp"
+            temp_path = os.path.join(root, source_id + ".tmp")
             input_stream = context.getContentResolver().openInputStream(uri)
             if input_stream is None:
                 raise RuntimeError("ContentResolver returned no input stream")
@@ -1253,13 +1267,16 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             bitmap_factory.decodeFile(temp_path, bounds)
             width = int(bounds.outWidth)
             height = int(bounds.outHeight)
-            actual_mime = str(bounds.outMimeType or "").lower()
+            actual_mime = normalize_media_mime(bounds.outMimeType)
             if width <= 0 or height <= 0:
                 raise ValueError("Файл не является корректным PNG/JPEG изображением")
             if width > 32768 or height > 32768 or width * height > 536870912:
                 raise ValueError("Размеры изображения превышают безопасные пределы")
-            if actual_mime and actual_mime != mime_type:
-                raise ValueError("MIME содержимого не совпадает с типом выбранного файла")
+            extension = media_extension_for_detected_mime(actual_mime)
+            final_path = os.path.join(root, source_id + extension)
+            self.log("Media MIME verified: source=%s declared=%s detected=%s" % (
+                source_id, declared_mime or "unknown", actual_mime
+            ))
             with self._import_lock:
                 if self._unloading or generation != self._import_generation:
                     raise RuntimeError("media import cancelled before catalog commit")
