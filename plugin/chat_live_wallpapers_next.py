@@ -18,8 +18,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.4.0-chat-assignments-build1"
-__build_marker__ = "20261212-live-chat-assignments-001"
+__version__ = "0.5.0-engine-asset-cache-build1"
+__build_marker__ = "20261212-live-asset-pipeline-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -225,6 +225,195 @@ class ChatAssignmentStore(object):
         }
 
 
+
+class EngineAssetCacheClient(object):
+    """Namespaced Consumer adapter for the Engine-owned CPU Asset Cache Manager."""
+    PREFIX = "chat_live_wallpapers_next"
+    PRIORITY_BACKGROUND = 0
+    PRIORITY_NEAR_TERM = 1
+    PRIORITY_IMMEDIATE = 2
+    STATE_NAMES = {
+        0: "missing",
+        1: "queued",
+        2: "decoding",
+        3: "prepared",
+        4: "failed",
+    }
+
+    def __init__(self, asset_api, logger=None, string_type=None,
+                 long_type=None, integer_type=None):
+        self._api = asset_api
+        self._log = logger or (lambda message: None)
+        self._String = string_type or str
+        self._Long = long_type or int
+        self._Integer = integer_type or int
+        self._bindings = {}
+        self._callables = {}
+
+    @classmethod
+    def chat_key(cls, dialog_id):
+        value = int(dialog_id)
+        if value == 0:
+            raise ValueError("dialog_id=0 is not a valid chat identity")
+        return cls.PREFIX + ":chat:" + str(value)
+
+    @classmethod
+    def cache_key(cls, asset_id):
+        value = str(asset_id).strip()
+        if not value or len(value) > 512:
+            raise ValueError("asset_id must be a non-empty stable key of at most 512 characters")
+        return cls.PREFIX + ":asset:" + value
+
+    def _invoke(self, name, *args):
+        method = self._api.get(name)
+        if method is None:
+            raise RuntimeError("Engine Asset Cache method is unavailable: " + name)
+        return method.invoke(None, *args)
+
+    def bind(self, dialog_id, asset_id):
+        dialog_id = int(dialog_id)
+        chat_id = self.chat_key(dialog_id)
+        key = self.cache_key(asset_id)
+        current = self._bindings.get(dialog_id)
+        if current is not None and current["cache_key"] == key:
+            return current
+        if current is not None:
+            self.remove(dialog_id)
+        generation = int(self._invoke(
+            "assign", self._String(chat_id), self._String(key)
+        ))
+        if generation <= 0:
+            raise RuntimeError("Engine Asset Cache rejected assignment for dialog " + str(dialog_id))
+        binding = {
+            "dialog_id": dialog_id,
+            "asset_id": str(asset_id),
+            "chat_key": chat_id,
+            "cache_key": key,
+            "generation": generation,
+            "lease": None,
+        }
+        self._bindings[dialog_id] = binding
+        self._log("Asset cache assignment: dialog=%d key=%s generation=%d" % (
+            dialog_id, key, generation
+        ))
+        return binding
+
+    def activate(self, dialog_id, asset_id):
+        binding = self.bind(dialog_id, asset_id)
+        if binding["lease"] is None:
+            lease = int(self._invoke(
+                "activate",
+                self._String(binding["chat_key"]),
+                self._Long(binding["generation"]),
+            ))
+            if lease <= 0:
+                raise RuntimeError("Engine Asset Cache failed to acquire active lease")
+            binding["lease"] = lease
+        return dict(binding)
+
+    def preload(self, dialog_id, asset_id, decoder, priority=PRIORITY_NEAR_TERM):
+        if decoder is None:
+            raise ValueError("A Java Callable decoder is required")
+        priority = int(priority)
+        if priority < self.PRIORITY_BACKGROUND or priority > self.PRIORITY_IMMEDIATE:
+            raise ValueError("Unsupported Asset Cache priority: " + str(priority))
+        binding = self.bind(dialog_id, asset_id)
+        accepted = bool(self._invoke(
+            "preload",
+            self._String(binding["chat_key"]),
+            self._String(binding["cache_key"]),
+            self._Long(binding["generation"]),
+            self._Integer(priority),
+            decoder,
+        ))
+        if accepted:
+            self._callables[(
+                binding["dialog_id"], binding["generation"], binding["cache_key"]
+            )] = decoder
+            self._log("Asset cache preload queued: dialog=%d priority=%d key=%s" % (
+                binding["dialog_id"], priority, binding["cache_key"]
+            ))
+        else:
+            self._log("Asset cache preload rejected: dialog=%d key=%s" % (
+                binding["dialog_id"], binding["cache_key"]
+            ))
+        return accepted
+
+    def state(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return 0
+        value = int(self._invoke("state", self._String(binding["cache_key"])))
+        if value not in (1, 2):
+            self._callables.pop((
+                binding["dialog_id"], binding["generation"], binding["cache_key"]
+            ), None)
+        return value
+
+    def state_name(self, dialog_id):
+        return self.STATE_NAMES.get(self.state(dialog_id), "unknown")
+
+    def get(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return None
+        return self._invoke("get", self._String(binding["cache_key"]))
+
+    def failure(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return None
+        value = self._invoke("failure", self._String(binding["cache_key"]))
+        return None if value is None else str(value)
+
+    def release(self, dialog_id):
+        dialog_id = int(dialog_id)
+        binding = self._bindings.get(dialog_id)
+        if binding is None or binding["lease"] is None:
+            return True
+        lease = binding["lease"]
+        binding["lease"] = None
+        released = bool(self._invoke(
+            "deactivate",
+            self._String(binding["chat_key"]),
+            self._Long(binding["generation"]),
+            self._Long(lease),
+        ))
+        if not released:
+            self._log("Asset cache lease was already stale: dialog=%d generation=%d lease=%d" % (
+                dialog_id, binding["generation"], lease
+            ))
+        return released
+
+    def remove(self, dialog_id):
+        dialog_id = int(dialog_id)
+        binding = self._bindings.get(dialog_id)
+        if binding is None:
+            return False
+        self.release(dialog_id)
+        self._invoke("remove_assignment", self._String(binding["chat_key"]))
+        self._bindings.pop(dialog_id, None)
+        self._callables.pop((
+            binding["dialog_id"], binding["generation"], binding["cache_key"]
+        ), None)
+        self._log("Asset cache assignment removed: dialog=%d" % dialog_id)
+        return True
+
+    def stats(self):
+        value = self._invoke("stats")
+        return str(value)
+
+    def close(self):
+        for dialog_id in list(self._bindings.keys()):
+            try:
+                self.remove(dialog_id)
+            except Exception as error:
+                self._log("Asset cache cleanup failed for dialog=%d: %s" % (
+                    dialog_id, error
+                ))
+        self._callables.clear()
+
+
 class _ChatLifecycleHook(MethodHook):
     """Dispatches a single lifecycle callback without changing Telegram behavior."""
 
@@ -341,6 +530,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.log_buffer = DiagnosticLogBuffer(500)
         self.chat_registry = ChatSessionRegistry()
         self.assignment_store = None
+        self.asset_client = None
         self._hooks = []
         self._hook_status = {}
         self._unloading = False
@@ -459,7 +649,16 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def refresh_engine_runtime(self):
         try:
             runtime = EngineRuntime.resolve()
+            if self.asset_client is not None:
+                self.asset_client.close()
             self.engine_runtime = runtime
+            self.asset_client = EngineAssetCacheClient(
+                runtime.asset_api,
+                logger=self.log,
+                string_type=jclass("java.lang.String"),
+                long_type=jclass("java.lang.Long"),
+                integer_type=jclass("java.lang.Integer"),
+            )
             self.engine_status = (
                 "Runtime API v1 · Engine " + runtime.engine_version
                 + " · Native Core " + runtime.native_core_version
@@ -562,6 +761,41 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 state["known_fragments"],
             )
         )
+        try:
+            if self.asset_client is not None:
+                if event == "resume":
+                    self._activate_chat_asset(dialog_id)
+                elif event == "pause":
+                    # Ignore a late pause if another fragment for this same dialog is active.
+                    if state["active_dialog"] != dialog_id:
+                        self.asset_client.release(dialog_id)
+                elif event == "destroy":
+                    # Keep the runtime assignment while another fragment for this dialog survives.
+                    if dialog_id not in self.chat_registry.fragments.values():
+                        self.asset_client.remove(dialog_id)
+        except Exception as error:
+            self.log_exception("Asset Cache lifecycle " + event, error)
+
+    def _activate_chat_asset(self, dialog_id):
+        if self.asset_client is None or self.assignment_store is None:
+            return
+        asset_id = self.assignment_store.resolve(dialog_id)
+        if asset_id is None:
+            self.asset_client.remove(dialog_id)
+            self.log("Asset cache: no wallpaper assigned for dialog=%d" % int(dialog_id))
+            return
+        binding = self.asset_client.activate(dialog_id, asset_id)
+        state_name = self.asset_client.state_name(dialog_id)
+        self.log(
+            "Asset cache active: dialog=%d asset=%s state=%s generation=%d lease=%d" % (
+                int(dialog_id),
+                str(asset_id),
+                state_name,
+                binding["generation"],
+                binding["lease"],
+            )
+        )
+
 
     def _seed_current_chat(self):
         """Cover the case where the plugin is enabled while a chat is already open."""
@@ -579,18 +813,25 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             raise RuntimeError("AssignmentStore is not initialized")
         self.assignment_store.set_global(asset_id)
         self.log("Assignment changed: global=%s" % (str(asset_id) if asset_id else "none"))
+        active_dialog = self.chat_registry.snapshot()["active_dialog"]
+        if active_dialog is not None:
+            self._activate_chat_asset(active_dialog)
 
     def set_chat_assignment(self, dialog_id, asset_id):
         if self.assignment_store is None:
             raise RuntimeError("AssignmentStore is not initialized")
         self.assignment_store.set_chat(dialog_id, asset_id)
         self.log("Assignment changed: dialog=%d asset=%s" % (int(dialog_id), asset_id))
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
+            self._activate_chat_asset(dialog_id)
 
     def clear_chat_assignment(self, dialog_id):
         if self.assignment_store is None:
             raise RuntimeError("AssignmentStore is not initialized")
         self.assignment_store.clear_chat(dialog_id)
         self.log("Assignment override cleared: dialog=%d" % int(dialog_id))
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
+            self._activate_chat_asset(dialog_id)
 
     def create_settings(self):
         state = self.chat_registry.snapshot()
@@ -671,6 +912,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def on_plugin_unload(self):
         self._unloading = True
         self.chat_registry.clear()
+        if self.asset_client is not None:
+            self.asset_client.close()
+            self.asset_client = None
         self.engine_runtime = None
         self.assignment_store = None
         self.ctx = None
