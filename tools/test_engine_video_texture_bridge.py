@@ -35,7 +35,9 @@ def main() -> None:
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
-        'VIDEO_TEXTURE_BRIDGE PASS:', 'videoPause', 'videoResume',
+        'VIDEO_TEXTURE_BRIDGE PASS:', 'VIDEO_TEXTURE_BRIDGE FAIL:',
+        'draw_pending = [False]', 'target=render_video_frame',
+        'videoPause', 'videoResume',
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))')
