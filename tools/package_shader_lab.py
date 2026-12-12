@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build24"',
-    '__build_marker__ = "20261212-shader-lab-profile-probe-001"',
+    '__version__ = "0.3.0-custom-shader-build25"',
+    '__build_marker__ = "20261212-shader-lab-gles2-only-probe-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -67,6 +67,10 @@ REQUIRED = (
     "def _run_custom_shader_profile_probe(self):",
     "GLES PROFILE PROBE PASS:",
     "GLES2_marker=red_channel GLES3_marker=green_channel",
+    "def run_gles2_only_profile_probe(self):",
+    "GLES2-ONLY PROFILE PROBE PASS:",
+    '"attach_surface_gles2_diagnostic"',
+    "GLES2-only Probe · forced red",
     "active_profile=visual_confirmation_required",
     "GLES Profile Probe · red / green",
     "def _run_custom_shader_multipass_soak_test(self):",
