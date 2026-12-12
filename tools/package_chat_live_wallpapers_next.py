@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.0-static-image-import-build1"',
-    '__build_marker__ = "20261212-live-static-import-001"',
+    '__version__ = "0.6.1-static-picker-hook-build1"',
+    '__build_marker__ = "20261212-live-picker-hook-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -16,6 +16,9 @@ REQUIRED = (
     "class EngineAssetCacheClient(object):",
     "class MediaSourceCatalog(object):",
     "def open_media_picker",
+    "def _find_activity_result_method",
+    "class _MediaPickerResultHook(MethodHook):",
+    "self.hook_method(method, callback)",
     "def _import_source_worker",
     "def _decode_static_bitmap",
     "def compute_bitmap_sample_size",
