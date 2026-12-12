@@ -1313,6 +1313,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.assignment_store = None
         self.asset_client = None
         self.source_catalog = None
+        self._surface_hosts = {}
         self._source_picker_callback = None
         self._pending_assignment_target = None
         self._last_picker_result_signature = None
@@ -1940,42 +1941,109 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         try:
             if self.asset_client is not None:
                 if event == "resume":
-                    self._activate_chat_asset(dialog_id)
+                    self._activate_chat_asset(dialog_id, fragment)
                 elif event == "pause":
                     # Ignore a late pause if another fragment for this same dialog is active.
                     if state["active_dialog"] != dialog_id:
+                        self._release_chat_surface(dialog_id)
                         self.asset_client.release(dialog_id)
                 elif event == "destroy":
                     # Keep the runtime assignment while another fragment for this dialog survives.
                     if dialog_id not in self.chat_registry.fragments.values():
+                        self._release_chat_surface(dialog_id)
                         self.asset_client.remove(dialog_id)
         except Exception as error:
             self.log_exception("Asset Cache lifecycle " + event, error)
 
-    def _activate_chat_asset(self, dialog_id):
+    def _find_background_anchor(self, root):
+        """Find Telegram's own BackgroundView without replacing its chat layout."""
+        def walk(view, depth):
+            if view is None or depth > 4:
+                return None
+            try:
+                if "BackgroundView" in str(view.getClass().getName()):
+                    return view
+                count = int(view.getChildCount())
+            except Exception:
+                return None
+            for index in range(count):
+                found = walk(view.getChildAt(index), depth + 1)
+                if found is not None:
+                    return found
+            return None
+        return walk(root, 0)
+
+    def _ensure_chat_surface(self, fragment, dialog_id, asset_id):
+        if fragment is None or self._unloading:
+            return
+        fragment_key = self._fragment_key(fragment)
+        current = self._surface_hosts.get(int(dialog_id))
+        if current is not None and current.fragment_key == fragment_key:
+            current.set_asset(asset_id)
+            return
+        if current is not None:
+            current.close()
+        host = ChatWallpaperSurfaceHost(self, fragment, dialog_id, asset_id)
+        self._surface_hosts[int(dialog_id)] = host
+
+        def attach():
+            if self._unloading or self._surface_hosts.get(int(dialog_id)) is not host:
+                host.close()
+                return
+            try:
+                host.attach()
+            except Exception as error:
+                self.log_exception("GPU chat host attach failed", error)
+                if self._surface_hosts.get(int(dialog_id)) is host:
+                    self._surface_hosts.pop(int(dialog_id), None)
+                host.close()
+        run_on_ui_thread(attach)
+
+    def _release_chat_surface(self, dialog_id):
+        host = self._surface_hosts.pop(int(dialog_id), None)
+        if host is not None:
+            host.close()
+
+    def _active_fragment_for_dialog(self, dialog_id):
+        try:
+            fragment = get_last_fragment()
+            if (fragment is not None
+                    and str(fragment.getClass().getSimpleName()) == "ChatActivity"
+                    and self._dialog_id(fragment) == int(dialog_id)):
+                return fragment
+        except Exception:
+            pass
+        return None
+
+    def _activate_chat_asset(self, dialog_id, fragment=None):
+        dialog_id = int(dialog_id)
         if self.asset_client is None or self.assignment_store is None:
             return
         asset_id = self.assignment_store.resolve(dialog_id)
         if asset_id is None:
             self.asset_client.remove(dialog_id)
-            self.log("Asset cache: no wallpaper assigned for dialog=%d" % int(dialog_id))
+            self._release_chat_surface(dialog_id)
+            self.log("Asset cache: no wallpaper assigned for dialog=%d" % dialog_id)
             return
         source = self.source_catalog.get(asset_id) if self.source_catalog is not None else None
         if source is None:
             self.log("Asset cache source missing from MediaSourceCatalog: dialog=%d asset=%s" % (
-                int(dialog_id), str(asset_id)
+                dialog_id, str(asset_id)
             ))
             self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
             return
         try:
             source_path = self._absolute_source_path(source["relative_path"])
         except Exception as error:
             self.log_exception("media source path validation failed", error)
             self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
             return
         if not os.path.isfile(source_path):
             self.log("Media source file is missing: source=%s" % str(asset_id))
             self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
             return
         binding = self.asset_client.activate(dialog_id, asset_id)
         state_value = self.asset_client.state(dialog_id)
@@ -1988,7 +2056,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             state_value = self.asset_client.state(dialog_id)
             if not accepted:
                 self.log("Asset Cache rejected static image preload: dialog=%d source=%s" % (
-                    int(dialog_id), str(asset_id)
+                    dialog_id, str(asset_id)
                 ))
         state_name = EngineAssetCacheClient.STATE_NAMES.get(state_value, "unknown")
         if state_value == 3:
@@ -1997,7 +2065,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self.log("Asset Cache reports prepared but returned no Bitmap: source=%s" % str(asset_id))
             else:
                 self.log("Static image prepared in Engine Asset Cache: dialog=%d source=%s size=%dx%d" % (
-                    int(dialog_id), str(asset_id), int(bitmap.getWidth()), int(bitmap.getHeight())
+                    dialog_id, str(asset_id), int(bitmap.getWidth()), int(bitmap.getHeight())
                 ))
         elif state_value == 4:
             self.log("Static image preparation failed: source=%s reason=%s" % (
@@ -2005,17 +2073,21 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             ))
         else:
             self.log("Static image preparation state: dialog=%d source=%s state=%s" % (
-                int(dialog_id), str(asset_id), state_name
+                dialog_id, str(asset_id), state_name
             ))
         self.log(
             "Asset cache active: dialog=%d asset=%s state=%s generation=%d lease=%d" % (
-                int(dialog_id),
-                str(asset_id),
-                state_name,
-                binding["generation"],
-                binding["lease"],
+                dialog_id, str(asset_id), state_name,
+                binding["generation"], binding["lease"],
             )
         )
+        fragment = fragment or self._active_fragment_for_dialog(dialog_id)
+        if fragment is not None:
+            self._ensure_chat_surface(fragment, dialog_id, asset_id)
+        else:
+            host = self._surface_hosts.get(dialog_id)
+            if host is not None:
+                host.set_asset(asset_id)
 
 
     def _seed_current_chat(self):
@@ -2411,6 +2483,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         with self._import_lock:
             self._import_generation += 1
         self.chat_registry.clear()
+        for dialog_id in list(self._surface_hosts.keys()):
+            self._release_chat_surface(dialog_id)
+        self._surface_hosts.clear()
         if self.asset_client is not None:
             self.asset_client.close()
             self.asset_client = None
