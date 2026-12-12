@@ -272,7 +272,7 @@ def load_shutdown_method(source_path):
     if method is None:
         raise AssertionError("StressTestSession._shutdown_worker is missing")
     module = ast.Module(body=[method], type_ignores=[])
-    namespace = {}
+    namespace = {"Integer": int}
     exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
     return namespace["_shutdown_worker"]
 
