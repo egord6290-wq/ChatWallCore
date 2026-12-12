@@ -68,11 +68,13 @@ def main() -> None:
     assert summary_append_in_finally, "partial lifecycle results must be retained from finally"
     assert "session.lifecycle_soak_summaries" in source
     for token in (
-        "Lifecycle Soak run %d: %s",
+        "%s run %d: %s",
         "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d",
         "Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s",
         "Suite cleanup errors: %d | Elapsed: %.2fs",
         "Resource scope: StressTest-owned transient handles only",
+        '"%s run %d: %s" % (item["suite"], index, item["suite_status"])',
+        'str(item["suite"]) + " failure: " + str(item["failure_message"])',
     ):
         assert token in source, "quick summary output missing: " + token
     assert '"texture_ledger_balanced": texture_totals["created"] == texture_totals["deleted"]' in runner
