@@ -44,7 +44,8 @@ bool fail(WlcEglBackend* backend, char* error, uint32_t capacity,
 bool wlc_egl_backend_initialize(WlcEglBackend* backend,
                                 ANativeWindow* window,
                                 char* error,
-                                uint32_t error_capacity) {
+                                uint32_t error_capacity,
+                                int32_t requested_gles_version) {
     if (backend == nullptr || window == nullptr) {
         if (error != nullptr && error_capacity > 0) {
             std::snprintf(error, error_capacity, "EGL backend received a null window");
@@ -86,42 +87,63 @@ bool wlc_egl_backend_initialize(WlcEglBackend* backend,
         EGL_NONE
     };
 
-    EGLConfig config = nullptr;
-    EGLint config_count = 0;
-    const bool has_es3_config =
-        eglChooseConfig(backend->display, es3_attributes, &config, 1,
-                        &config_count) == EGL_TRUE && config_count > 0;
-
-    if (has_es3_config) {
-        const EGLint es3_context_attributes[] = {
-            EGL_CONTEXT_CLIENT_VERSION, 3,
-            EGL_NONE
-        };
-        backend->context = eglCreateContext(
-            backend->display, config, EGL_NO_CONTEXT, es3_context_attributes);
+    if (requested_gles_version != 0 && requested_gles_version != 2) {
+        return fail(backend, error, error_capacity,
+                    "Unsupported requested GLES client version");
     }
 
-    if (backend->context == EGL_NO_CONTEXT) {
-        // A failed ES3 probe must not leak its EGL error into the ES2 path.
-        while (eglGetError() != EGL_SUCCESS) {
-        }
-        config = nullptr;
-        config_count = 0;
+    EGLConfig config = nullptr;
+    EGLint config_count = 0;
+    const EGLint es2_context_attributes[] = {
+        EGL_CONTEXT_CLIENT_VERSION, 2,
+        EGL_NONE
+    };
+
+    if (requested_gles_version == 2) {
+        // Diagnostic-only path: select an ES2-capable config and create an
+        // ES2 context directly. Never silently fall back to ES3 here.
         if (eglChooseConfig(backend->display, es2_attributes, &config, 1,
                             &config_count) != EGL_TRUE || config_count == 0) {
             return fail(backend, error, error_capacity,
-                        "No compatible EGL config for ES2/ES3");
+                        "No compatible EGL config for forced ES2");
         }
-
-        const EGLint es2_context_attributes[] = {
-            EGL_CONTEXT_CLIENT_VERSION, 2,
-            EGL_NONE
-        };
         backend->context = eglCreateContext(
             backend->display, config, EGL_NO_CONTEXT, es2_context_attributes);
         if (backend->context == EGL_NO_CONTEXT) {
             return fail(backend, error, error_capacity,
-                        "eglCreateContext failed for ES2");
+                        "eglCreateContext failed for forced ES2");
+        }
+    } else {
+        const bool has_es3_config =
+            eglChooseConfig(backend->display, es3_attributes, &config, 1,
+                            &config_count) == EGL_TRUE && config_count > 0;
+
+        if (has_es3_config) {
+            const EGLint es3_context_attributes[] = {
+                EGL_CONTEXT_CLIENT_VERSION, 3,
+                EGL_NONE
+            };
+            backend->context = eglCreateContext(
+                backend->display, config, EGL_NO_CONTEXT, es3_context_attributes);
+        }
+
+        if (backend->context == EGL_NO_CONTEXT) {
+            // A failed ES3 probe must not leak its EGL error into the ES2 path.
+            while (eglGetError() != EGL_SUCCESS) {
+            }
+            config = nullptr;
+            config_count = 0;
+            if (eglChooseConfig(backend->display, es2_attributes, &config, 1,
+                                &config_count) != EGL_TRUE || config_count == 0) {
+                return fail(backend, error, error_capacity,
+                            "No compatible EGL config for ES2/ES3");
+            }
+            backend->context = eglCreateContext(
+                backend->display, config, EGL_NO_CONTEXT, es2_context_attributes);
+            if (backend->context == EGL_NO_CONTEXT) {
+                return fail(backend, error, error_capacity,
+                            "eglCreateContext failed for ES2");
+            }
         }
     }
 
