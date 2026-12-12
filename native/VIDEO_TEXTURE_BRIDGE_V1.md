@@ -42,7 +42,7 @@ The source-backed playback path currently presents the converted RGBA target wit
 ## Resource bounds
 
 - Each renderer session permits at most two live video sources. The limit bounds concurrent decoder surfaces and GPU render targets; source creation fails cleanly when the limit is reached.
-- Each RGBA output target is limited to 4096 px per dimension and 64 MiB. The Consumer should size the output for the active presentation viewport rather than blindly allocating at the encoded video's maximum resolution.
+- Each RGBA output target is limited to 4096 px per dimension and 64 MiB, and its allocation is still charged against the Engine's shared GPU budget. The Consumer should size the output for the active presentation viewport rather than blindly allocating at the encoded video's maximum resolution.
 - A VideoEngine session owns the source after `createSessionFromSource`. Releasing/destroying that session also releases its SurfaceTexture, external OES object and RGBA output target. A source not transferred to a VideoEngine session must be explicitly deleted through `video_api.deleteSource`.
 
 ## Synchronization and backpressure
