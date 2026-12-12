@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 group = 'com.chatwallcore'
-version = '0.28.2-video-texture-bridge-build1'
+version = '0.28.3-video-texture-bridge-build2'
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
