@@ -39,15 +39,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001
+          name: ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin
-            build/plugin/ChatLiveWallpapersNext-0.5.0-engine-asset-cache-build1-20261212-live-asset-pipeline-001.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin
+            build/plugin/ChatLiveWallpapersNext-0.5.1-engine-asset-cache-build2-20261212-live-asset-pipeline-002.plugin.sha256
           if-no-files-found: error
           retention-days: 30
