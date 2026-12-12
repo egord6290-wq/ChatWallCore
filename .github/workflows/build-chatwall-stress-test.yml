@@ -2,7 +2,7 @@ name: Build ChatWall Stress Test
 
 on:
   push:
-    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1, plugin/chatwall-stress-test-egl-recovery-v1 ]
+    branches: [ plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1, plugin/chatwall-stress-test-egl-recovery-v1, plugin/chatwall-stress-test-egl-context-recreate-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
@@ -10,15 +10,38 @@ on:
       - 'tools/test_chatwall_stress_soak.py'
       - 'tools/test_chatwall_stress_lifecycle.py'
       - 'tools/test_chatwall_stress_egl_recovery.py'
+      - 'tools/test_chatwall_stress_egl_context_recreate.py'
+      - 'tools/test_chatwall_stress_egl_recovery_guard.py'
+      - 'tools/test_chatwall_stress_egl_recovery_guard.py'
+      - 'tools/test_chatwall_stress_lifecycle_texture_soak.py'
+      - 'tools/test_chatwall_stress_egl_runtime_bridge.py'
+      - 'tools/test_chatwall_stress_egl_recovery_host.py'
+      - 'tools/test_chatwall_stress_log_ui.py'
+      - 'plugin/chatwall_engine.py'
+      - 'src/main/java/com/chatwallcore/ChatWallCore.java'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - 'native/src/main/cpp/native_graphics_jni.cpp'
+      - 'native/src/main/cpp/native_graphics_android.cpp'
+      - 'native/src/main/cpp/native_graphics.cpp'
+      - 'tools/test_chatwall_stress_egl_runtime_bridge.py'
+      - 'plugin/chatwall_engine.py'
+      - 'src/main/java/com/chatwallcore/ChatWallCore.java'
+      - 'src/main/java/com/chatwallcore/NativeGraphics.java'
+      - 'native/src/main/cpp/native_graphics_jni.cpp'
+      - 'native/src/main/cpp/native_graphics_android.cpp'
+      - 'native/src/main/cpp/native_graphics.cpp'
       - '.github/workflows/build-chatwall-stress-test.yml'
   pull_request:
-    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1 ]
+    branches: [ plugin/chatwall-stress-test-design-v1, plugin/chatwall-stress-test-runtime-v1, plugin/chatwall-stress-test-surface-recreation-v1, plugin/chatwall-stress-test-effects-v1, plugin/chatwall-stress-test-multiconsumer-v1, plugin/chatwall-stress-test-soak-v1, plugin/chatwall-stress-test-lifecycle-v1, plugin/chatwall-stress-test-lifecycle-soak-v1, plugin/chatwall-stress-test-egl-recovery-v1 ]
     paths:
       - 'plugin/chatwall_stress_test.py'
       - 'tools/package_chatwall_stress_test.py'
       - 'tools/test_chatwall_stress_soak.py'
       - 'tools/test_chatwall_stress_lifecycle.py'
       - 'tools/test_chatwall_stress_egl_recovery.py'
+      - 'tools/test_chatwall_stress_egl_context_recreate.py'
+      - 'tools/test_chatwall_stress_lifecycle_texture_soak.py'
+      - 'tools/test_chatwall_stress_log_ui.py'
       - '.github/workflows/build-chatwall-stress-test.yml'
   workflow_dispatch:
 
@@ -42,22 +65,64 @@ jobs:
         run: python3 tools/test_chatwall_stress_lifecycle.py --source plugin/chatwall_stress_test.py
       - name: Verify EGL session-loss recovery probe guards
         run: python3 tools/test_chatwall_stress_egl_recovery.py --source plugin/chatwall_stress_test.py
+      - name: Verify real-driver EGL context recreation guards
+        run: python3 tools/test_chatwall_stress_egl_context_recreate.py --source plugin/chatwall_stress_test.py
+      - name: Verify repeated healthy-session EGL recovery guard
+        run: python3 tools/test_chatwall_stress_egl_recovery_guard.py --source plugin/chatwall_stress_test.py
+      - name: Verify combined lifecycle, texture soak and quick summary
+        run: python3 tools/test_chatwall_stress_lifecycle_texture_soak.py --source plugin/chatwall_stress_test.py
+      - name: Execute production EGL recovery orchestration with deterministic host API
+        run: python3 tools/test_chatwall_stress_egl_recovery_host.py --source plugin/chatwall_stress_test.py
+      - name: Verify bounded diagnostic log UI refresh
+        run: python3 tools/test_chatwall_stress_log_ui.py --source plugin/chatwall_stress_test.py
+      - name: Verify EGL recovery Runtime API bridge contract
+        run: python3 tools/test_chatwall_stress_egl_runtime_bridge.py --stress-source plugin/chatwall_stress_test.py --engine-source plugin/chatwall_engine.py --core-java src/main/java/com/chatwallcore/ChatWallCore.java --graphics-java src/main/java/com/chatwallcore/NativeGraphics.java --jni-source native/src/main/cpp/native_graphics_jni.cpp --android-source native/src/main/cpp/native_graphics_android.cpp --native-source native/src/main/cpp/native_graphics.cpp
       - name: Package standalone Stress Test plugin
         run: |
           set -euo pipefail
           mkdir -p build/plugin
           python3 tools/package_chatwall_stress_test.py \
             --source plugin/chatwall_stress_test.py \
-            --output build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin
-          python3 -m py_compile build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin
+            --output build/plugin/ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin
+          python3 -m py_compile build/plugin/ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin
           python3 - <<'PY'
           from pathlib import Path
-          plugin = Path("build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin").read_text(encoding="utf-8")
+          plugin = Path("build/plugin/ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_stress_test"' in plugin
-          assert '__build_marker__ = "20261211-stress-egl-recovery-probe-003"' in plugin
+          assert '__version__ = "0.8.5-recovery-event-trace-build1"' in plugin
+          assert '__build_marker__ = "20261212-stress-recovery-event-trace-001"' in plugin
           assert 'def request_multiconsumer_stress(self):' in plugin
           assert 'def request_egl_recovery_stress(self):' in plugin
+          assert 'def request_egl_recovery_extended_stress(self):' in plugin
+          assert '_EGL_RECOVERY_EXTENDED_PROBES = 600' in plugin
+          assert '_LOG_VIEW_REFRESH_INTERVAL_SECONDS = 2.0' in plugin
+          assert 'def _refresh_log_view(self, force=False):' in plugin
+          assert 'self._log_view_refresh_pending = False' in plugin
+          assert 'self._refresh_log_view(force=True)' in plugin
+          assert 'self.egl_recovery_events = []' in plugin
+          assert 'Recovery cleanup: %s | detach_confirmed=%s' in plugin
+          assert 'stage=visual_verification' in plugin
+          assert 'EGL Recovery Extended · 10 мин' in plugin
+          assert 'def request_egl_context_recreate(self):' in plugin
+          assert 'def _run_egl_context_recreate(self):' in plugin
+          assert 'def _run_egl_recovery_api_guard(self, iterations=_EGL_RECOVERY_API_GUARD_ITERATIONS):' in plugin
+          assert 'EGL_RECOVERY_API_GUARD' in plugin
+          assert '_EGL_CONTEXT_RECREATE_CYCLES = 3' in plugin
+          assert '_EGL_RECOVERY_API_GUARD_ITERATIONS = 12' in plugin
+          assert 'EGL Context Recreate · 3 цикла' in plugin
+          assert 'visual_retry_count=2' in plugin
+          assert 'expected_grid' in plugin and 'observed_grid' in plugin
+          assert 'CONTEXT_RECREATE completed' in plugin
           assert 'def _recover_egl_session(self, recovery_index, state):' in plugin
+          assert 'EGL_RECOVERY_SUMMARY profile=%s suite=%s checks=%d/%d' in plugin
+          assert 'Failures: %d' in plugin
+          assert 'def _copy_summary(self, context):' in plugin
+          assert 'Краткая сводка' in plugin
+          assert 'QUICK SUMMARY' in plugin
+          assert 'EGL Context Recreate run %d: %s' in plugin
+          assert 'Recovery API guard: %d/%d | %s' in plugin
+          assert 'Renderer/EGL recreation: %d/%d | Elapsed: %.2fs' in plugin
+          assert 'duplicate tap debounce (3-second post-run cooldown)' in plugin
           assert 'No EGL_CONTEXT_LOST event was observed' in plugin
           assert 'def request_soak_stress(self):' in plugin
           assert 'def _run_soak_stress(self):' in plugin
@@ -100,12 +165,23 @@ jobs:
           assert '_LIFECYCLE_SOAK_INTERVAL_SECONDS = 1.0' in plugin
           assert '_LIFECYCLE_SOAK_MAX_DURATION_SECONDS = 180' in plugin
           assert 'def request_lifecycle_soak(self):' in plugin
-          assert 'def _run_lifecycle_soak(self):' in plugin
+          assert 'def _run_lifecycle_soak(self, with_texture_stress=False):' in plugin
+          assert 'def request_lifecycle_texture_soak(self):' in plugin
+          assert 'Lifecycle + Texture Soak · 12 раундов' in plugin
+          assert "self.lifecycle_soak_summaries = []" in plugin
+          assert "self.lifecycle_soak_summaries.append({" in plugin
+          assert '"%s run %d: %s" % (item["suite"], index, item["suite_status"])' in plugin
+          assert "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d" in plugin
+          assert "Textures: created=%d uploads=%d draws=%d deleted=%d | Ledger: %s" in plugin
+          assert "Suite cleanup errors: %d | Elapsed: %.2fs" in plugin
+          assert "Resource scope: StressTest-owned transient handles only" in plugin
+          assert "Lifecycle + Texture Soak texture ledger:" in plugin
+          assert 'transient ownership returned to zero' in plugin
           assert 'Lifecycle Soak · 12 раундов / 180с лимит' in plugin
           assert 'completed_renderer_restarts' in plugin
           assert 'renderer recreation cycle' in plugin
           assert "def request_texture_stress(self):" in plugin
-          assert "def _run_texture_stress(self):" in plugin
+          assert "def _run_texture_stress(self, nested=False):" in plugin
           assert "report_finalized" in plugin
           assert "Run report finalized." in plugin
           assert "CHATWALL DEX BEGIN" not in plugin
@@ -115,12 +191,12 @@ jobs:
           assert "GLES20." not in plugin and "GLES30." not in plugin
           print("Stress Test package is standalone and retains its full logging/cleanup surface.")
           PY
-          (cd build/plugin && sha256sum ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin > ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin > ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003
+          name: ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001
           path: |
-            build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin
-            build/plugin/ChatWallStressTest-0.7.0-egl-recovery-probe-build3-20261211-stress-egl-recovery-probe-003.plugin.sha256
+            build/plugin/ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin
+            build/plugin/ChatWallStressTest-0.8.5-recovery-event-trace-build1-20261212-stress-recovery-event-trace-001.plugin.sha256
           if-no-files-found: error
           retention-days: 30
