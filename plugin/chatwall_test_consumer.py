@@ -112,7 +112,7 @@ class ConsumerSession(object):
         self.texture_callbacks = _TextureCallbacks(self)
         self.dismiss_callback = _DialogDismiss(self)
         self.click_callbacks = []
-        self.log("Renderer created; renderer_id=%d; Engine=%s" %
+        self.log("Renderer created; renderer_id=%d; Native Core=%s" %
                  (self.renderer_id, self.native_core_version))
 
     def log(self, message):
