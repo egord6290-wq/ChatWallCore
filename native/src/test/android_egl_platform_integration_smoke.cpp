@@ -174,6 +174,7 @@ EGLBoolean eglTerminate(EGLDisplay) {
 }
 EGLBoolean eglQueryContext(EGLDisplay, EGLContext context, EGLint attribute, EGLint* value) {
     record("egl_query_context");
+    if (attribute == 0x30FB /* EGL_CONTEXT_MINOR_VERSION_KHR */) { *value = 0; return EGL_TRUE; }
     if (attribute != EGL_CONTEXT_CLIENT_VERSION) { g->error = EGL_BAD_ATTRIBUTE; return EGL_FALSE; }
     *value = context == reinterpret_cast<EGLContext>(static_cast<uintptr_t>(4)) ? 2 : 3;
     return EGL_TRUE;
@@ -229,6 +230,7 @@ int main() {
     CHECK(std::string(diagnostics).find("EGL_CONTEXT_CLIENT_VERSION=3") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_VENDOR=Mock EGL Vendor") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_CONFIG_ID=7(ok)") != std::string::npos);
+    CHECK(std::string(diagnostics).find("EGL_CONTEXT_MINOR_VERSION_KHR=0") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_CURRENT_CONTEXT_MATCH=true") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_DRAW_SURFACE_MATCH=true") != std::string::npos);
     CHECK(indexOf("egl_query_context") < indexOf("renderer_factory"));
