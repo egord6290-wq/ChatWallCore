@@ -43,8 +43,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.3-resource-pool-soak-visual-status-fix1"
-__build_marker__ = "20261212-resource-pool-soak-ui-fix1"
+__version__ = "0.44.4-resource-pool-soak-status-selftest-build1"
+__build_marker__ = "20261212-resource-pool-soak-status-selftest-001"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -849,6 +849,11 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_surface_test(False, pool_soak=True),
             ),
             Text(
+                text="Проверка панели статусов (PASS/FAIL/Отмена)",
+                icon="msg_info",
+                on_click=lambda _: self._open_diagnostic_status_ui_test(),
+            ),
+            Text(
                 text="Просмотр диагностических логов",
                 icon="msg_info",
                 on_click=lambda _: self._open_logs_from_settings(),
@@ -906,6 +911,107 @@ class ChatWallEngineDiagnostics(object):
             run_on_ui_thread(update)
         except Exception:
             pass
+
+    def _open_diagnostic_status_ui_test(self):
+        with self._lock:
+            current_dialog = self._dialog
+        if current_dialog is not None:
+            try:
+                if current_dialog.isShowing():
+                    self.log("UI status self-test skipped: another diagnostic window is already open.")
+                    return
+            except Exception:
+                pass
+
+        def show_dialog():
+            try:
+                fragment = get_last_fragment()
+                if fragment is None:
+                    raise RuntimeError("No active fragment to host status UI self-test")
+                context = fragment.getContext()
+                plugin = self
+                dialog = Dialog(context)
+                root = LinearLayout(context)
+                root.setOrientation(1)
+                root.setPadding(20, 16, 20, 16)
+
+                status_view = TextView(context)
+                status_view.setText(String("DIAGNOSTIC STATUS PANEL\\nВыберите состояние ниже"))
+                status_view.setTextSize(15)
+                status_view.setTextColor(-1)
+                status_view.setGravity(Gravity.CENTER)
+                status_view.setPadding(20, 24, 20, 24)
+                status_view.setBackgroundColor(-652531917)
+                root.addView(status_view, LinearLayout.LayoutParams(-1, -2))
+
+                hint = TextView(context)
+                hint.setText(String("Это только проверка отображения UI. EGL и Resource Target Pool не запускаются."))
+                hint.setTextSize(13)
+                hint.setPadding(8, 12, 8, 12)
+                root.addView(hint, LinearLayout.LayoutParams(-1, -2))
+
+                states = (
+                    ("Показать PASS", "DIAGNOSTIC STATUS PANEL\\nPASS\\nУспешное состояние", "success"),
+                    ("Показать FAIL", "DIAGNOSTIC STATUS PANEL\\nFAIL\\nТестовая ошибка отображения", "error"),
+                    ("Показать ОТМЕНА", "DIAGNOSTIC STATUS PANEL\\nОТМЕНЕНО\\nТестовая отмена", "cancelled"),
+                )
+                listeners = []
+                for label, message, state in states:
+                    button = Button(context)
+                    button.setText(String(label))
+                    button.setAllCaps(False)
+
+                    class StatusStateClickListener(dynamic_proxy(View.OnClickListener)):
+                        def __init__(self, state_message, state_name):
+                            self.state_message = state_message
+                            self.state_name = state_name
+
+                        def onClick(self, clicked_view):
+                            plugin._update_diagnostic_overlay(self.state_message, self.state_name)
+
+                    listener = StatusStateClickListener(message, state)
+                    listeners.append(listener)
+                    button.setOnClickListener(listener)
+                    root.addView(button, LinearLayout.LayoutParams(-1, -2))
+
+                close_button = Button(context)
+                close_button.setText(String("Закрыть"))
+                close_button.setAllCaps(False)
+
+                class CloseStatusTestClickListener(dynamic_proxy(View.OnClickListener)):
+                    def onClick(self, clicked_view):
+                        try:
+                            dialog.dismiss()
+                        except Exception:
+                            pass
+
+                close_listener = CloseStatusTestClickListener()
+                close_button.setOnClickListener(close_listener)
+                root.addView(close_button, LinearLayout.LayoutParams(-1, -2))
+
+                class StatusTestDismissListener(dynamic_proxy(DialogInterface.OnDismissListener)):
+                    def onDismiss(self, dismissed_dialog):
+                        plugin._on_diagnostic_dialog_dismissed(dismissed_dialog)
+
+                dismiss_listener = StatusTestDismissListener()
+                dialog.setOnDismissListener(dismiss_listener)
+                dialog.setCancelable(True)
+                dialog.setCanceledOnTouchOutside(False)
+                dialog.setContentView(root)
+                self._diagnostic_status_view = status_view
+                self._dialog = dialog
+                self._dismiss_listener = dismiss_listener
+                self._status_test_click_listeners = listeners + [close_listener]
+                dialog.show()
+                window = dialog.getWindow()
+                if window is not None:
+                    window.setLayout(-1, -2)
+                self.log("UI status self-test opened: PASS/FAIL/CANCELLED states; EGL and ResourceManager untouched.")
+            except Exception as exception:
+                self.log_exception("Diagnostic status UI self-test failed", exception)
+
+        from android_utils import run_on_ui_thread
+        run_on_ui_thread(show_dialog)
 
     def _open_surface_test(self, extended=False, pool_soak=False):
         self._extended_diagnostics = bool(extended)
