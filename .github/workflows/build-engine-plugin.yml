@@ -98,26 +98,26 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
           grep -q '0.28.0-custom-shader-runtime-api-build2' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin'
-          grep -q '0.44.2-resource-pool-soak-visual-status-build1' "$PLUGIN"
-          grep -q '20261212-resource-pool-soak-ui-001' "$PLUGIN"
+          PLUGIN='build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin'
+          grep -q '0.44.3-resource-pool-soak-visual-status-fix1' "$PLUGIN"
+          grep -q '20261212-resource-pool-soak-ui-fix1' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin > ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin > ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001
+          name: ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1
           path: |
-            build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin
-            build/plugin/ChatWallEngine-0.44.2-resource-pool-soak-visual-status-build1-20261212-resource-pool-soak-ui-001.plugin.sha256
+            build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin
+            build/plugin/ChatWallEngine-0.44.3-resource-pool-soak-visual-status-fix1-20261212-resource-pool-soak-ui-fix1.plugin.sha256
           if-no-files-found: error
           retention-days: 30
