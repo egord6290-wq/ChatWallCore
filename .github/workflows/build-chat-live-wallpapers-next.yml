@@ -39,7 +39,7 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.6.4-chat-action-menu-build1-20261212-chat-action-menu-001.plugin
+            --output build/plugin/ChatLiveWallpapersNext-0.6.5-picker-dedupe-ui-build1-20261213-picker-dedupe-legacy-ui-001.plugin
           python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.4-chat-action-menu-build1-20261212-chat-action-menu-001.plugin
           sha256sum build/plugin/ChatLiveWallpapersNext-0.6.4-chat-action-menu-build1-20261212-chat-action-menu-001.plugin \
             > build/plugin/ChatLiveWallpapersNext-0.6.4-chat-action-menu-build1-20261212-chat-action-menu-001.plugin.sha256
