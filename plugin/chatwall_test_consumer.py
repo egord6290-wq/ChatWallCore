@@ -54,7 +54,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
         self.session.on_surface_size_changed(width, height)
 
     def onSurfaceTextureDestroyed(self, surface_texture):
-        return self.session.on_surface_destroyed()
+        return self.session.on_surface_destroyed(surface_texture)
 
     def onSurfaceTextureUpdated(self, surface_texture):
         pass
