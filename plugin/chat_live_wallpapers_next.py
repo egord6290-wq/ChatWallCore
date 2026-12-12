@@ -1263,8 +1263,51 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.asset_client.remove(dialog_id)
             self.log("Asset cache: no wallpaper assigned for dialog=%d" % int(dialog_id))
             return
+        source = self.source_catalog.get(asset_id) if self.source_catalog is not None else None
+        if source is None:
+            self.log("Asset cache source missing from MediaSourceCatalog: dialog=%d asset=%s" % (
+                int(dialog_id), str(asset_id)
+            ))
+            self.asset_client.remove(dialog_id)
+            return
+        try:
+            source_path = self._absolute_source_path(source["relative_path"])
+        except Exception as error:
+            self.log_exception("media source path validation failed", error)
+            return
+        if not os.path.isfile(source_path):
+            self.log("Media source file is missing: source=%s" % str(asset_id))
+            return
         binding = self.asset_client.activate(dialog_id, asset_id)
-        state_name = self.asset_client.state_name(dialog_id)
+        state_value = self.asset_client.state(dialog_id)
+        if state_value == 0:
+            decoder = self._create_bitmap_decoder(dialog_id, asset_id, source_path)
+            accepted = self.asset_client.preload(
+                dialog_id, asset_id, decoder,
+                EngineAssetCacheClient.PRIORITY_IMMEDIATE,
+            )
+            state_value = self.asset_client.state(dialog_id)
+            if not accepted:
+                self.log("Asset Cache rejected static image preload: dialog=%d source=%s" % (
+                    int(dialog_id), str(asset_id)
+                ))
+        state_name = EngineAssetCacheClient.STATE_NAMES.get(state_value, "unknown")
+        if state_value == 3:
+            bitmap = self.asset_client.get(dialog_id)
+            if bitmap is None:
+                self.log("Asset Cache reports prepared but returned no Bitmap: source=%s" % str(asset_id))
+            else:
+                self.log("Static image prepared in Engine Asset Cache: dialog=%d source=%s size=%dx%d" % (
+                    int(dialog_id), str(asset_id), int(bitmap.getWidth()), int(bitmap.getHeight())
+                ))
+        elif state_value == 4:
+            self.log("Static image preparation failed: source=%s reason=%s" % (
+                str(asset_id), str(self.asset_client.failure(dialog_id))
+            ))
+        else:
+            self.log("Static image preparation state: dialog=%d source=%s state=%s" % (
+                int(dialog_id), str(asset_id), state_name
+            ))
         self.log(
             "Asset cache active: dialog=%d asset=%s state=%s generation=%d lease=%d" % (
                 int(dialog_id),
@@ -1290,6 +1333,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def set_global_assignment(self, asset_id):
         if self.assignment_store is None:
             raise RuntimeError("AssignmentStore is not initialized")
+        if asset_id is not None and (self.source_catalog is None or self.source_catalog.get(asset_id) is None):
+            raise ValueError("Global assignment must reference an imported MediaSourceCatalog entry")
         self.assignment_store.set_global(asset_id)
         self.log("Assignment changed: global=%s" % (str(asset_id) if asset_id else "none"))
         active_dialog = self.chat_registry.snapshot()["active_dialog"]
@@ -1299,6 +1344,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def set_chat_assignment(self, dialog_id, asset_id):
         if self.assignment_store is None:
             raise RuntimeError("AssignmentStore is not initialized")
+        if self.source_catalog is None or self.source_catalog.get(asset_id) is None:
+            raise ValueError("Chat assignment must reference an imported MediaSourceCatalog entry")
         self.assignment_store.set_chat(dialog_id, asset_id)
         self.log("Assignment changed: dialog=%d asset=%s" % (int(dialog_id), asset_id))
         if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
@@ -1311,6 +1358,69 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.log("Assignment override cleared: dialog=%d" % int(dialog_id))
         if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
             self._activate_chat_asset(dialog_id)
+
+    def _media_settings_rows(self):
+        sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
+        rows = [
+            Header(text="Медиатека"),
+            Text(
+                text="Импортировать статическое изображение (PNG/JPEG)",
+                subtext="Файл копируется в приватное хранилище приложения; лимит исходника 64 MiB.",
+                on_click=lambda *args: self.open_media_picker(),
+            ),
+            Text(
+                text="Проверить подготовку активного изображения",
+                subtext="Запросить состояние Engine Asset Cache для текущего чата.",
+                on_click=lambda *args: self._refresh_active_asset(),
+            ),
+        ]
+        for source in sources:
+            rows.append(Text(
+                text=source["display_name"],
+                subtext="%s · %dx%d · %d bytes · %s" % (
+                    source["mime_type"], source["width"], source["height"],
+                    source["size_bytes"], source["source_id"][:8]
+                ),
+            ))
+            source_id = source["source_id"]
+            rows.append(Text(
+                text="Назначить глобально",
+                on_click=lambda *args, sid=source_id: self.set_global_assignment(sid),
+            ))
+            rows.append(Text(
+                text="Назначить активному чату",
+                on_click=lambda *args, sid=source_id: self._assign_source_to_active_chat(sid),
+            ))
+            rows.append(Text(
+                text="Удалить источник",
+                on_click=lambda *args, sid=source_id: self._remove_media_source(sid),
+            ))
+        if not sources:
+            rows.append(Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
+        rows.append(Text(
+            text="Сбросить глобальное назначение",
+            on_click=lambda *args: self.set_global_assignment(None),
+        ))
+        rows.append(Text(
+            text="Сбросить назначение активного чата",
+            on_click=lambda *args: self._clear_active_chat_assignment(),
+        ))
+        return rows
+
+    def _refresh_active_asset(self):
+        dialog_id = self.chat_registry.snapshot()["active_dialog"]
+        if dialog_id is None:
+            self.log("Asset Cache refresh skipped: no active chat.")
+            return
+        self._activate_chat_asset(dialog_id)
+
+    def _clear_active_chat_assignment(self):
+        dialog_id = self.chat_registry.snapshot()["active_dialog"]
+        if dialog_id is None:
+            self.log("Cannot clear chat assignment: no active chat.")
+            return False
+        self.clear_chat_assignment(dialog_id)
+        return True
 
     def create_settings(self):
         state = self.chat_registry.snapshot()
@@ -1361,6 +1471,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     )
                 ),
             ),
+        ] + self._media_settings_rows() + [
             Divider(),
             Header(text="Диагностика и логи"),
             Text(
@@ -1380,22 +1491,26 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Text(text="Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Этап 3: идентификация и хранение назначений",
+                text="Этап 4: импорт статических изображений и CPU-подготовка",
                 subtext=(
-                    "Постоянные dialog_id и хранилище глобальных/индивидуальных назначений готовы. "
-                    "Выбор медиа, декодирование и графические слои будут подключены следующими этапами."
+                    "PNG/JPEG импортируются в приватное хранилище; bounded Bitmap decode выполняется через Engine Asset Cache. "
+                    "GPU upload, renderer и показ обоев остаются следующими этапами."
                 ),
             ),
         ]
 
     def on_plugin_unload(self):
         self._unloading = True
+        with self._import_lock:
+            self._import_generation += 1
         self.chat_registry.clear()
         if self.asset_client is not None:
             self.asset_client.close()
             self.asset_client = None
         self.engine_runtime = None
         self.assignment_store = None
+        self.source_catalog = None
+        self._picker_hooked_classes.clear()
         self.ctx = None
         self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 
