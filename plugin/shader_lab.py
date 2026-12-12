@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build39"
-__build_marker__ = "20261213-shader-lab-textureview-layout-slot-001"
+__version__ = "0.3.0-custom-shader-build40"
+__build_marker__ = "20261213-shader-lab-dialog-textureview-combined-stress-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4555,6 +4555,166 @@ class ChatWallShaderLabPlugin(BasePlugin):
             with self._session_stress_lock:
                 self._session_stress_running = False
 
+    def run_dialog_textureview_lifecycle_stress_test(self):
+        with self._session_stress_lock:
+            if self._session_stress_running:
+                self.log("Dialog + TextureView Lifecycle Stress already running")
+                return
+            self._session_stress_running = True
+            self._session_stress_cancel.clear()
+        self.log("Dialog + TextureView Lifecycle Stress started: dialogs=3 textureview_cycles_per_dialog=3")
+        threading.Thread(target=self._run_dialog_textureview_lifecycle_stress_worker,
+                         name="ShaderLabDialogTextureViewStress", daemon=True).start()
+
+    def _run_dialog_textureview_lifecycle_stress_worker(self):
+        dialog_cycles = 3
+        textureview_cycles_per_dialog = 3
+        completed_dialogs = 0
+        completed_textureview_cycles = 0
+        completed = False
+        cleanup_ok = True
+        try:
+            active = self.session
+            if active is not None:
+                self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                if not active.shutdown_complete.wait(20.0):
+                    raise RuntimeError("Existing Shader Lab session did not shut down before combined stress")
+                active.worker.join(10.0)
+                if active.worker.is_alive() or active.renderer_id != 0:
+                    raise RuntimeError("Existing Shader Lab renderer did not stop before combined stress")
+                self._session_stress_ui_call(
+                    lambda: setattr(self, "session", None) if self.session is active else None)
+
+            for dialog_cycle in range(1, dialog_cycles + 1):
+                if self._session_stress_cancel.is_set():
+                    raise RuntimeError("Dialog + TextureView Lifecycle Stress cancelled")
+                self._session_stress_ui_call(self.open_lab)
+                deadline = time.time() + 15.0
+                session = None
+                while time.time() < deadline:
+                    session = self.session
+                    if session is not None:
+                        break
+                    if self._session_stress_cancel.is_set():
+                        raise RuntimeError("Dialog + TextureView Lifecycle Stress cancelled while opening dialog")
+                    time.sleep(0.05)
+                if session is None:
+                    raise RuntimeError("Shader Lab dialog did not create a session")
+                if not session.surface_ready.wait(20.0):
+                    raise RuntimeError("Shader Lab Surface did not present its initial frame")
+                if session.renderer_id <= 0 or session.session_id <= 0 or session.texture_id <= 0:
+                    raise RuntimeError("Dialog cycle opened without live renderer/Surface/texture")
+
+                initial_renderer_id = int(session.renderer_id)
+                destroy_before = int(session.surface_destroy_callback_count)
+                available_before = int(session.surface_available_callback_count)
+                executions_before = int(session.custom_shader_execution_count)
+                shader_ready = threading.Event()
+                shader_errors = []
+
+                def activate_shader():
+                    try:
+                        session.custom_shader_amount = 0.65
+                        session.effect = "custom_shader"
+                        if not session._register_custom_shader_worker():
+                            raise RuntimeError("Custom GLSL registration failed before TextureView recovery")
+                        session._render()
+                        if session.custom_shader_id <= 0 or session.custom_shader_target_id <= 0:
+                            raise RuntimeError("Active custom shader resources were not created")
+                    except Exception as error:
+                        shader_errors.append(error)
+                    finally:
+                        shader_ready.set()
+
+                session.enqueue(activate_shader)
+                if not shader_ready.wait(12.0):
+                    raise RuntimeError("Active custom shader setup timed out")
+                if shader_errors:
+                    raise shader_errors[0]
+                self.log("COMBINED LIFECYCLE SHADER BASELINE PASS: dialog=%d/%d renderer_id=%d shader_id=%d revision=%d amount=0.65" %
+                         (dialog_cycle, dialog_cycles, initial_renderer_id,
+                          session.custom_shader_id, session.custom_shader_revision))
+
+                session.run_texture_view_destroy_recreate_test()
+                deadline = time.time() + 180.0
+                while session.texture_benchmark_running and time.time() < deadline:
+                    if self._session_stress_cancel.is_set():
+                        raise RuntimeError("Dialog + TextureView Lifecycle Stress cancelled during TextureView cycles")
+                    time.sleep(0.05)
+                if session.texture_benchmark_running:
+                    raise RuntimeError("TextureView destroy/recreate subtest timed out")
+
+                destroyed = int(session.surface_destroy_callback_count) - destroy_before
+                available = int(session.surface_available_callback_count) - available_before
+                if destroyed != textureview_cycles_per_dialog:
+                    raise RuntimeError("Dialog %d completed %d/%d TextureView destroy callbacks" %
+                                       (dialog_cycle, destroyed, textureview_cycles_per_dialog))
+                if available < textureview_cycles_per_dialog:
+                    raise RuntimeError("Dialog %d did not recreate all TextureViews: available_callbacks=%d" %
+                                       (dialog_cycle, available))
+                if (session.renderer_id != initial_renderer_id or session.session_id <= 0
+                        or session.texture_id <= 0 or not session.surface_ready.is_set()):
+                    raise RuntimeError("Dialog %d did not finish with a live restored Engine Surface" % dialog_cycle)
+                if (session.custom_shader_id <= 0 or session.custom_shader_target_id <= 0
+                        or session.custom_shader_execution_count <= executions_before
+                        or abs(float(session.custom_shader_last_executed_amount) - 0.65) > 0.0001):
+                    raise RuntimeError("Dialog %d did not restore and execute the active custom shader" % dialog_cycle)
+
+                completed_textureview_cycles += destroyed
+                self.log("COMBINED TEXTUREVIEW RECOVERY PASS: dialog=%d/%d destroy_recreate_cycles=%d available_callbacks=%d renderer_stable=true active_shader_restored=true amount=0.65" %
+                         (dialog_cycle, dialog_cycles, destroyed, available))
+
+                self._session_stress_ui_call(lambda: session.dialog.dismiss())
+                if not session.shutdown_complete.wait(20.0):
+                    raise RuntimeError("Dialog %d renderer shutdown timed out" % dialog_cycle)
+                session.worker.join(10.0)
+                if session.worker.is_alive():
+                    raise RuntimeError("Dialog %d render worker remained alive after close" % dialog_cycle)
+                if (session.renderer_id != 0 or session.session_id != 0
+                        or session.texture_id != 0 or session.custom_shader_id != 0):
+                    raise RuntimeError("Dialog %d retained renderer/Surface/shader handles after close" % dialog_cycle)
+                if not session.renderer_destroyed or not session.surface_detached:
+                    raise RuntimeError("Dialog %d Engine destruction/detach was not confirmed" % dialog_cycle)
+                if not session.worker_stopped.is_set():
+                    raise RuntimeError("Dialog %d render worker did not stop" % dialog_cycle)
+                self.log("COMBINED DIALOG SHUTDOWN PASS: dialog=%d/%d renderer_destroyed=true egl_detached=true worker_stopped=true handles_cleared=true" %
+                         (dialog_cycle, dialog_cycles))
+                completed_dialogs += 1
+                self._session_stress_ui_call(
+                    lambda: setattr(self, "session", None) if self.session is session else None)
+
+            completed = True
+        except Exception as error:
+            self.log_exception("Dialog + TextureView Lifecycle Stress FAILED after dialogs=%d textureview_cycles=%d" %
+                               (completed_dialogs, completed_textureview_cycles), error)
+        finally:
+            active = self.session
+            if active is not None and not active.closed:
+                try:
+                    self._session_stress_ui_call(lambda: active.dialog.dismiss())
+                    if not active.shutdown_complete.wait(20.0):
+                        cleanup_ok = False
+                        self.log("WARNING: combined lifecycle stress cleanup timed out waiting for dialog shutdown")
+                    active.worker.join(10.0)
+                    if active.worker.is_alive():
+                        cleanup_ok = False
+                        self.log("WARNING: combined lifecycle stress render worker remained alive")
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: combined lifecycle stress cleanup failed: " + str(cleanup_error))
+            if active is not None and self.session is active and active.closed:
+                self._session_stress_ui_call(lambda: setattr(self, "session", None))
+            with self._session_stress_lock:
+                self._session_stress_running = False
+
+        if completed and cleanup_ok and completed_dialogs == dialog_cycles and completed_textureview_cycles == dialog_cycles * textureview_cycles_per_dialog:
+            self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS PASS: dialogs=%d renderer_creations=%d renderer_destroys=%d textureview_destroy_recreate_cycles=%d active_shader_restored=true all_handles_cleared=true workers_stopped=true" %
+                     (completed_dialogs, completed_dialogs, completed_dialogs, completed_textureview_cycles))
+        else:
+            self.log("DIALOG + TEXTUREVIEW LIFECYCLE STRESS INCOMPLETE: dialogs=%d/%d textureview_cycles=%d/%d cleanup_ok=%s" %
+                     (completed_dialogs, dialog_cycles, completed_textureview_cycles,
+                      dialog_cycles * textureview_cycles_per_dialog, str(cleanup_ok)))
+
     def _runtime_api(self):
         module = sys.modules.get("chatwall_engine")
         engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
@@ -5022,6 +5182,11 @@ class ChatWallShaderLabPlugin(BasePlugin):
                 text="Shader Session Stress · 5 полных циклов открытия/закрытия окна",
                 subtext="Создание и уничтожение renderer, активный GLSL при закрытии, EGL detach, остановка render worker и очистка handles.",
                 on_click=lambda _: self.run_shader_session_stress_test(),
+            ),
+            Text(
+                text="Dialog + TextureView Lifecycle Stress · 3 окна × 3 пересоздания",
+                subtext="В каждом окне активный GLSL проходит три полных TextureView destroy/recreate цикла; затем проверяются EGL detach, уничтожение renderer, остановка worker и очистка handles.",
+                on_click=lambda _: self.run_dialog_textureview_lifecycle_stress_test(),
             ),
             Divider(),
             Text(
