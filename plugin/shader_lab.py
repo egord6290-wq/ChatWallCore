@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build35"
-__build_marker__ = "20261212-shader-lab-multipass-resource-soak-120-001"
+__version__ = "0.3.0-custom-shader-build36"
+__build_marker__ = "20261213-shader-lab-multipass-surface-recovery-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -2690,6 +2690,177 @@ void main() {
                 self.log("MULTI-PASS SHADER COMPOSITION RESOURCE SOAK INCOMPLETE: completed_cycles=%d expected_cycles=%d" %
                          (completed, cycles))
 
+
+    def run_custom_shader_multipass_surface_recovery_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_multipass_surface_recovery_test)
+
+    def _run_custom_shader_multipass_surface_recovery_test(self):
+        cycles = 3
+        surface_texture = self.surface_texture
+        original_width = int(self.surface_width)
+        original_height = int(self.surface_height)
+        original_effect = self.effect
+        original_sources = (self.custom_shader_gles2_source,
+                            self.custom_shader_gles3_source)
+        original_amount = float(self.custom_shader_amount)
+        original_shader_was_registered = self.custom_shader_id > 0
+        renderer_id = int(self.renderer_id)
+        initial_session_id = int(self.session_id)
+        completed_cycles = 0
+        composition_runs = 0
+        completed = False
+        cleanup_ok = True
+
+        if initial_session_id <= 0 or self.texture_id <= 0 or surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Multi-Pass Surface Recovery requires an attached TextureView Surface")
+        if self.pipeline_output_target_id > 0 or original_effect == "pipeline_preview":
+            self.log("MULTI-PASS SURFACE RECOVERY SKIPPED: close/reset the existing Pipeline Preview before running; user preview will not be overwritten")
+            self.set_status("Surface Recovery · skipped (active Pipeline Preview)")
+            with self.lock:
+                self.texture_benchmark_running = False
+            return
+
+        self.log("MULTI-PASS SURFACE RECOVERY STARTED: detach_reattach_cycles=%d composition_runs=%d initial_session=%d renderer_id=%d surface=%dx%d surface_texture_retained=true platform_destroy_callback=false" %
+                 (cycles, cycles + 1, initial_session_id, renderer_id,
+                  original_width, original_height))
+
+        def run_and_verify_composition(label):
+            nonlocal composition_runs
+            if not self._run_custom_shader_multipass_composition_test(release_busy=False):
+                raise RuntimeError("Multi-Pass composition failed during " + label)
+            composition_runs += 1
+            snapshot = getattr(self, "pipeline_last_cleanup_snapshot", None)
+            if not snapshot or not snapshot.get("cleanup_ok"):
+                raise RuntimeError("Composition cleanup snapshot failed during " + label)
+            if not snapshot.get("descriptors_absent") or not snapshot.get("target_cleanup_verified"):
+                raise RuntimeError("Composition descriptor/target audit failed during " + label)
+            if int(snapshot.get("source_texture_id", 0)) != int(self.texture_id):
+                raise RuntimeError("Composition did not use the current session source texture during " + label)
+            if int(snapshot.get("retained_preview", 0)) <= 0:
+                raise RuntimeError("Composition did not publish a retained preview during " + label)
+            if int(snapshot.get("retained_preview", 0)) != int(self.pipeline_output_target_id):
+                raise RuntimeError("Published preview handle mismatch during " + label)
+            return int(snapshot["retained_preview"])
+
+        try:
+            preview_id = run_and_verify_composition("initial session")
+            self.log("MULTI-PASS SURFACE RECOVERY BASELINE PASS: session=%d source_texture=%d preview=%d composition_cleanup=true" %
+                     (self.session_id, self.texture_id, preview_id))
+
+            for cycle in range(1, cycles + 1):
+                with self.lock:
+                    if self.closed:
+                        raise RuntimeError("Shader Lab session closed during Surface Recovery")
+                old_session_id = int(self.session_id)
+                old_source_texture_id = int(self.texture_id)
+                old_preview_id = int(self.pipeline_output_target_id)
+                if old_session_id <= 0 or old_source_texture_id <= 0 or old_preview_id <= 0:
+                    raise RuntimeError("Surface Recovery cycle began without a complete live composition")
+                self.log("MULTI-PASS SURFACE RECOVERY CYCLE %d/%d DETACH BEGIN: session=%d source_texture=%d preview=%d" %
+                         (cycle, cycles, old_session_id, old_source_texture_id, old_preview_id))
+
+                with self.lock:
+                    self.effect = "normal"
+                self._detach_surface_worker()
+                if (self.session_id != 0 or self.texture_id != 0
+                        or self.pipeline_output_target_id != 0
+                        or self.custom_shader_target_id != 0
+                        or self.blur_texture_id != 0
+                        or self.effects_output_target_id != 0
+                        or self.color_adjust_target_id != 0
+                        or self.custom_shader_id != 0):
+                    raise RuntimeError("Surface detach left session-owned texture or shader handles alive")
+                self.log("MULTI-PASS SURFACE RECOVERY DETACH PASS: cycle=%d old_session=%d all_session_handles_cleared=true" %
+                         (cycle, old_session_id))
+
+                self._attach_and_render(surface_texture, original_width, original_height)
+                if self.session_id <= 0 or self.session_id == old_session_id:
+                    raise RuntimeError("Surface reattach did not create a fresh Engine session")
+                if self.renderer_id != renderer_id:
+                    raise RuntimeError("Renderer identity changed during Surface recovery")
+                if self.texture_id <= 0 or self.pipeline_output_target_id != 0:
+                    raise RuntimeError("Fresh session did not create a clean source texture state")
+                if self.surface_texture is not surface_texture:
+                    raise RuntimeError("SurfaceTexture identity changed during controlled EGL reattach")
+                new_session_id = int(self.session_id)
+                new_source_texture_id = int(self.texture_id)
+                self.log("MULTI-PASS SURFACE RECOVERY REATTACH PASS: cycle=%d old_session=%d new_session=%d renderer_id=%d source_texture=%d surface_texture_retained=true" %
+                         (cycle, old_session_id, new_session_id, self.renderer_id,
+                          new_source_texture_id))
+
+                recovered_preview_id = run_and_verify_composition("recovery cycle %d" % cycle)
+                if self.session_id != new_session_id or self.renderer_id != renderer_id:
+                    raise RuntimeError("Session/Renderer identity changed during recovered composition")
+                completed_cycles += 1
+                self.log("MULTI-PASS SURFACE RECOVERY CYCLE %d/%d PASS: old_session=%d new_session=%d old_source=%d new_source=%d old_preview=%d recovered_preview=%d composition_recovered=true descriptors_absent=true targets_accounted=true cleanup_ok=true" %
+                         (cycle, cycles, old_session_id, new_session_id,
+                          old_source_texture_id, new_source_texture_id,
+                          old_preview_id, recovered_preview_id))
+
+            completed = True
+            self.log("MULTI-PASS SHADER COMPOSITION SURFACE RECOVERY PASS: detach_reattach_cycles=%d composition_runs=%d successful_stage_executions=%d expected_failures=%d replacements=%d recoveries=%d renderer_stable=true fresh_sessions=true source_recreated=true preview_republished=true descriptor_cleanup=true target_cleanup=true" %
+                     (completed_cycles, composition_runs, composition_runs * 9,
+                      composition_runs, composition_runs, composition_runs))
+            self.set_status("Multi-Pass Surface Recovery · PASS")
+        except Exception as error:
+            self.plugin.log_exception("Multi-Pass Shader Composition Surface Recovery FAILED", error)
+            self.set_status("Multi-Pass Surface Recovery · FAIL")
+        finally:
+            try:
+                if self.session_id <= 0 and not self.closed:
+                    with self.lock:
+                        self.effect = "normal"
+                    self._attach_and_render(surface_texture, original_width, original_height)
+                if self.session_id > 0 and self.pipeline_output_target_id > 0:
+                    test_preview_id = int(self.pipeline_output_target_id)
+                    try:
+                        released = bool(self._future("delete_texture", Integer(self.renderer_id),
+                                                     Long(test_preview_id)))
+                        if released:
+                            self.pipeline_output_target_id = 0
+                        else:
+                            cleanup_ok = False
+                            self.log("WARNING: Surface Recovery test preview release rejected: id=%d error=%s" %
+                                     (test_preview_id, self._read_last_error()))
+                    except Exception as cleanup_error:
+                        cleanup_ok = False
+                        self.log("WARNING: Surface Recovery test preview release failed: " + str(cleanup_error))
+                self.custom_shader_gles2_source = original_sources[0]
+                self.custom_shader_gles3_source = original_sources[1]
+                self.custom_shader_amount = original_amount
+                with self.lock:
+                    self.effect = original_effect
+                if self.session_id > 0 and not self.closed:
+                    if original_effect == "custom_shader" or original_shader_was_registered:
+                        self._register_custom_shader_worker()
+                    self._render()
+            except Exception as cleanup_error:
+                cleanup_ok = False
+                self.log("WARNING: Multi-Pass Surface Recovery state restoration failed: " + str(cleanup_error))
+            if self.session_id > 0 and not self.closed and (
+                    self.surface_width != original_width or self.surface_height != original_height):
+                try:
+                    self._attach_and_render(surface_texture, original_width, original_height)
+                except Exception as cleanup_error:
+                    cleanup_ok = False
+                    self.log("WARNING: Surface Recovery size restoration failed: " + str(cleanup_error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if not completed:
+                self.log("MULTI-PASS SURFACE RECOVERY INCOMPLETE: completed_cycles=%d expected_cycles=%d composition_runs=%d" %
+                         (completed_cycles, cycles, composition_runs))
+            if not cleanup_ok:
+                self.log("MULTI-PASS SURFACE RECOVERY CLEANUP WARNING: state restoration was not fully confirmed")
+            elif completed:
+                self.log("MULTI-PASS SURFACE RECOVERY RESTORE PASS: original_effect=%s shader_state_restored=true test_preview_released=true" %
+                         original_effect)
+
     def run_custom_shader_multi_descriptor_test(self):
         with self.lock:
             if self.closed or self.texture_benchmark_running:
@@ -4419,6 +4590,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Composition Soak · 12 cycles", session.run_custom_shader_multipass_soak_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Extended Soak · 24 cycles / 4 sizes", session.run_custom_shader_multipass_extended_soak_test)
             add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Resource Soak · 120 cycles / 5 rounds", session.run_custom_shader_multipass_resource_soak_test)
+            add_custom_button(custom_shader_actions_multipass_soak, "Multi-Pass Surface Recovery · 3 detach/reattach cycles", session.run_custom_shader_multipass_surface_recovery_test)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Probe · red / green", session.run_custom_shader_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
