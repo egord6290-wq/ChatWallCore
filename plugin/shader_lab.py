@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build43"
-__build_marker__ = "20261213-shader-lab-typed-parameters-001"
+__version__ = "0.3.0-custom-shader-build44"
+__build_marker__ = "20261213-shader-lab-surface-texture-release-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -200,7 +200,7 @@ class _TextureCallbacks(dynamic_proxy(_TextureListener)):
         self.session.on_surface_size_changed(width, height)
 
     def onSurfaceTextureDestroyed(self, surface_texture):
-        return self.session.on_surface_destroyed()
+        return self.session.on_surface_destroyed(surface_texture)
 
     def onSurfaceTextureUpdated(self, surface_texture):
         pass
@@ -481,24 +481,36 @@ class ShaderLabSession(object):
         if not resize_test_active:
             self.enqueue(self._render)
 
-    def on_surface_destroyed(self):
+    def on_surface_destroyed(self, surface_texture):
         with self.lock:
             self.surface_destroy_callback_count += 1
-        self.log("Surface destroyed callback")
-        completed = threading.Event()
-        with self.lock:
             already_closing = self.closed
+            self.surface_ready.clear()
             if not already_closing:
-                self.ops.put((self._detach_surface_worker, (completed,)))
-        # TextureView may release its SurfaceTexture after this callback returns.
-        if already_closing:
-            self.worker.join(5.0)
-        else:
-            completed.wait(5.0)
-        self.surface_texture = None
-        self.surface_width = 0
-        self.surface_height = 0
-        return True
+                # TextureView must not release the SurfaceTexture while EGL may
+                # still reference it. The render worker owns detach + release.
+                self.ops.put((self._detach_surface_and_release_texture_worker,
+                              (surface_texture,)))
+        self.log("Surface destroyed callback: closing=%s; deferred_release=true" %
+                 str(already_closing))
+        # Returning False transfers SurfaceTexture release responsibility to us.
+        # Avoid blocking Android's UI thread while the Engine worker detaches EGL.
+        return False
+
+    def _detach_surface_and_release_texture_worker(self, surface_texture):
+        try:
+            self._detach_surface_worker()
+            if self.session_id != 0 or self.surface is not None or not self.surface_detached:
+                raise RuntimeError(
+                    "EGL detach was not confirmed; retaining SurfaceTexture for safe cleanup")
+            surface_texture.release()
+            self.surface_texture = None
+            self.surface_width = 0
+            self.surface_height = 0
+            self.log("SurfaceTexture release PASS: EGL detached before manual release")
+        except Exception as error:
+            self.log("SurfaceTexture release FAILED: " + str(error))
+            raise
 
     def _attach_and_render(self, surface_texture, width, height):
         if self.closed:
@@ -2380,7 +2392,9 @@ void main() { fragColor = texture(uTexture, vTexCoord); }
                     and self.session_id == 0
                     and self.texture_id == 0
                     and self.surface_texture is None
-                ), 12.0, "platform SurfaceTexture destruction and EGL detach")
+                    and self.surface is None
+                    and self.surface_detached
+                ), 12.0, "platform SurfaceTexture destruction and confirmed EGL detach")
 
                 if (self.renderer_id != renderer_id or self.custom_shader_id != 0
                         or self.custom_shader_target_id != 0):
@@ -4504,7 +4518,9 @@ void main() {
             self._delete_texture_worker()
             if self.session_id > 0:
                 try:
-                    self._future("detach_surface", Integer(self.renderer_id))
+                    detached = bool(self._future("detach_surface", Integer(self.renderer_id)))
+                    if not detached:
+                        raise RuntimeError("Engine rejected EGL Surface detach")
                     self.surface_detached = True
                 finally:
                     self.session_id = 0
@@ -4524,6 +4540,10 @@ void main() {
                 self._detach_surface_worker()
             except Exception as error:
                 self.log("surface detach warning during shutdown: " + str(error))
+            # Renderer destruction is the final ownership barrier. The
+            # TextureView callback returns False, so release its SurfaceTexture
+            # explicitly only after Engine detach/destruction has completed.
+            surface_texture = self.surface_texture
             self.surface_texture = None
             self.surface_width = 0
             self.surface_height = 0
@@ -4537,6 +4557,12 @@ void main() {
                     self.log("renderer destroy warning: " + str(error))
                 finally:
                     self.renderer_id = 0
+            if surface_texture is not None:
+                try:
+                    surface_texture.release()
+                    self.log("SurfaceTexture shutdown release PASS: renderer teardown completed")
+                except Exception as error:
+                    self.log("SurfaceTexture shutdown release warning: " + str(error))
             if self.bitmap is not None:
                 try:
                     self.bitmap.recycle()
