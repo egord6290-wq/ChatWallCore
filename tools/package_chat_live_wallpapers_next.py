@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.4-chat-action-menu-build1"',
-    '__build_marker__ = "20261212-chat-action-menu-001"',
+    '__version__ = "0.6.5-picker-dedupe-ui-build1"',
+    '__build_marker__ = "20261213-picker-dedupe-legacy-ui-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -22,6 +22,7 @@ REQUIRED = (
     "def _import_source_worker",
     "def _decode_static_bitmap",
     "def compute_bitmap_sample_size",
+    "def is_duplicate_picker_result",
     "ACTION_OPEN_DOCUMENT",
     "BitmapFactory",
     'self.get_setting("media_sources_v1", "")',
