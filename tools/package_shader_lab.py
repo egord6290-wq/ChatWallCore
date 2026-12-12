@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chatwall_shader_lab"',
-    '__version__ = "0.3.0-custom-shader-build30"',
-    '__build_marker__ = "20261212-shader-lab-profile-branch-gate-001"',
+    '__version__ = "0.3.0-custom-shader-build31"',
+    '__build_marker__ = "20261212-shader-lab-profile-gate-classifier-fix-001"',
     'get_runtime_api',
     '"draw_channels"',
     '"draw_texture_tint"',
@@ -77,6 +77,7 @@ REQUIRED = (
     "def run_custom_shader_profile_branch_gate(self):",
     "def _run_custom_shader_profile_branch_gate(self):",
     "GLES PROFILE BRANCH GATE PASS:",
+    'if "compil" not in diagnostic and "link" not in diagnostic:',
     "exclusive_source_execution=true opposite_source_rejected=true",
     "GLES Profile Branch Gate · exclusive source",
     "def _run_isolated_glsl100_pbuffer_probe(self):",
