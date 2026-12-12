@@ -7,6 +7,20 @@
 namespace {
 
 constexpr EGLint kEglEs3Bit = 0x0040;
+constexpr EGLint kEglContextMinorVersionKhr = 0x30FB;
+
+bool hasExtension(const char* extensions, const char* name) {
+    if (extensions == nullptr || name == nullptr || *name == '\\0') return false;
+    const size_t length = std::strlen(name);
+    const char* current = extensions;
+    while ((current = std::strstr(current, name)) != nullptr) {
+        const bool left = current == extensions || current[-1] == ' ';
+        const bool right = current[length] == '\\0' || current[length] == ' ';
+        if (left && right) return true;
+        current += length;
+    }
+    return false;
+}
 
 uint32_t classifyEglFailure(EGLint error) {
     if (error == 0x300E /* EGL_CONTEXT_LOST */ || error == EGL_BAD_CONTEXT) {
@@ -265,15 +279,32 @@ bool wlc_egl_backend_get_diagnostics(const WlcEglBackend* backend,
     const char* vendor = eglQueryString(backend->display, EGL_VENDOR);
     const char* eglVersion = eglQueryString(backend->display, EGL_VERSION);
     const char* extensions = eglQueryString(backend->display, EGL_EXTENSIONS);
+    EGLint clientMinor = -1;
+    if (hasExtension(extensions, "EGL_KHR_create_context")) {
+        eglQueryContext(backend->display, backend->context,
+                kEglContextMinorVersionKhr, &clientMinor);
+        (void)eglGetError();
+    }
+    const bool currentDisplayMatches = eglGetCurrentDisplay() == backend->display;
+    const bool currentContextMatches = eglGetCurrentContext() == backend->context;
+    const bool drawSurfaceMatches = eglGetCurrentSurface(EGL_DRAW) == backend->surface;
+    const bool readSurfaceMatches = eglGetCurrentSurface(EGL_READ) == backend->surface;
     std::snprintf(output, capacity,
             "EGL_REQUESTED_CLIENT_VERSION=%d; EGL_CONTEXT_CLIENT_VERSION=%d; "
-            "EGL_QUERY_ERROR=0x%04x; EGL_VENDOR=%s; EGL_VERSION=%s; "
-            "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s); "
+            "EGL_QUERY_ERROR=0x%04x; EGL_CONTEXT_MINOR_VERSION_KHR=%d; "
+            "EGL_CURRENT_DISPLAY_MATCH=%s; EGL_CURRENT_CONTEXT_MATCH=%s; "
+            "EGL_DRAW_SURFACE_MATCH=%s; EGL_READ_SURFACE_MATCH=%s; "
+            "EGL_VENDOR=%s; EGL_VERSION=%s; "
+            "EGL_CONFIG_ID=%d(%s); EGL_RENDERABLE_TYPE=0x%x(%s);
             "EGL_NATIVE_VISUAL_ID=%d(%s); EGL_EXTENSIONS=%s; "
             "WINDOW_BEFORE_GEOMETRY=%dx%d format=%d; "
             "WINDOW_AFTER_GEOMETRY=%dx%d format=%d",
             backend->requested_gles_version, clientVersion,
-            static_cast<unsigned int>(queryError),
+            static_cast<unsigned int>(queryError), clientMinor,
+            currentDisplayMatches ? "true" : "false",
+            currentContextMatches ? "true" : "false",
+            drawSurfaceMatches ? "true" : "false",
+            readSurfaceMatches ? "true" : "false",
             vendor == nullptr ? "unavailable" : vendor,
             eglVersion == nullptr ? "unavailable" : eglVersion,
             configId, configIdOk ? "ok" : "query_failed",
