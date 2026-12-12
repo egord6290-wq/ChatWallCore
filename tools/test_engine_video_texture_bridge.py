@@ -29,8 +29,8 @@ def main() -> None:
     native_workflow = read(".github/workflows/build-native.yml")
 
     require(engine,
-        '__version__ = "0.44.8-video-texture-bridge-build1"',
-        '__build_marker__ = "20261213-engine-video-texture-bridge-001"',
+        '__version__ = "0.44.9-video-texture-bridge-build2"',
+        '__build_marker__ = "20261213-engine-video-texture-bridge-002"',
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"')
     require(core,
@@ -72,8 +72,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.8-video-texture-bridge-build1",
-        "0.44.8-video-texture-bridge-build1",
-        "20261213-engine-video-texture-bridge-001",
+        "0.44.9-video-texture-bridge-build2",
+        "20261213-engine-video-texture-bridge-002",
         "Быстрая проверка EGL (автозакрытие)")
     require(native_workflow, "ChatWallNative-0.36.8-video-texture-bridge-build1")
 
