@@ -8,7 +8,7 @@ import uuid
 import threading
 import traceback
 
-from java import jclass, dynamic_proxy
+from java import jclass, jarray, dynamic_proxy
 from base_plugin import BasePlugin, MethodHook
 from client_utils import get_last_fragment
 from org.telegram.messenger import ApplicationLoader
@@ -46,8 +46,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.2-assignment-click-fix-build1"
-__build_marker__ = "20261212-live-assignment-click-fix-001"
+__version__ = "0.6.3-library-selector-build1"
+__build_marker__ = "20261212-live-library-selector-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -105,6 +105,7 @@ class ChatSessionRegistry(object):
         self.fragments = {}
         self.active_fragment = None
         self.active_dialog = None
+        self.last_dialog = None
         self.generation = 0
 
     def on_create(self, fragment_key, dialog_id):
@@ -117,6 +118,7 @@ class ChatSessionRegistry(object):
             self.generation += 1
         self.active_fragment = fragment_key
         self.active_dialog = dialog_id
+        self.last_dialog = dialog_id
         return self.snapshot()
 
     def on_pause(self, fragment_key):
@@ -142,11 +144,13 @@ class ChatSessionRegistry(object):
             self.active_fragment = None
             self.active_dialog = None
             self.generation += 1
+        self.last_dialog = None
 
     def snapshot(self):
         return {
             "active_fragment": self.active_fragment,
             "active_dialog": self.active_dialog,
+            "last_dialog": self.last_dialog,
             "generation": self.generation,
             "known_fragments": len(self.fragments),
         }
@@ -711,6 +715,27 @@ class EngineRuntime(object):
             )
 
 
+_SourcePickerClickIface = jclass("android.content.DialogInterface$OnClickListener")
+
+
+class _SourcePickerDialogClick(dynamic_proxy(_SourcePickerClickIface)):
+    """Keeps a typed Android list-dialog callback alive while the picker is shown."""
+
+    def __init__(self, plugin, source_ids):
+        super().__init__()
+        self.plugin = plugin
+        self.source_ids = list(source_ids)
+
+    def onClick(self, dialog, which):
+        try:
+            index = int(which)
+            if index < 0 or index >= len(self.source_ids):
+                return
+            self.plugin._select_media_source(self.source_ids[index])
+        except Exception as error:
+            self.plugin.log_exception("media source selection callback", error)
+
+
 class ChatLiveWallpapersNextPlugin(BasePlugin):
     """Consumer foundation. It never loads, shuts down or owns the Engine."""
 
@@ -724,6 +749,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.assignment_store = None
         self.asset_client = None
         self.source_catalog = None
+        self._source_picker_callback = None
         self._picker_hooked_classes = set()
         self._picker_hooks = []
         self._import_generation = 0
@@ -1397,37 +1423,132 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
             self._activate_chat_asset(dialog_id)
 
-    def _make_source_action_handler(self, action, source_id=None):
+    def _selected_media_source(self):
+        source_id = str(self.get_setting("selected_media_source_id_v1", "") or "")
+        if not source_id or self.source_catalog is None:
+            return None
+        source = self.source_catalog.get(source_id)
+        if source is None:
+            self.log("Selected media source is no longer in the catalog: " + source_id)
+            return None
+        return source
+
+    def _select_media_source(self, source_id):
+        source = self.source_catalog.get(source_id) if self.source_catalog is not None else None
+        if source is None:
+            self.log("Cannot select missing media source: " + str(source_id))
+            return False
+        self.set_setting("selected_media_source_id_v1", str(source_id))
+        self.log("Selected media source: %s (%s)" % (str(source_id), source["display_name"]))
+        try:
+            jclass("android.widget.Toast").makeText(
+                self.ctx, "Выбрано: " + str(source["display_name"]), 0
+            ).show()
+        except Exception:
+            pass
+        return True
+
+    def _show_media_source_selector(self):
+        sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
+        if not sources:
+            self.log("Media source selector opened with an empty catalog")
+            try:
+                jclass("android.widget.Toast").makeText(self.ctx, "Медиатека пуста", 0).show()
+            except Exception:
+                pass
+            return
+
+        def show():
+            try:
+                activity = None
+                try:
+                    fragment = get_last_fragment()
+                    if fragment is not None:
+                        activity = fragment.getParentActivity()
+                except Exception:
+                    activity = None
+                if activity is None:
+                    activity = jclass("org.telegram.ui.LaunchActivity").instance
+                if activity is None:
+                    raise RuntimeError("Не удалось получить Activity для выбора изображения")
+
+                labels = [
+                    "%s · %dx%d · %s" % (
+                        source["display_name"], source["width"], source["height"],
+                        source["mime_type"]
+                    )
+                    for source in sources
+                ]
+                source_ids = [source["source_id"] for source in sources]
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle("Выбрать изображение")
+                callback = _SourcePickerDialogClick(self, source_ids)
+                self._source_picker_callback = callback
+                builder.setItems(jarray(jclass("java.lang.String"))(labels), callback)
+                builder.setNegativeButton("Отмена", None)
+                builder.show()
+                self.log("Media source selector shown: sources=%d" % len(sources))
+            except Exception as error:
+                self.log_exception("show media source selector failed", error)
+        run_on_ui_thread(show)
+
+    def _assign_selected_globally(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        self.set_global_assignment(source["source_id"])
+
+    def _assign_selected_to_last_chat(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        dialog_id = self.chat_registry.snapshot()["last_dialog"]
+        if dialog_id is None:
+            self.log("Cannot assign media source: no previously opened chat.")
+            raise RuntimeError("Сначала открой чат, которому нужно назначить обои")
+        self.set_chat_assignment(dialog_id, source["source_id"])
+        self.log("Selected image assigned to last opened chat: dialog=%d" % int(dialog_id))
+
+    def _remove_selected_media_source(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        source_id = source["source_id"]
+        if not self._remove_media_source(source_id):
+            raise RuntimeError("Источник не удалён: сначала сбрось его назначения")
+        self.set_setting("selected_media_source_id_v1", "")
+        self.log("Selected media source removed and selection cleared: " + str(source_id))
+
+    def _make_source_action_handler(self, action):
         """Create a Text.on_click callback with the documented single-View signature."""
         def handle_click(view):
-            self.log("Settings action clicked: %s source=%s" % (
-                str(action), str(source_id)
-            ))
+            self.log("Settings action clicked: %s" % str(action))
             try:
-                if action == "assign_global":
-                    self.set_global_assignment(source_id)
+                if action == "import_picker":
+                    self.open_media_picker()
+                    return
+                elif action == "select_source":
+                    self._show_media_source_selector()
+                    return
+                elif action == "refresh_last_chat":
+                    self._refresh_active_asset()
+                    return
+                elif action == "assign_global_selected":
+                    self._assign_selected_globally()
                     message = "Изображение назначено глобально"
-                elif action == "assign_chat":
-                    if not self._assign_source_to_active_chat(source_id):
-                        raise RuntimeError("Нет активного чата для назначения")
-                    message = "Изображение назначено этому чату"
-                elif action == "remove_source":
-                    if not self._remove_media_source(source_id):
-                        raise RuntimeError("Источник не удалён; проверь назначения и журнал")
+                elif action == "assign_last_chat_selected":
+                    self._assign_selected_to_last_chat()
+                    message = "Изображение назначено последнему открытому чату"
+                elif action == "remove_selected":
+                    self._remove_selected_media_source()
                     message = "Источник удалён"
                 elif action == "clear_global":
                     self.set_global_assignment(None)
                     message = "Глобальное назначение сброшено"
-                elif action == "clear_chat":
-                    if not self._clear_active_chat_assignment():
-                        raise RuntimeError("Нет активного чата для сброса")
-                    message = "Назначение чата сброшено"
-                elif action == "open_picker":
-                    self.open_media_picker()
-                    return
-                elif action == "refresh_active":
-                    self._refresh_active_asset()
-                    return
+                elif action == "clear_last_chat":
+                    if not self._clear_last_chat_assignment():
+                        raise RuntimeError("Нет ранее открытого чата")
+                    message = "Назначение последнего чата сброшено"
                 else:
                     raise ValueError("Unknown settings action: " + str(action))
                 self.log("Settings action completed: %s" % str(action))
@@ -1444,56 +1565,63 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
     def _media_settings_rows(self):
         sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
+        selected = self._selected_media_source()
+        if selected is None:
+            selected_label = "Изображение не выбрано"
+        else:
+            selected_label = "%s · %dx%d" % (
+                selected["display_name"], selected["width"], selected["height"]
+            )
+        last_dialog = self.chat_registry.snapshot()["last_dialog"]
+        last_chat_label = ("dialog_id=" + str(last_dialog)) if last_dialog is not None else "не выбран"
         rows = [
             Header(text="Медиатека"),
             Text(
                 text="Импортировать статическое изображение (PNG/JPEG)",
                 subtext="Файл копируется в приватное хранилище приложения; лимит исходника 64 MiB.",
-                on_click=self._make_source_action_handler("open_picker"),
+                on_click=self._make_source_action_handler("import_picker"),
             ),
             Text(
-                text="Проверить подготовку активного изображения",
-                subtext="Запросить состояние Engine Asset Cache для текущего чата.",
-                on_click=self._make_source_action_handler("refresh_active"),
+                text="Выбранное изображение: " + selected_label,
+                subtext="%d изображений в медиатеке · нажми, чтобы выбрать другое"
+                % len(sources),
+                on_click=self._make_source_action_handler("select_source"),
+            ),
+            Text(
+                text="Назначить выбранное изображение глобально",
+                on_click=self._make_source_action_handler("assign_global_selected"),
+            ),
+            Text(
+                text="Назначить выбранное изображение последнему открытому чату",
+                subtext="Цель: " + last_chat_label,
+                on_click=self._make_source_action_handler("assign_last_chat_selected"),
+            ),
+            Text(
+                text="Удалить выбранное изображение",
+                on_click=self._make_source_action_handler("remove_selected"),
+            ),
+            Text(
+                text="Проверить подготовку изображения последнего чата",
+                on_click=self._make_source_action_handler("refresh_last_chat"),
+            ),
+            Text(
+                text="Сбросить глобальное назначение",
+                on_click=self._make_source_action_handler("clear_global"),
+            ),
+            Text(
+                text="Сбросить назначение последнего открытого чата",
+                on_click=self._make_source_action_handler("clear_last_chat"),
             ),
         ]
-        for source in sources:
-            rows.append(Text(
-                text=source["display_name"],
-                subtext="%s · %dx%d · %d bytes · %s" % (
-                    source["mime_type"], source["width"], source["height"],
-                    source["size_bytes"], source["source_id"][:8]
-                ),
-            ))
-            source_id = source["source_id"]
-            rows.append(Text(
-                text="Назначить глобально",
-                on_click=self._make_source_action_handler("assign_global", source_id),
-            ))
-            rows.append(Text(
-                text="Назначить активному чату",
-                on_click=self._make_source_action_handler("assign_chat", source_id),
-            ))
-            rows.append(Text(
-                text="Удалить источник",
-                on_click=self._make_source_action_handler("remove_source", source_id),
-            ))
         if not sources:
-            rows.append(Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
-        rows.append(Text(
-            text="Сбросить глобальное назначение",
-            on_click=self._make_source_action_handler("clear_global"),
-        ))
-        rows.append(Text(
-            text="Сбросить назначение активного чата",
-            on_click=self._make_source_action_handler("clear_chat"),
-        ))
+            rows.insert(2, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
         return rows
 
     def _refresh_active_asset(self):
-        dialog_id = self.chat_registry.snapshot()["active_dialog"]
+        state = self.chat_registry.snapshot()
+        dialog_id = state["active_dialog"] if state["active_dialog"] is not None else state["last_dialog"]
         if dialog_id is None:
-            self.log("Asset Cache refresh skipped: no active chat.")
+            self.log("Asset Cache refresh skipped: no previously opened chat.")
             return
         asset_id = self.assignment_store.resolve(dialog_id) if self.assignment_store is not None else None
         if asset_id is not None and self.asset_client is not None:
@@ -1502,10 +1630,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self.log("Retrying failed static image preparation: source=%s" % str(asset_id))
         self._activate_chat_asset(dialog_id)
 
-    def _clear_active_chat_assignment(self):
-        dialog_id = self.chat_registry.snapshot()["active_dialog"]
+    def _clear_last_chat_assignment(self):
+        dialog_id = self.chat_registry.snapshot()["last_dialog"]
         if dialog_id is None:
-            self.log("Cannot clear chat assignment: no active chat.")
+            self.log("Cannot clear chat assignment: no previously opened chat.")
             return False
         self.clear_chat_assignment(dialog_id)
         return True
@@ -1518,6 +1646,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         active = "нет"
         if state["active_dialog"] is not None:
             active = "dialog_id=" + str(state["active_dialog"])
+        last_chat = "нет"
+        if state["last_dialog"] is not None:
+            last_chat = "dialog_id=" + str(state["last_dialog"])
         hook_summary = " · ".join(
             name + "=" + ("OK" if ready else "нет")
             for name, ready in sorted(self._hook_status.items())
@@ -1537,6 +1668,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     "Поколение: %d · Отслеживается фрагментов: %d · %s"
                     % (state["generation"], state["known_fragments"], hook_summary)
                 ),
+            ),
+            Text(
+                text="Последний открытый чат: " + last_chat,
+                subtext="Сохраняется при переходе из чата в настройки; используется как цель назначения.",
             ),
             Divider(),
             Header(text="Назначения обоев"),
@@ -1598,6 +1733,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.engine_runtime = None
         self.assignment_store = None
         self.source_catalog = None
+        self._source_picker_callback = None
         self._picker_hooked_classes.clear()
         self._picker_hooks[:] = []
         self.ctx = None
