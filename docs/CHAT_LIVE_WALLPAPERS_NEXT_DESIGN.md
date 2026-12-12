@@ -118,18 +118,19 @@ The current Runtime API surface must be audited for the exact operations needed 
 2. Consumer foundation: plugin identity, Engine discovery/version validation, lifecycle-safe ownership. (implemented)
 3. Chat lifecycle observers: ChatActivity createView/onResume/onPause/onFragmentDestroy, active fragment identity and generation-safe state transitions. (host-tested; device validation pending)
 4. Consumer diagnostics: bounded 500-entry log, on-device viewer, full/compact clipboard export and clear action. (implemented; host-tested)
-5. Chat integration: stable chat identity and per-chat/global assignment persistence.
-6. Asset pipeline: namespaced keys, generation-safe preload, cache leases and GPU texture lifecycle.
-7. Media pipeline: static images, GIF/WebP and video with bounded resource use.
-8. Effects: dim, matte and blur through Engine.
-9. Glass preview, bubbles and panels after compositor contract verification.
-10. Feature parity, packaging, CI and device regression.
+5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; device persistence validation pending)
+6. Chat integration: assignment editing and UI after media selection exists.
+7. Asset pipeline: namespaced keys, generation-safe preload, cache leases and GPU texture lifecycle.
+8. Media pipeline: static images, GIF/WebP and video with bounded resource use.
+9. Effects: dim, matte and blur through Engine.
+10. Glass preview, bubbles and panels after compositor contract verification.
+11. Feature parity, packaging, CI and device regression.
 
 Each stage is a small, independently reviewable change. The legacy plugin, Engine and Shader Lab remain unchanged unless a separately reviewed dependency is required.
 
 ## 8. Verification requirements
 
-- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, compact export, clearing and packaging. Asset key/lease tests are added with the assignment and preload stage.
+- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, compact export, clearing, assignment schema validation, explicit per-chat OFF, global fallback and persistence round-trip. Asset key/lease tests are added with the assignment and preload stage.
 - CI verifies that the Consumer contains no Engine payload and no direct EGL/GLES calls.
 - Android tests verify actual ExteraGram hooks, media decoding, Surface lifecycle, chat switching and unload.
 - Real-device GPU behavior is reported separately from CI and host tests.
