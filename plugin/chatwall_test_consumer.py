@@ -173,7 +173,15 @@ class ConsumerSession(object):
 
     def on_surface_available(self, surface_texture, width, height):
         self.log("Surface available: %dx%d" % (int(width), int(height)))
-        self.enqueue(self._attach_surface_worker, surface_texture, int(width), int(height))
+        with self.lock:
+            if not self.closed:
+                # Mark detach unconfirmed before the queued attach can begin. A
+                # destroy callback arriving immediately must wait behind it.
+                self.surface_detach_confirmed.clear()
+                self.operations.put((
+                    self._attach_surface_worker,
+                    (surface_texture, int(width), int(height)),
+                ))
 
     def on_surface_size_changed(self, width, height):
         self.log("Surface resized: %dx%d" % (int(width), int(height)))
