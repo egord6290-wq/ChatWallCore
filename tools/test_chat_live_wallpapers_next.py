@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Host contract checks for the clean Chat Live Wallpapers Consumer foundation."""
+"""Host contract and state-machine checks for the clean live wallpapers Consumer."""
 import argparse
 import ast
 from pathlib import Path
@@ -7,16 +7,23 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.1.0-foundation-build1"',
-    '__build_marker__ = "20261212-live-wallpapers-foundation-001"',
+    '__version__ = "0.2.0-chat-lifecycle-build1"',
+    '__build_marker__ = "20261212-live-chat-lifecycle-001"',
     "class EngineRuntime(object):",
+    "class ChatSessionRegistry(object):",
+    "class _ChatLifecycleHook(MethodHook):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "get_runtime_api",
     "api_version",
     "native_api",
     "asset_api",
     "video_api",
-    "def refresh_engine_runtime",
+    '"createView"',
+    '"onResume"',
+    '"onPause"',
+    '"onFragmentDestroy"',
+    "def _install_chat_hooks",
+    "def _on_chat_lifecycle",
     "def on_plugin_unload",
 )
 FORBIDDEN_SOURCE = (
@@ -30,7 +37,57 @@ FORBIDDEN_SOURCE = (
     "GLES20",
     "System.load",
     "nativeGraphicsLoadFromPath",
+    "_native_call(",
+    "createNativeRenderer",
+    "TextureView(",
+    "Surface(",
 )
+
+
+def load_registry(source: str):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "ChatSessionRegistry"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<ChatSessionRegistry>", "exec"), namespace)
+    return namespace["ChatSessionRegistry"]
+
+
+def test_registry(registry_class) -> None:
+    registry = registry_class()
+    registry.on_create(11, 101)
+    registry.on_create(22, 202)
+
+    first = registry.on_resume(11, 101)
+    assert first["active_fragment"] == 11 and first["active_dialog"] == 101
+    first_generation = first["generation"]
+
+    second = registry.on_resume(22, 202)
+    assert second["active_fragment"] == 22 and second["active_dialog"] == 202
+    assert second["generation"] > first_generation
+
+    # A late pause from the previous fragment must not clear the new active chat.
+    stale_pause = registry.on_pause(11)
+    assert stale_pause["active_fragment"] == 22
+    assert stale_pause["active_dialog"] == 202
+
+    paused = registry.on_pause(22)
+    assert paused["active_fragment"] is None and paused["active_dialog"] is None
+
+    registry.on_resume(11, 101)
+    destroyed = registry.on_destroy(11)
+    assert destroyed["active_fragment"] is None
+    assert destroyed["known_fragments"] == 1
+
+    registry.on_resume(22, 202)
+    registry.clear()
+    cleared = registry.snapshot()
+    assert cleared["active_fragment"] is None
+    assert cleared["active_dialog"] is None
+    assert cleared["known_fragments"] == 0
 
 
 def main() -> None:
@@ -43,9 +100,9 @@ def main() -> None:
     missing = [item for item in REQUIRED_SOURCE if item not in source]
     forbidden = [item for item in FORBIDDEN_SOURCE if item in source]
     if missing:
-        raise SystemExit("Missing Consumer foundation contract: " + repr(missing))
+        raise SystemExit("Missing Consumer lifecycle contract: " + repr(missing))
     if forbidden:
-        raise SystemExit("Consumer must not embed/load Engine or call EGL/GLES: " + repr(forbidden))
+        raise SystemExit("Consumer must not embed Engine or own EGL/GLES/Surface rendering: " + repr(forbidden))
 
     classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
     runtime = classes.get("EngineRuntime")
@@ -59,8 +116,11 @@ def main() -> None:
     if plugin is None:
         raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
-    if not {"on_plugin_load", "refresh_engine_runtime", "create_settings", "on_plugin_unload"}.issubset(plugin_methods):
-        raise SystemExit("Plugin lifecycle/settings foundation is incomplete")
+    if not {
+        "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
+        "_seed_current_chat", "create_settings", "on_plugin_unload",
+    }.issubset(plugin_methods):
+        raise SystemExit("Plugin lifecycle integration is incomplete")
 
     for group in ("NATIVE_METHODS", "ASSET_METHODS", "VIDEO_METHODS"):
         if not any(isinstance(node, ast.Assign) and any(
@@ -68,10 +128,11 @@ def main() -> None:
         ) for node in runtime.body):
             raise SystemExit("Runtime method contract is missing: " + group)
 
-    print("PASS: Consumer discovers and validates the installed ChatWallEngine Runtime API v1.")
-    print("PASS: native, Asset Cache and VideoEngine bridge contracts are checked.")
-    print("PASS: no embedded Engine payload, private Engine loader or direct EGL/GLES calls.")
-    print("PASS: unload does not shut down Engine-owned resources.")
+    test_registry(load_registry(source))
+    print("PASS: Runtime API v1 native, Asset Cache and VideoEngine contracts are checked.")
+    print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
+    print("PASS: stale pause/destroy events cannot clear a different active chat.")
+    print("PASS: unload clears Consumer state; no Engine, EGL/GLES or Surface rendering is embedded.")
 
 
 if __name__ == "__main__":
