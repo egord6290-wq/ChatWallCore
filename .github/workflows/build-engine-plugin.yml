@@ -114,6 +114,7 @@ jobs:
           grep -q '0.44.8-video-texture-bridge-build1' "$PLUGIN"
           grep -q '20261213-engine-video-texture-bridge-001' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
+          python3 tools/test_engine_video_texture_bridge.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
           grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.8-video-texture-bridge-build1-20261213-engine-video-texture-bridge-001.plugin
