@@ -203,6 +203,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "version": core.getDeclaredMethod("nativeGraphicsVersion"),
                 "last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
+                "attach_surface_gles2_diagnostic": core.getDeclaredMethod("nativeAttachSurfaceGles2Diagnostic", Integer.TYPE, Object),
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
                 "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
