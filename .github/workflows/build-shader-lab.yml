@@ -51,9 +51,10 @@ jobs:
           assert 'self._logging_enabled = bool(self.get_setting("diagnostic_logging", False))' in plugin
           assert 'text=("Остановить запись диагностических логов"' not in plugin
           assert '__icon__ = "ChatWallCorePlugins/0"' not in plugin
-          assert 'Включить запись диагностических логов' in plugin
-          assert 'Остановить запись диагностических логов' in plugin
+          assert 'Запись диагностических логов' in plugin
           assert 'Просмотр диагностических логов' in plugin
+          assert 'text=("Остановить запись диагностических логов"' not in plugin
+          assert 'on_click=lambda *args: self._set_logging_enabled' not in plugin
           logs_dialog = plugin[plugin.index('    def _show_logs_dialog(self, context):'):plugin.index('    def _copy_logs(self, context):')]
           assert 'ToggleLogsClickListener' not in logs_dialog
           assert 'toggle_button' not in logs_dialog
