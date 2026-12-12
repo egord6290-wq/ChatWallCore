@@ -106,6 +106,8 @@ REQUIRED = (
     "SurfaceTexture release PASS: EGL detached before manual release",
     "SurfaceTexture shutdown release PASS: renderer teardown completed",
     "Engine rejected EGL Surface detach",
+    "self.surface_detached = False",
+    "SurfaceTexture shutdown release DEFERRED: Engine teardown was not confirmed",
     "platform SurfaceTexture destruction and confirmed EGL detach",
     "TEXTUREVIEW DESTROY PASS:",
     "TEXTUREVIEW RECREATE PASS:",
