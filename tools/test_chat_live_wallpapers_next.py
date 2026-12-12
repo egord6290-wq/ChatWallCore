@@ -480,8 +480,6 @@ def test_settings_action_callbacks(plugin_node) -> None:
     if any(isinstance(node, (ast.For, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
            for node in ast.walk(rows)):
         raise SystemExit("Media settings must not create per-source rows or buttons")
-    if "for source in sources" in ast.get_source_segment("", rows) if False else False:
-        raise SystemExit("unreachable")
 
 
 
