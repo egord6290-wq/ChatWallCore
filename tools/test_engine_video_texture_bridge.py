@@ -34,7 +34,7 @@ def main() -> None:
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"')
     require(core,
-        'VERSION = "0.28.2-video-texture-bridge-build1"',
+        'VERSION = "0.28.3-video-texture-bridge-build2"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "isBoundToRenderer", "entry.getValue().release()")
