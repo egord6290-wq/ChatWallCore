@@ -963,8 +963,8 @@ public final class NativeGraphics {
 
         /**
          * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
-         * conversion target. Result: [sourceId, externalTextureName, outputTextureId].
-         * The external name is only for constructing android.graphics.SurfaceTexture.
+         * conversion target. Result: [sourceId, outputTextureId]. SurfaceTexture
+         * and the external OES name never leave the Engine.
          */
         public synchronized Future<long[]> createVideoSource(final int width, final int height) {
             if (width <= 0 || height <= 0 || width > 4096 || height > 4096
