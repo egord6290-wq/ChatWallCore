@@ -10,7 +10,7 @@ import traceback
 from android_utils import run_on_ui_thread
 from base_plugin import BasePlugin
 from java import dynamic_proxy, jclass
-from java.lang import Float, Integer, String
+from java.lang import Float, Integer, Long, String
 from org.telegram.messenger import ApplicationLoader
 from ui.settings import Divider, Header, Text
 
@@ -94,6 +94,9 @@ class ConsumerSession(object):
         if self.renderer_id <= 0:
             raise RuntimeError("ChatWallEngine did not create an independent renderer")
         self.session_id = 0
+        self.texture_id = 0
+        self.bitmap = None
+        self.texture_delete_confirmed = True
         self.surface = None
         self.surface_texture = None
         self.texture_view = None
@@ -236,6 +239,7 @@ class ConsumerSession(object):
             state = int(self._future("session_state", Integer(self.renderer_id)))
             if state != self.SESSION_READY:
                 raise RuntimeError("New Engine session is not READY; state=%d" % state)
+            self._create_texture_worker()
             self._render_frame(0)
             self.set_status("EGL session READY · renderer=%d · session=%d" %
                             (self.renderer_id, self.session_id))
@@ -253,9 +257,61 @@ class ConsumerSession(object):
                     pass
             raise
 
+    def _make_test_bitmap(self):
+        Bitmap = _J("android.graphics.Bitmap")
+        Config = _J("android.graphics.Bitmap$Config")
+        Canvas = _J("android.graphics.Canvas")
+        Paint = _J("android.graphics.Paint")
+        size = 128
+        bitmap = Bitmap.createBitmap(size, size, Config.ARGB_8888)
+        canvas = Canvas(bitmap)
+        paint = Paint()
+        tile = float(size) / 8.0
+        for y in range(8):
+            for x in range(8):
+                red = 32 + ((x * 29 + y * 11) % 192)
+                green = 32 + ((x * 13 + y * 37) % 192)
+                blue = 32 + ((x * 47 + y * 7) % 192)
+                paint.setARGB(255, red, green, blue)
+                canvas.drawRect(float(x) * tile, float(y) * tile,
+                                float(x + 1) * tile, float(y + 1) * tile, paint)
+        return bitmap
+
+    def _create_texture_worker(self):
+        if self.bitmap is None:
+            self.bitmap = self._make_test_bitmap()
+        texture = int(self._future("create_texture", Integer(self.renderer_id)))
+        if texture <= 0:
+            raise RuntimeError("Engine did not allocate the consumer-owned texture")
+        self.texture_id = texture
+        self.texture_delete_confirmed = False
+        uploaded = bool(self._future(
+            "upload_bitmap", Integer(self.renderer_id), Long(texture), self.bitmap))
+        if not uploaded:
+            raise RuntimeError("Engine rejected the consumer-owned Bitmap upload")
+        self.log("TEXTURE UPLOAD PASS: renderer_id=%d texture_id=%d size=128x128" %
+                 (self.renderer_id, self.texture_id))
+
+    def _delete_texture_worker(self):
+        if self.texture_id <= 0:
+            self.texture_delete_confirmed = True
+            return
+        texture = self.texture_id
+        try:
+            deleted = bool(self._future(
+                "delete_texture", Integer(self.renderer_id), Long(texture)))
+            self.texture_delete_confirmed = deleted
+            self.log("Texture delete: " + ("PASS" if deleted else "NOT_CONFIRMED") +
+                     " texture_id=" + str(texture))
+        except Exception as error:
+            self.texture_delete_confirmed = False
+            self.log("Texture delete warning: " + str(error))
+        finally:
+            self.texture_id = 0
+
     def _render_frame(self, index):
-        if self.session_id <= 0:
-            raise RuntimeError("No active Engine session")
+        if self.session_id <= 0 or self.texture_id <= 0:
+            raise RuntimeError("No active Engine session or owned texture")
         colors = (
             (0.08, 0.22, 0.42, 1.0),
             (0.30, 0.10, 0.24, 1.0),
@@ -267,7 +323,15 @@ class ConsumerSession(object):
             Float(red), Float(green), Float(blue), Float(alpha)))
         if not begun:
             raise RuntimeError("Engine frame_begin failed")
-        presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+        try:
+            drawn = bool(self._future(
+                "draw_fit", Integer(self.renderer_id), Long(self.texture_id),
+                Float(0.08), Float(0.08), Float(0.84), Float(0.84),
+                Float(0.0), Float(1.0), Integer(0)))
+        finally:
+            presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+        if not drawn:
+            raise RuntimeError("Engine draw_fit failed for the consumer-owned texture")
         if not presented:
             raise RuntimeError("Engine frame_end/presentation failed")
         return True
@@ -329,7 +393,8 @@ class ConsumerSession(object):
         self.log("Run ID: " + run_id)
         self.log("Native Core: " + self.native_core_version + " | Runtime API: 1")
         self.log("Renderer ID: " + str(self.renderer_id) +
-                 " | Session ID: " + str(self.session_id))
+                 " | Session ID: " + str(self.session_id) +
+                 " | Texture ID: " + str(self.texture_id))
         self.log("Suite: " + suite + " | Frames: %d/%d" %
                  (completed, self.FRAME_COUNT))
         self.log("Final session state: " + str(final_state))
@@ -344,6 +409,7 @@ class ConsumerSession(object):
 
     def _detach_surface_worker(self):
         if self.session_id > 0:
+            self._delete_texture_worker()
             detached = bool(self._future(
                 "detach_surface", Integer(self.renderer_id)))
             if not detached:
@@ -368,6 +434,12 @@ class ConsumerSession(object):
                 self._detach_surface_worker()
             except Exception as error:
                 self.log("Surface detach warning during shutdown: " + str(error))
+            if self.bitmap is not None:
+                try:
+                    self.bitmap.recycle()
+                except Exception:
+                    pass
+                self.bitmap = None
             if self.renderer_id > 0:
                 renderer_id = self.renderer_id
                 try:
@@ -436,6 +508,7 @@ class ChatWallTestConsumerPlugin(BasePlugin):
         api = runtime.get("native_api")
         required = (
             "create_renderer", "attach_surface", "session_state",
+            "create_texture", "upload_bitmap", "draw_fit", "delete_texture",
             "frame_begin", "frame_end", "detach_surface", "destroy_renderer",
         )
         if not isinstance(api, dict):
