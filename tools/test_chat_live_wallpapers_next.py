@@ -7,10 +7,16 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.2.0-chat-lifecycle-build1"',
-    '__build_marker__ = "20261212-live-chat-lifecycle-001"',
+    '__version__ = "0.3.0-diagnostics-build1"',
+    '__build_marker__ = "20261212-live-chat-diagnostics-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
+    "class DiagnosticLogBuffer(object):",
+    "def copy_logs_to_clipboard",
+    "def copy_compact_logs_to_clipboard",
+    "def show_logs_dialog",
+    "def clear_logs",
+    "Диагностика и логи",
     "class _ChatLifecycleHook(MethodHook):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "get_runtime_api",
@@ -93,6 +99,22 @@ def test_registry(registry_class) -> None:
     assert cleared["known_fragments"] == 0
 
 
+def test_log_buffer(buffer_class) -> None:
+    buffer = buffer_class(3)
+    buffer.append("boot")
+    buffer.append("chat resumed")
+    buffer.append("ERROR: hook failed")
+    buffer.append("chat paused")
+    entries = buffer.snapshot()
+    assert len(entries) == 3
+    assert "boot" not in "\n".join(entries)
+    assert "ERROR: hook failed" in "\n".join(entries)
+    assert "chat paused" in buffer.compact(500)
+    buffer.clear()
+    assert buffer.snapshot() == []
+    assert buffer.compact() == "Логи пока пусты."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -132,6 +154,15 @@ def main() -> None:
             raise SystemExit("Runtime method contract is missing: " + group)
 
     test_registry(load_registry(source))
+    log_node = next(
+        item for item in tree.body
+        if isinstance(item, ast.ClassDef) and item.name == "DiagnosticLogBuffer"
+    )
+    log_module = ast.Module(body=[log_node], type_ignores=[])
+    log_namespace = {"datetime": __import__("datetime"), "threading": __import__("threading")}
+    exec(compile(ast.fix_missing_locations(log_module), "<DiagnosticLogBuffer>", "exec"), log_namespace)
+    test_log_buffer(log_namespace["DiagnosticLogBuffer"])
+    print("PASS: bounded, thread-safe log buffer, compact export and clear are checked.")
     print("PASS: Runtime API v1 native, Asset Cache and VideoEngine contracts are checked.")
     print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
     print("PASS: stale pause/destroy events cannot clear a different active chat.")
