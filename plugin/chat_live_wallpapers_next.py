@@ -6,6 +6,7 @@ import os
 import sys
 import uuid
 import threading
+import time
 import traceback
 
 from java import jclass, jarray, dynamic_proxy
@@ -20,6 +21,14 @@ MAX_SOURCE_BYTES = 64 * 1024 * 1024
 MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
 MAX_DECODE_DIMENSION = 4096
 SOURCE_PICKER_REQUEST = 0xC7A1
+
+
+def is_duplicate_picker_result(signature, now, previous_signature, previous_time, window_seconds=2.0):
+    """Return True only for the same SAF result repeated inside the short callback window."""
+    if signature != previous_signature or previous_time is None:
+        return False
+    elapsed = float(now) - float(previous_time)
+    return 0.0 <= elapsed <= float(window_seconds)
 
 
 def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
@@ -46,8 +55,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.4-chat-action-menu-build1"
-__build_marker__ = "20261212-chat-action-menu-001"
+__version__ = "0.6.5-picker-dedupe-ui-build1"
+__build_marker__ = "20261213-picker-dedupe-legacy-ui-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -781,6 +790,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.source_catalog = None
         self._source_picker_callback = None
         self._pending_assignment_target = None
+        self._last_picker_result_signature = None
+        self._last_picker_result_time = None
         self._chat_menu_item = None
         self._chat_menu_registered = False
         self._picker_hooked_classes = set()
@@ -984,6 +995,26 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             uri = data.getData()
             if uri is None:
                 raise RuntimeError("Android вернул пустой URI")
+
+            # ExteraGram may deliver the same Android result through the hooked
+            # fragment callback more than once. Deduplicate before consuming the
+            # assignment target, allocating an ID or starting an import worker.
+            signature = str(request_code) + ":" + str(result_code) + ":" + str(uri.toString())
+            now = time.monotonic()
+            with self._import_lock:
+                if is_duplicate_picker_result(
+                    signature, now,
+                    self._last_picker_result_signature,
+                    self._last_picker_result_time,
+                ):
+                    self.log("Duplicate media picker result ignored: uri=%s" % str(uri))
+                    return
+                self._last_picker_result_signature = signature
+                self._last_picker_result_time = now
+                generation = self._import_generation
+                assignment_target = self._pending_assignment_target
+                self._pending_assignment_target = None
+
             resolver = self.ctx.getContentResolver()
             mime_type = str(resolver.getType(uri) or "").lower()
             if mime_type == "image/jpg":
@@ -992,10 +1023,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 raise ValueError("Поддерживаются только статические PNG/JPEG; MIME=" + (mime_type or "unknown"))
             source_id = uuid.uuid4().hex
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
-            with self._import_lock:
-                generation = self._import_generation
-            assignment_target = self._pending_assignment_target
-            self._pending_assignment_target = None
             worker = threading.Thread(
                 target=self._import_source_worker,
                 args=(self.ctx, uri, mime_type, source_id, display_name, generation, assignment_target),
@@ -1771,49 +1798,87 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             selected_label = "%s · %dx%d" % (
                 selected["display_name"], selected["width"], selected["height"]
             )
-        last_dialog = self.chat_registry.snapshot()["last_dialog"]
+        state = self.chat_registry.snapshot()
+        last_dialog = state["last_dialog"]
         last_chat_label = ("dialog_id=" + str(last_dialog)) if last_dialog is not None else "не выбран"
+        assignments = self.assignment_store.snapshot() if self.assignment_store is not None else {
+            "has_global": False, "chat_overrides": 0, "schema_version": 1
+        }
+        active_dialog = state["active_dialog"]
+        if active_dialog is None:
+            active_assignment = "Открой чат, чтобы увидеть его назначение."
+        else:
+            override = self.assignment_store.get_chat_override(active_dialog)
+            if override == ChatAssignmentStore.OFF:
+                active_assignment = "Для активного чата обои отключены."
+            elif override is not None:
+                active_assignment = "Для активного чата назначены собственные обои."
+            else:
+                active_assignment = "Активный чат использует общие обои."
+
+        # Familiar legacy-style sections: global wallpapers, individual chats,
+        # then the shared media library. Controls only expose implemented actions.
         rows = [
-            Header(text="Медиатека"),
+            Header(text="Общие обои (для всех чатов)"),
             Text(
-                text="Импортировать статическое изображение (PNG/JPEG)",
-                subtext="Файл копируется в приватное хранилище приложения; лимит исходника 64 MiB.",
+                text="Состояние общих обоев: " + ("назначены" if assignments["has_global"] else "не заданы"),
+                subtext="Одно глобальное изображение используется в чатах без собственного назначения.",
+            ),
+            Text(
+                text="Импортировать изображение для медиатеки (PNG/JPEG)",
+                subtext="Файл сохраняется в приватном хранилище приложения.",
                 on_click=self._make_source_action_handler("import_picker"),
             ),
             Text(
-                text="Выбранное изображение: " + selected_label,
-                subtext="%d изображений в медиатеке · нажми, чтобы выбрать другое"
-                % len(sources),
+                text="Выбрать изображение",
+                subtext=selected_label + " · в медиатеке: %d" % len(sources),
                 on_click=self._make_source_action_handler("select_source"),
             ),
             Text(
-                text="Назначить выбранное изображение глобально",
+                text="Назначить выбранное изображение для всех чатов",
                 on_click=self._make_source_action_handler("assign_global_selected"),
             ),
             Text(
+                text="Сбросить общие обои",
+                on_click=self._make_source_action_handler("clear_global"),
+            ),
+            Divider(),
+            Header(text="Обои отдельных чатов"),
+            Text(
+                text="Последний открытый чат: " + last_chat_label,
+                subtext=active_assignment + " Индивидуальные назначения сохраняются отдельно.",
+            ),
+            Text(
                 text="Назначить выбранное изображение последнему открытому чату",
-                subtext="Цель: " + last_chat_label,
                 on_click=self._make_source_action_handler("assign_last_chat_selected"),
             ),
             Text(
-                text="Удалить выбранное изображение",
-                on_click=self._make_source_action_handler("remove_selected"),
+                text="Сбросить обои последнего открытого чата",
+                on_click=self._make_source_action_handler("clear_last_chat"),
             ),
             Text(
-                text="Проверить подготовку изображения последнего чата",
+                text="Проверить подготовку обоев последнего чата",
                 on_click=self._make_source_action_handler("refresh_last_chat"),
             ),
             Text(
-                text="Сбросить глобальное назначение",
-                on_click=self._make_source_action_handler("clear_global"),
+                text="Для настройки конкретного чата используй его меню ⋮ → «Живые обои».",
+                subtext="Там доступны назначение, отключение и возврат к общим обоям.",
+            ),
+            Divider(),
+            Header(text="Медиатека"),
+            Text(
+                text="Выбранный файл: " + selected_label,
+                subtext="%d изображений · PNG/JPEG" % len(sources),
+                on_click=self._make_source_action_handler("select_source"),
             ),
             Text(
-                text="Сбросить назначение последнего открытого чата",
-                on_click=self._make_source_action_handler("clear_last_chat"),
+                text="Удалить выбранное изображение",
+                subtext="Удаление недоступно, пока файл назначен глобально или одному из чатов.",
+                on_click=self._make_source_action_handler("remove_selected"),
             ),
         ]
         if not sources:
-            rows.insert(2, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
+            rows.insert(3, Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
         return rows
 
     def _refresh_active_asset(self):
@@ -1839,15 +1904,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
     def create_settings(self):
         state = self.chat_registry.snapshot()
-        assignment_state = self.assignment_store.snapshot() if self.assignment_store else {
-            "has_global": False, "chat_overrides": 0, "schema_version": 1
-        }
         active = "нет"
         if state["active_dialog"] is not None:
             active = "dialog_id=" + str(state["active_dialog"])
-        last_chat = "нет"
-        if state["last_dialog"] is not None:
-            last_chat = "dialog_id=" + str(state["last_dialog"])
         hook_summary = " · ".join(
             name + "=" + ("OK" if ready else "нет")
             for name, ready in sorted(self._hook_status.items())
@@ -1855,49 +1914,30 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return [
             Header(text="Chat Live Wallpapers"),
             Text(
-                text="Проверить подключение к ChatWallEngine",
+                text="Графическое ядро ChatWallEngine",
                 subtext=self.engine_status,
                 on_click=lambda *args: self.refresh_engine_runtime(),
             ),
             Divider(),
-            Header(text="Жизненный цикл чатов"),
+            Header(text="Состояние интеграции"),
             Text(
                 text="Активный чат: " + active,
                 subtext=(
-                    "Поколение: %d · Отслеживается фрагментов: %d · %s"
+                    "Поколение: %d · Отслеживается чатов: %d · %s"
                     % (state["generation"], state["known_fragments"], hook_summary)
                 ),
             ),
             Text(
-                text="Последний открытый чат: " + last_chat,
-                subtext="Сохраняется при переходе из чата в настройки; используется как цель назначения.",
+                text="Последний открытый чат: "
+                + (("dialog_id=" + str(state["last_dialog"])) if state["last_dialog"] is not None else "нет"),
+                subtext="Используется как цель для действий из общих настроек.",
             ),
             Divider(),
-            Header(text="Назначения обоев"),
-            Text(
-                text="Глобальное назначение: " + ("есть" if assignment_state["has_global"] else "не задано"),
-                subtext="Сохранено индивидуальных назначений: %d · схема %d"
-                % (assignment_state["chat_overrides"], assignment_state["schema_version"]),
-            ),
-            Text(
-                text="Активный диалог: " + active,
-                subtext=(
-                    "Назначение: " + (
-                        "выключено для этого чата"
-                        if state["active_dialog"] is not None
-                        and self.assignment_store.get_chat_override(state["active_dialog"]) == ChatAssignmentStore.OFF
-                        else "индивидуальное"
-                        if state["active_dialog"] is not None
-                        and self.assignment_store.get_chat_override(state["active_dialog"]) is not None
-                        else "глобальное по умолчанию"
-                    )
-                ),
-            ),
         ] + self._media_settings_rows() + [
             Divider(),
-            Header(text="Диагностика и логи"),
+            Header(text="Отладка и логи"),
             Text(
-                text="Показать журнал",
+                text="Показать логи плагина",
                 subtext="Последние %d событий" % len(self.log_buffer.snapshot()),
                 on_click=lambda *args: self.show_logs_dialog(),
             ),
@@ -1908,16 +1948,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 subtext="Версии, состояние чатов, хуки и последние события",
                 on_click=lambda *args: self.copy_compact_logs_to_clipboard(),
             ),
-            Text(text="Очистить журнал",
+            Text(text="Очистить логи",
                  on_click=lambda *args: self.clear_logs()),
             Divider(),
             Text(text="Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Этап 4: импорт статических изображений и CPU-подготовка",
-                subtext=(
-                    "PNG/JPEG импортируются в приватное хранилище; bounded Bitmap decode выполняется через Engine Asset Cache. "
-                    "GPU upload, renderer и показ обоев остаются следующими этапами."
-                ),
+                text="Текущий этап: импорт PNG/JPEG и CPU-подготовка через Engine Asset Cache.",
+                subtext="GPU upload и показ обоев ещё не реализованы; настройки эффектов появятся после подключения соответствующего пути Engine.",
             ),
         ]
 
