@@ -529,6 +529,7 @@ class ShaderLabSession(object):
                 raise RuntimeError("EGL Surface attach failed")
             self.surface = surface
             self.session_id = attached
+            self.surface_detached = False
             self.log("Surface attached; session_id=" + str(self.session_id))
             self.texture_id = int(self._future("create_texture", Integer(self.renderer_id)))
             if self.texture_id <= 0:
@@ -4558,11 +4559,14 @@ void main() {
                 finally:
                     self.renderer_id = 0
             if surface_texture is not None:
-                try:
-                    surface_texture.release()
-                    self.log("SurfaceTexture shutdown release PASS: renderer teardown completed")
-                except Exception as error:
-                    self.log("SurfaceTexture shutdown release warning: " + str(error))
+                if self.renderer_destroyed or self.surface_detached:
+                    try:
+                        surface_texture.release()
+                        self.log("SurfaceTexture shutdown release PASS: renderer teardown completed")
+                    except Exception as error:
+                        self.log("SurfaceTexture shutdown release warning: " + str(error))
+                else:
+                    self.log("SurfaceTexture shutdown release DEFERRED: Engine teardown was not confirmed")
             if self.bitmap is not None:
                 try:
                     self.bitmap.recycle()
