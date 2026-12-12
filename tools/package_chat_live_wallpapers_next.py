@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.6-single-slot-picker-build1"',
-    '__build_marker__ = "20261213-single-slot-picker-001"',
+    '__version__ = "0.6.7-action-only-settings-build1"',
+    '__build_marker__ = "20261213-action-only-settings-001"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
