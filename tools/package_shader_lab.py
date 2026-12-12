@@ -62,7 +62,7 @@ REQUIRED = (
     "def run_custom_shader_multipass_composition_test(self):",
     "def _run_custom_shader_multipass_composition_test(self, release_busy=True, target_size=None, source_texture_id=None):",
     "source_texture_id = int(self.texture_id if source_texture_id is None else source_texture_id)",
-    "source_texture_id, cycle_bitmap",
+    "cycle_source_texture_id = 0",
     "MULTI-PASS EXTENDED SOAK SOURCE READY:",
     "MULTI-PASS EXTENDED SOAK SOURCE CLEANUP:",
     "registered_descriptor_ids",
