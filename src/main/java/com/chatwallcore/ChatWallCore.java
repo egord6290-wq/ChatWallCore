@@ -278,10 +278,11 @@ public final class ChatWallCore {
     }
     /** Creates a MediaPlayer session using an Engine-owned video source. */
     public static boolean videoCreateSessionFromSource(int id, String path, long sourceId,
-            Object preparedListener, Object sizeListener, Object errorListener, double volume) {
+            Object preparedListener, Object sizeListener, Object errorListener,
+            Object frameListener, double volume) {
         VideoEngine engine = findVideoEngine(id);
         return engine != null && engine.createSessionFromSource(path, sourceId,
-                preparedListener, sizeListener, errorListener, (float) volume);
+                preparedListener, sizeListener, errorListener, frameListener, (float) volume);
     }
 
     public static boolean videoStart(int id) {
