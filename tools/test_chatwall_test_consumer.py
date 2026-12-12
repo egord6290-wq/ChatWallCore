@@ -20,6 +20,10 @@ def main() -> None:
         "create_renderer",
         "attach_surface",
         "session_state",
+        "create_texture",
+        "upload_bitmap",
+        "draw_fit",
+        "delete_texture",
         "frame_begin",
         "frame_end",
         "detach_surface",
@@ -45,8 +49,8 @@ def main() -> None:
         raise SystemExit("ConsumerSession class is missing")
     methods = {node.name for node in session.body if isinstance(node, ast.FunctionDef)}
     expected_methods = {
-        "_invoke", "_future", "_attach_surface_worker", "_render_frame",
-        "_run_isolation_test", "_detach_surface_worker", "_shutdown_worker",
+        "_invoke", "_future", "_attach_surface_worker", "_create_texture_worker",
+        "_delete_texture_worker", "_render_frame", "_run_isolation_test", "_detach_surface_worker", "_shutdown_worker",
         "on_surface_destroyed", "close",
     }
     if not expected_methods.issubset(methods):
