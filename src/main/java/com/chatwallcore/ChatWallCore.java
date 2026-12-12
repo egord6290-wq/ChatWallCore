@@ -339,6 +339,12 @@ public final class ChatWallCore {
         return renderer == null ? null : renderer.attachSurface(surface);
     }
 
+    /** Diagnostic-only GLES2 attach. Does not change the default renderer path. */
+    public static synchronized Future<Long> nativeAttachSurfaceGles2Diagnostic(int id, Object surface) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.attachSurfaceGles2Diagnostic(surface);
+    }
+
     public static synchronized Future<Integer> nativeGetSessionState(int id) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.getSessionState();
