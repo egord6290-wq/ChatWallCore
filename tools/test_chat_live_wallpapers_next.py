@@ -7,14 +7,15 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.4-chat-action-menu-build1"',
-    '__build_marker__ = "20261212-chat-action-menu-001"',
+    '__version__ = "0.6.5-picker-dedupe-ui-build1"',
+    '__build_marker__ = "20261213-picker-dedupe-legacy-ui-001"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
+    "def is_duplicate_picker_result",
     "def open_media_picker",
     "def _find_activity_result_method",
     "class _MediaPickerResultHook(MethodHook):",
@@ -477,6 +478,9 @@ def test_settings_action_callbacks(plugin_node) -> None:
                     or not isinstance(value.args[0], ast.Constant)):
                 raise SystemExit("Every interactive media row must use the explicit callback factory")
             actions.add(value.args[0].value)
+    for section in ("Общие обои (для всех чатов)", "Обои отдельных чатов", "Медиатека"):
+        if section not in ast.get_source_segment(source, rows):
+            raise SystemExit("Legacy-style settings section is missing: " + section)
     expected = {"import_picker", "select_source", "refresh_last_chat",
                 "assign_global_selected", "assign_last_chat_selected",
                 "remove_selected", "clear_global", "clear_last_chat"}
@@ -486,6 +490,30 @@ def test_settings_action_callbacks(plugin_node) -> None:
            for node in ast.walk(rows)):
         raise SystemExit("Media settings must not create per-source rows or buttons")
 
+
+
+
+def load_picker_result_deduplicator(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "is_duplicate_picker_result"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<is_duplicate_picker_result>", "exec"), namespace)
+    return namespace["is_duplicate_picker_result"]
+
+
+def test_picker_result_deduplication(helper) -> None:
+    signature = "19905:-1:content://media/images/42"
+    assert helper(signature, 10.0, signature, 9.0) is True
+    assert helper(signature, 11.01, signature, 9.0) is False
+    assert helper("19905:-1:content://media/images/43", 9.5, signature, 9.0) is False
+    assert helper(signature, 8.9, signature, 9.0) is False
+    assert helper(signature, 10.0, None, None) is False
+    # The same image remains selectable after the short duplicate-callback window.
+    assert helper(signature, 20.0, signature, 9.0) is False
 
 
 def main() -> None:
@@ -534,6 +562,8 @@ def main() -> None:
             raise SystemExit("Runtime method contract is missing: " + group)
 
     test_registry(load_registry(source))
+    test_picker_result_deduplication(load_picker_result_deduplicator(source))
+    print("PASS: duplicate SAF callbacks are ignored; same URI can be imported again after the dedupe window.")
     test_assignment_store(load_assignment_store(source))
     test_media_source_catalog(load_media_source_catalog(source))
     test_sample_size(load_sample_size(source))
