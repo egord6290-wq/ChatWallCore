@@ -46,8 +46,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.1-static-picker-hook-build1"
-__build_marker__ = "20261212-live-picker-hook-001"
+__version__ = "0.6.2-assignment-click-fix-build1"
+__build_marker__ = "20261212-live-assignment-click-fix-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1397,6 +1397,51 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
             self._activate_chat_asset(dialog_id)
 
+    def _make_source_action_handler(self, action, source_id=None):
+        """Create a Text.on_click callback with the documented single-View signature."""
+        def handle_click(view):
+            self.log("Settings action clicked: %s source=%s" % (
+                str(action), str(source_id)
+            ))
+            try:
+                if action == "assign_global":
+                    self.set_global_assignment(source_id)
+                    message = "Изображение назначено глобально"
+                elif action == "assign_chat":
+                    if not self._assign_source_to_active_chat(source_id):
+                        raise RuntimeError("Нет активного чата для назначения")
+                    message = "Изображение назначено этому чату"
+                elif action == "remove_source":
+                    if not self._remove_media_source(source_id):
+                        raise RuntimeError("Источник не удалён; проверь назначения и журнал")
+                    message = "Источник удалён"
+                elif action == "clear_global":
+                    self.set_global_assignment(None)
+                    message = "Глобальное назначение сброшено"
+                elif action == "clear_chat":
+                    if not self._clear_active_chat_assignment():
+                        raise RuntimeError("Нет активного чата для сброса")
+                    message = "Назначение чата сброшено"
+                elif action == "open_picker":
+                    self.open_media_picker()
+                    return
+                elif action == "refresh_active":
+                    self._refresh_active_asset()
+                    return
+                else:
+                    raise ValueError("Unknown settings action: " + str(action))
+                self.log("Settings action completed: %s" % str(action))
+                jclass("android.widget.Toast").makeText(self.ctx, message, 0).show()
+            except Exception as error:
+                self.log_exception("settings action failed: " + str(action), error)
+                try:
+                    jclass("android.widget.Toast").makeText(
+                        self.ctx, "Не удалось выполнить действие: " + str(error), 0
+                    ).show()
+                except Exception:
+                    pass
+        return handle_click
+
     def _media_settings_rows(self):
         sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
         rows = [
@@ -1404,12 +1449,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Text(
                 text="Импортировать статическое изображение (PNG/JPEG)",
                 subtext="Файл копируется в приватное хранилище приложения; лимит исходника 64 MiB.",
-                on_click=lambda *args: self.open_media_picker(),
+                on_click=self._make_source_action_handler("open_picker"),
             ),
             Text(
                 text="Проверить подготовку активного изображения",
                 subtext="Запросить состояние Engine Asset Cache для текущего чата.",
-                on_click=lambda *args: self._refresh_active_asset(),
+                on_click=self._make_source_action_handler("refresh_active"),
             ),
         ]
         for source in sources:
@@ -1423,25 +1468,25 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             source_id = source["source_id"]
             rows.append(Text(
                 text="Назначить глобально",
-                on_click=lambda *args, sid=source_id: self.set_global_assignment(sid),
+                on_click=self._make_source_action_handler("assign_global", source_id),
             ))
             rows.append(Text(
                 text="Назначить активному чату",
-                on_click=lambda *args, sid=source_id: self._assign_source_to_active_chat(sid),
+                on_click=self._make_source_action_handler("assign_chat", source_id),
             ))
             rows.append(Text(
                 text="Удалить источник",
-                on_click=lambda *args, sid=source_id: self._remove_media_source(sid),
+                on_click=self._make_source_action_handler("remove_source", source_id),
             ))
         if not sources:
             rows.append(Text(text="Медиатека пуста", subtext="Импортируй PNG или JPEG, чтобы начать."))
         rows.append(Text(
             text="Сбросить глобальное назначение",
-            on_click=lambda *args: self.set_global_assignment(None),
+            on_click=self._make_source_action_handler("clear_global"),
         ))
         rows.append(Text(
             text="Сбросить назначение активного чата",
-            on_click=lambda *args: self._clear_active_chat_assignment(),
+            on_click=self._make_source_action_handler("clear_chat"),
         ))
         return rows
 
