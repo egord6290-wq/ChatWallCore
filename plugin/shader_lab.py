@@ -20,8 +20,8 @@ __id__ = "chatwall_shader_lab"
 __name__ = "ChatWall Shader Lab"
 __description__ = "Изолированная GPU-песочница для проверки шейдерного пайплайна ChatWallEngine"
 __author__ = "@DeathSpank17"
-__version__ = "0.3.0-custom-shader-build42"
-__build_marker__ = "20261213-shader-lab-long-lifecycle-soak-001"
+__version__ = "0.3.0-custom-shader-build43"
+__build_marker__ = "20261213-shader-lab-typed-parameters-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -48,6 +48,43 @@ void main() {
     vec4 source = texture(uTexture, vTexCoord);
     vec3 inverted = vec3(1.0) - source.rgb;
     fragColor = vec4(mix(source.rgb, inverted, clamp(uParam_amount, 0.0, 1.0)), source.a);
+}
+"""
+
+
+_TYPED_PARAMS_GLES2_SOURCE = """precision mediump float;
+varying vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+uniform int uParam_mode;
+uniform vec2 uParam_offset;
+uniform vec4 uParam_tint;
+void main() {
+    vec2 uv = clamp(vTexCoord + uParam_offset, vec2(0.0), vec2(1.0));
+    vec4 source = texture2D(uTexture, uv);
+    float modeFactor = float(uParam_mode) / 3.0;
+    vec3 adjusted = mix(source.rgb, source.rgb * uParam_tint.rgb,
+                        clamp(uParam_amount * modeFactor, 0.0, 1.0));
+    gl_FragColor = vec4(adjusted, source.a * uParam_tint.a);
+}
+"""
+
+_TYPED_PARAMS_GLES3_SOURCE = """#version 300 es
+precision mediump float;
+in vec2 vTexCoord;
+uniform sampler2D uTexture;
+uniform float uParam_amount;
+uniform int uParam_mode;
+uniform vec2 uParam_offset;
+uniform vec4 uParam_tint;
+out vec4 fragColor;
+void main() {
+    vec2 uv = clamp(vTexCoord + uParam_offset, vec2(0.0), vec2(1.0));
+    vec4 source = texture(uTexture, uv);
+    float modeFactor = float(uParam_mode) / 3.0;
+    vec3 adjusted = mix(source.rgb, source.rgb * uParam_tint.rgb,
+                        clamp(uParam_amount * modeFactor, 0.0, 1.0));
+    fragColor = vec4(adjusted, source.a * uParam_tint.a);
 }
 """
 
@@ -609,6 +646,210 @@ class ShaderLabSession(object):
         Array.setInt(flags, 0, 3)  # Inclusive float minimum and maximum.
         return (names, types, defaults, minimums, maximums,
                 integer_defaults, integer_minimums, integer_maximums, flags)
+
+    def run_custom_shader_typed_parameter_test(self):
+        with self.lock:
+            if self.closed or self.texture_benchmark_running:
+                return
+            self.texture_benchmark_running = True
+        self.enqueue(self._run_custom_shader_typed_parameter_test)
+
+    def _run_custom_shader_typed_parameter_test(self):
+        if self.session_id <= 0 or self.texture_id <= 0 or self.surface_texture is None:
+            with self.lock:
+                self.texture_benchmark_running = False
+            raise RuntimeError("Typed parameter test requires an attached TextureView Surface")
+
+        shader_id = 0
+        target_id = 0
+        revision = 1
+        completed = False
+        executions = 0
+        descriptor_name = "custom.shader_lab.typed_params"
+        Array = _J("java.lang.reflect.Array")
+        names = Array.newInstance(_J("java.lang.String"), 4)
+        types = Array.newInstance(Integer.TYPE, 4)
+        defaults = Array.newInstance(Float.TYPE, 16)
+        minimums = Array.newInstance(Float.TYPE, 16)
+        maximums = Array.newInstance(Float.TYPE, 16)
+        integer_defaults = Array.newInstance(Integer.TYPE, 4)
+        integer_minimums = Array.newInstance(Integer.TYPE, 4)
+        integer_maximums = Array.newInstance(Integer.TYPE, 4)
+        flags = Array.newInstance(Integer.TYPE, 4)
+
+        parameter_names = ("amount", "mode", "offset", "tint")
+        parameter_types = (0, 1, 2, 3)  # Float, Int, Vec2, Vec4.
+        float_defaults = (0.5, 0.0, 0.0, 0.0,
+                          0.0, 0.0, 0.0, 0.0,
+                          0.0, 0.0, 0.0, 0.0,
+                          1.0, 1.0, 1.0, 1.0)
+        float_mins = (0.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0,
+                      -0.25, -0.25, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0)
+        float_maxs = (1.0, 0.0, 0.0, 0.0,
+                      0.0, 0.0, 0.0, 0.0,
+                      0.25, 0.25, 0.0, 0.0,
+                      1.0, 1.0, 1.0, 1.0)
+        integer_defaults_values = (0, 1, 0, 0)
+        integer_mins = (0, 0, 0, 0)
+        integer_maxs = (0, 3, 0, 0)
+        parameter_flags = (3, 12, 3, 3)
+
+        for index, name in enumerate(parameter_names):
+            Array.set(names, index, String(name))
+            Array.setInt(types, index, parameter_types[index])
+            Array.setInt(integer_defaults, index, integer_defaults_values[index])
+            Array.setInt(integer_minimums, index, integer_mins[index])
+            Array.setInt(integer_maximums, index, integer_maxs[index])
+            Array.setInt(flags, index, parameter_flags[index])
+        for index, value in enumerate(float_defaults):
+            Array.setFloat(defaults, index, float(value))
+            Array.setFloat(minimums, index, float(float_mins[index]))
+            Array.setFloat(maximums, index, float(float_maxs[index]))
+
+        def make_snapshot(amount, mode, offset_x, offset_y, tint):
+            snapshot_types = Array.newInstance(Integer.TYPE, 4)
+            snapshot_floats = Array.newInstance(Float.TYPE, 16)
+            snapshot_integers = Array.newInstance(Integer.TYPE, 4)
+            for index, value in enumerate(parameter_types):
+                Array.setInt(snapshot_types, index, value)
+            float_values = (amount, 0.0, 0.0, 0.0,
+                            0.0, 0.0, 0.0, 0.0,
+                            offset_x, offset_y, 0.0, 0.0,
+                            tint[0], tint[1], tint[2], tint[3])
+            integer_values = (0, mode, 0, 0)
+            for index, value in enumerate(float_values):
+                Array.setFloat(snapshot_floats, index, float(value))
+            for index, value in enumerate(integer_values):
+                Array.setInt(snapshot_integers, index, int(value))
+            return snapshot_types, snapshot_floats, snapshot_integers
+
+        def execute_snapshot(snapshot, label):
+            nonlocal executions
+            if snapshot is None:
+                result = bool(self._future(
+                    "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+                    Long(target_id), Long(shader_id), Integer(revision), None, None, None))
+            else:
+                result = bool(self._future(
+                    "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+                    Long(target_id), Long(shader_id), Integer(revision),
+                    snapshot[0], snapshot[1], snapshot[2]))
+            if not result:
+                raise RuntimeError(label + " execution rejected unexpectedly: " + self._read_last_error())
+            executions += 1
+            self.log("TYPED GLSL EXECUTION PASS: case=%s execution=%d" % (label, executions))
+
+        try:
+            self.log("Typed GLSL Parameters test started: types=Float,Int,Vec2,Vec4")
+            target_id = int(self._future(
+                "create_render_target", Integer(self.renderer_id),
+                Integer(self.texture_size), Integer(self.texture_size)))
+            if target_id <= 0:
+                raise RuntimeError("Typed parameter output target allocation failed: " + self._read_last_error())
+
+            shader_id = int(self._future(
+                "register_custom_shader", Integer(self.renderer_id), String(descriptor_name),
+                Integer(revision), String(_TYPED_PARAMS_GLES2_SOURCE),
+                String(_TYPED_PARAMS_GLES3_SOURCE), names, types, defaults, minimums,
+                maximums, integer_defaults, integer_minimums, integer_maximums, flags))
+            if shader_id <= 0:
+                raise RuntimeError("Typed descriptor registration failed: " + self._read_last_error())
+            if not bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id), Long(shader_id), Integer(revision))):
+                raise RuntimeError("Typed descriptor lookup failed after registration")
+            self.log("TYPED GLSL DESCRIPTOR REGISTERED: id=%d revision=%d parameters=4 types=Float,Int,Vec2,Vec4" %
+                     (shader_id, revision))
+
+            execute_snapshot(None, "descriptor_defaults")
+            execute_snapshot(make_snapshot(0.65, 2, 0.10, -0.10, (0.8, 1.0, 0.7, 1.0)), "explicit_values")
+            execute_snapshot(make_snapshot(1.0, 3, 0.25, -0.25, (0.0, 1.0, 0.5, 1.0)), "inclusive_boundaries")
+
+            out_of_range = make_snapshot(1.25, 2, 0.0, 0.0, (1.0, 1.0, 1.0, 1.0))
+            if bool(self._future(
+                    "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+                    Long(target_id), Long(shader_id), Integer(revision),
+                    out_of_range[0], out_of_range[1], out_of_range[2])):
+                raise RuntimeError("Out-of-range Float snapshot was accepted")
+            self.log("TYPED GLSL RANGE REJECTION PASS: case=amount_above_max rejected=true diagnostic=%s" %
+                     self._read_last_error())
+
+            wrong_type = make_snapshot(0.5, 1, 0.0, 0.0, (1.0, 1.0, 1.0, 1.0))
+            Array.setInt(wrong_type[0], 1, 0)  # Float supplied where Int is declared.
+            if bool(self._future(
+                    "execute_custom_shader", Integer(self.renderer_id), Long(self.texture_id),
+                    Long(target_id), Long(shader_id), Integer(revision),
+                    wrong_type[0], wrong_type[1], wrong_type[2])):
+                raise RuntimeError("Mismatched Int parameter type was accepted")
+            self.log("TYPED GLSL TYPE REJECTION PASS: case=mode_expected_Int_received_Float rejected=true diagnostic=%s" %
+                     self._read_last_error())
+
+            begun = bool(self._future("frame_begin", Integer(self.renderer_id),
+                                      Float(0.035), Float(0.045), Float(0.065), Float(1.0)))
+            if not begun:
+                raise RuntimeError("Typed parameter preview frame_begin failed: " + self._read_last_error())
+            drawn = False
+            draw_error = None
+            try:
+                drawn = bool(self._future(
+                    "draw_texture_tint", Integer(self.renderer_id), Long(target_id),
+                    Float(0.0), Float(0.0), Float(1.0), Float(1.0), Float(0.0), Float(1.0),
+                    Float(1.0), Float(1.0), Float(1.0), Float(1.0)))
+                if not drawn:
+                    draw_error = self._read_last_error()
+            finally:
+                presented = bool(self._future("frame_end", Integer(self.renderer_id)))
+            if not drawn or not presented:
+                raise RuntimeError("Typed parameter preview presentation failed: draw=%s present=%s error=%s" %
+                                   (str(drawn), str(presented), str(draw_error)))
+            if not bool(self._future(
+                    "has_custom_shader", Integer(self.renderer_id), Long(shader_id), Integer(revision))):
+                raise RuntimeError("Typed descriptor disappeared before cleanup")
+            completed = True
+        except Exception as error:
+            self.plugin.log_exception("Typed GLSL Parameters failed", error)
+            self.set_status("Typed GLSL Parameters · FAIL")
+        finally:
+            cleanup_ok = True
+            if shader_id > 0:
+                try:
+                    released = bool(self._future(
+                        "unregister_custom_shader", Integer(self.renderer_id), Long(shader_id)))
+                    absent = not bool(self._future(
+                        "has_custom_shader", Integer(self.renderer_id), Long(shader_id), Integer(revision)))
+                    cleanup_ok = cleanup_ok and released and absent
+                    self.log("TYPED GLSL DESCRIPTOR CLEANUP: id=%d released=%s absent=%s" %
+                             (shader_id, str(released), str(absent)))
+                except Exception as error:
+                    cleanup_ok = False
+                    self.log("WARNING: typed descriptor cleanup failed: " + str(error))
+            if target_id > 0:
+                try:
+                    released = bool(self._future(
+                        "delete_texture", Integer(self.renderer_id), Long(target_id)))
+                    cleanup_ok = cleanup_ok and released
+                    self.log("TYPED GLSL TARGET CLEANUP: id=%d released=%s" %
+                             (target_id, str(released)))
+                except Exception as error:
+                    cleanup_ok = False
+                    self.log("WARNING: typed target cleanup failed: " + str(error))
+            if self.session_id > 0 and not self.closed:
+                try:
+                    self._render()
+                except Exception as error:
+                    cleanup_ok = False
+                    self.log("WARNING: preview restoration after typed parameter test failed: " + str(error))
+            with self.lock:
+                self.texture_benchmark_running = False
+            if completed and cleanup_ok:
+                self.log("TYPED GLSL PARAMETERS PASS: registered=1 parameter_types=4 defaults=PASS explicit_snapshots=2 inclusive_bounds=PASS rejected_out_of_range=true rejected_type_mismatch=true executions=%d descriptor_released=true target_released=true" %
+                         executions)
+                self.set_status("Typed GLSL Parameters · PASS")
+            else:
+                self.log("TYPED GLSL PARAMETERS INCOMPLETE: completed=%s cleanup_ok=%s" %
+                         (str(completed), str(cleanup_ok)))
+                self.set_status("Typed GLSL Parameters · FAIL")
 
     def _register_custom_shader_worker(self):
         if self.closed or self.session_id <= 0:
@@ -5441,6 +5682,7 @@ class ChatWallShaderLabPlugin(BasePlugin):
             add_custom_button(custom_shader_actions_profile_probe, "GLES2 GLSL 1.00 Probe · isolated EGL", session.run_gles2_only_profile_probe)
             add_custom_button(custom_shader_actions_profile_probe, "GLES Profile Branch Gate · exclusive source", session.run_custom_shader_profile_branch_gate)
             add_custom_button(custom_shader_actions_parameter_stress, "Custom Shader Parameter Stress · 33 updates", session.run_custom_shader_parameter_stress_test)
+            add_custom_button(custom_shader_actions_parameter_stress, "Typed GLSL Parameters · Float/Int/Vec2/Vec4", session.run_custom_shader_typed_parameter_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "Shader Surface Resize & Reattach", session.run_custom_shader_surface_resize_reattach_test)
             add_custom_button(custom_shader_actions_surface_lifecycle, "TextureView Destroy / Recreate · 3 cycles", session.run_texture_view_destroy_recreate_test)
             add_custom_button(custom_shader_actions_multi_descriptor, "Custom Shader Multi-Descriptor Isolation", session.run_custom_shader_multi_descriptor_test)
