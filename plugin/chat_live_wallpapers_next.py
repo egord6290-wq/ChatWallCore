@@ -55,8 +55,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.6-single-slot-picker-build1"
-__build_marker__ = "20261213-single-slot-picker-001"
+__version__ = "0.6.7-action-only-settings-build1"
+__build_marker__ = "20261213-action-only-settings-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1812,30 +1812,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return handle_click
 
     def _media_settings_rows(self):
-        state = self.chat_registry.snapshot()
-        assignments = self.assignment_store.snapshot() if self.assignment_store is not None else {
-            "has_global": False, "chat_overrides": 0, "schema_version": 1
-        }
-        active_dialog = state["active_dialog"]
-        if active_dialog is None:
-            active_assignment = "Открой чат, чтобы увидеть его назначение."
-        else:
-            override = self.assignment_store.get_chat_override(active_dialog)
-            if override == ChatAssignmentStore.OFF:
-                active_assignment = "Для активного чата обои отключены."
-            elif override is not None:
-                active_assignment = "Для активного чата назначены собственные обои."
-            else:
-                active_assignment = "Активный чат использует общие обои."
-
-        # Each picker immediately replaces one assignment slot. There is no
-        # user-facing media library or cross-chat source selector.
+        # Keep settings action-oriented: no passive status rows or counters.
         return [
             Header(text="Общие обои (для всех чатов)"),
-            Text(
-                text="Состояние общих обоев: " + ("назначены" if assignments["has_global"] else "не заданы"),
-                subtext="Один файл для всех чатов без индивидуального назначения.",
-            ),
             Text(
                 text="Выбрать общие обои",
                 subtext="Выбор PNG/JPEG сразу применит файл и заменит предыдущие общие обои.",
@@ -1848,12 +1827,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Header(text="Обои отдельных чатов"),
             Text(
-                text=active_assignment,
-                subtext="Индивидуальный файл выбирается только в меню ⋮ → «Живые обои» нужного чата.",
-            ),
-            Text(
-                text="Назначения отдельных чатов: " + str(assignments["chat_overrides"]),
-                subtext="Каждый чат хранит не более одного собственного файла; новый выбор заменяет старый.",
+                text="Индивидуальные обои выбираются в меню ⋮ → «Живые обои» нужного чата.",
             ),
         ]
 
@@ -1879,36 +1853,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return True
 
     def create_settings(self):
-        state = self.chat_registry.snapshot()
-        active = "нет"
-        if state["active_dialog"] is not None:
-            active = "dialog_id=" + str(state["active_dialog"])
-        hook_summary = " · ".join(
-            name + "=" + ("OK" if ready else "нет")
-            for name, ready in sorted(self._hook_status.items())
-        ) or "хуки ещё не установлены"
         return [
             Header(text="Chat Live Wallpapers"),
-            Text(
-                text="Графическое ядро ChatWallEngine",
-                subtext=self.engine_status,
-                on_click=lambda *args: self.refresh_engine_runtime(),
-            ),
-            Divider(),
-            Header(text="Состояние интеграции"),
-            Text(
-                text="Активный чат: " + active,
-                subtext=(
-                    "Поколение: %d · Отслеживается чатов: %d · %s"
-                    % (state["generation"], state["known_fragments"], hook_summary)
-                ),
-            ),
-            Text(
-                text="Последний открытый чат: "
-                + (("dialog_id=" + str(state["last_dialog"])) if state["last_dialog"] is not None else "нет"),
-                subtext="Используется как цель для действий из общих настроек.",
-            ),
-            Divider(),
         ] + self._media_settings_rows() + [
             Divider(),
             Header(text="Отладка и логи"),
@@ -1927,7 +1873,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Text(text="Очистить логи",
                  on_click=lambda *args: self.clear_logs()),
             Divider(),
-            Text(text="Consumer " + __version__ + " · " + __build_marker__),
+            Text("Consumer " + __version__ + " · " + __build_marker__),
             Text(
                 text="Текущий этап: импорт PNG/JPEG и CPU-подготовка через Engine Asset Cache.",
                 subtext="GPU upload и показ обоев ещё не реализованы; настройки эффектов появятся после подключения соответствующего пути Engine.",
