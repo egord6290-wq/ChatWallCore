@@ -74,7 +74,7 @@ REQUIRED = (
     '_run_lifecycle_soak(self, with_texture_stress=False)',
     'def request_lifecycle_soak(self):',
     'def _check_lifecycle_soak_deadline(self, stage):',
-    'def _run_lifecycle_soak(self):',
+    'def _run_lifecycle_soak(self, with_texture_stress=False):',
     'Lifecycle Soak · 12 раундов / 180с лимит',
     '_EFFECTS_STRESS_CYCLES = 2',
     '"create_render_target"',
