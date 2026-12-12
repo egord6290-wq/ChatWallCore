@@ -3940,6 +3940,9 @@ class ChatWallEngineDiagnostics(object):
                     )
                 else:
                     self._status = "EGL test failed: " + str(exception)
+                    if self._video_bridge_diagnostics:
+                        self._status = "VIDEO_TEXTURE_BRIDGE FAIL: " + str(exception)
+                        self.log(self._status)
                     if self._pool_soak_diagnostics:
                         self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nFAIL\n" + str(exception)[:180], "error")
                     self.log_exception("Surface attach/render failed", exception)
