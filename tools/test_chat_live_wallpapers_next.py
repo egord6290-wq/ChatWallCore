@@ -273,7 +273,8 @@ def test_asset_cache_client(client_class) -> None:
     except ValueError:
         pass
 
-\ndef test_log_buffer(buffer_class) -> None:
+
+def test_log_buffer(buffer_class) -> None:
     buffer = buffer_class(3)
     buffer.append("boot")
     buffer.append("chat resumed")
@@ -329,6 +330,8 @@ def main() -> None:
 
     test_registry(load_registry(source))
     test_assignment_store(load_assignment_store(source))
+    test_asset_cache_client(load_asset_cache_client(source))
+    print("PASS: namespaced Engine Asset Cache assignments, generation tokens, priorities and exact lease cleanup.")
     print("PASS: versioned global/per-chat assignments, explicit OFF, fallback and persistence round-trip.")
     log_node = next(
         item for item in tree.body
