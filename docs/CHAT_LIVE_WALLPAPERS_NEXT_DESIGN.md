@@ -148,6 +148,6 @@ Each stage is a small, independently reviewable change. The legacy plugin, Engin
 
 ## 10. Current Asset Cache adapter boundary
 
-The Consumer-side `EngineAssetCacheClient` is a narrow adapter over the Runtime API map. It namespaces chat IDs and asset keys, retains Engine generation tokens, forwards priority-tagged Java `Callable` decoders, tracks exact active lease tokens, exposes cache state/Bitmap/failure/statistics, and removes only its own namespaced assignments on chat destruction or plugin unload.
+The Consumer-side `EngineAssetCacheClient` is a narrow adapter over the Runtime API map. Its cleanup path preserves lease tokens if explicit deactivation fails, then falls back to the Engine's assignment-removal operation, which also clears that Consumer's active lease. It namespaces chat IDs and asset keys, retains Engine generation tokens, forwards priority-tagged Java `Callable` decoders, tracks exact active lease tokens, exposes cache state/Bitmap/failure/statistics, and removes only its own namespaced assignments on chat destruction or plugin unload.
 
 The adapter does not create decoder callables yet because no media source catalog or URI permission flow exists at this stage. No preload is submitted until a selected source can be resolved into a safe decoder. The next media stage must provide a bounded Android Bitmap decoder and source lifecycle; only then may the Consumer upload the prepared Bitmap through the Engine's native Runtime API. No Bitmap is recycled or mutated by the Consumer while it may remain shared in the Engine cache.
