@@ -205,6 +205,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "attach_surface": core.getDeclaredMethod("nativeAttachSurface", Integer.TYPE, Object),
                 "attach_surface_gles2_diagnostic": core.getDeclaredMethod("nativeAttachSurfaceGles2Diagnostic", Integer.TYPE, Object),
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
+                "get_gles_context_info": core.getDeclaredMethod("nativeGetGlesContextInfo", Integer.TYPE),
                 "recover_surface": core.getDeclaredMethod("nativeRecoverSurface", Integer.TYPE, Object),
                 "create_texture": core.getDeclaredMethod("nativeCreateTexture", Integer.TYPE),
                 "create_render_target": core.getDeclaredMethod("nativeRenderTargetCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
