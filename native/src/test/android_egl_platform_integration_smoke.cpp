@@ -203,6 +203,20 @@ int main() {
     CHECK(indexOf("terminate_display") < indexOf("window_release"));
     CHECK(window.references == 1 && success.windowReleaseCount == 1);
 
+    // Forced GLES2 diagnostic mode must never probe or silently create ES3.
+    Trace forcedEs2;
+    g = &forcedEs2;
+    ANativeWindow es2Window{480, 320, 1};
+    WlcGraphicsPlatform es2Platform{};
+    CHECK(wlc_android_egl_platform_create(
+            &es2Window, &es2Platform, error, sizeof(error), 2));
+    CHECK(forcedEs2.es3ContextRequests == 0
+            && forcedEs2.es2ContextRequests == 1);
+    CHECK(indexOf("choose_es2_config") < indexOf("create_es2_context"));
+    es2Platform.destroy(es2Platform.context);
+    CHECK(es2Window.references == 1 && forcedEs2.windowReleaseCount == 1);
+    CHECK(forcedEs2.contextDestroyCount == 1 && forcedEs2.terminateCount == 1);
+
     // ES3 context failure is drained and falls back to a real ES2 config/context.
     Trace fallback;
     g = &fallback;
