@@ -225,6 +225,34 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(session.egl_recovery_events[-1]["status"], "FAIL")
 
 
+    def test_shutdown_finalizes_recovery_trace_after_successful_cleanup(self):
+        session = ShutdownHarness(detach_ok=True)
+        self.shutdown_method(session)
+        event = session.egl_recovery_events[0]
+        self.assertEqual(event["cleanup"], "PASS")
+        self.assertTrue(event["surface_detach_confirmed"])
+        self.assertEqual(event["cleanup_errors"], [])
+        self.assertEqual(event["remaining_session"], 0)
+        self.assertEqual(event["remaining_texture"], 0)
+        self.assertEqual(event["remaining_renderer"], 0)
+        self.assertTrue(session.shutdown_complete)
+        self.assertTrue(session.bitmap.recycled)
+        self.assertTrue(session.plugin.finished)
+
+    def test_shutdown_records_failed_detach_and_remaining_ownership(self):
+        session = ShutdownHarness(detach_ok=False)
+        self.shutdown_method(session)
+        event = session.egl_recovery_events[0]
+        self.assertEqual(event["cleanup"], "FAIL")
+        self.assertFalse(event["surface_detach_confirmed"])
+        self.assertEqual(event["cleanup_errors"], ["Surface detach failed: fake error"])
+        self.assertEqual(event["remaining_session"], 17)
+        self.assertEqual(event["remaining_texture"], 0)
+        self.assertEqual(event["remaining_renderer"], 0)
+        self.assertTrue(session.shutdown_complete)
+        self.assertTrue(session.plugin.finished)
+
+
 def load_shutdown_method(source_path):
     source = source_path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(source_path))
@@ -298,34 +326,6 @@ class ShutdownHarness:
 
     def report(self, status, message):
         self.reports.append((status, message))
-
-
-    def test_shutdown_finalizes_recovery_trace_after_successful_cleanup(self):
-        session = ShutdownHarness(detach_ok=True)
-        self.shutdown_method(session)
-        event = session.egl_recovery_events[0]
-        self.assertEqual(event["cleanup"], "PASS")
-        self.assertTrue(event["surface_detach_confirmed"])
-        self.assertEqual(event["cleanup_errors"], [])
-        self.assertEqual(event["remaining_session"], 0)
-        self.assertEqual(event["remaining_texture"], 0)
-        self.assertEqual(event["remaining_renderer"], 0)
-        self.assertTrue(session.shutdown_complete)
-        self.assertTrue(session.bitmap.recycled)
-        self.assertTrue(session.plugin.finished)
-
-    def test_shutdown_records_failed_detach_and_remaining_ownership(self):
-        session = ShutdownHarness(detach_ok=False)
-        self.shutdown_method(session)
-        event = session.egl_recovery_events[0]
-        self.assertEqual(event["cleanup"], "FAIL")
-        self.assertFalse(event["surface_detach_confirmed"])
-        self.assertEqual(event["cleanup_errors"], ["Surface detach failed: fake error"])
-        self.assertEqual(event["remaining_session"], 17)
-        self.assertEqual(event["remaining_texture"], 0)
-        self.assertEqual(event["remaining_renderer"], 0)
-        self.assertTrue(session.shutdown_complete)
-        self.assertTrue(session.plugin.finished)
 
 
 if __name__ == "__main__":
