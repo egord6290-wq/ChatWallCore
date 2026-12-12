@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """New Chat Live Wallpapers Consumer; graphics and media engines stay in ChatWallEngine."""
+import datetime
 import sys
+import threading
 import traceback
 
 from java import jclass
@@ -8,14 +10,15 @@ from base_plugin import BasePlugin, MethodHook
 from client_utils import get_last_fragment
 from org.telegram.messenger import ApplicationLoader
 from ui.settings import Divider, Header, Text
+from android_utils import run_on_ui_thread
 
 
 __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.0-chat-lifecycle-build1"
-__build_marker__ = "20261212-live-chat-lifecycle-001"
+__version__ = "0.3.0-diagnostics-build1"
+__build_marker__ = "20261212-live-chat-diagnostics-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -23,6 +26,47 @@ __icon__ = "ChatWallCorePlugins/1"
 
 class RuntimeContractError(RuntimeError):
     """Raised when the installed Engine does not satisfy Runtime API v1."""
+
+
+class DiagnosticLogBuffer(object):
+    """Thread-safe bounded in-memory diagnostics with full and compact exports."""
+
+    def __init__(self, limit=500):
+        self.limit = max(1, int(limit))
+        self._entries = []
+        self._lock = threading.RLock()
+
+    def append(self, message):
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        line = "[" + timestamp + "] " + str(message)
+        with self._lock:
+            self._entries.append(line)
+            if len(self._entries) > self.limit:
+                del self._entries[:len(self._entries) - self.limit]
+        return line
+
+    def snapshot(self):
+        with self._lock:
+            return list(self._entries)
+
+    def clear(self):
+        with self._lock:
+            self._entries[:] = []
+
+    def compact(self, max_chars=14000):
+        lines = self.snapshot()
+        if not lines:
+            return "Логи пока пусты."
+        selected = []
+        for line in lines:
+            if len(line) > 700:
+                line = line[:697] + "..."
+            selected.append(line)
+        result = "\n".join(selected)
+        if len(result) > max_chars:
+            omitted = len(result) - max_chars
+            result = "[Начало журнала сокращено примерно на %d символов]\n" % omitted + result[-max_chars:]
+        return result
 
 
 class ChatSessionRegistry(object):
@@ -192,14 +236,92 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.ctx = None
         self.engine_runtime = None
         self.engine_status = "Engine ещё не проверен"
+        self.log_buffer = DiagnosticLogBuffer(500)
         self.chat_registry = ChatSessionRegistry()
         self._hooks = []
         self._hook_status = {}
         self._unloading = False
 
     def log(self, message):
+        line = self.log_buffer.append(message)
         try:
-            super().log("[LiveWallpapersNext] " + str(message))
+            super().log("[LiveWallpapersNext] " + line)
+        except Exception:
+            pass
+
+    def _clipboard_text(self, text, label, success_message):
+        try:
+            clip_data = jclass("android.content.ClipData")
+            manager = self.ctx.getSystemService("clipboard")
+            if manager is None:
+                raise RuntimeError("Буфер обмена недоступен")
+            manager.setPrimaryClip(clip_data.newPlainText(label, text))
+            jclass("android.widget.Toast").makeText(self.ctx, success_message, 0).show()
+            return True
+        except Exception as error:
+            self.log_exception("clipboard export failed", error)
+            try:
+                jclass("android.widget.Toast").makeText(self.ctx, "Не удалось скопировать логи", 0).show()
+            except Exception:
+                pass
+            return False
+
+    def copy_logs_to_clipboard(self):
+        entries = self.log_buffer.snapshot()
+        text = "\n".join(entries) if entries else "Логи пока пусты."
+        self._clipboard_text(
+            text, "ChatLiveWallpapersNext Full Logs",
+            "Полные логи скопированы (%d строк)" % len(entries)
+        )
+
+    def copy_compact_logs_to_clipboard(self):
+        state = self.chat_registry.snapshot()
+        hooks = ", ".join(
+            name + "=" + ("OK" if ready else "FAIL")
+            for name, ready in sorted(self._hook_status.items())
+        ) or "not-installed"
+        header = (
+            "Consumer: " + __version__ + "\n"
+            "Build: " + __build_marker__ + "\n"
+            "Engine: " + str(self.engine_status) + "\n"
+            "Active dialog: " + str(state["active_dialog"]) + "\n"
+            "Generation: " + str(state["generation"]) + "\n"
+            "Tracked fragments: " + str(state["known_fragments"]) + "\n"
+            "Hooks: " + hooks + "\n---- LOG ----\n"
+        )
+        self._clipboard_text(
+            header + self.log_buffer.compact(12000),
+            "ChatLiveWallpapersNext Compact Diagnostics",
+            "Краткий диагностический отчёт скопирован"
+        )
+
+    def show_logs_dialog(self):
+        def show():
+            try:
+                activity = None
+                try:
+                    fragment = get_last_fragment()
+                    if fragment is not None:
+                        activity = fragment.getParentActivity()
+                except Exception:
+                    activity = None
+                if activity is None:
+                    activity = self.ctx
+                entries = self.log_buffer.snapshot()
+                message = "\n".join(entries) if entries else "Логи пока пусты."
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle("Логи Consumer (%d/%d)" % (len(entries), self.log_buffer.limit))
+                builder.setMessage(message)
+                builder.setPositiveButton("Закрыть", None)
+                builder.show()
+            except Exception as error:
+                self.log_exception("show logs dialog failed", error)
+        run_on_ui_thread(show)
+
+    def clear_logs(self):
+        self.log_buffer.clear()
+        try:
+            jclass("android.widget.Toast").makeText(self.ctx, "Логи очищены", 0).show()
         except Exception:
             pass
 
@@ -357,6 +479,22 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     % (state["generation"], state["known_fragments"], hook_summary)
                 ),
             ),
+            Divider(),
+            Header(text="Диагностика и логи"),
+            Text(
+                text="Показать журнал",
+                subtext="Последние %d событий" % len(self.log_buffer.snapshot()),
+                on_click=lambda *args: self.show_logs_dialog(),
+            ),
+            Text(text="Скопировать полные логи",
+                 on_click=lambda *args: self.copy_logs_to_clipboard()),
+            Text(
+                text="Скопировать краткий отчёт",
+                subtext="Версии, состояние чатов, хуки и последние события",
+                on_click=lambda *args: self.copy_compact_logs_to_clipboard(),
+            ),
+            Text(text="Очистить журнал",
+                 on_click=lambda *args: self.clear_logs()),
             Divider(),
             Text(text="Consumer " + __version__ + " · " + __build_marker__),
             Text(
