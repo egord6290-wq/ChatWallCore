@@ -3005,7 +3005,7 @@ class ChatWallStressTestPlugin(BasePlugin):
         def update():
             try:
                 with self._log_lock:
-                    content = "\\n".join(self._log_lines)
+                    content = "\n".join(self._log_lines)
                     view = self._log_view
                     scroll = self._log_scroll
                     self._log_view_refresh_force_pending = False
@@ -3028,6 +3028,7 @@ class ChatWallStressTestPlugin(BasePlugin):
         except Exception:
             with self._log_lock:
                 self._log_view_refresh_pending = False
+                self._log_view_refresh_force_pending = False
 
     def _copy_text(self, context, label, content):
         try:
