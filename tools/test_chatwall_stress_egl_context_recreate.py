@@ -39,7 +39,7 @@ def main() -> None:
     for token in ("guard_completed = self._run_egl_recovery_api_guard",
                   "self.egl_context_recreate_summaries.append({",
                   '"suite_status": suite_status', '"guard_completed": guard_completed',
-                  '"cycles_completed": completed', '"elapsed_seconds": max(0.0",
+                  '"cycles_completed": completed', '"elapsed_seconds": max(0.0',
                   "self.egl_context_recreate_last_finished_at = finished_at"):
         assert token in run, "summary/debounce accounting missing: " + token
     check = ast.get_source_segment(source, methods["_check_egl_context_recreate"])
