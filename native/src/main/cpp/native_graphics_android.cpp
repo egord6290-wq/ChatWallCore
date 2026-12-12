@@ -14,8 +14,9 @@ void androidLogError(const char* message) {
 
 }  // namespace
 
-extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
-        ANativeWindow* window) {
+namespace {
+WlcSessionId attachWindowWithGlesVersion(ANativeWindow* window,
+                                         int32_t requestedGlesVersion) {
     wlc_graphics_internal_set_logger(androidLogError);
     if (window == nullptr) {
         androidLogError("attach_window received null ANativeWindow");
@@ -27,17 +28,27 @@ extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
     WlcGraphicsPlatform platform{};
     char error[192] = {};
     if (!wlc_android_egl_platform_create(
-            window, &platform, error, sizeof(error))) {
-        const char* message = error[0] == '\0'
+            window, &platform, error, sizeof(error), requestedGlesVersion)) {
+        const char* message = error[0] == '\\0'
                 ? "Android EGL platform initialization failed" : error;
         androidLogError(message);
         wlc_graphics_internal_set_last_error(message);
         return 0;
     }
-
-    // attach_platform takes ownership of the platform context on every path.
     return wlc_graphics_internal_attach_platform(
             &platform, wlc_gles_renderer_create);
+}
+}  // namespace
+
+extern "C" WLC_GRAPHICS_API WlcSessionId wlc_graphics_attach_window(
+        ANativeWindow* window) {
+    return attachWindowWithGlesVersion(window, 0);
+}
+
+// Private JNI diagnostic entry point. Production attach remains automatic.
+extern "C" WlcSessionId wlc_graphics_attach_window_gles2_diagnostic(
+        ANativeWindow* window) {
+    return attachWindowWithGlesVersion(window, 2);
 }
 
 extern "C" WLC_GRAPHICS_API bool wlc_graphics_detach_surface(
