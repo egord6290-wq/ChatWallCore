@@ -40,8 +40,8 @@ jobs:
           from pathlib import Path
           plugin = Path("build/plugin/ChatWallShaderLab.plugin").read_text(encoding="utf-8")
           assert '__id__ = "chatwall_shader_lab"' in plugin
-          assert '__version__ = "0.3.0-custom-shader-build27"' in plugin
-          assert '__build_marker__ = "20261212-shader-lab-gles2-glsl100-001"' in plugin
+          assert '__version__ = "0.3.0-custom-shader-build28"' in plugin
+          assert '__build_marker__ = "20261212-shader-lab-gles2-pbuffer-glsl100-001"' in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
           assert '"Alpha Preview"' in plugin
@@ -161,12 +161,12 @@ jobs:
           assert "GLES2_marker=red_channel GLES3_marker=green_channel" in plugin
           assert "active_profile=visual_confirmation_required" in plugin
           assert "def run_gles2_only_profile_probe(self):" in plugin
-          assert "GLES2 GLSL ES 1.00 COMPATIBILITY PASS:" in plugin
+          assert "GLES2 GLSL ES 1.00 PBUFFER PASS:" in plugin
           assert "attach_surface_gles2_diagnostic" in plugin
           assert '"get_gles_context_info"' in plugin
           assert "GLES2-only actual context:" in plugin
-          assert "shader_compile_link_render=PASS" in plugin
-          assert "GLES2 GLSL 1.00 Probe · forced context" in plugin
+          assert "red_pixel_readback=PASS" in plugin
+          assert "GLES2 GLSL 1.00 Probe · isolated EGL" in plugin
           assert 'def _run_custom_shader_multipass_soak_test(self):' in plugin
           assert 'def _run_custom_shader_multipass_composition_test(self, release_busy=True):' in plugin
           assert 'release_busy=False' in plugin
@@ -221,7 +221,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallShaderLab-0.3.0-custom-shader-build27
+          name: ChatWallShaderLab-0.3.0-custom-shader-build28
           path: build/plugin/ChatWallShaderLab.plugin
           if-no-files-found: error
           retention-days: 30
