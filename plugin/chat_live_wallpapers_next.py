@@ -46,8 +46,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.0-static-image-import-build1"
-__build_marker__ = "20261212-live-static-import-001"
+__version__ = "0.6.1-static-picker-hook-build1"
+__build_marker__ = "20261212-live-picker-hook-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -614,6 +614,22 @@ class _ChatLifecycleHook(MethodHook):
             self.plugin.log_exception("chat lifecycle " + self.event, error)
 
 
+class _MediaPickerResultHook(MethodHook):
+    """Receives Android SAF results through the supported BasePlugin hook API."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def after_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._on_media_picker_result(param)
+        except Exception as error:
+            self.plugin.log_exception("media picker result callback", error)
+
+
 class EngineRuntime(object):
     """Validated, non-owning view of the already-loaded ChatWallEngine API."""
 
@@ -709,6 +725,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.asset_client = None
         self.source_catalog = None
         self._picker_hooked_classes = set()
+        self._picker_hooks = []
         self._import_generation = 0
         self._import_lock = threading.RLock()
         self._hooks = []
@@ -872,16 +889,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             fragment_class = fragment.getClass()
             class_name = str(fragment_class.getName())
             if class_name not in self._picker_hooked_classes:
-                hooked = self.hook_private(
-                    fragment_class,
-                    "onActivityResultFragment",
-                    ("int", "int", "android.content.Intent"),
-                    self._on_media_picker_result,
-                )
-                if not hooked:
-                    raise RuntimeError("Не удалось подключить onActivityResultFragment для выбора файла")
+                method = self._find_activity_result_method(fragment_class)
+                callback = _MediaPickerResultHook(self)
+                self.hook_method(method, callback)
+                self._picker_hooks.append(callback)
                 self._picker_hooked_classes.add(class_name)
-                self.log("Media picker result hook installed: " + class_name)
+                self.log("Media picker result hook installed: %s.%s" % (
+                    str(method.getDeclaringClass().getSimpleName()),
+                    str(method.getName()),
+                ))
             intent_class = jclass("android.content.Intent")
             intent = intent_class(intent_class.ACTION_OPEN_DOCUMENT)
             intent.addCategory(intent_class.CATEGORY_OPENABLE)
@@ -1159,6 +1175,27 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             except Exception:
                 current = current.getSuperclass()
         raise AttributeError("No matching lifecycle method: " + method_name)
+
+    @staticmethod
+    def _find_activity_result_method(fragment_class):
+        """Find the exact SAF callback signature without private hook helpers."""
+        current = fragment_class
+        expected = ("int", "int", "android.content.Intent")
+        while current is not None:
+            for method in current.getDeclaredMethods():
+                if str(method.getName()) != "onActivityResultFragment":
+                    continue
+                parameter_types = method.getParameterTypes()
+                if len(parameter_types) != len(expected):
+                    continue
+                actual = tuple(str(parameter_types[index].getName())
+                               for index in range(len(parameter_types)))
+                if actual == expected:
+                    return method
+            current = current.getSuperclass()
+        raise AttributeError(
+            "No onActivityResultFragment(int, int, Intent) method found in fragment hierarchy"
+        )
 
     def _install_chat_hooks(self):
         """Install only lifecycle observers; never modify a ChatActivity or its views."""
@@ -1517,6 +1554,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.assignment_store = None
         self.source_catalog = None
         self._picker_hooked_classes.clear()
+        self._picker_hooks[:] = []
         self.ctx = None
         self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 
