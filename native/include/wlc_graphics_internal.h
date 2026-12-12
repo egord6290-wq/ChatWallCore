@@ -56,6 +56,7 @@ uint32_t wlc_graphics_internal_session_state(WlcSessionId session_id);
 void wlc_graphics_internal_set_last_error(const char* message);
 void wlc_graphics_internal_get_last_error(char* output, size_t capacity);
 bool wlc_graphics_internal_session_stats(WlcSessionId session_id, char* output, size_t capacity);
+bool wlc_graphics_internal_session_gl_info(WlcSessionId session_id, char* output, size_t capacity);
 bool wlc_graphics_internal_texture_stats(WlcSessionId session_id, WlcTextureId texture_id, char* output, size_t capacity);
 
 /* Private JNI bridge: pass types 0=normal, 1=tint, 2=gaussian_blur.
