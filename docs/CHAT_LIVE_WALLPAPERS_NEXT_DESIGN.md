@@ -1,6 +1,6 @@
 # Chat Live Wallpapers Next — Architecture Contract
 
-Status: initial design baseline; implementation starts only in this isolated Consumer Plugin.
+Status: staged Consumer implementation; legacy plugin and Engine remain independent.
 Build target: `chat_live_wallpapers_next`
 Base Engine line: `engine/forced-gles2-diagnostic-v1`
 Runtime dependency: ChatWallEngine Runtime API v1
@@ -98,7 +98,10 @@ All asynchronous work must be generation-guarded so stale callbacks cannot uploa
 
 ## 5. Media pipeline boundaries
 
-- Static PNG/JPEG and decoded animation frames use the Engine Asset Cache Manager for CPU-side preparation.
+- Static PNG/JPEG import uses Android SAF, then copies the selected bytes into app-private storage with an atomic temporary-file commit. The persistent source catalog stores only bounded metadata and private relative paths; no external URI permission is required after import.
+- Static PNG/JPEG decode uses a Java Callable submitted to the Engine Asset Cache Manager. Import is capped at 64 MiB encoded; decode is sampled to at most 4096 px per dimension and 16 MiB ARGB_8888 allocation.
+- The Engine Asset Cache stores the prepared Bitmap; the Consumer does not own or recycle it while cached. GPU upload and presentation remain a separate next stage.
+- Decoded animation frames will also use the Engine Asset Cache Manager for CPU-side preparation.
 - Video uses the Engine-provided VideoEngine bridge where its ownership and lifecycle contract supports the required host integration.
 - GIF/WebP playback strategy is an explicit compatibility decision; it must not be implemented by creating an unbounded frame cache.
 - Decoder work must stay off the UI and graphics/render thread.
@@ -120,17 +123,19 @@ The current Runtime API surface must be audited for the exact operations needed 
 4. Consumer diagnostics: bounded 500-entry log, on-device viewer, full/compact clipboard export and clear action. (implemented; host-tested)
 5. Stable chat identity and assignments: use ChatActivity.getDialogId() as durable identity; versioned global/per-chat assignment store on a dedicated BasePlugin setting key; per-chat override, explicit OFF and global fallback. (host-tested; device persistence validation pending)
 6. Chat integration: assignment editing and UI after media selection exists.
-7. Engine Asset Cache adapter: namespaced chat/asset keys, generation-safe assignment, priority-aware preload forwarding, cache state access and exact active-lease cleanup. (Consumer adapter implemented; host-tested; media URI decoder and GPU upload remain pending)
-8. Media pipeline: static images, GIF/WebP and video with bounded resource use.
-9. Effects: dim, matte and blur through Engine.
-10. Glass preview, bubbles and panels after compositor contract verification.
-11. Feature parity, packaging, CI and device regression.
+7. Engine Asset Cache adapter: namespaced chat/asset keys, generation-safe assignment, priority-aware preload forwarding, cache state access and exact active-lease cleanup. (implemented and host-tested)
+8. Static image source catalog/import: SAF selection, private atomic copy, PNG/JPEG validation, bounded Bitmap decoder and Engine cache preload. (implemented; host-tested; real-device validation pending)
+9. GPU presentation: upload prepared Bitmap through Engine Runtime API and render through Consumer-owned presentation resources.
+10. Animated images/video with bounded resource use.
+11. Effects: dim, matte and blur through Engine.
+12. Glass preview, bubbles and panels after compositor contract verification.
+13. Feature parity, packaging, CI and device regression.
 
 Each stage is a small, independently reviewable change. The legacy plugin, Engine and Shader Lab remain unchanged unless a separately reviewed dependency is required.
 
 ## 8. Verification requirements
 
-- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, compact export, clearing, assignment schema validation, explicit per-chat OFF, global fallback and persistence round-trip. Asset adapter tests validate namespaced keys, generation tokens, priority forwarding, stale lease rejection and cleanup. Android URI decoding and actual Bitmap preparation require a later device-tested media stage.
+- Host tests validate API contract checks, chat lifecycle generation transitions, stale pause rejection, bounded log retention, assignment persistence, source catalog validation, private-path constraints, static MIME/size limits, bounded Bitmap sample sizing, Asset Cache namespaces, generation tokens, priority forwarding and exact lease cleanup. SAF picker, Android stream copy, BitmapFactory decode and Engine cache preparation require real-device validation.
 - CI verifies that the Consumer contains no Engine payload and no direct EGL/GLES calls.
 - Android tests verify actual ExteraGram hooks, media decoding, Surface lifecycle, chat switching and unload.
 - Real-device GPU behavior is reported separately from CI and host tests.
@@ -150,4 +155,4 @@ Each stage is a small, independently reviewable change. The legacy plugin, Engin
 
 The Consumer-side `EngineAssetCacheClient` is a narrow adapter over the Runtime API map. Its cleanup path preserves lease tokens if explicit deactivation fails, then falls back to the Engine's assignment-removal operation, which also clears that Consumer's active lease. It namespaces chat IDs and asset keys, retains Engine generation tokens, forwards priority-tagged Java `Callable` decoders, tracks exact active lease tokens, exposes cache state/Bitmap/failure/statistics, and removes only its own namespaced assignments on chat destruction or plugin unload.
 
-The adapter does not create decoder callables yet because no media source catalog or URI permission flow exists at this stage. No preload is submitted until a selected source can be resolved into a safe decoder. The next media stage must provide a bounded Android Bitmap decoder and source lifecycle; only then may the Consumer upload the prepared Bitmap through the Engine's native Runtime API. No Bitmap is recycled or mutated by the Consumer while it may remain shared in the Engine cache.
+The adapter now forwards a bounded Java Callable decoder created from an imported app-private PNG/JPEG file. SAF source bytes are copied into an app-private catalog, validated by MIME and image bounds, and decoded off the UI/render thread. The current stage stops after the Engine cache returns a prepared Bitmap; it does not yet allocate GPU textures, upload, create a Surface, or display wallpaper. No Bitmap is recycled or mutated by the Consumer while it may remain shared in the Engine cache.
