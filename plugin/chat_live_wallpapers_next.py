@@ -473,22 +473,26 @@ class EngineAssetCacheClient(object):
         if priority < self.PRIORITY_BACKGROUND or priority > self.PRIORITY_IMMEDIATE:
             raise ValueError("Unsupported Asset Cache priority: " + str(priority))
         binding = self.bind(dialog_id, asset_id)
-        accepted = bool(self._invoke(
-            "preload",
-            self._String(binding["chat_key"]),
-            self._String(binding["cache_key"]),
-            self._Long(binding["generation"]),
-            self._Integer(priority),
-            decoder,
-        ))
+        token = (binding["dialog_id"], binding["generation"], binding["cache_key"])
+        self._callables[token] = decoder
+        try:
+            accepted = bool(self._invoke(
+                "preload",
+                self._String(binding["chat_key"]),
+                self._String(binding["cache_key"]),
+                self._Long(binding["generation"]),
+                self._Integer(priority),
+                decoder,
+            ))
+        except Exception:
+            self._callables.pop(token, None)
+            raise
         if accepted:
-            self._callables[(
-                binding["dialog_id"], binding["generation"], binding["cache_key"]
-            )] = decoder
             self._log("Asset cache preload queued: dialog=%d priority=%d key=%s" % (
                 binding["dialog_id"], priority, binding["cache_key"]
             ))
         else:
+            self._callables.pop(token, None)
             self._log("Asset cache preload rejected: dialog=%d key=%s" % (
                 binding["dialog_id"], binding["cache_key"]
             ))
@@ -560,6 +564,16 @@ class EngineAssetCacheClient(object):
         ), None)
         self._log("Asset cache assignment removed: dialog=%d" % dialog_id)
         return True
+
+    def decoder_finished(self, dialog_id, generation, cache_key):
+        self._callables.pop((int(dialog_id), int(generation), str(cache_key)), None)
+
+    def invalidate(self, asset_id):
+        key = self.cache_key(asset_id)
+        self._invoke("invalidate", self._String(key))
+        for token in list(self._callables.keys()):
+            if token[2] == key:
+                self._callables.pop(token, None)
 
     def stats(self):
         value = self._invoke("stats")
@@ -693,6 +707,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.chat_registry = ChatSessionRegistry()
         self.assignment_store = None
         self.asset_client = None
+        self.source_catalog = None
+        self._picker_hooked_classes = set()
+        self._import_generation = 0
+        self._import_lock = threading.RLock()
         self._hooks = []
         self._hook_status = {}
         self._unloading = False
@@ -795,6 +813,18 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             lambda raw: self.set_setting("assignments_v1", raw),
             logger=self.log,
         )
+        self.source_catalog = MediaSourceCatalog(
+            lambda: self.get_setting("media_sources_v1", ""),
+            lambda raw: self.set_setting("media_sources_v1", raw),
+            logger=self.log,
+        )
+        with self._import_lock:
+            self._import_generation += 1
+        self._picker_hooked_classes.clear()
+        source_state = self.source_catalog.snapshot()
+        self.log("MediaSourceCatalog ready: schema=%d sources=%d" % (
+            source_state["schema_version"], source_state["source_count"]
+        ))
         assignment_state = self.assignment_store.snapshot()
         self.log(
             "AssignmentStore ready: schema=%d global=%s chat_overrides=%d" % (
