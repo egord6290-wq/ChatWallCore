@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Execute the production StressTest EGL recovery method with a deterministic host API."""
+import argparse
+import ast
+import unittest
+from pathlib import Path
+from types import MethodType
+
+
+SESSION_READY = 0
+SESSION_SURFACE_LOST = 1
+SESSION_CONTEXT_LOST = 2
+SESSION_UNKNOWN = 3
+
+
+class FakeSurface:
+    def isValid(self):
+        return True
+
+
+class RecoveryHarness:
+    def __init__(self, recover_result=41, texture_result=73, upload_result=True,
+                 states=None, visual_error=None):
+        self.surface = FakeSurface()
+        self.renderer_id = 9
+        self.session_id = 17
+        self.texture_id = 23
+        self.bitmap = object()
+        self.ready = True
+        self.surface_detach_confirmed = False
+        self.recover_result = recover_result
+        self.texture_result = texture_result
+        self.upload_result = upload_result
+        self.states = list(states or [SESSION_READY])
+        self.visual_error = visual_error
+        self.calls = []
+        self.reports = []
+
+    def _future(self, name, *args):
+        self.calls.append((name, args))
+        if name == "recover_surface":
+            return self.recover_result
+        if name == "create_texture":
+            return self.texture_result
+        if name == "upload_bitmap":
+            return self.upload_result
+        raise AssertionError("Unexpected Runtime API call: " + name)
+
+    def _read_egl_session_state(self):
+        self.calls.append(("session_state", ()))
+        if not self.states:
+            raise AssertionError("Unexpected extra session_state read")
+        return self.states.pop(0)
+
+    def _arm_visual_verification(self, bitmap, cycle, label):
+        self.calls.append(("arm_visual", (bitmap, cycle, label)))
+
+    def _run_frame(self, label):
+        self.calls.append(("run_frame", (label,)))
+
+    def _wait_visual_verification(self, cycle, visual_label):
+        self.calls.append(("wait_visual", (cycle, visual_label)))
+        if self.visual_error:
+            raise self.visual_error
+
+    def report(self, status, message):
+        self.reports.append((status, message))
+
+    def log(self, stage, message):
+        self.calls.append(("log:" + stage, (message,)))
+
+    def _native_error(self):
+        return "fake native error"
+
+
+def load_recovery_method(source_path):
+    source = source_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(source_path))
+    owner = next(
+        (node for node in tree.body
+         if isinstance(node, ast.ClassDef) and node.name == "StressTestSession"),
+        None,
+    )
+    if owner is None:
+        raise AssertionError("StressTestSession class is missing")
+    method = next(
+        (node for node in owner.body
+         if isinstance(node, ast.FunctionDef)
+         and node.name == "_recover_egl_session"),
+        None,
+    )
+    if method is None:
+        raise AssertionError("StressTestSession._recover_egl_session is missing")
+    module = ast.Module(body=[method], type_ignores=[])
+    namespace = {
+        "_EGL_SESSION_READY": SESSION_READY,
+        "_EGL_SESSION_SURFACE_LOST": SESSION_SURFACE_LOST,
+        "_EGL_SESSION_CONTEXT_LOST": SESSION_CONTEXT_LOST,
+        "_EGL_SESSION_UNKNOWN": SESSION_UNKNOWN,
+        "Integer": int,
+        "Long": int,
+    }
+    exec(compile(ast.fix_missing_locations(module), str(source_path), "exec"), namespace)
+    return namespace["_recover_egl_session"]
+
+
+class EglRecoveryOrchestrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        parser = argparse.ArgumentParser()
+        parser.add_argument("--source", required=True, type=Path)
+        args, _ = parser.parse_known_args()
+        cls.recovery_method = load_recovery_method(args.source)
+
+    def harness(self, **kwargs):
+        instance = RecoveryHarness(**kwargs)
+        instance.recover = MethodType(self.recovery_method, instance)
+        return instance
+
+    def test_context_loss_rebuilds_session_texture_and_frame(self):
+        for terminal_state, label in (
+            (SESSION_CONTEXT_LOST, "context-lost"),
+            (SESSION_SURFACE_LOST, "surface-lost"),
+        ):
+            with self.subTest(state=terminal_state):
+                session = self.harness(states=[SESSION_READY])
+                result = session.recover(1, terminal_state)
+                self.assertEqual(result, label)
+                self.assertEqual(session.session_id, 41)
+                self.assertEqual(session.texture_id, 73)
+                self.assertTrue(session.ready)
+                self.assertFalse(session.surface_detach_confirmed)
+                names = [call[0] for call in session.calls]
+                self.assertLess(names.index("recover_surface"), names.index("create_texture"))
+                self.assertLess(names.index("create_texture"), names.index("upload_bitmap"))
+                self.assertLess(names.index("upload_bitmap"), names.index("session_state"))
+                self.assertLess(names.index("session_state"), names.index("run_frame"))
+                self.assertIn("wait_visual", names)
+                self.assertNotIn("delete_texture", names)
+
+    def test_non_terminal_state_is_rejected_without_api_calls(self):
+        session = self.harness()
+        with self.assertRaisesRegex(RuntimeError, "non-terminal"):
+            session.recover(1, SESSION_READY)
+        self.assertEqual(session.calls, [])
+
+    def test_missing_or_invalid_surface_is_rejected(self):
+        session = self.harness()
+        session.surface = None
+        with self.assertRaisesRegex(RuntimeError, "no longer valid"):
+            session.recover(1, SESSION_CONTEXT_LOST)
+        self.assertEqual(session.calls, [])
+
+    def test_zero_recovery_result_confirms_detach_only_when_state_is_unknown(self):
+        confirmed = self.harness(recover_result=0, states=[SESSION_UNKNOWN])
+        with self.assertRaisesRegex(RuntimeError, "returned no replacement session"):
+            confirmed.recover(1, SESSION_CONTEXT_LOST)
+        self.assertEqual(confirmed.session_id, 0)
+        self.assertTrue(confirmed.surface_detach_confirmed)
+        self.assertEqual(confirmed.texture_id, 0)
+
+        ambiguous = self.harness(recover_result=0, states=[SESSION_READY])
+        with self.assertRaisesRegex(RuntimeError, "returned no replacement session"):
+            ambiguous.recover(1, SESSION_CONTEXT_LOST)
+        self.assertEqual(ambiguous.session_id, 17)
+        self.assertFalse(ambiguous.surface_detach_confirmed)
+        self.assertEqual(ambiguous.texture_id, 0)
+
+    def test_texture_creation_failure_keeps_recovered_session_owned(self):
+        session = self.harness(texture_result=0)
+        with self.assertRaisesRegex(RuntimeError, "texture recreation failed"):
+            session.recover(1, SESSION_CONTEXT_LOST)
+        self.assertEqual(session.session_id, 41)
+        self.assertEqual(session.texture_id, 0)
+        self.assertFalse(session.ready)
+        self.assertFalse(session.surface_detach_confirmed)
+
+    def test_bitmap_upload_failure_does_not_render(self):
+        session = self.harness(upload_result=False)
+        with self.assertRaisesRegex(RuntimeError, "re-upload failed"):
+            session.recover(1, SESSION_CONTEXT_LOST)
+        self.assertEqual(session.session_id, 41)
+        self.assertEqual(session.texture_id, 73)
+        self.assertFalse(session.ready)
+        self.assertNotIn("run_frame", [call[0] for call in session.calls])
+
+    def test_replacement_session_must_be_ready_before_render(self):
+        session = self.harness(states=[SESSION_CONTEXT_LOST])
+        with self.assertRaisesRegex(RuntimeError, "did not return to READY"):
+            session.recover(1, SESSION_CONTEXT_LOST)
+        self.assertFalse(session.ready)
+        self.assertNotIn("run_frame", [call[0] for call in session.calls])
+
+    def test_visual_verification_failure_propagates(self):
+        session = self.harness(visual_error=RuntimeError("visual mismatch"))
+        with self.assertRaisesRegex(RuntimeError, "visual mismatch"):
+            session.recover(1, SESSION_CONTEXT_LOST)
+        self.assertTrue(session.ready)
+        self.assertEqual(session.session_id, 41)
+        self.assertEqual(session.texture_id, 73)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
