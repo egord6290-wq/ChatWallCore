@@ -227,6 +227,7 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
 
     def test_shutdown_finalizes_recovery_trace_after_successful_cleanup(self):
         session = ShutdownHarness(detach_ok=True)
+        bitmap = session.bitmap
         self.shutdown_method(session)
         event = session.egl_recovery_events[0]
         self.assertEqual(event["cleanup"], "PASS")
@@ -236,11 +237,12 @@ class EglRecoveryOrchestrationTests(unittest.TestCase):
         self.assertEqual(event["remaining_texture"], 0)
         self.assertEqual(event["remaining_renderer"], 0)
         self.assertTrue(session.shutdown_complete)
-        self.assertTrue(session.bitmap.recycled)
+        self.assertTrue(bitmap.recycled)
         self.assertTrue(session.plugin.finished)
 
     def test_shutdown_records_failed_detach_and_remaining_ownership(self):
         session = ShutdownHarness(detach_ok=False)
+        bitmap = session.bitmap
         self.shutdown_method(session)
         event = session.egl_recovery_events[0]
         self.assertEqual(event["cleanup"], "FAIL")
