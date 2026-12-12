@@ -23,8 +23,8 @@ __id__ = "chatwall_stress_test"
 __name__ = "ChatWall Stress Test"
 __description__ = "Изолированная проверка ChatWallEngine, GPU API и жизненного цикла ресурсов"
 __author__ = "@DeathSpank17"
-__version__ = "0.8.1-lifecycle-soak-summary-build1"
-__build_marker__ = "20261212-stress-lifecycle-soak-summary-001"
+__version__ = "0.8.2-lifecycle-summary-label-build1"
+__build_marker__ = "20261212-stress-lifecycle-summary-label-001"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -2955,7 +2955,7 @@ class ChatWallStressTestPlugin(BasePlugin):
                 summary_lines.append("EGL Context Recreate failure: " + str(item["failure_message"]))
         for index, item in enumerate(session.lifecycle_soak_summaries, 1):
             summary_lines.extend((
-                "Lifecycle Soak run %d: %s" % (index, item["suite_status"]),
+                "%s run %d: %s" % (item["suite"], index, item["suite_status"]),
                 "Rounds: %d/%d | Surface rebinds: %d | Renderer recreations: %d | Visual checks: %d" % (
                     item["rounds_completed"], item["round_limit"], item["surface_rebinds"],
                     item["renderer_recreations"], item["visual_checks"],
@@ -2975,7 +2975,7 @@ class ChatWallStressTestPlugin(BasePlugin):
                 item["cleanup_errors"], item["elapsed_seconds"],
             ))
             if item["failure_message"]:
-                summary_lines.append("Lifecycle Soak failure: " + str(item["failure_message"]))
+                summary_lines.append(str(item["suite"]) + " failure: " + str(item["failure_message"]))
         summary = "\n".join(summary_lines)
         report = "\n".join(lines[:11] + [""] + summary_lines + [""] + list(session.report_lines))
         with self._log_lock:
