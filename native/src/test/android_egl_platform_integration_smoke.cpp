@@ -233,7 +233,7 @@ int main() {
     CHECK(std::string(diagnostics).find("EGL_CONTEXT_MINOR_VERSION_KHR=0") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_CURRENT_CONTEXT_MATCH=true") != std::string::npos);
     CHECK(std::string(diagnostics).find("EGL_DRAW_SURFACE_MATCH=true") != std::string::npos);
-    CHECK(indexOf("egl_query_context") < indexOf("renderer_factory"));
+    CHECK(indexOf("renderer_initialize") < indexOf("egl_query_context"));
     CHECK(indexOf("egl_make_current") < indexOf("renderer_factory"));
     CHECK(indexOf("renderer_factory") < indexOf("renderer_initialize"));
     CHECK(wlc_graphics_internal_detach_platform(session));
