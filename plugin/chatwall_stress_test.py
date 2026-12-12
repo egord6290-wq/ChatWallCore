@@ -31,6 +31,7 @@ __icon__ = "ChatWallCorePlugins/0"
 
 
 _LOG_LIMIT = 2000
+_LOG_VIEW_REFRESH_INTERVAL_SECONDS = 2.0
 _FUTURE_TIMEOUT_SECONDS = 15
 _TEXTURE_STRESS_CYCLES = 3
 _LIFECYCLE_STRESS_CYCLES = 3
@@ -2852,6 +2853,9 @@ class ChatWallStressTestPlugin(BasePlugin):
         self._log_lines = []
         self._log_view = None
         self._log_scroll = None
+        self._log_view_refresh_pending = False
+        self._log_view_refresh_force_pending = False
+        self._log_view_last_refresh_at = 0.0
         self._logs_dialog = None
         self._logs_listeners = []
         self._last_report = ""
@@ -2983,27 +2987,47 @@ class ChatWallStressTestPlugin(BasePlugin):
             self._last_report = report
             self._last_run_id = session.run_id
         self.log_event(session.run_id, "REPORT", "Run report finalized.")
-        self._refresh_log_view()
+        self._refresh_log_view(force=True)
 
-    def _refresh_log_view(self):
+    def _refresh_log_view(self, force=False):
         if self._log_view is None:
             return
+        now = time.monotonic()
         with self._log_lock:
-            content = "\n".join(self._log_lines)
+            if force:
+                self._log_view_refresh_force_pending = True
+            if self._log_view_refresh_pending:
+                return
+            if not force and now - self._log_view_last_refresh_at < _LOG_VIEW_REFRESH_INTERVAL_SECONDS:
+                return
+            self._log_view_refresh_pending = True
 
         def update():
             try:
-                if self._log_view is not None:
-                    self._log_view.setText(String(content))
-                    if self._log_scroll is not None:
-                        self._log_scroll.post(lambda: self._log_scroll.fullScroll(130))
+                with self._log_lock:
+                    content = "\\n".join(self._log_lines)
+                    view = self._log_view
+                    scroll = self._log_scroll
+                    self._log_view_refresh_force_pending = False
+                if view is not None:
+                    view.setText(String(content))
+                    if scroll is not None:
+                        scroll.post(lambda: scroll.fullScroll(130))
             except Exception:
                 pass
+            finally:
+                with self._log_lock:
+                    self._log_view_refresh_pending = False
+                    self._log_view_last_refresh_at = time.monotonic()
+                    refresh_again = self._log_view_refresh_force_pending
+                if refresh_again:
+                    self._refresh_log_view(force=True)
 
         try:
             run_on_ui_thread(update)
         except Exception:
-            pass
+            with self._log_lock:
+                self._log_view_refresh_pending = False
 
     def _copy_text(self, context, label, content):
         try:
