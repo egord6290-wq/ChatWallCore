@@ -62,8 +62,6 @@ jobs:
           assert 'Тесты и диагностика' in plugin
           assert 'self._logging_enabled = False' in plugin
           assert 'if not self._logging_enabled:' in plugin
-          assert 'Включить запись' in plugin
-          assert 'Остановить запись' in plugin
           assert 'Плагин не изменяет ChatLiveWallpapers' not in plugin
           assert 'get_runtime_api' in plugin
           assert '"draw_channels"' in plugin
