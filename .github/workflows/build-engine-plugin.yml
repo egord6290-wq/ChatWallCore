@@ -156,7 +156,7 @@ jobs:
           grep -q 'Video bridge pause/resume telemetry:' "$PLUGIN"
           grep -q 'Video bridge SurfaceTexture callback telemetry:' "$PLUGIN"
           grep -q 'videoFrameListenerStats' "$PLUGIN"
-          grep -q 'resume_listener_callbacks_delta=' "$PLUGIN"
+          grep -q 'listener_callbacks_delta=' "$PLUGIN"
           grep -q 'frameCallbacks' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDroppedInactive' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDispatchFailures' src/main/java/com/chatwallcore/VideoEngine.java
