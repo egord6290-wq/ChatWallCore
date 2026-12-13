@@ -1097,6 +1097,17 @@ class EngineVideoSessionClient(object):
     def source_id(self):
         return self._source_id
 
+    def on_prepared(self, width, height):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        return bool(self._api.video_on_prepared(self._video_engine_id, int(width), int(height)))
+
+    def mark_error(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        self._api.video_mark_error(self._video_engine_id)
+        return True
+
     def pause(self):
         if self._closed or self._video_engine_id <= 0:
             return False
@@ -1135,6 +1146,54 @@ class EngineVideoSessionClient(object):
 
 
 _SurfaceTextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_MediaPlayerPreparedIface = jclass("android.media.MediaPlayer$OnPreparedListener")
+_MediaPlayerSizeChangedIface = jclass("android.media.MediaPlayer$OnVideoSizeChangedListener")
+_MediaPlayerErrorIface = jclass("android.media.MediaPlayer$OnErrorListener")
+_VideoFrameRunnableIface = jclass("java.lang.Runnable")
+
+
+class _ChatWallpaperVideoPreparedCallback(dynamic_proxy(_MediaPlayerPreparedIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onPrepared(self, player):
+        try:
+            self.host._on_video_prepared(
+                self.token, int(player.getVideoWidth()), int(player.getVideoHeight())
+            )
+        except Exception as error:
+            self.host.plugin.log_exception("MP4 prepared callback failed", error)
+
+
+class _ChatWallpaperVideoSizeCallback(dynamic_proxy(_MediaPlayerSizeChangedIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onVideoSizeChanged(self, player, width, height):
+        self.host._on_video_size_changed(self.token, int(width), int(height))
+
+
+class _ChatWallpaperVideoErrorCallback(dynamic_proxy(_MediaPlayerErrorIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onError(self, player, what, extra):
+        self.host._on_video_error(self.token, int(what), int(extra))
+        return True
+
+
+class _ChatWallpaperVideoFrameCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_frame(self.token)
+
+
 _ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
 
 
@@ -1187,6 +1246,10 @@ class ChatWallpaperSurfaceHost(object):
         self._visible = True
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self.video_session = None
+        self.video_asset_id = None
+        self._video_frame_pending = False
+        self._video_present_count = 0
 
     def attach(self):
         if self.closed or self.box is not None:
@@ -1270,6 +1333,15 @@ class ChatWallpaperSurfaceHost(object):
                 return
             self._visible = bool(visible)
             box = self.box
+            video_session = self.video_session
+        if video_session is not None:
+            try:
+                if visible:
+                    video_session.resume()
+                else:
+                    video_session.pause()
+            except Exception as error:
+                self.plugin.log("Video wallpaper visibility transition failed: " + str(error))
         if box is None:
             return
 
@@ -1383,6 +1455,7 @@ class ChatWallpaperSurfaceHost(object):
                 renderer = self.renderer
                 renderer_generation = self.renderer_generation
             if renderer is not None and renderer_generation != generation:
+                self._close_video_session_locked()
                 try:
                     renderer.close()
                 except Exception as error:
@@ -1433,6 +1506,13 @@ class ChatWallpaperSurfaceHost(object):
 
     def _present_locked(self, renderer, generation, asset_generation):
         try:
+            source = self.plugin.source_catalog.get(self.asset_id) if self.plugin.source_catalog is not None else None
+            if source is None:
+                raise RuntimeError("Assigned media source disappeared from catalog")
+            if source.get("kind") == "video":
+                self._present_video_locked(renderer, source, generation, asset_generation)
+                return
+            self._close_video_session_locked()
             bitmap = self._wait_for_bitmap(generation, asset_generation)
             if bitmap is None or not self._is_current(generation, asset_generation):
                 return
@@ -1454,6 +1534,139 @@ class ChatWallpaperSurfaceHost(object):
         except Exception as error:
             self.plugin.log_exception("GPU wallpaper presentation failed", error)
 
+    def _close_video_session_locked(self):
+        with self._lock:
+            session = self.video_session
+            self.video_session = None
+            self.video_asset_id = None
+            self._video_frame_pending = False
+        if session is not None:
+            session.close()
+
+    def _present_video_locked(self, renderer, source, generation, asset_generation):
+        source_id = str(source.get("source_id", ""))
+        if self.video_session is not None and self.video_asset_id == source_id:
+            return
+        self._close_video_session_locked()
+        runtime = self.plugin.engine_runtime
+        if runtime is None:
+            raise RuntimeError("ChatWallEngine Runtime API is unavailable for MP4 playback")
+        runtime.require_video_bridge()
+        source_path = self.plugin._absolute_source_path(source["relative_path"])
+        if not os.path.isfile(source_path):
+            raise RuntimeError("Imported MP4 file is missing: " + source_id)
+        token = (int(generation), int(asset_generation), source_id)
+        callbacks = (
+            _ChatWallpaperVideoPreparedCallback(self, token),
+            _ChatWallpaperVideoSizeCallback(self, token),
+            _ChatWallpaperVideoErrorCallback(self, token),
+            _ChatWallpaperVideoFrameCallback(self, token),
+        )
+        session = EngineVideoSessionClient(
+            runtime.api, renderer.renderer_id, source_path,
+            int(source["output_width"]), int(source["output_height"]),
+            callbacks[0], callbacks[1], callbacks[2], callbacks[3],
+            logger=self.plugin.log,
+        )
+        if not self._is_current(generation, asset_generation):
+            session.close()
+            return
+        with self._lock:
+            self.video_session = session
+            self.video_asset_id = source_id
+            visible = self._visible
+        if not visible:
+            session.pause()
+        self.plugin.log("MP4 wallpaper preparation submitted: dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
+            self.dialog_id, source_id, int(source["duration_ms"]),
+            int(source["output_width"]), int(source["output_height"]), generation,
+        ))
+
+    def _video_callback_is_current(self, token):
+        if token is None or len(token) != 3:
+            return False
+        return self._is_current(token[0], token[1]) and self.asset_id == token[2]
+
+    def _on_video_prepared(self, token, width, height):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        if session is None:
+            return
+        try:
+            if not session.on_prepared(width, height):
+                raise RuntimeError("Engine VideoEngine rejected prepared MP4 callback")
+            self.plugin.log("MP4 wallpaper prepared: dialog=%d decoded=%dx%d" % (
+                self.dialog_id, width, height
+            ))
+        except Exception as error:
+            self.plugin.log_exception("MP4 prepared handoff failed", error)
+
+    def _on_video_size_changed(self, token, width, height):
+        if self._video_callback_is_current(token):
+            self.plugin.log("MP4 decoded video size changed: dialog=%d size=%dx%d" % (
+                self.dialog_id, width, height
+            ))
+
+    def _on_video_error(self, token, what, extra):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        if session is not None:
+            try:
+                session.mark_error()
+            except Exception as error:
+                self.plugin.log("MP4 VideoEngine error handoff failed: " + str(error))
+        self.plugin.log("MP4 wallpaper playback error: dialog=%d what=%d extra=%d" % (
+            self.dialog_id, what, extra
+        ))
+
+    def _on_video_frame(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            if self._video_frame_pending:
+                return
+            self._video_frame_pending = True
+        self._spawn("ChatWallpaperVideoPresent", self._present_video_frame_worker, token)
+
+    def _present_video_frame_worker(self, token):
+        with self._render_lock:
+            try:
+                if not self._video_callback_is_current(token):
+                    return
+                with self._lock:
+                    renderer = self.renderer
+                    session = self.video_session
+                if renderer is None or session is None:
+                    return
+                renderer.present_texture(session.texture_id)
+                with self._lock:
+                    self._video_present_count += 1
+                    count = self._video_present_count
+                if count == 1 or count % 120 == 0:
+                    self.plugin.log("MP4 wallpaper RGBA frame presented: dialog=%d source=%s frames=%d" % (
+                        self.dialog_id, token[2], count
+                    ))
+                box = self.box
+                if box is not None and count == 1:
+                    def reveal_video_frame():
+                        if not self._video_callback_is_current(token):
+                            return
+                        with self._lock:
+                            current_visible = self._visible
+                            current_box = self.box
+                        if current_box is box:
+                            box.setAlpha(1.0 if current_visible else 0.0)
+                    run_on_ui_thread(reveal_video_frame)
+            except Exception as error:
+                self.plugin.log_exception("MP4 wallpaper frame presentation failed", error)
+            finally:
+                with self._lock:
+                    self._video_frame_pending = False
+
     def _cleanup_worker(self, renderer_generation, surface, force):
         with self._render_lock:
             with self._lock:
@@ -1465,6 +1678,7 @@ class ChatWallpaperSurfaceHost(object):
                     self.renderer = None
                     self.renderer_generation = -1
             if should_close:
+                self._close_video_session_locked()
                 try:
                     renderer.close()
                 except Exception as error:
@@ -2784,6 +2998,19 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             ))
             self.asset_client.remove(dialog_id)
             self._release_chat_surface(dialog_id)
+            return
+        if source.get("kind") == "video":
+            self.asset_client.remove(dialog_id)
+            self.log("MP4 wallpaper assignment active: dialog=%d source=%s" % (
+                dialog_id, str(asset_id)
+            ))
+            fragment = fragment or self._active_fragment_for_dialog(dialog_id)
+            if fragment is not None:
+                self._ensure_chat_surface(fragment, dialog_id, asset_id)
+            else:
+                host = self._surface_hosts.get(dialog_id)
+                if host is not None:
+                    host.set_asset(asset_id)
             return
         try:
             source_path = self._absolute_source_path(source["relative_path"])
