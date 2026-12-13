@@ -3786,52 +3786,61 @@ class ChatWallEngineDiagnostics(object):
                 + "; duplicate_timestamps=" + str(stats[5])
             )
 
-            self._ensure_surface_test_active(generation, renderer_id)
-            paused_stats = self._surface_future(
-                generation, renderer_id, "nativeVideoSourceStats",
-                (Integer(renderer_id), Long(source_id)),
-                (INT_CLASS, LONG_CLASS),
-            )
-            paused_distinct_frames = int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
-            self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
-            time.sleep(0.35)
-            with frame_lock:
-                paused_count = frame_count[0]
-            resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
-            if not resumed:
-                raise RuntimeError("VideoEngine resume failed")
-            resume_deadline = time.monotonic() + 5.0
-            while time.monotonic() < resume_deadline:
-                with frame_lock:
-                    if frame_count[0] >= paused_count + 5:
-                        break
-                if error_event.is_set():
-                    raise RuntimeError("; ".join(callback_errors))
-                frame_event.wait(0.25)
-                frame_event.clear()
-            with frame_lock:
-                final_frames = frame_count[0]
-            if final_frames < paused_count + 5:
-                raise RuntimeError("VideoEngine resumed but no further RGBA frames were presented")
-            resumed_stats = self._surface_future(
-                generation, renderer_id, "nativeVideoSourceStats",
-                (Integer(renderer_id), Long(source_id)),
-                (INT_CLASS, LONG_CLASS),
-            )
-            resumed_distinct_frames = (
-                int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
-            )
-            if resumed_distinct_frames < paused_distinct_frames + 5:
-                raise RuntimeError(
-                    "VideoEngine resumed presentations but distinct decoded timestamps did not advance: "
-                    + str(paused_distinct_frames) + "->" + str(resumed_distinct_frames)
+            final_frames = 0
+            resumed_distinct_frames = 0
+            for pause_cycle in range(1, 4):
+                self._ensure_surface_test_active(generation, renderer_id)
+                paused_stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)),
+                    (INT_CLASS, LONG_CLASS),
                 )
-            self.log(
-                "Video bridge pause/resume: PASS; frames before pause=" + str(paused_count)
-                + "; frames after resume=" + str(final_frames)
-                + "; distinct_source_frames=" + str(paused_distinct_frames)
-                + "->" + str(resumed_distinct_frames)
-            )
+                paused_distinct_frames = (
+                    int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
+                )
+                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
+                time.sleep(0.35)
+                with frame_lock:
+                    paused_count = frame_count[0]
+                resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
+                if not resumed:
+                    raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
+                resume_deadline = time.monotonic() + 5.0
+                while time.monotonic() < resume_deadline:
+                    with frame_lock:
+                        if frame_count[0] >= paused_count + 5:
+                            break
+                    if error_event.is_set():
+                        raise RuntimeError("; ".join(callback_errors))
+                    frame_event.wait(0.25)
+                    frame_event.clear()
+                with frame_lock:
+                    final_frames = frame_count[0]
+                if final_frames < paused_count + 5:
+                    raise RuntimeError(
+                        "VideoEngine resumed but no further RGBA frames were presented on cycle "
+                        + str(pause_cycle)
+                    )
+                resumed_stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)),
+                    (INT_CLASS, LONG_CLASS),
+                )
+                resumed_distinct_frames = (
+                    int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
+                )
+                if resumed_distinct_frames < paused_distinct_frames + 5:
+                    raise RuntimeError(
+                        "VideoEngine resumed presentations but distinct decoded timestamps did not advance: "
+                        + str(paused_distinct_frames) + "->" + str(resumed_distinct_frames)
+                        + "; cycle=" + str(pause_cycle)
+                    )
+                self.log(
+                    "Video bridge pause/resume cycle " + str(pause_cycle) + "/3: PASS; frames before pause="
+                    + str(paused_count) + "; frames after resume=" + str(final_frames)
+                    + "; distinct_source_frames=" + str(paused_distinct_frames)
+                    + "->" + str(resumed_distinct_frames)
+                )
 
             stop_frames[0] = True
             self._call("videoRelease", (Integer(video_id),), (INT_CLASS,))
