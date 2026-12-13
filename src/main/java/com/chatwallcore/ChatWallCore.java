@@ -322,7 +322,7 @@ public final class ChatWallCore {
     /** Diagnostic snapshot of SurfaceTexture callbacks before NativeGraphics scheduling. */
     public static synchronized long[] videoFrameListenerStats(int id) {
         VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
-        return engine == null ? new long[25] : engine.getFrameListenerStats();
+        return engine == null ? new long[26] : engine.getFrameListenerStats();
     }
     /** Diagnostic-only re-registration of the same SurfaceTexture listener and Handler. */
     public static synchronized boolean videoDiagnosticReinstallFrameListener(int id) {
