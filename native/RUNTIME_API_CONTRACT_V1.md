@@ -1,0 +1,69 @@
+# ChatWallEngine Runtime API v1 — typed facade and resource ownership
+
+## API identity and compatibility
+
+The Runtime API keeps `api_version = 1` as its major compatibility line. The additive typed facade is published as `api_revision = 2` and is discovered through capability flags rather than by guessing which DEX methods exist.
+
+A Consumer should request the API with its stable plugin ID:
+
+```python
+api = engine.get_runtime_api("chat_live_wallpapers_next")
+assert api["api_version"] == 1
+assert api["runtime"].supports("renderer.consumer_leases")
+runtime = api["runtime"]
+```
+
+The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic scene submission, video sources/sessions and prepared-asset cache operations. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
+
+The no-argument `get_runtime_api()` result is a deprecated v1 compatibility surface. It retains `native_api`, `asset_api`, `video_api`, `core_class` and `class_loader` for existing Consumers during migration. These implementation details are not part of the stable typed contract and must not be used by new Consumers. Existing v1 method names and signatures are not removed by this revision.
+
+## Capability flags
+
+The typed facade currently advertises:
+
+- `api.typed_facade`
+- `api.capability_flags`
+- `renderer.consumer_leases`
+- `renderer.serial_executor`
+- `renderer.atomic_scene`
+- `renderer.surface_recovery`
+- `texture.upload_and_composite`
+- `video.texture_bridge`
+- `asset_cache.adaptive_cpu_budget`
+
+Consumers must check a capability before depending on an optional feature. Unknown capabilities are false. API version identifies the major contract; API revision describes additive surface growth.
+
+## Consumer lease and resource ownership
+
+A lease is acquired using the stable Consumer plugin ID (1–128 characters). Repeated acquisition for the same ID is idempotent. Renderers created through the typed facade are registered to that lease.
+
+A renderer is the ownership root for its EGL session and every child GPU resource created inside that session: ordinary textures, render targets, video source OES/RGBA objects, and scene state. VideoEngine instances created through the lease are bound to one of its renderers. Scene layers/groups are renderer-scoped. Consumers cannot use a renderer ID that was not created by their facade.
+
+Calling `runtime.close()` releases the lease. The Engine removes all owned renderers, clears their scene state, releases bound VideoEngine instances, and queues renderer cleanup on each renderer's own executor. Renderer teardown releases SurfaceTexture objects and detaches EGL; native session destruction releases session-owned GPU resources. Engine shutdown remains the final cleanup guard.
+
+Consumers must call `runtime.close()` from their unload/teardown path. The facade also attempts best-effort cleanup from `__del__`, but garbage collection is not a deterministic lifecycle mechanism. A Consumer must not rely on it. The deprecated raw v1 reflection API is unscoped and does not provide lease ownership guarantees until that Consumer migrates.
+
+The Engine tracks lease owner IDs and renderer counts for diagnostics. Resource handles remain opaque; a texture handle is valid only in the renderer/session that created it.
+
+## Threading and frame contract
+
+Each `NativeGraphics.Renderer` owns one single-thread executor named `ChatWallNativeRender`. Surface attach establishes the native EGL session on this executor. All EGL/GLES operations, SurfaceTexture `updateTexImage()`, video OES-to-RGBA conversion, texture uploads/draws, frame begin/end and detach are serialized through the same executor.
+
+Methods that perform renderer work return Java `Future` objects. They are asynchronous submission results, not permission to block the Android UI thread. Consumers must not call `Future.get()` on the main/UI thread.
+
+For a complete scene, use the facade's `render_scene(...)` operation. It submits frame-begin, ordered layer draws and frame-end as one indivisible renderer task. The low-level `frame_begin` and `frame_end` methods remain available for controlled single-producer workflows, but separate submissions from multiple callers can interleave and are not an atomic frame transaction.
+
+MediaPlayer and SurfaceTexture callbacks are notifications only. They never perform GLES work on the callback thread. The Engine coalesces notifications and schedules sampling/conversion on the renderer executor. A Consumer frame callback should submit its complete scene through the facade; it must not access EGL/GLES directly.
+
+## CPU prepared-asset cache
+
+The CPU Asset Cache starts with a 32 MiB working budget and may recover gradually to a 128 MiB maximum while the host is foregrounded. Recovery is spread over 45 seconds. Android memory-trim callbacks reduce the current budget and evict inactive entries; active chat leases remain protected. The cache does not allocate the full maximum eagerly.
+
+This is separate from the Engine's GPU budget, per-texture allocation limits, render-target pool budget and video output target limit. The temporary 64 MiB CPU-cache override has been removed. Consumers should not set the global CPU budget directly; memory pressure and foreground lifecycle are managed by ChatWallEngine.
+
+## Validation
+
+- Java smoke test covers idempotent lease acquisition, owner validation, non-reused lease tokens and release.
+- Asset cache smoke test covers the 32 MiB initial budget, 128 MiB maximum and gradual recovery.
+- Engine static contract test checks the typed facade, capabilities, owner tracking, legacy compatibility and thread contract.
+- Android device testing is still required to validate real EGL teardown and GPU resource release after a Consumer unload.
