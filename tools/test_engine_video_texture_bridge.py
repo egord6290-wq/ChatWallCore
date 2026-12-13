@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.45.0-runtime-api-ownership-build1"',
-        '__build_marker__ = "20261213-engine-runtime-api-ownership-007"',
+        '__version__ = "0.46.0-scene-command-buffer-build1"',
+        '__build_marker__ = "20261213-engine-scene-command-buffer-008"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -48,7 +48,7 @@ def main() -> None:
         "distinct_source_frames", "measured_source_fps", "timestamp_api",
         "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
     require(core,
-        'VERSION = "0.29.0-runtime-api-ownership-build1"',
+        'VERSION = "0.30.0-scene-command-buffer-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -76,7 +76,7 @@ def main() -> None:
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete")
     require(native_core,
-        'constexpr char kVersion[] = "0.36.9-video-texture-bridge-build2";',
+        'constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";',
         "kMaxSessionVideoSources = 2", "videoSources",
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete", "copyExternalTextureToRenderTarget")
@@ -109,9 +109,9 @@ def main() -> None:
         "video updates must not draw a fullscreen overlay outside the scene")
 
     require(engine_workflow,
-        "0.36.9-video-texture-bridge-build2",
-        "0.45.0-runtime-api-ownership-build1",
-        "20261213-engine-runtime-api-ownership-007",
+        "0.37.0-scene-command-buffer-build1",
+        "0.46.0-scene-command-buffer-build1",
+        "20261213-engine-scene-command-buffer-008",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
@@ -124,7 +124,7 @@ def main() -> None:
         "source-backed playback path does not draw directly to the Surface")
 
     require(native_workflow,
-        "ChatWallNative-0.36.9-video-texture-bridge-build2",
+        "ChatWallNative-0.37.0-scene-command-buffer-build1",
         "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
         "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource",
         "Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource",
