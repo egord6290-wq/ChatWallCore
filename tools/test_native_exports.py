@@ -27,7 +27,7 @@ def main():
 
     graphics = (ROOT / "src/main/java/com/chatwallcore/NativeGraphics.java").read_text(encoding="utf-8")
     declared_native = set(re.findall(
-        r"private\\s+static\\s+native\\s+[\\w\\[\\]]+\\s+(native\\w+)\\s*\\(",
+        r"private\s+static\s+native\s+[\w\[\]]+\s+(native\w+)\s*\(",
         graphics))
     exported_jni = {symbol.split("NativeGraphics_", 1)[1]
                     for symbol in symbols
