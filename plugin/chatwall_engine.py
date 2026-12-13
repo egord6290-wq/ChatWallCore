@@ -3659,6 +3659,8 @@ class ChatWallEngineDiagnostics(object):
             next_playback_log = 0.0
             last_distinct_advance = playback_started
             last_distinct_count = -1
+            last_position_advance = playback_started
+            last_position_ms = None
             while time.monotonic() < playback_deadline:
                 now = time.monotonic()
                 player = player_ref[0]
@@ -3670,6 +3672,14 @@ class ChatWallEngineDiagnostics(object):
                         elapsed = round(now - playback_started, 1)
                         sample = (elapsed, playing, position_ms, duration_ms)
                         playback_samples.append(sample)
+                        if last_position_ms is None or position_ms != last_position_ms:
+                            last_position_ms = position_ms
+                            last_position_advance = now
+                        elif now - last_position_advance > 3.0:
+                            raise RuntimeError(
+                                "MediaPlayer position stalled for more than 3 seconds during playback; "
+                                + "position=" + str(position_ms) + "ms"
+                            )
                         source_stats = self._surface_future(
                             generation, renderer_id, "nativeVideoSourceStats",
                             (Integer(renderer_id), Long(source_id)),
