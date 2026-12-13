@@ -40,7 +40,7 @@ def main() -> None:
         'videoPause', 'videoResume',
         '"createForRenderer"', '"createSessionFromSource"',
         '"createSource"', '"updateSource"', '"deleteSource"',
-        'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))')
+        'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):')
     require(core,
         'VERSION = "0.28.4-video-texture-bridge-build3"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
