@@ -20,6 +20,7 @@ def main():
     cache = read("src/main/java/com/chatwallcore/AssetCacheManager.java")
     graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
     build = read(".github/workflows/build-engine-plugin.yml")
+    dex_build = read(".github/workflows/build-dex.yml")
     docs = read("native/RUNTIME_API_CONTRACT_V1.md")
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
@@ -94,6 +95,7 @@ def main():
     assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
         "texture teardown verification must run independently of detach result"
 
+    require(dex_build, 'ChatWallCore-dex-0.30.2-video-resume-handlerthread-diagnostic-build1')
     require(build,
         'runtimeLeaseSmoke',
         'tools/test_engine_runtime_api.py',
