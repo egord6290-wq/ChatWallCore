@@ -136,10 +136,8 @@ class EngineRuntimeFacade(object):
 
     def _renderer(self, value):
         self._open()
-        if isinstance(value, bool):
-            raise TypeError("renderer_id must be a positive integer")
-        value = int(value)
-        if value <= 0 or value not in self._renderers:
+        value = self._id(value, "renderer_id")
+        if value not in self._renderers:
             raise ValueError("renderer_id is not owned by this Consumer lease")
         return value
 
@@ -303,6 +301,16 @@ class EngineRuntimeFacade(object):
             raise ValueError("video output exceeds the 4096 px / 64 MiB GPU limit")
         return self._method("_chatwall_video_class", "createSource",
                             Integer(self._renderer(renderer_id)), Integer(width), Integer(height))
+
+    def update_video_source(self, renderer_id, source_id):
+        return self._method("_chatwall_video_class", "updateSource",
+                            Integer(self._renderer(renderer_id)),
+                            Long(self._id(source_id, "source_id")))
+
+    def delete_video_source(self, renderer_id, source_id):
+        return self._method("_chatwall_video_class", "deleteSource",
+                            Integer(self._renderer(renderer_id)),
+                            Long(self._id(source_id, "source_id")))
 
     def create_video_session_from_source(self, video_engine_id, path, source_id,
                                          prepared=None, size_changed=None, error=None,
