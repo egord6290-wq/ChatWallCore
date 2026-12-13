@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.11-video-texture-diagnostic-build1"
-__build_marker__ = "20261213-engine-video-texture-diagnostic-001"
+__version__ = "0.44.11-video-texture-diagnostic-build2"
+__build_marker__ = "20261213-engine-video-texture-diagnostic-002"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3606,7 +3606,7 @@ class ChatWallEngineDiagnostics(object):
                     with draw_lock:
                         draw_pending[0] = False
 
-            class FrameListener(dynamic_proxy(RUNNABLE_CLASS)):
+            class FrameListener(dynamic_proxy(Runnable)):
                 def run(self):
                     if stop_frames[0]:
                         return
