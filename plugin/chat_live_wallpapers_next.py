@@ -18,6 +18,8 @@ from android_utils import run_on_ui_thread
 
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024
+MAX_VIDEO_OUTPUT_DIMENSION = 2048
 MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
 MAX_DECODE_DIMENSION = 4096
 SOURCE_PICKER_REQUEST = 0xC7A1
@@ -57,7 +59,48 @@ def media_extension_for_detected_mime(value):
         return ".png"
     if mime_type == "image/jpeg":
         return ".jpg"
-    raise ValueError("Поддерживаются только статические PNG/JPEG; detected MIME=" + (mime_type or "unknown"))
+    if mime_type == "video/mp4":
+        return ".mp4"
+    raise ValueError("Поддерживаются только PNG/JPEG и MP4; detected MIME=" + (mime_type or "unknown"))
+
+
+def is_mp4_container_header(header):
+    """Check ISO-BMFF ftyp brands; provider MIME and filename are not trusted."""
+    if header is None:
+        return False
+    if isinstance(header, str):
+        try:
+            header = header.encode("latin1")
+        except Exception:
+            return False
+    if len(header) < 12 or header[4:8] != b"ftyp":
+        return False
+    accepted = tuple(value.encode("ascii") for value in (
+        "isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "MSNV", "dash"
+    ))
+    brands = [header[8:12]]
+    for offset in range(16, min(len(header), 64), 4):
+        brands.append(header[offset:offset + 4])
+    return any(brand in accepted for brand in brands)
+
+
+def compute_video_output_size(width, height, rotation_degrees=0,
+                              max_dimension=MAX_VIDEO_OUTPUT_DIMENSION):
+    """Return aspect-preserving output dimensions after applying MP4 rotation metadata."""
+    width, height = int(width), int(height)
+    rotation = int(rotation_degrees) % 360
+    max_dimension = int(max_dimension)
+    if (width <= 0 or height <= 0 or width > 32768 or height > 32768
+            or max_dimension <= 0 or rotation not in (0, 90, 180, 270)):
+        raise ValueError("Invalid video dimensions, rotation or output limit")
+    if rotation in (90, 270):
+        width, height = height, width
+    scale = min(1.0, float(max_dimension) / float(max(width, height)))
+    output_width = max(1, int(width * scale))
+    output_height = max(1, int(height * scale))
+    if max(output_width, output_height) > max_dimension:
+        raise ValueError("Video output dimensions exceed configured limit")
+    return output_width, output_height
 
 
 def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
@@ -84,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.18-java-boxed-priority-build1"
-__build_marker__ = "20261213-consumer-java-boxed-priority-012"
+__version__ = "0.7.0-mp4-import-build1"
+__build_marker__ = "20261213-consumer-mp4-import-013"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -307,7 +350,8 @@ class MediaSourceCatalog(object):
     SCHEMA_VERSION = 1
     MAX_SOURCES = 128
     MAX_SOURCE_BYTES = 64 * 1024 * 1024
-    ALLOWED_MIME = ("image/png", "image/jpeg")
+    MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024
+    ALLOWED_MIME = ("image/png", "image/jpeg", "video/mp4")
     ROOT = "chat_live_wallpapers_next/sources/"
 
     def __init__(self, getter, setter, logger=None):
@@ -330,25 +374,51 @@ class MediaSourceCatalog(object):
             raise ValueError("source path is outside the private media catalog")
         mime_type = str(record.get("mime_type", "")).lower()
         if mime_type not in cls.ALLOWED_MIME:
-            raise ValueError("unsupported static image MIME type: " + mime_type)
+            raise ValueError("unsupported media MIME type: " + mime_type)
+        kind = str(record.get("kind") or ("video" if mime_type == "video/mp4" else "image")).lower()
+        if kind not in ("image", "video"):
+            raise ValueError("unsupported media source kind: " + kind)
+        if (kind == "image" and mime_type not in ("image/png", "image/jpeg")
+                or kind == "video" and mime_type != "video/mp4"):
+            raise ValueError("media kind does not match detected MIME type")
+        expected_extension = ".mp4" if kind == "video" else (".png" if mime_type == "image/png" else ".jpg")
+        if not relative_path.lower().endswith(expected_extension):
+            raise ValueError("media source extension does not match detected MIME type")
         size_bytes = int(record.get("size_bytes", 0))
         width = int(record.get("width", 0))
         height = int(record.get("height", 0))
-        if size_bytes <= 0 or size_bytes > cls.MAX_SOURCE_BYTES:
-            raise ValueError("source file size is outside the import limit")
+        size_limit = cls.MAX_VIDEO_SOURCE_BYTES if kind == "video" else cls.MAX_SOURCE_BYTES
+        if size_bytes <= 0 or size_bytes > size_limit:
+            raise ValueError("source file size is outside the media import limit")
         if width <= 0 or height <= 0 or width > 32768 or height > 32768:
-            raise ValueError("source image dimensions are invalid or excessive")
-        display_name = str(record.get("display_name", "Imported image")).replace("\\", "/").split("/")[-1][:128]
-        return {
+            raise ValueError("source media dimensions are invalid or excessive")
+        display_name = str(record.get("display_name", "Imported media")).replace("\\", "/").split("/")[-1][:128]
+        value = {
             "source_id": source_id,
             "relative_path": relative_path,
             "mime_type": mime_type,
-            "display_name": display_name or "Imported image",
+            "kind": kind,
+            "display_name": display_name or "Imported media",
             "size_bytes": size_bytes,
             "width": width,
             "height": height,
             "created_at": str(record.get("created_at", ""))[:64],
         }
+        if kind == "video":
+            duration_ms = int(record.get("duration_ms", 0))
+            rotation = int(record.get("rotation_degrees", 0)) % 360
+            if duration_ms <= 0 or duration_ms > 7 * 24 * 60 * 60 * 1000:
+                raise ValueError("video duration is invalid or excessive")
+            if rotation not in (0, 90, 180, 270):
+                raise ValueError("video rotation metadata is unsupported")
+            output_width, output_height = compute_video_output_size(width, height, rotation)
+            value.update({
+                "duration_ms": duration_ms,
+                "rotation_degrees": rotation,
+                "output_width": output_width,
+                "output_height": output_height,
+            })
+        return value
 
     def load(self):
         if self._data is not None:
@@ -1328,6 +1398,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._round_layer_last_attempt = {}
         self._source_picker_callback = None
         self._pending_assignment_target = None
+        self._pending_media_kind = "image"
         self._last_picker_result_signature = None
         self._last_picker_result_time = None
         self._chat_menu_item = None
@@ -1496,10 +1567,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
-    def open_media_picker(self, assignment_target=None):
-        """Open SAF picker; optionally assign the imported image to a chat/global slot."""
+    def open_media_picker(self, assignment_target=None, media_kind="image"):
+        """Open SAF picker for static images or MP4 catalog import."""
         try:
+            if media_kind not in ("image", "video"):
+                raise ValueError("Unsupported media picker kind: " + str(media_kind))
+            if media_kind == "video" and assignment_target is not None:
+                raise ValueError("MP4 catalog import is not assignable until Video Bridge playback lands")
             self._pending_assignment_target = assignment_target
+            self._pending_media_kind = media_kind
             fragment = get_last_fragment()
             if fragment is None:
                 raise RuntimeError("Нет активного Telegram fragment")
@@ -1518,13 +1594,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             intent_class = jclass("android.content.Intent")
             intent = intent_class(intent_class.ACTION_OPEN_DOCUMENT)
             intent.addCategory(intent_class.CATEGORY_OPENABLE)
-            intent.setType("image/*")
+            intent.setType("image/*" if media_kind == "image" else "video/mp4")
             intent.addFlags(intent_class.FLAG_GRANT_READ_URI_PERMISSION)
             run_on_ui_thread(lambda: fragment.startActivityForResult(intent, SOURCE_PICKER_REQUEST))
-            self.log("Media picker opened: PNG/JPEG import.")
+            self.log("Media picker opened: %s import." % ("PNG/JPEG" if media_kind == "image" else "MP4"))
             return True
         except Exception as error:
             self._pending_assignment_target = None
+            self._pending_media_kind = "image"
             self.log_exception("media picker open failed", error)
             return False
 
@@ -1535,6 +1612,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 return
             if int(result_code) != -1 or data is None:
                 self._pending_assignment_target = None
+                self._pending_media_kind = "image"
                 self.log("Media import cancelled.")
                 return
             uri = data.getData()
@@ -1558,7 +1636,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._last_picker_result_time = now
                 generation = self._import_generation
                 assignment_target = self._pending_assignment_target
+                media_kind = self._pending_media_kind
                 self._pending_assignment_target = None
+                self._pending_media_kind = "image"
 
             resolver = self.ctx.getContentResolver()
             try:
@@ -1570,7 +1650,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
             worker = threading.Thread(
                 target=self._import_source_worker,
-                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target),
+                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target, media_kind),
                 name="ChatWallMediaImport",
             )
             worker.daemon = True
@@ -1595,7 +1675,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         run_on_ui_thread(show)
 
     def _import_source_worker(self, context, uri, declared_mime, source_id, display_name, generation,
-                              assignment_target=None):
+                              assignment_target=None, media_kind="image"):
         temp_path = None
         final_path = None
         input_stream = None
@@ -1634,8 +1714,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     continue
                 zero_reads = 0
                 total += count
-                if total > MAX_SOURCE_BYTES:
-                    raise ValueError("Исходный файл превышает лимит 64 MiB")
+                size_limit = MAX_VIDEO_SOURCE_BYTES if media_kind == "video" else MAX_SOURCE_BYTES
+                if total > size_limit:
+                    raise ValueError("Исходный файл превышает лимит %d MiB" % (size_limit // (1024 * 1024)))
                 buffer.flip()
                 while buffer.hasRemaining():
                     written = int(output_channel.write(buffer))
@@ -1649,19 +1730,42 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if total <= 0:
                 raise ValueError("Выбран пустой файл")
 
-            options_class = jclass("android.graphics.BitmapFactory$Options")
-            bitmap_factory = jclass("android.graphics.BitmapFactory")
-            bounds = options_class()
-            bounds.inJustDecodeBounds = True
-            bitmap_factory.decodeFile(temp_path, bounds)
-            width = int(bounds.outWidth)
-            height = int(bounds.outHeight)
-            actual_mime = normalize_media_mime(bounds.outMimeType)
-            if width <= 0 or height <= 0:
-                raise ValueError("Файл не является корректным PNG/JPEG изображением")
-            if width > 32768 or height > 32768 or width * height > 536870912:
-                raise ValueError("Размеры изображения превышают безопасные пределы")
-            extension = media_extension_for_detected_mime(actual_mime)
+            duration_ms = rotation_degrees = 0
+            if media_kind == "video":
+                with open(temp_path, "rb") as media_file:
+                    header = media_file.read(64)
+                if not is_mp4_container_header(header):
+                    raise ValueError("Файл не содержит корректную сигнатуру контейнера MP4")
+                retriever = jclass("android.media.MediaMetadataRetriever")()
+                try:
+                    retriever.setDataSource(temp_path)
+                    width = int(retriever.extractMetadata(18) or 0)
+                    height = int(retriever.extractMetadata(19) or 0)
+                    duration_ms = int(retriever.extractMetadata(9) or 0)
+                    rotation_degrees = int(retriever.extractMetadata(24) or 0) % 360
+                finally:
+                    retriever.release()
+                if width <= 0 or height <= 0 or duration_ms <= 0:
+                    raise ValueError("MP4 metadata has invalid dimensions or duration")
+                output_width, output_height = compute_video_output_size(
+                    width, height, rotation_degrees
+                )
+                actual_mime = "video/mp4"
+                extension = ".mp4"
+            else:
+                options_class = jclass("android.graphics.BitmapFactory$Options")
+                bitmap_factory = jclass("android.graphics.BitmapFactory")
+                bounds = options_class()
+                bounds.inJustDecodeBounds = True
+                bitmap_factory.decodeFile(temp_path, bounds)
+                width = int(bounds.outWidth)
+                height = int(bounds.outHeight)
+                actual_mime = normalize_media_mime(bounds.outMimeType)
+                if width <= 0 or height <= 0:
+                    raise ValueError("Файл не является корректным PNG/JPEG изображением")
+                if width > 32768 or height > 32768 or width * height > 536870912:
+                    raise ValueError("Размеры изображения превышают безопасные пределы")
+                extension = media_extension_for_detected_mime(actual_mime)
             final_path = os.path.join(root, source_id + extension)
             self.log("Media MIME verified: source=%s declared=%s detected=%s" % (
                 source_id, declared_mime or "unknown", actual_mime
@@ -1676,12 +1780,20 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 "source_id": source_id,
                 "relative_path": relative_path,
                 "mime_type": actual_mime,
+                "kind": media_kind,
                 "display_name": display_name,
                 "size_bytes": total,
                 "width": width,
                 "height": height,
                 "created_at": datetime.datetime.utcnow().isoformat(),
             }
+            if media_kind == "video":
+                record.update({
+                    "duration_ms": duration_ms,
+                    "rotation_degrees": rotation_degrees,
+                    "output_width": output_width,
+                    "output_height": output_height,
+                })
             run_on_ui_thread(
                 lambda: self._finish_source_import(record, final_path, generation, assignment_target)
             )
@@ -1697,7 +1809,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if not cancelled:
                 self.log_exception("media import worker failed", error)
                 if (isinstance(error, ValueError)
-                        and (str(error).startswith("Поддерживаются только статические PNG/JPEG;")
+                        and (str(error).startswith("Поддерживаются только PNG/JPEG и MP4;")
+                             or str(error).startswith("Файл не содержит корректную сигнатуру контейнера MP4")
                              or str(error) == "Файл не является корректным PNG/JPEG изображением")):
                     self._notify_unsupported_media_format()
         finally:
@@ -1730,6 +1843,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             else:
                 raise RuntimeError("Media picker requires an explicit global or chat target")
             self.source_catalog.add(record)
+            if record.get("kind") == "video":
+                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+                self._cleanup_unreferenced_media_sources()
+                self.log("MP4 imported into private media catalog; playback assignment awaits Video Bridge integration: source=%s duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
+                    record["source_id"], record["duration_ms"], record["width"], record["height"],
+                    record["output_width"], record["output_height"], record["rotation_degrees"],
+                ))
+                return
             # Commit the replacement first; only then collect sources no longer
             # referenced by any global or per-chat slot.
             if assignment_target == "global":
@@ -2858,6 +2979,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 if action == "import_picker":
                     self.open_media_picker("global")
                     return
+                elif action == "import_video_picker":
+                    self.open_media_picker(None, "video")
+                    return
                 elif action == "refresh_last_chat":
                     self._refresh_active_asset()
                     return
@@ -2899,6 +3023,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 text="Выбрать общие обои",
                 subtext="Выбор PNG/JPEG сразу применит файл и заменит предыдущие общие обои.",
                 on_click=self._make_source_action_handler("import_picker"),
+            ),
+            Text(
+                text="Импортировать MP4",
+                subtext="Проверка и сохранение видео в медиатеку; назначение появится после подключения Video Bridge.",
+                on_click=self._make_source_action_handler("import_video_picker"),
             ),
             Text(
                 text="Сбросить общие обои",
@@ -2955,8 +3084,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Text("Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Текущий этап: импорт PNG/JPEG и CPU-подготовка через Engine Asset Cache.",
-                subtext="GPU upload и показ обоев ещё не реализованы; настройки эффектов появятся после подключения соответствующего пути Engine.",
+                text="Текущий этап: PNG/JPEG работают; MP4 импортируется и проверяется.",
+                subtext="Воспроизведение MP4 будет подключено отдельным этапом через Engine Video Texture Bridge.",
             ),
         ]
 
