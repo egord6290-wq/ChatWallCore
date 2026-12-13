@@ -240,7 +240,7 @@ def load_media_source_catalog(source):
         if isinstance(item, ast.FunctionDef) and item.name == "compute_video_output_size"
     )
     module = ast.Module(body=[helper, node], type_ignores=[])
-    namespace = {"json": __import__("json")}
+    namespace = {"json": __import__("json"), "MAX_VIDEO_OUTPUT_DIMENSION": 2048}
     exec(compile(ast.fix_missing_locations(module), "<MediaSourceCatalog>", "exec"), namespace)
     return namespace["MediaSourceCatalog"]
 
@@ -284,7 +284,7 @@ def test_media_source_catalog(catalog_class) -> None:
     }
     added_video = catalog.add(video)
     assert added_video["kind"] == "video"
-    assert (added_video["output_width"], added_video["output_height"]) == (1215, 2160)
+    assert (added_video["output_width"], added_video["output_height"]) == (1152, 2048)
     assert catalog.snapshot()["source_count"] == 2
 
     restored = catalog_class(
@@ -636,7 +636,7 @@ def load_media_video_helpers(source):
     if {node.name for node in nodes} != names:
         raise AssertionError("MP4 validation/size helpers are incomplete")
     module = ast.Module(body=nodes, type_ignores=[])
-    namespace = {}
+    namespace = {"MAX_VIDEO_OUTPUT_DIMENSION": 2048}
     exec(compile(ast.fix_missing_locations(module), "<media-video-helpers>", "exec"), namespace)
     return namespace["is_mp4_container_header"], namespace["compute_video_output_size"]
 
