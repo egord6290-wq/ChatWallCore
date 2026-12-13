@@ -795,6 +795,10 @@ class EngineRuntime(object):
         "asset_preload", "asset_get", "asset_state", "asset_failure",
         "asset_invalidate", "asset_stats", "close",
     )
+    VIDEO_METHODS = (
+        "create_video_engine", "create_video_source", "create_video_session_from_source",
+        "video_on_prepared", "video_mark_error", "video_control", "delete_video_source",
+    )
 
     def __init__(self, module, runtime_info):
         self.module = module
@@ -828,6 +832,15 @@ class EngineRuntime(object):
         if result.engine_version == "unknown" or result.native_core_version == "unknown":
             raise RuntimeContractError("Engine или Native Core не сообщил свою версию.")
         return result
+
+    def require_video_bridge(self):
+        if not self.capabilities.get("video.texture_bridge"):
+            raise RuntimeContractError("Installed Engine does not expose video.texture_bridge")
+        missing = [name for name in self.VIDEO_METHODS
+                   if not callable(getattr(self.api, name, None))]
+        if missing:
+            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+        return True
 
     def close(self):
         if self.api is None:
@@ -905,6 +918,10 @@ class EngineNativeRendererClient(object):
             raise RuntimeError("ChatWallEngine refused to create a leased renderer")
         self._surface_attached, self._texture_id, self._closed = False, 0, False
 
+    @property
+    def renderer_id(self):
+        return self._renderer_id
+
     @staticmethod
     def _await(value, label):
         if value is None:
@@ -942,6 +959,30 @@ class EngineNativeRendererClient(object):
             self._log("Typed Runtime Surface attached; renderer=%d texture=%d" % (self._renderer_id, self._texture_id))
             return self._texture_id
 
+    def _present_texture_locked(self, texture_id):
+        texture_id = int(texture_id)
+        if texture_id <= 0:
+            raise ValueError("A valid Engine texture ID is required")
+        Long, Float, Integer = jclass("java.lang.Long"), jclass("java.lang.Float"), jclass("java.lang.Integer")
+        texture_ids = self._primitive_array(Long.TYPE, [texture_id], "setLong")
+        layer_data = self._primitive_array(Float.TYPE, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0], "setFloat")
+        fit_modes = self._primitive_array(Integer.TYPE, [self.FIT_COVER], "setInt")
+        rendered = self._await(self._api.render_scene(
+            self._renderer_id, (0.0, 0.0, 0.0, 1.0), texture_ids, layer_data, fit_modes
+        ), "render_scene")
+        if not bool(rendered):
+            raise RuntimeError("ChatWallEngine atomic COVER scene render failed")
+        self._log("Typed Runtime atomic scene submitted: renderer=%d texture=%d layers=1 fit=cover" %
+                  (self._renderer_id, texture_id))
+        return True
+
+    def present_texture(self, texture_id):
+        """Submit an Engine-owned RGBA texture without uploading or taking ownership of it."""
+        with self._lock:
+            if self._closed or not self._surface_attached:
+                raise RuntimeError("Renderer is not ready to present an Engine-owned texture")
+            return self._present_texture_locked(texture_id)
+
     def present_bitmap(self, bitmap):
         with self._lock:
             if self._closed or not self._surface_attached or self._texture_id <= 0 or bitmap is None:
@@ -949,18 +990,7 @@ class EngineNativeRendererClient(object):
             uploaded = self._await(self._api.upload_bitmap(self._renderer_id, self._texture_id, bitmap), "upload_bitmap")
             if not bool(uploaded):
                 raise RuntimeError("ChatWallEngine Bitmap texture upload failed")
-            Long, Float, Integer = jclass("java.lang.Long"), jclass("java.lang.Float"), jclass("java.lang.Integer")
-            texture_ids = self._primitive_array(Long.TYPE, [self._texture_id], "setLong")
-            layer_data = self._primitive_array(Float.TYPE, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0], "setFloat")
-            fit_modes = self._primitive_array(Integer.TYPE, [self.FIT_COVER], "setInt")
-            rendered = self._await(self._api.render_scene(
-                self._renderer_id, (0.0, 0.0, 0.0, 1.0), texture_ids, layer_data, fit_modes
-            ), "render_scene")
-            if not bool(rendered):
-                raise RuntimeError("ChatWallEngine atomic COVER scene render failed")
-            self._log("Typed Runtime atomic scene submitted: renderer=%d texture=%d layers=1 fit=cover" %
-                      (self._renderer_id, self._texture_id))
-            return True
+            return self._present_texture_locked(self._texture_id)
 
     def detach_surface(self):
         with self._lock:
@@ -998,6 +1028,110 @@ class EngineNativeRendererClient(object):
                     self._api.destroy_renderer(self._renderer_id)
                 finally:
                     self._renderer_id = 0
+
+
+class EngineVideoSessionClient(object):
+    """Owns one lease-scoped Engine VideoEngine session and its output texture reference."""
+
+    MAX_OUTPUT_DIMENSION = MAX_VIDEO_OUTPUT_DIMENSION
+
+    def __init__(self, runtime_api, renderer_id, path, width, height,
+                 prepared, size_changed, error, frame_available, logger=None):
+        self._api = runtime_api
+        self._renderer_id = int(renderer_id)
+        self._log = logger or (lambda message: None)
+        self._video_engine_id = 0
+        self._source_id = 0
+        self.texture_id = 0
+        self._closed = False
+        self._callbacks = (prepared, size_changed, error, frame_available)
+        width, height = int(width), int(height)
+        if self._renderer_id <= 0 or not path:
+            raise ValueError("A renderer and private MP4 path are required")
+        if (width <= 0 or height <= 0 or width > self.MAX_OUTPUT_DIMENSION
+                or height > self.MAX_OUTPUT_DIMENSION):
+            raise ValueError("Video output dimensions must be within the 2048 px limit")
+        if any(callback is None for callback in self._callbacks):
+            raise ValueError("All Engine VideoEngine callbacks must be retained")
+        required = (
+            "create_video_engine", "create_video_source", "create_video_session_from_source",
+            "video_control", "delete_video_source",
+        )
+        missing = [name for name in required if not callable(getattr(self._api, name, None))]
+        if missing:
+            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+        try:
+            self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
+            if self._video_engine_id <= 0:
+                raise RuntimeError("Engine refused to create a VideoEngine for this renderer")
+            handles = self._await(
+                self._api.create_video_source(self._renderer_id, width, height),
+                "create_video_source",
+            )
+            if handles is None or len(handles) != 2:
+                raise RuntimeError("Engine returned an invalid video source handle pair")
+            self._source_id, self.texture_id = int(handles[0]), int(handles[1])
+            if self._source_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Engine returned zero video source/output texture handles")
+            created = self._api.create_video_session_from_source(
+                self._video_engine_id, str(path), self._source_id,
+                prepared, size_changed, error, frame_available, 0.0,
+            )
+            if not bool(created):
+                raise RuntimeError("Engine VideoEngine could not prepare the MP4 source")
+            self._log("Typed Runtime video session created: renderer=%d source=%d texture=%d size=%dx%d volume=0.0" % (
+                self._renderer_id, self._source_id, self.texture_id, width, height
+            ))
+        except Exception:
+            self.close()
+            raise
+
+    @staticmethod
+    def _await(value, label):
+        if value is None:
+            raise RuntimeError("ChatWallEngine returned no result for " + label)
+        getter = getattr(value, "get", None)
+        return getter() if callable(getter) else value
+
+    @property
+    def source_id(self):
+        return self._source_id
+
+    def pause(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        self._api.video_control("pause", self._video_engine_id)
+        return True
+
+    def resume(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        return bool(self._api.video_control("resume", self._video_engine_id))
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        video_id, source_id = self._video_engine_id, self._source_id
+        self._video_engine_id = 0
+        self._source_id = 0
+        self.texture_id = 0
+        self._callbacks = ()
+        if video_id > 0:
+            try:
+                self._api.video_control("destroy", video_id)
+            except Exception as error:
+                self._log("VideoEngine destroy warning: " + str(error))
+        if source_id > 0:
+            try:
+                deleted = self._await(
+                    self._api.delete_video_source(self._renderer_id, source_id),
+                    "delete_video_source",
+                )
+                if deleted is False:
+                    self._log("Video source was already released by VideoEngine teardown: source=%d" % source_id)
+            except Exception as error:
+                self._log("Video source cleanup warning: " + str(error))
 
 
 _SurfaceTextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
