@@ -108,20 +108,20 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
           grep -q '0.28.6-video-timestamp-verification-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin'
-          grep -q '0.44.14-video-playback-telemetry-build1' "$PLUGIN"
-          grep -q '20261213-engine-video-playback-telemetry-005' "$PLUGIN"
+          PLUGIN='build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin'
+          grep -q '0.44.15-video-continuous-playback-build1' "$PLUGIN"
+          grep -q '20261213-engine-video-continuous-playback-006' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -136,18 +136,21 @@ jobs:
           grep -q 'VideoEngine resumed presentations but distinct decoded timestamps did not advance' "$PLUGIN"
           grep -q 'MediaPlayer playback telemetry:' "$PLUGIN"
           grep -q 'MediaPlayer playback summary:' "$PLUGIN"
+          grep -q 'continuous_window_seconds=' "$PLUGIN"
+          grep -q 'Decoded source frames stalled for more than 3 seconds during playback' "$PLUGIN"
+          grep -q 'MediaPlayer stopped before the continuous playback window ended' "$PLUGIN"
           grep -q 'PlaybackInfoListener' "$PLUGIN"
           grep -q 'PlaybackCompletionListener' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin > ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin > ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005
+          name: ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006
           path: |
-            build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin
-            build/plugin/ChatWallEngine-0.44.14-video-playback-telemetry-build1-20261213-engine-video-playback-telemetry-005.plugin.sha256
+            build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+            build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin.sha256
           if-no-files-found: error
           retention-days: 30
