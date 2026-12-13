@@ -34,7 +34,7 @@ def main():
         'def get_runtime_api(self, consumer_id=None):',
         '"api_revision": 2', '"runtime": facade',
         'create_renderer_for_lease', 'destroy_renderer_for_lease',
-        'def render_scene(', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(', 'def scene_layer_add(', 'def scene_group_add(', 'def register_custom_shader(', 'def execute_effects(', 'def draw_texture_channels(', 'def video_on_prepared(', 'def asset_remove_assignment(',
+        'def render_scene(', 'def _run_runtime_lease_lifecycle_test(', 'RUNTIME_LEASE_LIFECYCLE PASS:', 'cycles=8', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(', 'def scene_layer_add(', 'def scene_group_add(', 'def register_custom_shader(', 'def execute_effects(', 'def draw_texture_channels(', 'def video_on_prepared(', 'def asset_remove_assignment(',
         'def close(self):', 'release_lease',
         'RUNTIME_LEASE_RELEASE')
     assert "test_budget_bytes" not in engine
