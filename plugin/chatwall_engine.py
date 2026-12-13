@@ -528,6 +528,23 @@ class EngineRuntimeFacade(object):
                             Long(self._id(source_id, "source_id")), prepared, size_changed,
                             error, frame_available, Double(volume))
 
+    def video_on_prepared(self, video_engine_id, width, height):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        width, height = self._id(width, "width"), self._id(height, "height")
+        return self._method("_chatwall_video_class", "onPrepared",
+                            Integer(video_engine_id), Integer(width), Integer(height))
+
+    def video_mark_error(self, video_engine_id):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "markError", Integer(video_engine_id))
+
+    def bitmap_upload_stats(self):
+        return str(self._method("_native_api", "bitmap_upload_stats"))
+
     def video_control(self, action, video_engine_id):
         methods = {"start": "start", "pause": "pause", "resume": "resume",
                    "release": "release", "destroy": "destroy"}
