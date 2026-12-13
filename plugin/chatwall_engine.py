@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.15-video-continuous-playback-build1"
-__build_marker__ = "20261213-engine-video-continuous-playback-006"
+__version__ = "0.45.0-runtime-api-ownership-build1"
+__build_marker__ = "20261213-engine-runtime-api-ownership-007"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -98,6 +98,284 @@ def _read_payload(begin_marker, end_marker):
         return None
 
 
+class EngineRuntimeFacade(object):
+    """Typed, lease-scoped API. Reflection objects remain private to ChatWallEngine."""
+
+    API_VERSION = 1
+    API_REVISION = 2
+    CAPABILITIES = {
+        "api.typed_facade": True,
+        "api.capability_flags": True,
+        "renderer.consumer_leases": True,
+        "renderer.serial_executor": True,
+        "renderer.atomic_scene": True,
+        "renderer.surface_recovery": True,
+        "texture.upload_and_composite": True,
+        "video.texture_bridge": True,
+        "asset_cache.adaptive_cpu_budget": True,
+    }
+
+    def __init__(self, engine, consumer_id, lease_id):
+        self._engine = engine
+        self.consumer_id = consumer_id
+        self._lease_id = int(lease_id)
+        self._renderers = set()
+        self._closed = False
+
+    @property
+    def capabilities(self):
+        return dict(self.CAPABILITIES)
+
+    def supports(self, name):
+        return bool(self.CAPABILITIES.get(str(name), False))
+
+    def _open(self):
+        if self._closed:
+            raise RuntimeError("Engine runtime lease is closed")
+
+    def _renderer(self, value):
+        self._open()
+        if isinstance(value, bool):
+            raise TypeError("renderer_id must be a positive integer")
+        value = int(value)
+        if value <= 0 or value not in self._renderers:
+            raise ValueError("renderer_id is not owned by this Consumer lease")
+        return value
+
+    def _method(self, group, name, *args):
+        self._open()
+        methods = getattr(self._engine, group)
+        method = methods.get(name)
+        if method is None:
+            raise RuntimeError("Runtime capability is unavailable: " + name)
+        return method.invoke(None, *args)
+
+    @staticmethod
+    def _unit(value, name):
+        value = float(value)
+        if value != value or abs(value) == float("inf") or value < 0.0 or value > 1.0:
+            raise ValueError(name + " must be finite and in [0, 1]")
+        return value
+
+    @staticmethod
+    def _id(value, name):
+        if isinstance(value, bool):
+            raise TypeError(name + " must be a positive integer")
+        value = int(value)
+        if value <= 0:
+            raise ValueError(name + " must be a positive integer")
+        return value
+
+    def create_renderer(self):
+        self._open()
+        value = int(self._method("_native_api", "create_renderer_for_lease",
+                                 Integer(self._lease_id)))
+        if value <= 0:
+            raise RuntimeError("Unable to create leased renderer")
+        self._renderers.add(value)
+        return value
+
+    def destroy_renderer(self, renderer_id):
+        renderer_id = self._renderer(renderer_id)
+        result = bool(self._method("_native_api", "destroy_renderer_for_lease",
+                                   Integer(self._lease_id), Integer(renderer_id)))
+        if result:
+            self._renderers.discard(renderer_id)
+        return result
+
+    def attach_surface(self, renderer_id, surface, diagnostic_gles2=False):
+        renderer_id = self._renderer(renderer_id)
+        if surface is None:
+            raise ValueError("surface must not be null")
+        key = "attach_surface_gles2_diagnostic" if diagnostic_gles2 else "attach_surface"
+        return self._method("_native_api", key, Integer(renderer_id), surface)
+
+    def detach_surface(self, renderer_id):
+        return self._method("_native_api", "detach_surface", Integer(self._renderer(renderer_id)))
+
+    def recover_surface(self, renderer_id, surface):
+        renderer_id = self._renderer(renderer_id)
+        if surface is None:
+            raise ValueError("surface must not be null")
+        return self._method("_native_api", "recover_surface", Integer(renderer_id), surface)
+
+    def create_texture(self, renderer_id):
+        return self._method("_native_api", "create_texture", Integer(self._renderer(renderer_id)))
+
+    def create_textures(self, renderer_id, count):
+        count = self._id(count, "count")
+        if count > 16:
+            raise ValueError("count exceeds the 16-texture session limit")
+        return self._method("_native_api", "create_textures",
+                            Integer(self._renderer(renderer_id)), Integer(count))
+
+    def create_render_target(self, renderer_id, width, height):
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if width > 4096 or height > 4096 or width * height * 4 > 64 * 1024 * 1024:
+            raise ValueError("render target exceeds the 4096 px / 64 MiB GPU limit")
+        return self._method("_native_api", "create_render_target",
+                            Integer(self._renderer(renderer_id)), Integer(width), Integer(height))
+
+    def delete_texture(self, renderer_id, texture_id):
+        return self._method("_native_api", "delete_texture",
+                            Integer(self._renderer(renderer_id)), Long(self._id(texture_id, "texture_id")))
+
+    def upload_bitmap(self, renderer_id, texture_id, bitmap):
+        if bitmap is None:
+            raise ValueError("bitmap must not be null")
+        return self._method("_native_api", "upload_bitmap",
+                            Integer(self._renderer(renderer_id)), Long(self._id(texture_id, "texture_id")), bitmap)
+
+    def upload_rgba(self, renderer_id, texture_id, pixels, width, height):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if pixels is None or not pixels.isDirect():
+            raise TypeError("pixels must be a direct ByteBuffer")
+        required = width * height * 4
+        if width > 8192 or height > 8192 or required > 64 * 1024 * 1024:
+            raise ValueError("RGBA upload exceeds the 64 MiB limit")
+        if int(pixels.remaining()) < required:
+            raise ValueError("RGBA ByteBuffer is smaller than width * height * 4")
+        return self._method("_native_api", "upload_texture", Integer(renderer_id),
+                            Long(texture_id), pixels, Integer(width), Integer(height))
+
+    def draw_fit(self, renderer_id, texture_id, x, y, width, height,
+                 rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        x, y, width, height, rotation = map(float, (x, y, width, height, rotation))
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (fit_mode not in (0, 1, 2) or width <= 0 or height <= 0
+                or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid normalized layer geometry or fit_mode")
+        return self._method("_native_api", "draw_fit", Integer(renderer_id), Long(texture_id),
+                            Float(x), Float(y), Float(width), Float(height),
+                            Float(rotation), Float(opacity), Integer(fit_mode))
+
+    def frame_begin(self, renderer_id, clear_rgba):
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        return self._method("_native_api", "frame_begin", Integer(self._renderer(renderer_id)),
+                            Float(rgba[0]), Float(rgba[1]), Float(rgba[2]), Float(rgba[3]))
+
+    def frame_end(self, renderer_id):
+        return self._method("_native_api", "frame_end", Integer(self._renderer(renderer_id)))
+
+    def render_scene(self, renderer_id, clear_rgba, texture_ids, layer_data, fit_modes):
+        renderer_id = self._renderer(renderer_id)
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        if texture_ids is None or layer_data is None or fit_modes is None:
+            raise ValueError("scene arrays must not be null")
+        count = len(texture_ids)
+        if count < 1 or count > 16 or len(layer_data) != count * 6 or len(fit_modes) != count:
+            raise ValueError("scene requires 1..16 textures, six floats per layer and one fit mode per layer")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        for i in range(count):
+            self._id(texture_ids[i], "texture_id")
+            offset = i * 6
+            x, y, w, h, angle, opacity = [float(layer_data[offset + j]) for j in range(6)]
+            self._unit(opacity, "layer opacity")
+            if (w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1 or y + h > 1
+                    or int(fit_modes[i]) not in (0, 1, 2)):
+                raise ValueError("invalid scene layer at index " + str(i))
+        return self._method("_native_api", "render_scene", Integer(renderer_id),
+                            Float(rgba[0]), Float(rgba[1]), Float(rgba[2]), Float(rgba[3]),
+                            texture_ids, layer_data, fit_modes)
+
+    def create_video_engine(self, renderer_id):
+        return int(self._method("_chatwall_video_class", "createForLease",
+                                Integer(self._lease_id), Integer(self._renderer(renderer_id))))
+
+    def create_video_source(self, renderer_id, width, height):
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if width > 4096 or height > 4096 or width * height * 4 > 64 * 1024 * 1024:
+            raise ValueError("video output exceeds the 4096 px / 64 MiB GPU limit")
+        return self._method("_chatwall_video_class", "createSource",
+                            Integer(self._renderer(renderer_id)), Integer(width), Integer(height))
+
+    def create_video_session_from_source(self, video_engine_id, path, source_id,
+                                         prepared=None, size_changed=None, error=None,
+                                         frame_available=None, volume=1.0):
+        if not path:
+            raise ValueError("video path must not be empty")
+        volume = float(volume)
+        if volume != volume or abs(volume) == float("inf") or volume < 0 or volume > 1:
+            raise ValueError("volume must be finite and in [0, 1]")
+        return self._method("_chatwall_video_class", "createSessionFromSource",
+                            Integer(self._id(video_engine_id, "video_engine_id")), String(path),
+                            Long(self._id(source_id, "source_id")), prepared, size_changed,
+                            error, frame_available, Double(volume))
+
+    def video_control(self, action, video_engine_id):
+        methods = {"start": "start", "pause": "pause", "resume": "resume",
+                   "release": "release", "destroy": "destroy"}
+        if action not in methods:
+            raise ValueError("unsupported video action")
+        return self._method("_chatwall_video_class", methods[action],
+                            Integer(self._id(video_engine_id, "video_engine_id")))
+
+    def asset_assign(self, chat_id, cache_key):
+        if not chat_id or not cache_key:
+            raise ValueError("chat_id and cache_key are required")
+        return int(self._method("_asset_api", "assign", String(chat_id), String(cache_key)))
+
+    def asset_activate(self, chat_id, generation):
+        return int(self._method("_asset_api", "activate", String(chat_id),
+                                Long(self._id(generation, "generation"))))
+
+    def asset_deactivate(self, chat_id, generation, lease_token):
+        return bool(self._method("_asset_api", "deactivate", String(chat_id),
+                                 Long(self._id(generation, "generation")),
+                                 Long(self._id(lease_token, "lease_token"))))
+
+    def asset_preload(self, chat_id, cache_key, generation, priority, decoder):
+        if not chat_id or not cache_key or not callable(decoder):
+            raise ValueError("chat_id, cache_key and callable decoder are required")
+        if int(priority) not in (0, 1, 2):
+            raise ValueError("priority must be 0, 1 or 2")
+        return bool(self._method("_asset_api", "preload", String(chat_id), String(cache_key),
+                                 Long(self._id(generation, "generation")),
+                                 Integer(int(priority)), decoder))
+
+    def asset_get(self, cache_key):
+        return self._method("_asset_api", "get", String(cache_key))
+
+    def asset_state(self, cache_key):
+        return int(self._method("_asset_api", "state", String(cache_key)))
+
+    def asset_failure(self, cache_key):
+        return self._method("_asset_api", "failure", String(cache_key))
+
+    def asset_invalidate(self, cache_key):
+        return self._method("_asset_api", "invalidate", String(cache_key))
+
+    def asset_stats(self):
+        return str(self._method("_asset_api", "stats"))
+
+    def close(self):
+        if self._closed:
+            return False
+        self._closed = True
+        try:
+            return bool(self._engine._native_api["release_lease"].invoke(
+                None, Integer(self._lease_id)))
+        finally:
+            self._renderers.clear()
+            if self._engine._runtime_facades.get(self.consumer_id) is self:
+                self._engine._runtime_facades.pop(self.consumer_id, None)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class ChatWallEnginePlugin(BasePlugin):
     def __init__(self):
         super().__init__()
@@ -111,6 +389,7 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_status = "Нативное ядро не загружено"
         self._native_api = {}
         self._asset_api = {}
+        self._runtime_facades = {}
         self._memory_callbacks = None
         self._activity_callbacks = None
         self._application = None
@@ -183,6 +462,7 @@ class ChatWallEnginePlugin(BasePlugin):
 
             video_api = {
                 "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
+                "createForLease": core.getDeclaredMethod("createVideoEngineForLease", Integer.TYPE, Integer.TYPE),
                 "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, RUNNABLE_CLASS, Double.TYPE),
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
                 "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
@@ -205,6 +485,11 @@ class ChatWallEnginePlugin(BasePlugin):
 
             native_api = {
                 "create_renderer": core.getDeclaredMethod("createNativeRenderer"),
+                "acquire_lease": core.getDeclaredMethod("acquireRuntimeLease", String),
+                "create_renderer_for_lease": core.getDeclaredMethod("createNativeRendererForLease", Integer.TYPE),
+                "destroy_renderer_for_lease": core.getDeclaredMethod("destroyNativeRendererForLease", Integer.TYPE, Integer.TYPE),
+                "release_lease": core.getDeclaredMethod("releaseRuntimeLease", Integer.TYPE),
+                "render_scene": core.getDeclaredMethod("nativeRenderScene", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, _J("[J"), _J("[F"), _J("[I")),
                 "available": core.getDeclaredMethod("nativeGraphicsAvailable"),
                 "load_library": core.getDeclaredMethod("nativeGraphicsLoadFromPath", String),
                 "version": core.getDeclaredMethod("nativeGraphicsVersion"),
@@ -267,13 +552,8 @@ class ChatWallEnginePlugin(BasePlugin):
                     raise RuntimeError("System.load failed: " + str(native_api["last_error"].invoke(None)))
             version = str(native_api["version"].invoke(None))
             self._native_api = native_api
-            # TEMPORARY DEVICE VALIDATION OVERRIDE: test 64 MiB CPU asset cache.
-            # AssetCacheManager's production default remains 32 MiB.
-            test_budget_bytes = 64 * 1024 * 1024
-            asset_api["set_cpu_budget"].invoke(None, Long(test_budget_bytes))
-            self.log("ASSET_CACHE_TEST: temporary_cpu_budget_bytes=" + str(test_budget_bytes)
-                     + "; " + str(asset_api["stats"].invoke(None)))
             self._asset_api = asset_api
+            self.log("ASSET_CACHE_CONFIG: adaptive CPU budget; " + str(asset_api["stats"].invoke(None)))
             self._native_core_ready = True
             self._chatwall_core_ready = True
             self._native_core_version = version
@@ -288,17 +568,34 @@ class ChatWallEnginePlugin(BasePlugin):
             self._asset_api = {}
             self.log("Не удалось загрузить графическое ядро ChatWallEngine: " + str(e))
 
-    def get_runtime_api(self):
+    def get_runtime_api(self, consumer_id=None):
         if not self._native_core_ready:
             return None
+        if consumer_id is None:
+            # Backward-compatible v1 reflection surface; new Consumers should pass
+            # their stable plugin ID and use the lease-scoped typed facade below.
+            return {
+                "api_version": 1, "api_revision": 1, "deprecated": True,
+                "version": self._native_core_version,
+                "native_api": self._native_api, "asset_api": self._asset_api,
+                "video_api": self._chatwall_video_class,
+                "core_class": self._chatwall_core_class,
+                "class_loader": self._chatwall_core_loader,
+            }
+        owner = str(consumer_id).strip()
+        if not owner or len(owner) > 128:
+            raise ValueError("consumer_id must contain 1..128 characters")
+        facade = self._runtime_facades.get(owner)
+        if facade is None or facade._closed:
+            lease_id = int(self._native_api["acquire_lease"].invoke(None, String(owner)))
+            if lease_id <= 0:
+                raise RuntimeError("Unable to acquire Engine resource lease for " + owner)
+            facade = EngineRuntimeFacade(self, owner, lease_id)
+            self._runtime_facades[owner] = facade
         return {
-            "api_version": 1,
+            "api_version": 1, "api_revision": 2,
             "version": self._native_core_version,
-            "native_api": self._native_api,
-            "asset_api": self._asset_api,
-            "video_api": self._chatwall_video_class,
-            "core_class": self._chatwall_core_class,
-            "class_loader": self._chatwall_core_loader,
+            "capabilities": facade.capabilities, "runtime": facade,
         }
 
     def on_plugin_load(self):
@@ -451,6 +748,12 @@ class ChatWallEnginePlugin(BasePlugin):
                      + " error=" + str(exception))
 
     def on_plugin_unload(self):
+        for facade in list(self._runtime_facades.values()):
+            try:
+                facade.close()
+            except Exception as exception:
+                self.log("RUNTIME_LEASE_RELEASE: " + str(exception))
+        self._runtime_facades.clear()
         self._unregister_memory_callbacks()
         self._unregister_activity_callbacks()
         api = self._asset_api
