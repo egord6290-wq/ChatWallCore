@@ -1969,8 +1969,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         """Remove replaced imports only after no global/chat slot references them."""
         if self.source_catalog is None or self.assignment_store is None:
             return
+        selected_id = str(self.get_setting("selected_media_source_id_v1", "") or "")
         for source in self.source_catalog.list_sources():
             source_id = source["source_id"]
+            if (source_id == selected_id and source.get("kind") == "video"):
+                continue
             if not self.assignment_store.is_referenced(source_id):
                 self._remove_media_source(source_id)
 
