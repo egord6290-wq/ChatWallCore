@@ -140,6 +140,7 @@ jobs:
           grep -q 'Decoded source frames stalled for more than 3 seconds during playback' "$PLUGIN"
           grep -q 'MediaPlayer position stalled for more than 3 seconds during playback' "$PLUGIN"
           grep -q 'MediaPlayer stopped before the continuous playback window ended' "$PLUGIN"
+          grep -q 'Video bridge pause/resume cycle ' "$PLUGIN"
           grep -q 'PlaybackInfoListener' "$PLUGIN"
           grep -q 'PlaybackCompletionListener' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
