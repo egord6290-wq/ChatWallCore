@@ -24,8 +24,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.45.0-runtime-api-ownership-build1"',
-        '__build_marker__ = "20261213-engine-runtime-api-ownership-007"',
+        '__version__ = "0.46.0-scene-command-buffer-build1"',
+        '__build_marker__ = "20261213-engine-scene-command-buffer-008"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 2',
         '"renderer.consumer_leases": True',
@@ -51,7 +51,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.29.0-runtime-api-ownership-build1"',
+        'VERSION = "0.30.0-scene-command-buffer-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
@@ -66,7 +66,7 @@ def main():
     require(graphics,
         'Executors.newSingleThreadExecutor',
         'new Thread(task, "ChatWallNativeRender")',
-        'Future<Boolean> renderScene(',
+        'Future<Boolean> renderScene(', 'NativeGraphics.nativeRenderScene(',
         'NativeGraphics.frameBegin(sessionId',
         'NativeGraphics.frameEnd(sessionId)')
 
