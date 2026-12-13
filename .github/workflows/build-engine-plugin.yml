@@ -152,6 +152,8 @@ jobs:
           grep -q 'api_revision": 2' "$PLUGIN"
           grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
           grep -q 'engine-runtime-api-ownership-007' "$PLUGIN"
+          grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
+          grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'PlaybackInfoListener' "$PLUGIN"
           grep -q 'PlaybackCompletionListener' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
