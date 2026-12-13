@@ -51,7 +51,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.30.1-egl-detach-idempotency-build1"',
+        'VERSION = "0.30.2-video-resume-handlerthread-diagnostic-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
