@@ -13,13 +13,18 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.28.6-video-timestamp-verification-build1";
+    public static final String VERSION = "0.29.0-runtime-api-ownership-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
     private static final Map<Integer, NativeGraphics.Renderer> NATIVE_RENDERERS =
             new HashMap<Integer, NativeGraphics.Renderer>();
     private static int nextNativeRendererId = 1;
+    private static final Map<Integer, Integer> NATIVE_RENDERER_OWNERS = new HashMap<Integer, Integer>();
+    private static final Map<Integer, ArrayList<Integer>> RUNTIME_LEASE_RENDERERS = new HashMap<Integer, ArrayList<Integer>>();
+    private static final Map<Integer, String> RUNTIME_LEASE_OWNERS = new HashMap<Integer, String>();
+    private static final Map<String, Integer> RUNTIME_LEASES_BY_OWNER = new HashMap<String, Integer>();
+    private static int nextRuntimeLeaseId = 1;
     private static final Map<Integer, ArrayList<SceneLayer>> SCENE_LAYERS =
             new HashMap<Integer, ArrayList<SceneLayer>>();
     private static final Map<Integer, ArrayList<SceneGroup>> SCENE_GROUPS =
@@ -250,6 +255,11 @@ public final class ChatWallCore {
     }
 
     /** Creates a VideoEngine bound to one Engine renderer session. */
+    public static synchronized int createVideoEngineForLease(int leaseId, int rendererId) {
+        if (!nativeRendererBelongsToLease(leaseId, rendererId)) return 0;
+        return createVideoEngineForRenderer(rendererId);
+    }
+
     public static synchronized int createVideoEngineForRenderer(int rendererId) {
         if (!initialized) initialize();
         NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
@@ -315,6 +325,65 @@ public final class ChatWallCore {
     }
     private static synchronized NativeGraphics.Renderer findNativeRenderer(int id) {
         return NATIVE_RENDERERS.get(Integer.valueOf(id));
+    }
+
+    /** Acquires an idempotent resource lease for one stable Consumer plugin ID. */
+    public static synchronized int acquireRuntimeLease(String ownerId) {
+        if (ownerId == null) return 0;
+        String owner = ownerId.trim();
+        if (owner.length() == 0 || owner.length() > 128) return 0;
+        Integer existing = RUNTIME_LEASES_BY_OWNER.get(owner);
+        if (existing != null && RUNTIME_LEASE_RENDERERS.containsKey(existing)) return existing.intValue();
+        int id = nextRuntimeLeaseId++;
+        if (nextRuntimeLeaseId <= 0) nextRuntimeLeaseId = 1;
+        while (id <= 0 || RUNTIME_LEASE_RENDERERS.containsKey(Integer.valueOf(id))) {
+            id = nextRuntimeLeaseId++;
+            if (nextRuntimeLeaseId <= 0) nextRuntimeLeaseId = 1;
+        }
+        RUNTIME_LEASE_RENDERERS.put(Integer.valueOf(id), new ArrayList<Integer>());
+        RUNTIME_LEASE_OWNERS.put(Integer.valueOf(id), owner);
+        RUNTIME_LEASES_BY_OWNER.put(owner, Integer.valueOf(id));
+        return id;
+    }
+
+    /** Creates a renderer whose complete GPU/session resource tree belongs to this lease. */
+    public static synchronized int createNativeRendererForLease(int leaseId) {
+        ArrayList<Integer> renderers = RUNTIME_LEASE_RENDERERS.get(Integer.valueOf(leaseId));
+        if (renderers == null) return 0;
+        int rendererId = createNativeRenderer();
+        if (rendererId <= 0) return 0;
+        NATIVE_RENDERER_OWNERS.put(Integer.valueOf(rendererId), Integer.valueOf(leaseId));
+        renderers.add(Integer.valueOf(rendererId));
+        return rendererId;
+    }
+
+    public static synchronized boolean nativeRendererBelongsToLease(int leaseId, int rendererId) {
+        Integer owner = NATIVE_RENDERER_OWNERS.get(Integer.valueOf(rendererId));
+        return owner != null && owner.intValue() == leaseId
+                && RUNTIME_LEASE_RENDERERS.containsKey(Integer.valueOf(leaseId));
+    }
+
+    public static synchronized boolean destroyNativeRendererForLease(int leaseId, int rendererId) {
+        if (!nativeRendererBelongsToLease(leaseId, rendererId)) return false;
+        nativeDestroyRenderer(rendererId);
+        return true;
+    }
+
+    /** Releases all renderers and their video/scene/GPU resources owned by a Consumer lease. */
+    public static synchronized boolean releaseRuntimeLease(int leaseId) {
+        Integer key = Integer.valueOf(leaseId);
+        ArrayList<Integer> owned = RUNTIME_LEASE_RENDERERS.remove(key);
+        if (owned == null) return false;
+        String owner = RUNTIME_LEASE_OWNERS.remove(key);
+        if (owner != null) RUNTIME_LEASES_BY_OWNER.remove(owner);
+        ArrayList<Integer> snapshot = new ArrayList<Integer>(owned);
+        for (Integer rendererId : snapshot) nativeDestroyRenderer(rendererId.intValue());
+        return true;
+    }
+
+    public static synchronized int runtimeLeaseRendererCount(int leaseId) {
+        ArrayList<Integer> owned = RUNTIME_LEASE_RENDERERS.get(Integer.valueOf(leaseId));
+        return owned == null ? 0 : owned.size();
     }
 
     /** Returns zero when the optional native library is unavailable. */
@@ -923,6 +992,8 @@ public final class ChatWallCore {
     }
 
     public static synchronized void nativeDestroyRenderer(int id) {
+        NATIVE_RENDERER_OWNERS.remove(Integer.valueOf(id));
+        for (ArrayList<Integer> owned : RUNTIME_LEASE_RENDERERS.values()) owned.remove(Integer.valueOf(id));
         NativeGraphics.Renderer renderer =
                 NATIVE_RENDERERS.remove(Integer.valueOf(id));
         SCENE_LAYERS.remove(Integer.valueOf(id));
@@ -947,6 +1018,10 @@ public final class ChatWallCore {
             renderer.close();
         }
         NATIVE_RENDERERS.clear();
+        NATIVE_RENDERER_OWNERS.clear();
+        RUNTIME_LEASE_RENDERERS.clear();
+        RUNTIME_LEASE_OWNERS.clear();
+        RUNTIME_LEASES_BY_OWNER.clear();
         SCENE_LAYERS.clear();
         SCENE_GROUPS.clear();
         ASSET_CACHE.shutdown();
