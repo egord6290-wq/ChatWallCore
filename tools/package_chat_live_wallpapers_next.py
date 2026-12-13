@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.1-video-session-client-build1"',
-    '__build_marker__ = "20261213-consumer-video-session-client-014"',
+    '__version__ = "0.7.2-mp4-playback-build1"',
+    '__build_marker__ = "20261213-consumer-mp4-playback-015"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -16,6 +16,12 @@ REQUIRED = (
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
     "class EngineVideoSessionClient(object):",
+    "class _ChatWallpaperVideoPreparedCallback",
+    "class _ChatWallpaperVideoSizeCallback",
+    "class _ChatWallpaperVideoErrorCallback",
+    "class _ChatWallpaperVideoFrameCallback",
+    "def _present_video_locked",
+    "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
