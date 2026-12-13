@@ -84,8 +84,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.17-java-long-bridge-build1"
-__build_marker__ = "20261213-consumer-java-long-bridge-011"
+__version__ = "0.6.18-java-boxed-priority-build1"
+__build_marker__ = "20261213-consumer-java-boxed-priority-012"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -438,12 +438,11 @@ class EngineAssetCacheClient(object):
     }
 
     def __init__(self, asset_api, logger=None, string_type=None,
-                 long_type=None, integer_type=None):
+                 long_type=None):
         self._api = asset_api
         self._log = logger or (lambda message: None)
         self._String = string_type or str
         self._Long = long_type or int
-        self._Integer = integer_type or int
         self._bindings = {}
         self._callables = {}
 
@@ -529,7 +528,7 @@ class EngineAssetCacheClient(object):
                 self._String(binding["chat_key"]),
                 self._String(binding["cache_key"]),
                 int(binding["generation"]),
-                self._Integer(priority),
+                priority,
                 decoder,
             ))
         except Exception:
@@ -1479,7 +1478,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 logger=self.log,
                 string_type=jclass("java.lang.String"),
                 long_type=jclass("java.lang.Long"),
-                integer_type=jclass("java.lang.Integer"),
             )
             self.engine_status = (
                 "Runtime API v1 · Engine " + runtime.engine_version
