@@ -73,8 +73,13 @@ def main() -> None:
         "frameListenerInstallAttempts", "frameListenerInstallFailures",
         "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
         "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
+        "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
+    resume_failure_path = engine.split("if final_frames < paused_count + 5:", 1)[1].split(
+        "if resumed_distinct_frames", 1)[0]
+    require(resume_failure_path, "videoDiagnosticReinstallFrameListener",
+            "Video bridge listener rebind experiment:", "Video bridge listener rebind result:")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
     assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
