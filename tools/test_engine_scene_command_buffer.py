@@ -22,7 +22,7 @@ def main():
     runtime_test = read("tools/test_engine_runtime_api.py")
 
     render_scene = graphics.split("public synchronized Future<Boolean> renderScene(", 1)[1].split(
-        "public synchronized Future<Boolean> executeEffects(", 1)[0]
+        "public synchronized Future<Boolean> frameEnd(", 1)[0]
     require(render_scene,
         "NativeGraphics.nativeRenderScene(",
         "ownedTextureIds, ownedLayerData, ownedFitModes")
