@@ -110,7 +110,7 @@ def main() -> None:
         "20261213-engine-video-timestamp-verification-004",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
-        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "distinct decoded frame timestamps did not advance",
+        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
         "Быстрая проверка EGL (автозакрытие)",
         "Расширенная GPU-регрессия (долгая)")
     require(video_docs,
