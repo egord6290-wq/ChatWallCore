@@ -17,6 +17,25 @@ public final class VideoEngine {
     private boolean active=true, prepared, rendering;
     private int state=IDLE, videoWidth, videoHeight;
     private long generation;
+    // Diagnostic-only counters for callbacks delivered by Android's SurfaceTexture.
+    private long frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive;
+    private long frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler;
+    private long frameDispatchAttempts, frameDispatchFailures;
+
+    private synchronized void resetFrameListenerStats() {
+        frameCallbacks = frameAccepted = frameDroppedNoPlayer = frameDroppedInactive = 0L;
+        frameDroppedStaleGeneration = frameDroppedStaleSource = frameMissingHandler = 0L;
+        frameDispatchAttempts = frameDispatchFailures = 0L;
+    }
+
+    /** Snapshot of Android callback delivery and Engine-side filtering; diagnostic only. */
+    public synchronized long[] getFrameListenerStats() {
+        return new long[] {
+            frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
+            frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
+            frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L
+        };
+    }
 
     public VideoEngine() {}
 
@@ -45,6 +64,7 @@ public final class VideoEngine {
         } else {
             release();
         }
+        resetFrameListenerStats();
         sourceId = videoSourceId;
         surfaceTexture = texture;
         this.frameListener = frameListener;
@@ -68,17 +88,42 @@ public final class VideoEngine {
             Object looper = looperClass.getMethod("getMainLooper").invoke(null);
             Object handler = handlerClass.getConstructor(looperClass).newInstance(looper);
             InvocationHandler invocation = new InvocationHandler() {
-                @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
                     if ("hashCode".equals(method.getName())) return Integer.valueOf(System.identityHashCode(proxy));
                     if ("equals".equals(method.getName())) return Boolean.valueOf(
                             args != null && args.length == 1 && proxy == args[0]);
                     if ("toString".equals(method.getName())) return "ChatWallEngineVideoFrameListener";
                     if ("onFrameAvailable".equals(method.getName())) {
                         synchronized (VideoEngine.this) {
-                            if (player == null || !active || generation != sourceGeneration
-                                    || sourceId != source) return null;
+                            frameCallbacks++;
+                            if (player == null) {
+                                frameDroppedNoPlayer++;
+                                return null;
+                            }
+                            if (!active) {
+                                frameDroppedInactive++;
+                                return null;
+                            }
+                            if (generation != sourceGeneration) {
+                                frameDroppedStaleGeneration++;
+                                return null;
+                            }
+                            if (sourceId != source) {
+                                frameDroppedStaleSource++;
+                                return null;
+                            }
+                            if (frameHandler == null) frameMissingHandler++;
+                            frameAccepted++;
+                            frameDispatchAttempts++;
                         }
-                        renderer.scheduleVideoFrame(source, frameListener, frameHandler);
+                        try {
+                            renderer.scheduleVideoFrame(source, frameListener, frameHandler);
+                        } catch (Throwable failure) {
+                            synchronized (VideoEngine.this) {
+                                frameDispatchFailures++;
+                            }
+                            throw failure;
+                        }
                     }
                     return null;
                 }
