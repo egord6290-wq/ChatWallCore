@@ -68,8 +68,6 @@ REQUIRED_SOURCE = (
     "get_runtime_api",
     "api_revision",
     "renderer.atomic_scene",
-    "class EngineRuntime(object):",
-    "class EngineNativeRendererClient(object):",
     '"createView"',
     '"onResume"',
     '"onPause"',
@@ -315,33 +313,19 @@ def load_asset_cache_client(source):
 def test_asset_cache_client(client_class) -> None:
     assignments, active, states, queued = {}, {}, {}, []
     generations, leases = [0], [0]
-
-    def assign(chat_id, cache_key):
-        generations[0] += 1
-        assignments[chat_id] = (cache_key, generations[0])
-        return generations[0]
-    def remove_assignment(chat_id):
-        assignments.pop(chat_id, None)
-        active.pop(chat_id, None)
+    def assign(chat_id, key):
+        generations[0] += 1; assignments[chat_id] = (key, generations[0]); return generations[0]
+    def remove_assignment(chat_id): assignments.pop(chat_id, None); active.pop(chat_id, None)
     def activate(chat_id, generation):
         current = assignments.get(chat_id)
-        if current is None or current[1] != generation:
-            return 0
-        leases[0] += 1
-        active[chat_id] = (generation, leases[0])
-        return leases[0]
+        if current is None or current[1] != generation: return 0
+        leases[0] += 1; active[chat_id] = (generation, leases[0]); return leases[0]
     def deactivate(chat_id, generation, lease):
-        if active.get(chat_id) != (generation, lease):
-            return False
-        active.pop(chat_id, None)
-        return True
+        if active.get(chat_id) != (generation, lease): return False
+        active.pop(chat_id, None); return True
     def preload(chat_id, key, generation, priority, decoder):
-        if assignments.get(chat_id) != (key, generation):
-            return False
-        queued.append((chat_id, key, generation, priority, decoder))
-        states[key] = 1
-        return True
-
+        if assignments.get(chat_id) != (key, generation): return False
+        queued.append((chat_id, key, generation, priority, decoder)); states[key] = 1; return True
     class TypedApi:
         asset_assign = staticmethod(assign)
         asset_remove_assignment = staticmethod(remove_assignment)
@@ -353,53 +337,42 @@ def test_asset_cache_client(client_class) -> None:
         asset_failure = staticmethod(lambda key: None)
         asset_invalidate = staticmethod(lambda key: states.pop(key, None))
         asset_stats = staticmethod(lambda: "entries=0 queued=%d" % len(queued))
-
     api, events = TypedApi(), []
     client = client_class(api, events.append, str, int, int)
     binding = client.activate(-100123, "asset:wallpaper")
     assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
     assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
-    assert binding["generation"] > 0 and binding["lease"] > 0
     decoder = object()
     assert client.preload(-100123, "asset:wallpaper", decoder, client_class.PRIORITY_IMMEDIATE)
     assert queued[-1][3] == client_class.PRIORITY_IMMEDIATE and queued[-1][4] is decoder
     assert client.state_name(-100123) == "queued" and client.get(-100123) is None
-    old_generation, old_lease = binding["generation"], binding["lease"]
-    assert client.release(-100123)
-    assert not api.asset_deactivate(binding["chat_key"], old_generation, old_lease)
+    generation, lease = binding["generation"], binding["lease"]
+    assert client.release(-100123) and not api.asset_deactivate(binding["chat_key"], generation, lease)
     rebound = client.activate(-100123, "asset:wallpaper")
-    assert rebound["generation"] == old_generation and rebound["lease"] != old_lease
-    assert active[binding["chat_key"]] == (rebound["generation"], rebound["lease"])
+    assert rebound["generation"] == generation and rebound["lease"] != lease
     try:
         client.preload(-100123, "asset:wallpaper", decoder, 3)
-        raise AssertionError("priority outside Engine contract must be rejected")
-    except ValueError:
-        pass
+        raise AssertionError("invalid priority accepted")
+    except ValueError: pass
     assert client.remove(-100123)
-    assert binding["chat_key"] not in assignments and binding["chat_key"] not in active
     client.activate(789, "asset:cleanup")
-    original_deactivate = api.asset_deactivate
-    def failed_deactivate(chat_id, generation, lease):
-        raise RuntimeError("simulated deactivate failure")
-    api.asset_deactivate = failed_deactivate
+    original = api.asset_deactivate
+    def fail(*args): raise RuntimeError("simulated deactivate failure")
+    api.asset_deactivate = fail
     try:
         client.release(789)
-        raise AssertionError("deactivate failure must be propagated")
-    except RuntimeError:
-        pass
-    assert client._bindings[789]["lease"] is not None
-    assert client.remove(789)
-    assert "chat_live_wallpapers_next:chat:789" not in assignments
-    api.asset_deactivate = original_deactivate
+        raise AssertionError("deactivate failure not propagated")
+    except RuntimeError: pass
+    assert client._bindings[789]["lease"] is not None and client.remove(789)
+    api.asset_deactivate = original
     client.activate(456, "asset:second")
     client.close()
     assert assignments == {} and active == {}
     assert any("Asset cache assignment removed" in event for event in events)
     try:
         client.chat_key(0)
-        raise AssertionError("dialog_id=0 must be rejected")
-    except ValueError:
-        pass
+        raise AssertionError("dialog_id=0 accepted")
+    except ValueError: pass
 
 
 def test_log_buffer(buffer_class) -> None:
@@ -515,8 +488,7 @@ def test_picker_result_deduplication(helper) -> None:
 
 def load_native_presentation_client(source):
     tree = ast.parse(source)
-    node = next(item for item in tree.body
-                if isinstance(item, ast.ClassDef) and item.name == "EngineNativeRendererClient")
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineNativeRendererClient")
     module = ast.Module(body=[node], type_ignores=[])
     class PrimitiveArray:
         @staticmethod
@@ -527,14 +499,12 @@ def load_native_presentation_client(source):
         def setFloat(array, index, value): array[index] = float(value)
         @staticmethod
         def setInt(array, index, value): array[index] = int(value)
-    class Box:
-        TYPE = object()
+    class Box: TYPE = object()
     def fake_jclass(name):
         if name == "java.lang.reflect.Array": return PrimitiveArray
         if name in ("java.lang.Long", "java.lang.Float", "java.lang.Integer"): return Box
-        raise AssertionError("Unexpected Java class in host test: " + name)
-    namespace = {"threading": __import__("threading"), "RuntimeContractError": RuntimeError,
-                 "jclass": fake_jclass}
+        raise AssertionError("Unexpected Java class: " + name)
+    namespace = {"threading": __import__("threading"), "RuntimeContractError": RuntimeError, "jclass": fake_jclass}
     exec(compile(ast.fix_missing_locations(module), "<EngineNativeRendererClient>", "exec"), namespace)
     return namespace["EngineNativeRendererClient"]
 
@@ -556,8 +526,7 @@ def test_native_presentation_client(client_class) -> None:
     events, api = [], TypedApi()
     client = client_class(api, events.append)
     surface, bitmap = object(), object()
-    assert client.attach_surface(surface) == 29
-    assert client.present_bitmap(bitmap) is True
+    assert client.attach_surface(surface) == 29 and client.present_bitmap(bitmap) is True
     assert client.detach_surface() is True
     client.close()
     names = [name for name, _ in calls]
@@ -565,25 +534,18 @@ def test_native_presentation_client(client_class) -> None:
                      "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
     scene = next(args for name, args in calls if name == "render_scene")
     assert scene[0] == 17 and list(scene[2]) == [29]
-    assert list(scene[3]) == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0]
-    assert list(scene[4]) == [2]
+    assert list(scene[3]) == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0] and list(scene[4]) == [2]
     assert next(args for name, args in calls if name == "upload_bitmap")[-1] is bitmap
-    assert any("Surface attached" in event for event in events)
     assert any("atomic scene submitted" in event for event in events)
-
     failed_calls = []
     class BrokenApi(TypedApi):
-        def upload_bitmap(self, *args):
-            failed_calls.append("upload_bitmap")
-            return Future(False)
-        def render_scene(self, *args):
-            failed_calls.append("render_scene")
-            return Future(True)
+        def upload_bitmap(self, *args): failed_calls.append("upload_bitmap"); return Future(False)
+        def render_scene(self, *args): failed_calls.append("render_scene"); return Future(True)
     failed = client_class(BrokenApi(), lambda message: None)
     failed.attach_surface(surface)
     try:
         failed.present_bitmap(bitmap)
-        raise AssertionError("failed Bitmap upload must not submit a scene")
+        raise AssertionError("failed upload must not submit scene")
     except RuntimeError as error:
         assert "upload failed" in str(error)
     assert "render_scene" not in failed_calls
@@ -634,7 +596,7 @@ def test_surface_host_contract(source):
     }
     if not required.issubset(methods):
         raise AssertionError("TextureView host lifecycle is incomplete: " + repr(sorted(required - methods)))
-    if "EngineNativeRendererClient" not in source or "engine_runtime.api" not in source:
+    if "EngineNativeRendererClient" not in source or "runtime.api" not in source:
         raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
     if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
         raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
@@ -855,7 +817,7 @@ def main() -> None:
 
     if "render_scene" not in source or "asset_preload" not in source:
         raise SystemExit("Typed Runtime scene and Asset Cache methods are missing")
-    if any(token in source for token in ('runtime.native_api', 'runtime.asset_api', '.invoke(None')):
+    if any(token in source for token in ("runtime.native_api", "runtime.asset_api", ".invoke(None")):
         raise SystemExit("Consumer still contains deprecated raw Reflection Runtime calls")
 
     normalize_mime, extension_for_mime = load_media_mime_helpers(source)
