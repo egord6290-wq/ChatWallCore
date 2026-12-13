@@ -30,8 +30,8 @@ def main() -> None:
     video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
 
     require(engine,
-        '__version__ = "0.44.12-video-frame-serialization-build1"',
-        '__build_marker__ = "20261213-engine-video-frame-serialization-003"',
+        '__version__ = "0.44.13-video-timestamp-verification-build1"',
+        '__build_marker__ = "20261213-engine-video-timestamp-verification-004"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -45,13 +45,13 @@ def main() -> None:
         'VERSION = "0.28.5-video-frame-serialization-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
-        "nativeVideoSourcePresent", "nativeVideoSourceStats",
+        "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "distinct decoded frame timestamps did not advance",
         "isBoundToRenderer", "entry.getValue().release()")
     require(graphics,
         "class VideoSourceState", "createVideoSource", "updateVideoSource",
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
         "nativeUpdateVideoSource", "nativeDeleteVideoSource",
-        "presentVideoSource", "getVideoSourceStats", "frameUpdateFailures.incrementAndGet",
+        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()")
@@ -104,11 +104,11 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.9-video-texture-bridge-build2",
-        "0.44.12-video-frame-serialization-build1",
-        "20261213-engine-video-frame-serialization-003",
+        "0.44.13-video-timestamp-verification-build1",
+        "20261213-engine-video-timestamp-verification-004",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
-        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats",
+        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "distinct decoded frame timestamps did not advance",
         "Быстрая проверка EGL (автозакрытие)",
         "Расширенная GPU-регрессия (долгая)")
     require(video_docs,
