@@ -3313,7 +3313,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             state = "не заданы"
         title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
         items = []
-        items.append(("📁 Выбрать изображение для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
+        items.append(("📁 Выбрать обои для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
         items.append(("🎞️ Выбрать MP4 для этого чата", lambda d=dialog_id: self.open_media_picker(d, "video")))
         if override is not None:
             items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
