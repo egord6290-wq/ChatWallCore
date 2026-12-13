@@ -753,11 +753,11 @@ def test_surface_host_contract(source):
     notifier_source = ast.get_source_segment(source, notifier) or ""
     if ("run_on_ui_thread(show)" not in notifier_source
             or "android.widget.Toast" not in notifier_source
-            or "PNG или JPEG" not in notifier_source):
+            or "MP4 видео" not in notifier_source):
         raise AssertionError("Unsupported media format must show a user-facing Toast on the UI thread")
     if "_notify_unsupported_media_format()" not in worker_source:
         raise AssertionError("Unsupported decoded media format must trigger the user notification")
-    if "Поддерживаются только статические PNG/JPEG;" not in worker_source:
+    if "Поддерживаются только PNG/JPEG и MP4;" not in worker_source:
         raise AssertionError("Unsupported decoded media formats must be classified before notification")
     if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
         raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
