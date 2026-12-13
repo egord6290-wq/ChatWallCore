@@ -1831,6 +1831,26 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             except Exception:
                 pass
             return
+        if record.get("kind") == "video":
+            try:
+                self.source_catalog.add(record)
+                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+                self.log("MP4 imported into private media catalog; playback assignment awaits Video Bridge integration: source=%s duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
+                    record["source_id"], record["duration_ms"], record["width"], record["height"],
+                    record["output_width"], record["output_height"], record["rotation_degrees"],
+                ))
+            except Exception as error:
+                try:
+                    self.source_catalog.remove(record["source_id"])
+                except Exception:
+                    pass
+                try:
+                    if os.path.exists(final_path):
+                        os.remove(final_path)
+                except Exception:
+                    pass
+                self.log_exception("MP4 media catalog commit failed", error)
+            return
         previous_assignment = None
         assignment_dialog_id = None
         if assignment_target is not None and assignment_target != "global":
@@ -1843,14 +1863,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             else:
                 raise RuntimeError("Media picker requires an explicit global or chat target")
             self.source_catalog.add(record)
-            if record.get("kind") == "video":
-                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
-                self._cleanup_unreferenced_media_sources()
-                self.log("MP4 imported into private media catalog; playback assignment awaits Video Bridge integration: source=%s duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
-                    record["source_id"], record["duration_ms"], record["width"], record["height"],
-                    record["output_width"], record["output_height"], record["rotation_degrees"],
-                ))
-                return
             # Commit the replacement first; only then collect sources no longer
             # referenced by any global or per-chat slot.
             if assignment_target == "global":
