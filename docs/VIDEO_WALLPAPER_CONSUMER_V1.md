@@ -69,7 +69,7 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 - Extend validation additively to identify `image` versus `video` records. Infer the media kind from MIME for legacy records that do not contain a kind field.
 - Accept decoder-confirmed PNG/JPEG and metadata-confirmed MP4 only.
 - Store only app-private relative paths; do not persist content URIs or rely on long-lived URI permissions.
-- Keep the existing 64 MiB image import limit. Set a separate explicit MP4 encoded-file limit and reject oversize files before catalog commit.
+- Keep the existing 64 MiB image import limit. Set the MP4 encoded-file limit to 256 MiB and reject oversize files before catalog commit.
 - Commit a new source before replacing an assignment; if catalog or assignment commit fails, restore the previous assignment and remove the incomplete file.
 - Retain sources still referenced by any global or per-chat slot.
 
