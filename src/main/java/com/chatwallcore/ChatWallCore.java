@@ -322,12 +322,22 @@ public final class ChatWallCore {
     /** Diagnostic snapshot of SurfaceTexture callbacks before NativeGraphics scheduling. */
     public static synchronized long[] videoFrameListenerStats(int id) {
         VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
-        return engine == null ? new long[21] : engine.getFrameListenerStats();
+        return engine == null ? new long[25] : engine.getFrameListenerStats();
     }
     /** Diagnostic-only re-registration of the same SurfaceTexture listener and Handler. */
     public static synchronized boolean videoDiagnosticReinstallFrameListener(int id) {
         VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
         return engine != null && engine.diagnosticReinstallFrameListener();
+    }
+    /** Diagnostic-only: rebinds the existing listener to an isolated HandlerThread. */
+    public static synchronized boolean videoDiagnosticReinstallFrameListenerOnDedicatedThread(int id) {
+        VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
+        return engine != null && engine.diagnosticReinstallFrameListenerOnDedicatedThread();
+    }
+    /** Returns the thread name that most recently received a SurfaceTexture callback. */
+    public static synchronized String videoFrameCallbackThreadName(int id) {
+        VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
+        return engine == null ? "unavailable" : engine.getFrameCallbackThreadName();
     }
     public static synchronized void videoDestroy(int id) {
         VideoEngine engine = VIDEO_ENGINES.remove(Integer.valueOf(id));
