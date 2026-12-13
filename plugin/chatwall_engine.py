@@ -299,7 +299,9 @@ class EngineRuntimeFacade(object):
                               channel_mode, mask_channel, rect, rotation, opacity, uv):
         renderer_id = self._renderer(renderer_id)
         texture_id = self._id(texture_id, "texture_id")
-        mask_texture_id = self._id(mask_texture_id, "mask_texture_id")
+        mask_texture_id = int(mask_texture_id)
+        if mask_texture_id < 0:
+            raise ValueError("mask_texture_id must be zero or a positive integer")
         if rect is None or len(rect) != 4 or uv is None or len(uv) != 4:
             raise ValueError("rect and uv must each contain four values")
         x, y, width, height = [float(v) for v in rect]
