@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.46.4-video-resume-rebind-diagnostic-build1"',
-        '__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-012"',
+        '__version__ = "0.46.5-video-resume-rebind-diagnostic-build1"',
+        '__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-013"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -124,8 +124,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
-        "0.46.4-video-resume-rebind-diagnostic-build1",
-        "20261214-engine-video-resume-rebind-diagnostic-012",
+        "0.46.5-video-resume-rebind-diagnostic-build1",
+        "20261214-engine-video-resume-rebind-diagnostic-013",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
