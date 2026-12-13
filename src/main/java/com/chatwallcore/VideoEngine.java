@@ -11,6 +11,7 @@ public final class VideoEngine {
     private Object player, surface;
     private Object surfaceTexture, frameListenerProxy;
     private volatile Object frameHandler;
+    private volatile Object surfaceTextureHandler;
     private volatile Object frameHandlerThread;
     private volatile Runnable frameListener;
     private volatile long frameCallbackThreadId;
@@ -45,11 +46,12 @@ public final class VideoEngine {
             frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
             frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
             frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L,
-            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(frameHandler),
+            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(surfaceTextureHandler),
             identityHash(player), identityHash(surface), frameListenerInstallAttempts,
             frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures,
             identityHash(frameHandlerThread), frameCallbackThreadId,
-            frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures
+            frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures,
+            identityHash(frameHandler)
         };
     }
 
@@ -62,7 +64,7 @@ public final class VideoEngine {
     /** Re-registers the exact existing listener and Handler; diagnostic experiment only. */
     public synchronized boolean diagnosticReinstallFrameListener() {
         frameListenerReinstallAttempts++;
-        if (surfaceTexture == null || frameListenerProxy == null || frameHandler == null) {
+        if (surfaceTexture == null || frameListenerProxy == null || surfaceTextureHandler == null) {
             frameListenerReinstallFailures++;
             return false;
         }
@@ -72,7 +74,7 @@ public final class VideoEngine {
             Class<?> handlerClass = Class.forName("android.os.Handler");
             surfaceTexture.getClass().getMethod(
                     "setOnFrameAvailableListener", listenerClass, handlerClass)
-                    .invoke(surfaceTexture, frameListenerProxy, frameHandler);
+                    .invoke(surfaceTexture, frameListenerProxy, surfaceTextureHandler);
             return true;
         } catch (Throwable failure) {
             frameListenerReinstallFailures++;
@@ -88,7 +90,7 @@ public final class VideoEngine {
             return false;
         }
         Object newThread = null;
-        Object oldHandler = frameHandler;
+        Object oldHandler = surfaceTextureHandler;
         Object oldThread = frameHandlerThread;
         try {
             Class<?> threadClass = Class.forName("android.os.HandlerThread");
@@ -102,14 +104,14 @@ public final class VideoEngine {
             Object looper = threadClass.getMethod("getLooper").invoke(newThread);
             Object newHandler = handlerClass.getConstructor(looperClass).newInstance(looper);
             frameHandlerThread = newThread;
-            frameHandler = newHandler;
+            surfaceTextureHandler = newHandler;
             surfaceTexture.getClass().getMethod(
                     "setOnFrameAvailableListener", listenerClass, handlerClass)
                     .invoke(surfaceTexture, frameListenerProxy, newHandler);
             if (oldThread != null) quitHandlerThread(oldThread);
             return true;
         } catch (Throwable failure) {
-            frameHandler = oldHandler;
+            surfaceTextureHandler = oldHandler;
             frameHandlerThread = oldThread;
             frameDedicatedHandlerInstallFailures++;
             if (newThread != null) quitHandlerThread(newThread);
@@ -314,7 +316,7 @@ public final class VideoEngine {
         Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
         player=null;surface=null;
         if(!keepSource)surfaceTexture=null;
-        Object oldHandler = frameHandler;
+        Object oldHandler = surfaceTextureHandler;
         Object oldHandlerThread = frameHandlerThread;
         if(oldTexture!=null){
             try{
@@ -324,7 +326,7 @@ public final class VideoEngine {
                         listenerClass, handlerClass).invoke(oldTexture, new Object[]{null, oldHandler});
             }catch(Throwable ignored){}
         }
-        frameListenerProxy=null;frameHandler=null;frameHandlerThread=null;frameListener=null;
+        frameListenerProxy=null;frameHandler=null;surfaceTextureHandler=null;frameHandlerThread=null;frameListener=null;
         quitHandlerThread(oldHandlerThread);
         if(old!=null){
             try{setListener(old,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",null);}catch(Throwable ignored){}
