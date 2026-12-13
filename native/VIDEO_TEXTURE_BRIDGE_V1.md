@@ -62,6 +62,8 @@ The diagnostic requires a device-supported MP4 video codec. Its successful log r
 
 - All EGL/GLES and SurfaceTexture.updateTexImage() operations are serialized on the owning NativeGraphics.Renderer executor.
 - Frame-available callbacks are notifications, not a frame queue. Multiple pending notifications may be coalesced; the newest decoded frame is sampled.
+- Diagnostic presentation uses one renderer-executor transaction for frame begin, output-texture draw, and frame end; decoder updates cannot be interleaved inside those boundaries.
+- Track frame notifications, successful SurfaceTexture updates, failed updates, and coalesced callbacks so a stalled pipeline reports its failing stage.
 - A stale callback must be rejected using a source/session generation token.
 - No blocking wait is allowed on Android's UI thread.
 - Frame conversion and compositor presentation must not overlap another operation on the same EGL session.
