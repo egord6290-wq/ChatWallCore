@@ -34,7 +34,7 @@ def main():
         'def get_runtime_api(self, consumer_id=None):',
         '"api_revision": 2', '"runtime": facade',
         'create_renderer_for_lease', 'destroy_renderer_for_lease',
-        'def render_scene(', 'def create_video_engine(',
+        'def render_scene(', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(',
         'def close(self):', 'release_lease',
         'RUNTIME_LEASE_RELEASE')
     assert "test_budget_bytes" not in engine
@@ -57,7 +57,7 @@ def main():
         'acquireRuntimeLease(String ownerId)',
         'createNativeRendererForLease(int leaseId)',
         'destroyNativeRendererForLease(int leaseId, int rendererId)',
-        'releaseRuntimeLease(int leaseId)',
+        'releaseRuntimeLease(int leaseId)', 'runtimeLeaseStats()',
         'nativeRendererBelongsToLease(int leaseId, int rendererId)',
         'createVideoEngineForLease(int leaseId, int rendererId)',
         'NATIVE_RENDERER_OWNERS.remove(Integer.valueOf(id))',
