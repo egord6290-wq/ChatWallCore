@@ -36,6 +36,7 @@ The Engine adds these methods without removing the existing VideoEngine compatib
 - `video_api.updateSource(rendererId, sourceId)` manually samples the newest frame into the output texture.
 - `video_api.deleteSource(rendererId, sourceId)` releases a source that has not been transferred to a VideoEngine session.
 - The existing VideoEngine start/pause/resume/release/destroy controls remain available. A source-backed session installs an Engine-owned frame-available listener; callbacks are coalesced and submitted to the renderer executor.
+- The video bridge diagnostic can re-register the same listener on a dedicated Android HandlerThread after a detected stall. This is a diagnostic isolation experiment only; normal playback continues to use the existing callback Handler unless a separately reviewed runtime change is made.
 
 The source-backed playback path does not draw directly to the Surface or add a separate Android overlay. The Consumer receives only the ordinary RGBA output texture handle and frame notifications; it never receives a SurfaceTexture, Surface, EGL object, external OES name, or native pointer.
 
