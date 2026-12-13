@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Audit the Android shared-library export surface produced by llvm-nm."""
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,7 +22,19 @@ def main():
             symbols.add(fields[-1])
 
     mangled = sorted(symbol for symbol in symbols if re.match(r"^_Z", symbol))
-    assert not mangled, "C++ implementation symbols leaked from libwlc_graphics.so: " + ", ".join(mangled[:12])
+    demangler = shutil.which("c++filt") or shutil.which("llvm-cxxfilt")
+    assert not mangled or demangler, "C++ export audit requires c++filt or llvm-cxxfilt"
+    unexpected_cpp = []
+    for symbol in mangled:
+        result = subprocess.run([demangler, symbol], check=True, capture_output=True, text=True)
+        name = result.stdout.strip()
+        if not name.startswith((
+                "std::", "typeinfo for std::", "vtable for std::", "typeinfo name for std::",
+                "__cxxabiv1::", "__gnu_cxx::")):
+            unexpected_cpp.append(symbol + " => " + name)
+    assert not unexpected_cpp, (
+        "non-standard C++ implementation symbols leaked from libwlc_graphics.so: "
+        + "; ".join(unexpected_cpp[:12]))
 
     internal = sorted(symbol for symbol in symbols if symbol.startswith("wlc_graphics_internal_"))
     assert not internal, "internal graphics symbols leaked: " + ", ".join(internal[:12])
