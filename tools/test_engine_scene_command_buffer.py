@@ -25,7 +25,6 @@ def main():
         "public synchronized Future<Boolean> executeEffects(", 1)[0]
     require(render_scene,
         "NativeGraphics.nativeRenderScene(",
-        "SCENE_COMMAND_BUFFER PASS:"
         "ownedTextureIds, ownedLayerData, ownedFitModes")
     assert "NativeGraphics.textureDrawRegionFit(" not in render_scene, (
         "scene layers must not cross JNI individually")
@@ -46,7 +45,8 @@ def main():
     require(facade,
         "def render_scene(",
         'self._method("_native_api", "render_scene"',
-        "render_scene")
+        "render_scene",
+        "SCENE_COMMAND_BUFFER PASS:")
     require(native_core,
         'constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";')
     require(runtime_test,
