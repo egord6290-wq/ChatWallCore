@@ -110,8 +110,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.9-video-texture-bridge-build2",
-        "0.44.15-video-continuous-playback-build1",
-        "20261213-engine-video-continuous-playback-006",
+        "0.45.0-runtime-api-ownership-build1",
+        "20261213-engine-runtime-api-ownership-007",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
