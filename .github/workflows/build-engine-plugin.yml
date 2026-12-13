@@ -157,7 +157,7 @@ jobs:
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 2' "$PLUGIN"
           grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
-          grep -q 'engine-scene-command-buffer-008' "$PLUGIN"
+          grep -q 'engine-egl-detach-idempotency-009' "$PLUGIN"
           grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
           grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'SCENE_COMMAND_BUFFER PASS:' "$PLUGIN"
