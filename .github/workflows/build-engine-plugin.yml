@@ -108,9 +108,9 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build2-20261213-engine-video-texture-diagnostic-002.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build2-20261213-engine-video-texture-diagnostic-002.plugin
-          grep -q '0.28.4-video-texture-bridge-build3' src/main/java/com/chatwallcore/ChatWallCore.java
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.12-video-frame-serialization-build1-20261213-engine-video-frame-serialization-003.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.44.12-video-frame-serialization-build1-20261213-engine-video-frame-serialization-003.plugin
+          grep -q '0.28.5-video-frame-serialization-build1' src/main/java/com/chatwallcore/ChatWallCore.java
           PLUGIN='build/plugin/ChatWallEngine-0.44.11-video-texture-diagnostic-build2-20261213-engine-video-texture-diagnostic-002.plugin'
           grep -q '0.44.11-video-texture-diagnostic-build2' "$PLUGIN"
           grep -q '20261213-engine-video-texture-diagnostic-002' "$PLUGIN"
