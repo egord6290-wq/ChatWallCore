@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.18-java-boxed-priority-build1"',
-    '__build_marker__ = "20261213-consumer-java-boxed-priority-012"',
+    '__version__ = "0.7.0-mp4-import-build1"',
+    '__build_marker__ = "20261213-consumer-mp4-import-013"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -18,6 +18,11 @@ REQUIRED_SOURCE = (
     "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
     "def normalize_media_mime",
     "def media_extension_for_detected_mime",
+    "def is_mp4_container_header",
+    "def compute_video_output_size",
+    "MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024",
+    "MediaMetadataRetriever",
+    "extractMetadata(24)",
     "def _find_background_anchor",
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
@@ -230,7 +235,11 @@ def load_media_source_catalog(source):
         item for item in tree.body
         if isinstance(item, ast.ClassDef) and item.name == "MediaSourceCatalog"
     )
-    module = ast.Module(body=[node], type_ignores=[])
+    helper = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "compute_video_output_size"
+    )
+    module = ast.Module(body=[helper, node], type_ignores=[])
     namespace = {"json": __import__("json")}
     exec(compile(ast.fix_missing_locations(module), "<MediaSourceCatalog>", "exec"), namespace)
     return namespace["MediaSourceCatalog"]
@@ -258,7 +267,25 @@ def test_media_source_catalog(catalog_class) -> None:
     added = catalog.add(record)
     assert added["source_id"] == source_id
     assert catalog.get(source_id)["width"] == 1920
-    assert catalog.snapshot()["source_count"] == 1
+    assert catalog.get(source_id)["kind"] == "image"  # legacy schema-1 records remain valid
+    video_id = "c" * 32
+    video = {
+        "source_id": video_id,
+        "relative_path": "chat_live_wallpapers_next/sources/" + video_id + ".mp4",
+        "mime_type": "video/mp4",
+        "kind": "video",
+        "display_name": "clip.mp4",
+        "size_bytes": 4 * 1024 * 1024,
+        "width": 3840,
+        "height": 2160,
+        "duration_ms": 12500,
+        "rotation_degrees": 90,
+        "created_at": "2026-12-13T00:00:00",
+    }
+    added_video = catalog.add(video)
+    assert added_video["kind"] == "video"
+    assert (added_video["output_width"], added_video["output_height"]) == (1215, 2160)
+    assert catalog.snapshot()["source_count"] == 2
 
     restored = catalog_class(
         lambda: persisted["value"],
@@ -266,6 +293,8 @@ def test_media_source_catalog(catalog_class) -> None:
         logger=events.append,
     )
     assert restored.list_sources()[0]["display_name"] == "wallpaper.png"
+    assert restored.get(video_id)["duration_ms"] == 12500
+    assert restored.remove(video_id)["mime_type"] == "video/mp4"
     assert restored.remove(source_id)["mime_type"] == "image/png"
     assert restored.get(source_id) is None
     assert restored.snapshot()["source_count"] == 0
@@ -283,6 +312,20 @@ def test_media_source_catalog(catalog_class) -> None:
     try:
         catalog_class._validate(invalid)
         raise AssertionError("animated/unsupported MIME must be rejected in static import stage")
+    except ValueError:
+        pass
+    invalid = dict(video)
+    invalid["duration_ms"] = 0
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("zero-duration MP4 must be rejected")
+    except ValueError:
+        pass
+    invalid = dict(video)
+    invalid["relative_path"] = "chat_live_wallpapers_next/sources/" + video_id + ".mov"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("MP4 catalog record must use .mp4 extension")
     except ValueError:
         pass
     invalid = dict(record)
@@ -586,6 +629,35 @@ def test_native_presentation_client(client_class) -> None:
     failed.close()
 
 
+def load_media_video_helpers(source):
+    tree = ast.parse(source)
+    names = {"is_mp4_container_header", "compute_video_output_size"}
+    nodes = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
+    if {node.name for node in nodes} != names:
+        raise AssertionError("MP4 validation/size helpers are incomplete")
+    module = ast.Module(body=nodes, type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<media-video-helpers>", "exec"), namespace)
+    return namespace["is_mp4_container_header"], namespace["compute_video_output_size"]
+
+
+def test_media_video_helpers(is_mp4_header, output_size):
+    header = b"\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00isomiso2mp41"
+    assert is_mp4_header(header)
+    assert is_mp4_header(b"\\x00\\x00\\x00\\x18ftypmp42\\x00\\x00\\x00\\x00")
+    assert not is_mp4_header(b"\\x00\\x00\\x00\\x18moovisom")
+    assert not is_mp4_header(b"short")
+    assert output_size(3840, 2160, 0) == (2048, 1152)
+    assert output_size(3840, 2160, 90) == (1152, 2048)
+    assert output_size(1280, 720, 0) == (1280, 720)
+    for args in ((0, 720, 0), (1920, 1080, 45), (1920, 1080, 0, 0)):
+        try:
+            output_size(*args)
+            raise AssertionError("invalid MP4 output geometry must be rejected")
+        except ValueError:
+            pass
+
+
 def load_media_mime_helpers(source):
     tree = ast.parse(source)
     names = {"normalize_media_mime", "media_extension_for_detected_mime"}
@@ -860,7 +932,10 @@ def main() -> None:
 
     normalize_mime, extension_for_mime = load_media_mime_helpers(source)
     test_media_mime_helpers(normalize_mime, extension_for_mime)
-    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")
+    is_mp4_header, output_size = load_media_video_helpers(source)
+    test_media_video_helpers(is_mp4_header, output_size)
+    print("PASS: MP4 ISO-BMFF header validation and rotation-aware 2048px output sizing.")
+    print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
@@ -877,7 +952,11 @@ def main() -> None:
     test_assignment_store(load_assignment_store(source))
     test_media_source_catalog(load_media_source_catalog(source))
     test_sample_size(load_sample_size(source))
-    print("PASS: persistent private PNG/JPEG source catalog, validation, capacity and safe paths.")
+    if "open_media_picker(None, \"video\")" not in source or "intent.setType(\"image/*\" if media_kind == \"image\" else \"video/mp4\")" not in source:
+        raise SystemExit("MP4 import must use an explicit SAF video/mp4 picker without changing image picker behavior")
+    if "record.get(\"kind\") == \"video\"" not in source or "playback assignment awaits Video Bridge integration" not in source:
+        raise SystemExit("MP4 import must not assign an unplayable video before Video Bridge integration")
+    print("PASS: persistent private image/MP4 source catalog; legacy schema-1 image records remain compatible.")
     print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
     asset_client_source = source[source.index("class EngineAssetCacheClient(object):"):source.index("class EngineNativeRendererClient(object):")]
     if "_Integer" in asset_client_source or "integer_type" in asset_client_source:
