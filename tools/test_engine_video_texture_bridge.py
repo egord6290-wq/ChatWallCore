@@ -30,8 +30,8 @@ def main() -> None:
     video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
 
     require(engine,
-        '__version__ = "0.44.11-video-texture-diagnostic-build1"',
-        '__build_marker__ = "20261213-engine-video-texture-diagnostic-001"',
+        '__version__ = "0.44.11-video-texture-diagnostic-build2"',
+        '__build_marker__ = "20261213-engine-video-texture-diagnostic-002"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
