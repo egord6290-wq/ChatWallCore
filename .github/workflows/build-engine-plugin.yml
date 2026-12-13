@@ -175,7 +175,8 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin > ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin.sha256 && test -s ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin.sha256 && cat ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin.sha256 && echo ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE)
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
+          test -s build/plugin/ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
           name: ChatWallEngine-0.46.3-video-frame-callback-telemetry-build1-20261214-engine-video-frame-callback-telemetry-011
