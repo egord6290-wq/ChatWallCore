@@ -597,6 +597,9 @@ def test_surface_host_contract(source):
     if not required.issubset(methods):
         raise AssertionError("TextureView host lifecycle is incomplete: " + repr(sorted(required - methods)))
     if "EngineNativeRendererClient" not in source or "runtime.api" not in source:
+        raise AssertionError("typed Renderer facade is not connected")
+    if "_native_types" in source:
+        raise AssertionError("obsolete raw Reflection renderer type helper remains")
         raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
     if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
         raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
@@ -830,7 +833,7 @@ def main() -> None:
     test_round_video_hierarchy_diagnostics_contract(source)
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
-    print("PASS: Engine Runtime native renderer attach/upload/COVER draw/detach lifecycle.")
+    print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
     test_registry(load_registry(source))
     test_picker_result_deduplication(load_picker_result_deduplicator(source))
     print("PASS: duplicate SAF callbacks are ignored; same URI can be imported again after the dedupe window.")
