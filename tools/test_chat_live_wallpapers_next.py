@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.16-typed-runtime-scene-build1"',
-    '__build_marker__ = "20261213-consumer-typed-runtime-scene-010"',
+    '__version__ = "0.6.17-java-long-bridge-build1"',
+    '__build_marker__ = "20261213-consumer-java-long-bridge-011"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -93,6 +93,32 @@ FORBIDDEN_SOURCE = (
     "_native_call(",
     "createNativeRenderer",
 )
+
+
+def load_java_int_coercer(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "_coerce_java_int"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<java_int_coercer>", "exec"), namespace)
+    return namespace["_coerce_java_int"]
+
+
+def test_java_int_coercer(coercer):
+    class JavaLong:
+        def __init__(self, value): self.value = str(value)
+        def __int__(self): raise TypeError("Java boxed Long does not expose Python __int__")
+        def __str__(self): return self.value
+    assert coercer(JavaLong("-2442742151"), "dialog_id") == -2442742151
+    assert coercer(JavaLong("1750186969"), "dialog_id") == 1750186969
+    try:
+        coercer(True, "dialog_id")
+        raise AssertionError("bool must not be accepted as an integer identity")
+    except TypeError:
+        pass
 
 
 def load_registry(source: str):
@@ -317,13 +343,16 @@ def test_asset_cache_client(client_class) -> None:
         generations[0] += 1; assignments[chat_id] = (key, generations[0]); return generations[0]
     def remove_assignment(chat_id): assignments.pop(chat_id, None); active.pop(chat_id, None)
     def activate(chat_id, generation):
+        assert type(generation) is int, "Consumer must pass Python int; Engine facade owns Java Long boxing"
         current = assignments.get(chat_id)
         if current is None or current[1] != generation: return 0
         leases[0] += 1; active[chat_id] = (generation, leases[0]); return leases[0]
     def deactivate(chat_id, generation, lease):
+        assert type(generation) is int and type(lease) is int
         if active.get(chat_id) != (generation, lease): return False
         active.pop(chat_id, None); return True
     def preload(chat_id, key, generation, priority, decoder):
+        assert type(generation) is int
         if assignments.get(chat_id) != (key, generation): return False
         queued.append((chat_id, key, generation, priority, decoder)); states[key] = 1; return True
     class TypedApi:
@@ -338,7 +367,11 @@ def test_asset_cache_client(client_class) -> None:
         asset_invalidate = staticmethod(lambda key: states.pop(key, None))
         asset_stats = staticmethod(lambda: "entries=0 queued=%d" % len(queued))
     api, events = TypedApi(), []
-    client = client_class(api, events.append, str, int, int)
+    class JavaLong:
+        def __init__(self, value): self.value = int(value)
+        def __int__(self): raise TypeError("boxed Java Long must not cross typed facade boundary")
+        def __str__(self): return str(self.value)
+    client = client_class(api, events.append, str, JavaLong, int)
     binding = client.activate(-100123, "asset:wallpaper")
     assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
     assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
@@ -835,6 +868,8 @@ def main() -> None:
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
     print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
+    test_java_int_coercer(load_java_int_coercer(source))
+    print("PASS: Java boxed Long values normalize safely at the Consumer import/assignment boundary.")
     test_registry(load_registry(source))
     test_picker_result_deduplication(load_picker_result_deduplicator(source))
     print("PASS: duplicate SAF callbacks are ignored; same URI can be imported again after the dedupe window.")
