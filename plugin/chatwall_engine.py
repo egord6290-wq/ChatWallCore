@@ -120,6 +120,7 @@ class EngineRuntimeFacade(object):
         self.consumer_id = consumer_id
         self._lease_id = int(lease_id)
         self._renderers = set()
+        self._video_engines = set()
         self._closed = False
 
     @property
@@ -288,8 +289,12 @@ class EngineRuntimeFacade(object):
                             texture_ids, layer_data, fit_modes)
 
     def create_video_engine(self, renderer_id):
-        return int(self._method("_chatwall_video_class", "createForLease",
-                                Integer(self._lease_id), Integer(self._renderer(renderer_id))))
+        video_id = int(self._method("_chatwall_video_class", "createForLease",
+                                    Integer(self._lease_id), Integer(self._renderer(renderer_id))))
+        if video_id <= 0:
+            raise RuntimeError("Unable to create a VideoEngine for this renderer lease")
+        self._video_engines.add(video_id)
+        return video_id
 
     def create_video_source(self, renderer_id, width, height):
         width, height = self._id(width, "width"), self._id(height, "height")
@@ -306,8 +311,11 @@ class EngineRuntimeFacade(object):
         volume = float(volume)
         if volume != volume or abs(volume) == float("inf") or volume < 0 or volume > 1:
             raise ValueError("volume must be finite and in [0, 1]")
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
         return self._method("_chatwall_video_class", "createSessionFromSource",
-                            Integer(self._id(video_engine_id, "video_engine_id")), String(path),
+                            Integer(video_engine_id), String(path),
                             Long(self._id(source_id, "source_id")), prepared, size_changed,
                             error, frame_available, Double(volume))
 
@@ -316,8 +324,13 @@ class EngineRuntimeFacade(object):
                    "release": "release", "destroy": "destroy"}
         if action not in methods:
             raise ValueError("unsupported video action")
-        return self._method("_chatwall_video_class", methods[action],
-                            Integer(self._id(video_engine_id, "video_engine_id")))
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        result = self._method("_chatwall_video_class", methods[action], Integer(video_engine_id))
+        if action == "destroy":
+            self._video_engines.discard(video_engine_id)
+        return result
 
     def asset_assign(self, chat_id, cache_key):
         if not chat_id or not cache_key:
@@ -366,6 +379,7 @@ class EngineRuntimeFacade(object):
                 None, Integer(self._lease_id)))
         finally:
             self._renderers.clear()
+            self._video_engines.clear()
             if self._engine._runtime_facades.get(self.consumer_id) is self:
                 self._engine._runtime_facades.pop(self.consumer_id, None)
 
