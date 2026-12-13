@@ -2,13 +2,15 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
       - 'src/test/java/**'
       - 'native/RUNTIME_API_CONTRACT_V1.md'
       - 'tools/test_engine_runtime_api.py'
+      - 'tools/test_engine_scene_command_buffer.py'
+      - 'tools/test_native_exports.py'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/test_engine_video_texture_bridge.py'
@@ -51,10 +53,13 @@ jobs:
           cmake -S native -B build/native -DCMAKE_TOOLCHAIN_FILE="$ANDROID_HOME/ndk/27.2.12479018/build/cmake/android.toolchain.cmake" -DANDROID_ABI="${{ matrix.abi }}" -DANDROID_PLATFORM=android-23 -DCMAKE_BUILD_TYPE=Release
           cmake --build build/native --config Release --parallel 2
           test -s build/native/libwlc_graphics.so
-          strings build/native/libwlc_graphics.so | grep -Fx '0.36.9-video-texture-bridge-build2'
+          LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          python3 tools/test_native_exports.py build/native/exports.txt
+          strings build/native/libwlc_graphics.so | grep -Fx '0.37.0-scene-command-buffer-build1'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.9-video-texture-bridge-build2-${{ matrix.abi }}
+          name: ChatWallNative-0.37.0-scene-command-buffer-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -97,13 +102,13 @@ jobs:
       - name: Download native ABI libraries
         uses: actions/download-artifact@v4
         with:
-          pattern: ChatWallNative-0.36.9-video-texture-bridge-build2-*
+          pattern: ChatWallNative-0.37.0-scene-command-buffer-build1-*
           path: build/native-download
       - name: Assemble native ABI bundle
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-download/ChatWallNative-0.36.9-video-texture-bridge-build2-$abi/libwlc_graphics.so"
+            source="build/native-download/ChatWallNative-0.37.0-scene-command-buffer-build1-$abi/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/$abi"
             cp "$source" "build/native-bundle/lib/$abi/libwlc_graphics.so"
@@ -113,21 +118,22 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-          grep -q '0.29.0-runtime-api-ownership-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin'
-          grep -q '0.45.0-runtime-api-ownership-build1' "$PLUGIN"
-          grep -q '20261213-engine-runtime-api-ownership-007' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          grep -q '0.30.0-scene-command-buffer-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin'
+          grep -q '0.46.0-scene-command-buffer-build1' "$PLUGIN"
+          grep -q '20261213-engine-scene-command-buffer-008' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_runtime_api.py
+          python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -160,12 +166,12 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin > ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin > ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007
+          name: ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008
           path: |
-            build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
-            build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin.sha256
+            build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+            build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin.sha256
           if-no-files-found: error
           retention-days: 30
