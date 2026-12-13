@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.15-round-video-layer-order-fix-build2"',
-    '__build_marker__ = "20261213-round-video-layer-order-fix-002"',
+    '__version__ = "0.6.16-typed-runtime-scene-build1"',
+    '__build_marker__ = "20261213-consumer-typed-runtime-scene-010"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -72,9 +72,11 @@ REQUIRED = (
     "def clear_logs",
     "get_runtime_api",
     "api_version",
-    "native_api",
-    "asset_api",
-    "video_api",
+    "api_revision",
+    "renderer.atomic_scene",
+    "renderer.consumer_leases",
+    "render_scene",
+    "asset_preload",
     "on_plugin_unload",
 )
 FORBIDDEN = (
