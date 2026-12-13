@@ -468,14 +468,44 @@ public final class NativeGraphics {
     private static final class VideoSourceState {
         final Object surfaceTexture;
         final long outputTextureId;
+        final Method timestampMethod;
         final AtomicBoolean framePending = new AtomicBoolean(false);
         final AtomicLong frameNotifications = new AtomicLong();
         final AtomicLong frameUpdates = new AtomicLong();
         final AtomicLong frameUpdateFailures = new AtomicLong();
         final AtomicLong coalescedNotifications = new AtomicLong();
+        final AtomicLong distinctFrameTimestamps = new AtomicLong();
+        final AtomicLong duplicateFrameTimestamps = new AtomicLong();
+        final AtomicLong nonMonotonicFrameTimestamps = new AtomicLong();
+        final AtomicLong firstFrameTimestampNs = new AtomicLong();
+        final AtomicLong lastFrameTimestampNs = new AtomicLong();
         VideoSourceState(Object texture, long output) {
             surfaceTexture = texture;
             outputTextureId = output;
+            Method getter = null;
+            try { getter = texture.getClass().getMethod("getTimestamp"); }
+            catch (Throwable ignored) {}
+            timestampMethod = getter;
+        }
+        void recordFrameTimestamp() {
+            if (timestampMethod == null) return;
+            try {
+                Object value = timestampMethod.invoke(surfaceTexture);
+                if (!(value instanceof Long)) return;
+                long timestamp = ((Long) value).longValue();
+                if (timestamp <= 0L) return;
+                long previous = lastFrameTimestampNs.getAndSet(timestamp);
+                if (previous == 0L) {
+                    firstFrameTimestampNs.compareAndSet(0L, timestamp);
+                    distinctFrameTimestamps.incrementAndGet();
+                } else if (timestamp > previous) {
+                    distinctFrameTimestamps.incrementAndGet();
+                } else if (timestamp == previous) {
+                    duplicateFrameTimestamps.incrementAndGet();
+                } else {
+                    nonMonotonicFrameTimestamps.incrementAndGet();
+                }
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -1003,10 +1033,13 @@ public final class NativeGraphics {
                     synchronized (videoSurfaceTextures) {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
-                    if (state == null) return new long[] {0L, 0L, 0L, 0L};
+                    if (state == null) return new long[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L};
                     return new long[] {
                         state.frameNotifications.get(), state.frameUpdates.get(),
-                        state.frameUpdateFailures.get(), state.coalescedNotifications.get()
+                        state.frameUpdateFailures.get(), state.coalescedNotifications.get(),
+                        state.distinctFrameTimestamps.get(), state.duplicateFrameTimestamps.get(),
+                        state.nonMonotonicFrameTimestamps.get(), state.firstFrameTimestampNs.get(),
+                        state.lastFrameTimestampNs.get(), state.timestampMethod == null ? 0L : 1L
                     };
                 }
             });
@@ -1064,8 +1097,10 @@ public final class NativeGraphics {
                     synchronized (videoSurfaceTextures) {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
-                    return Boolean.valueOf(state != null
-                            && NativeGraphics.nativeUpdateVideoSource(sessionId, sourceId, state.surfaceTexture));
+                    if (state == null || !NativeGraphics.nativeUpdateVideoSource(
+                            sessionId, sourceId, state.surfaceTexture)) return Boolean.FALSE;
+                    state.recordFrameTimestamp();
+                    return Boolean.TRUE;
                 }
             });
         }
@@ -1109,6 +1144,7 @@ public final class NativeGraphics {
                             return;
                         }
                         state.frameUpdates.incrementAndGet();
+                        state.recordFrameTimestamp();
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
