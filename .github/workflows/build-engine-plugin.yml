@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
