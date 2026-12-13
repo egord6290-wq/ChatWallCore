@@ -44,8 +44,24 @@ public final class RuntimeLeaseSmoke {
         requireMethod("nativeGraphicsActiveSessionCount");
     }
 
+    private static void verifyAlreadyDetachedRendererIsIdempotent() throws Exception {
+        java.lang.reflect.Constructor<NativeGraphics.Renderer> constructor =
+                NativeGraphics.Renderer.class.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        NativeGraphics.Renderer renderer = constructor.newInstance();
+        try {
+            check(renderer.detachSurface().get().booleanValue(),
+                    "detaching an already-detached renderer must succeed");
+            check(renderer.detachSurface().get().booleanValue(),
+                    "repeated detach must remain successful");
+        } finally {
+            renderer.close();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         verifyRuntimeReflectionContract();
+        verifyAlreadyDetachedRendererIsIdempotent();
         check(ChatWallCore.acquireRuntimeLease(null) == 0, "null owner was accepted");
         check(ChatWallCore.acquireRuntimeLease("   ") == 0, "blank owner was accepted");
         StringBuilder oversized = new StringBuilder();
@@ -67,6 +83,6 @@ public final class RuntimeLeaseSmoke {
         check(ChatWallCore.runtimeLeaseRendererCount(first) == 0,
                 "released lease still exposes owned renderers");
         check(ChatWallCore.releaseRuntimeLease(replacement), "replacement lease release failed");
-        System.out.println("Runtime lease smoke passed: reflection signatures, owner validation, idempotent acquire, non-reused token, release.");
+        System.out.println("Runtime lease smoke passed: reflection signatures, idempotent detached-renderer cleanup, owner validation, idempotent acquire, non-reused token, release.");
     }
 }
