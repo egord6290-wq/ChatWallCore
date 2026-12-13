@@ -230,6 +230,7 @@ public final class VideoEngine {
             setListener.invoke(surfaceTexture, proxy, handler);
             frameListenerProxy = proxy;
             frameHandler = handler;
+            surfaceTextureHandler = handler;
             return true;
         } catch (Throwable failure) {
             frameListenerInstallFailures++;
