@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.17-java-long-bridge-build1"',
-    '__build_marker__ = "20261213-consumer-java-long-bridge-011"',
+    '__version__ = "0.6.18-java-boxed-priority-build1"',
+    '__build_marker__ = "20261213-consumer-java-boxed-priority-012"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
