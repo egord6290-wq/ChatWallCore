@@ -46,7 +46,7 @@ def main() -> None:
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):',
         "distinct_source_frames", "measured_source_fps", "timestamp_api",
-        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance")
+        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
     require(core,
         'VERSION = "0.28.6-video-timestamp-verification-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
