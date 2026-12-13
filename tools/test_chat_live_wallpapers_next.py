@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.17-java-long-bridge-build1"',
-    '__build_marker__ = "20261213-consumer-java-long-bridge-011"',
+    '__version__ = "0.6.18-java-boxed-priority-build1"',
+    '__build_marker__ = "20261213-consumer-java-boxed-priority-012"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -353,6 +353,7 @@ def test_asset_cache_client(client_class) -> None:
         active.pop(chat_id, None); return True
     def preload(chat_id, key, generation, priority, decoder):
         assert type(generation) is int
+        assert type(priority) is int, "Consumer must pass primitive Python int; Engine facade owns Java Integer boxing"
         if assignments.get(chat_id) != (key, generation): return False
         queued.append((chat_id, key, generation, priority, decoder)); states[key] = 1; return True
     class TypedApi:
@@ -371,7 +372,7 @@ def test_asset_cache_client(client_class) -> None:
         def __init__(self, value): self.value = int(value)
         def __int__(self): raise TypeError("boxed Java Long must not cross typed facade boundary")
         def __str__(self): return str(self.value)
-    client = client_class(api, events.append, str, JavaLong, int)
+    client = client_class(api, events.append, str, JavaLong)
     binding = client.activate(-100123, "asset:wallpaper")
     assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
     assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
@@ -878,6 +879,9 @@ def main() -> None:
     test_sample_size(load_sample_size(source))
     print("PASS: persistent private PNG/JPEG source catalog, validation, capacity and safe paths.")
     print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
+    asset_client_source = source[source.index("class EngineAssetCacheClient(object):"):source.index("class EngineNativeRendererClient(object):")]
+    if "_Integer" in asset_client_source or "integer_type" in asset_client_source:
+        raise SystemExit("Consumer must not box Java Integer before calling the typed Engine facade")
     test_asset_cache_client(load_asset_cache_client(source))
     print("PASS: namespaced Engine Asset Cache assignments, generation tokens, priorities and exact lease cleanup.")
     print("PASS: versioned global/per-chat assignments, explicit OFF, fallback and persistence round-trip.")
