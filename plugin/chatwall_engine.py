@@ -3439,6 +3439,7 @@ class ChatWallEngineDiagnostics(object):
             if scene_future is None or not bool(scene_future):
                 raise RuntimeError("Ordered scene composition failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Scene composition verified: 3 ordered overlapping layers, independent texture handles, per-layer fit modes, one frame begin/present, one render-executor task.")
+            self.log("SCENE_COMMAND_BUFFER PASS: layers=3; one render-executor task; one JNI entry; ordered native draws; one present.")
 
             # Persistent scene registry: add, edit, reorder, render, remove, render again.
             layer_ids = []
