@@ -68,6 +68,7 @@ This is separate from the Engine's GPU budget, per-texture allocation limits, re
 
 ## Validation
 
+- The extended GPU regression includes an 8-cycle on-device Consumer lease soak: create lease/renderer, attach EGL, allocate GPU texture/render target, delete a texture, detach Surface, release the lease, and verify EGL session count and owner registry return to baseline. A foreign Consumer is also rejected when it tries to use another lease's renderer ID.
 - Java smoke test covers idempotent lease acquisition, owner validation, non-reused lease tokens and release.
 - Asset cache smoke test covers the 32 MiB initial budget, 128 MiB maximum and gradual recovery.
 - Engine static contract test checks the typed facade, capabilities, owner tracking, legacy compatibility and thread contract.
