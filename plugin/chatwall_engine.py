@@ -4530,12 +4530,13 @@ class ChatWallEngineDiagnostics(object):
                 except Exception as telemetry_error:
                     self.log("Video bridge resume MediaPlayer telemetry unavailable: " + str(telemetry_error))
                 stats_available = resumed_stats is not None and len(resumed_stats) >= 10
-                if stats_available:
+                paused_stats_available = paused_stats is not None and len(paused_stats) >= 10
+                if stats_available and paused_stats_available:
                     resume_notifications_delta = int(resumed_stats[0]) - int(paused_stats[0])
                     resume_updates_delta = int(resumed_stats[1]) - int(paused_stats[1])
                     resume_update_failures_delta = int(resumed_stats[2]) - int(paused_stats[2])
                     resume_coalesced_delta = int(resumed_stats[3]) - int(paused_stats[3])
-                    resume_distinct_timestamps_delta = int(resumed_stats[4]) - paused_distinct_frames
+                    resume_distinct_timestamps_delta = int(resumed_stats[4]) - int(paused_stats[4])
                 else:
                     resume_notifications_delta = resume_updates_delta = -1
                     resume_update_failures_delta = resume_coalesced_delta = -1
