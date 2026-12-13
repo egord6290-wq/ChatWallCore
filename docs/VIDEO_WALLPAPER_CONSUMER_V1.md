@@ -91,6 +91,13 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 - On plugin unload, stop diagnostics/workers, release all Consumer-owned video sessions and renderers, clear Consumer-owned Asset Cache assignments and close the Runtime lease. Never unload the shared Engine.
 - Video playback remains muted. The initial implementation loops continuously, matching the Engine VideoEngine's existing playback policy.
 
+## Current implementation notes
+
+- Consumer now owns only a typed VideoEngine session adapter; the Engine retains MediaPlayer, SurfaceTexture, OES and RGBA target ownership.
+- The video source creation Future is awaited on the Consumer worker thread. Frame callbacks are generation-checked and coalesced before an atomic one-layer COVER `render_scene` submission using the Engine-owned output texture.
+- Global and per-chat MP4 imports now assign through the existing assignment store. The existing PNG/JPEG path remains separate and unchanged.
+- Full-screen Telegram video visibility pauses/resumes the wallpaper session without detaching the chat Surface. Chat/Surface teardown destroys the video session before renderer teardown.
+
 ## Validation
 
 ### Host and static tests
@@ -99,6 +106,7 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 - MP4 metadata validation, zero/invalid duration rejection and rotation-aware 2K sizing.
 - Typed Runtime capability and required-method guards.
 - Video source/session creation, callback retention, callback coalescing and stale-generation rejection.
+- Global/per-chat MP4 assignment and rollback on failed catalog/assignment commits.
 - Atomic scene submission uses the ordinary output texture ID only.
 - Replacement, pause, Surface detach/reattach, chat destroy and unload release paths.
 - Existing static PNG/JPEG tests, assignment tests, round-video hierarchy tests and Asset Cache tests remain green.
