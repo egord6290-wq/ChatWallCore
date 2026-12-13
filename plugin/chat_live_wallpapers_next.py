@@ -1155,13 +1155,6 @@ class ChatWallpaperSurfaceHost(object):
             time.sleep(0.1)
         raise RuntimeError("Timed out waiting for Engine Asset Cache Bitmap preparation")
 
-    def _native_types(self):
-        return (
-            jclass("java.lang.Integer"),
-            jclass("java.lang.Long"),
-            jclass("java.lang.Float"),
-        )
-
     def _attach_worker(self, generation, asset_generation, surface):
         with self._render_lock:
             if not self._is_current(generation, asset_generation):
@@ -1189,9 +1182,7 @@ class ChatWallpaperSurfaceHost(object):
                     runtime = self.plugin.engine_runtime
                     if runtime is None:
                         raise RuntimeError("ChatWallEngine Runtime API is unavailable")
-                    renderer = EngineNativeRendererClient(
-                        runtime.native_api, self.plugin.log, Integer, Long, Float
-                    )
+                    renderer = EngineNativeRendererClient(runtime.api, self.plugin.log)
                     renderer.attach_surface(surface)
                     if not self._is_current(generation, asset_generation):
                         renderer.close()
