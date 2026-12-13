@@ -644,6 +644,46 @@ def test_native_presentation_client(client_class) -> None:
 
 
 
+
+
+
+def load_engine_runtime(source):
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineRuntime")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineRuntime>", "exec"), namespace)
+    return namespace["EngineRuntime"]
+
+
+def test_engine_video_capability(runtime_class):
+    class Api:
+        def create_video_engine(self): pass
+        def create_video_source(self): pass
+        def create_video_session_from_source(self): pass
+        def video_on_prepared(self): pass
+        def video_mark_error(self): pass
+        def video_control(self): pass
+        def delete_video_source(self): pass
+    runtime = runtime_class.__new__(runtime_class)
+    runtime.capabilities = {"video.texture_bridge": True}
+    runtime.api = Api()
+    assert runtime.require_video_bridge() is True
+    runtime.capabilities = {"video.texture_bridge": False}
+    try:
+        runtime.require_video_bridge()
+        raise AssertionError("missing Engine video capability must be rejected")
+    except RuntimeError as error:
+        assert "video.texture_bridge" in str(error)
+    runtime.capabilities = {"video.texture_bridge": True}
+    runtime.api = object()
+    try:
+        runtime.require_video_bridge()
+        raise AssertionError("incomplete typed video facade must be rejected")
+    except RuntimeError as error:
+        assert "Typed Engine Video Texture Bridge is incomplete" in str(error)
+
+
 def load_video_session_client(source):
     tree = ast.parse(source)
     node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineVideoSessionClient")
@@ -1057,8 +1097,10 @@ def main() -> None:
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
     test_video_session_client(load_video_session_client(source))
+    test_engine_video_capability(load_engine_runtime(source))
     print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
     print("PASS: Engine VideoEngine lease ownership, async source creation, muted session setup and cleanup adapter.")
+    print("PASS: MP4 playback is gated by the typed Runtime video.texture_bridge capability.")
     test_java_int_coercer(load_java_int_coercer(source))
     print("PASS: Java boxed Long values normalize safely at the Consumer import/assignment boundary.")
     test_registry(load_registry(source))
