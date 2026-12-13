@@ -319,6 +319,11 @@ public final class ChatWallCore {
         VideoEngine engine = findVideoEngine(id);
         return engine != null && engine.resume();
     }
+    /** Diagnostic snapshot of SurfaceTexture callbacks before NativeGraphics scheduling. */
+    public static synchronized long[] videoFrameListenerStats(int id) {
+        VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
+        return engine == null ? new long[12] : engine.getFrameListenerStats();
+    }
     public static synchronized void videoDestroy(int id) {
         VideoEngine engine = VIDEO_ENGINES.remove(Integer.valueOf(id));
         if (engine != null) engine.release();
