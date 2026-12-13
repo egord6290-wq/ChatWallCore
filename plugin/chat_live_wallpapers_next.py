@@ -2183,6 +2183,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return
         if record.get("kind") == "video":
             previous_assignment = None
+            previous_selected = str(self.get_setting("selected_media_source_id_v1", "") or "")
             assignment_dialog_id = None
             assignment_committed = False
             try:
@@ -2192,18 +2193,17 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     assignment_dialog_id = _coerce_java_int(assignment_target, "assignment_target")
                     previous_assignment = self.assignment_store.get_chat_override(assignment_dialog_id)
                 self.source_catalog.add(record)
+                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
                 if assignment_target == "global":
-                    self.set_global_assignment(record["source_id"])
                     assignment_committed = True
+                    self.set_global_assignment(record["source_id"])
                     self.log("Imported MP4 assigned globally: source=%s" % record["source_id"])
                 elif assignment_target is not None:
-                    self.set_chat_assignment(assignment_dialog_id, record["source_id"])
                     assignment_committed = True
+                    self.set_chat_assignment(assignment_dialog_id, record["source_id"])
                     self.log("Imported MP4 assigned to chat: dialog=%d source=%s" % (
                         assignment_dialog_id, record["source_id"]
                     ))
-                else:
-                    self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
                 self._cleanup_unreferenced_media_sources()
                 self.log("MP4 source imported: id=%s name=%s size=%d duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
                     record["source_id"], record["display_name"], record["size_bytes"],
@@ -2224,6 +2224,10 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                         self.log_exception("MP4 assignment rollback failed", rollback_error)
                 try:
                     self.source_catalog.remove(record["source_id"])
+                except Exception:
+                    pass
+                try:
+                    self.set_setting("selected_media_source_id_v1", previous_selected)
                 except Exception:
                     pass
                 try:
