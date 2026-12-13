@@ -95,6 +95,12 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 - No secondary-DEX implementation classes or native pointers cross the Python/Java bridge.
 - Keep existing VideoEngine compatibility methods until callers and tests have migrated.
 
+## Continuous playback diagnostic
+
+- The Video Texture Bridge diagnostic must not stop after reaching a minimum frame count. It keeps MediaPlayer active for at least one full selected clip when the duration permits, with a bounded 30-second diagnostic window for long files.
+- During that window, it samples MediaPlayer position and Engine distinct source-frame timestamps. A playback stop, position stall, or source-frame stall lasting more than three seconds fails the diagnostic before pause/resume and cleanup.
+- For clips longer than the bounded window, the result must identify that the complete clip was not covered; passing this bounded run is not proof of full-file playback.
+
 ## Required validation before device release
 
 - Host tests: source-handle limits, stale-generation rejection, resource accounting, failure cleanup, and unchanged static texture behavior.
