@@ -33,7 +33,7 @@ Initial video format support is MP4 only. GIF and animated WebP remain separate 
 - Source catalog and assignment persistence.
 - Per-chat/global playback policy.
 - Media metadata inspection and the 2048 px output-size calculation.
-- MediaPlayer callbacks only as notifications into the Engine typed API.
+- MediaPlayer callbacks only as notifications into the Engine typed API; volume is `0.0` for muted playback.
 - Generation checks, chat lifecycle and UI feedback.
 
 ### ChatWallEngine
@@ -54,12 +54,12 @@ Require capability `video.texture_bridge` before enabling MP4 playback. Use the 
 
 - `create_video_engine(renderer_id)`
 - `create_video_source(renderer_id, width, height)`
-- `create_video_session_from_source(video_engine_id, path, source_id, prepared, size_changed, error, frame_available, volume)`
+- `create_video_session_from_source(video_engine_id, path, source_id, prepared, size_changed, error, frame_available, volume=0.0)`
 - `video_on_prepared(video_engine_id, width, height)`
 - `video_mark_error(video_engine_id)`
 - `video_control(action, video_engine_id)`
 
-The source-creation result contains an opaque source ID and an ordinary RGBA output texture ID. Only the output texture ID is submitted to `render_scene`. No OES handle, SurfaceTexture, Surface, EGL object, native pointer or secondary-DEX implementation object may cross into Consumer state.
+`create_video_source` returns an Engine Future resolving to a Java `long[]` pair `[source_id, output_texture_id]`; await it only on a Consumer worker thread. The source ID is retained only for typed bridge lifecycle calls, and the ordinary RGBA output texture ID is submitted to `render_scene`. No OES handle, SurfaceTexture, Surface, EGL object, native pointer or secondary-DEX implementation object may cross into Consumer state.
 
 The Engine's frame callback is a notification. The Consumer coalesces presentation requests and submits a complete one-layer COVER scene through `render_scene`; it does not draw directly or block the callback/UI thread.
 
