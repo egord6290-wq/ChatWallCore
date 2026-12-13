@@ -19,7 +19,9 @@ on:
     paths:
       - 'native/**'
       - 'tools/test_engine_video_texture_bridge.py'
+      - 'tools/test_engine_runtime_api.py'
       - 'src/main/java/**'
+      - 'src/test/java/**'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/package_chatwall_engine.py'
