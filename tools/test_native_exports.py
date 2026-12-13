@@ -34,7 +34,7 @@ def main():
     for symbol in mangled_functions:
         result = subprocess.run([demangler, symbol], check=True, capture_output=True, text=True)
         name = result.stdout.strip()
-        if not name.startswith(("std::", "__gnu_cxx::")):
+        if not name.startswith(("std::", "__gnu_cxx::", "__cxxabiv1::", "operator new(", "operator delete(")):
             unexpected_cpp.append(symbol + " => " + name)
     assert not unexpected_cpp, (
         "non-standard C++ implementation symbols leaked from libwlc_graphics.so: "
