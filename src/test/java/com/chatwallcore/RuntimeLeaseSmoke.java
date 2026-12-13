@@ -9,7 +9,9 @@ public final class RuntimeLeaseSmoke {
     public static void main(String[] args) {
         check(ChatWallCore.acquireRuntimeLease(null) == 0, "null owner was accepted");
         check(ChatWallCore.acquireRuntimeLease("   ") == 0, "blank owner was accepted");
-        check(ChatWallCore.acquireRuntimeLease("x".repeat(129)) == 0, "oversized owner was accepted");
+        StringBuilder oversized = new StringBuilder();
+        for (int i = 0; i < 129; i++) oversized.append("x");
+        check(ChatWallCore.acquireRuntimeLease(oversized.toString()) == 0, "oversized owner was accepted");
 
         int first = ChatWallCore.acquireRuntimeLease("chat_live_wallpapers_next");
         check(first > 0, "valid Consumer lease was not created");
