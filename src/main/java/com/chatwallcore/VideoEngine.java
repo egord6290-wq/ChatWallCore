@@ -21,11 +21,15 @@ public final class VideoEngine {
     private long frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive;
     private long frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler;
     private long frameDispatchAttempts, frameDispatchFailures;
+    private long frameListenerInstallAttempts, frameListenerInstallFailures;
+    private long frameListenerReinstallAttempts, frameListenerReinstallFailures;
 
     private synchronized void resetFrameListenerStats() {
         frameCallbacks = frameAccepted = frameDroppedNoPlayer = frameDroppedInactive = 0L;
         frameDroppedStaleGeneration = frameDroppedStaleSource = frameMissingHandler = 0L;
         frameDispatchAttempts = frameDispatchFailures = 0L;
+        frameListenerInstallAttempts = frameListenerInstallFailures = 0L;
+        frameListenerReinstallAttempts = frameListenerReinstallFailures = 0L;
     }
 
     /** Snapshot of Android callback delivery and Engine-side filtering; diagnostic only. */
@@ -33,8 +37,36 @@ public final class VideoEngine {
         return new long[] {
             frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
             frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
-            frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L
+            frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L,
+            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(frameHandler),
+            identityHash(player), identityHash(surface), frameListenerInstallAttempts,
+            frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures
         };
+    }
+
+    private static long identityHash(Object value) {
+        return value == null ? 0L : (long) System.identityHashCode(value);
+    }
+
+    /** Re-registers the exact existing listener and Handler; diagnostic experiment only. */
+    public synchronized boolean diagnosticReinstallFrameListener() {
+        frameListenerReinstallAttempts++;
+        if (surfaceTexture == null || frameListenerProxy == null || frameHandler == null) {
+            frameListenerReinstallFailures++;
+            return false;
+        }
+        try {
+            Class<?> listenerClass = Class.forName(
+                    "android.graphics.SurfaceTexture$OnFrameAvailableListener");
+            Class<?> handlerClass = Class.forName("android.os.Handler");
+            surfaceTexture.getClass().getMethod(
+                    "setOnFrameAvailableListener", listenerClass, handlerClass)
+                    .invoke(surfaceTexture, frameListenerProxy, frameHandler);
+            return true;
+        } catch (Throwable failure) {
+            frameListenerReinstallFailures++;
+            return false;
+        }
     }
 
     public VideoEngine() {}
@@ -132,11 +164,13 @@ public final class VideoEngine {
                     new Class<?>[] { listenerClass }, invocation);
             Method setListener = surfaceTexture.getClass().getMethod(
                     "setOnFrameAvailableListener", listenerClass, handlerClass);
+            frameListenerInstallAttempts++;
             setListener.invoke(surfaceTexture, proxy, handler);
             frameListenerProxy = proxy;
             frameHandler = handler;
             return true;
         } catch (Throwable failure) {
+            frameListenerInstallFailures++;
             markError();
             return false;
         }

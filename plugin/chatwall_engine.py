@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.3-video-frame-callback-telemetry-build1"
-__build_marker__ = "20261214-engine-video-frame-callback-telemetry-011"
+__version__ = "0.46.5-video-resume-rebind-diagnostic-build1"
+__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-013"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4524,10 +4524,56 @@ class ChatWallEngineDiagnostics(object):
                 if not resumed:
                     raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
                 resume_deadline = time.monotonic() + 5.0
+                resume_samples = []
+                next_resume_sample = 0.0
                 while time.monotonic() < resume_deadline:
+                    now = time.monotonic()
                     with frame_lock:
-                        if frame_count[0] >= paused_count + 5:
-                            break
+                        current_presented = frame_count[0]
+                    if current_presented >= paused_count + 5:
+                        break
+                    if now >= next_resume_sample:
+                        sample_player = player_ref[0]
+                        sample_playing = "unavailable"
+                        sample_position = "unavailable"
+                        sample_duration = "unavailable"
+                        try:
+                            if sample_player is not None:
+                                sample_playing = str(bool(sample_player.isPlaying()))
+                                sample_position = str(int(sample_player.getCurrentPosition()))
+                                sample_duration = str(int(sample_player.getDuration()))
+                        except Exception as telemetry_error:
+                            self.log("Video bridge resume sample MediaPlayer telemetry unavailable: " + str(telemetry_error))
+                        sample_listener = self._call(
+                            "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                        )
+                        sample_source = self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceStats",
+                            (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                        )
+                        sample_callbacks = int(sample_listener[0]) if sample_listener is not None and len(sample_listener) >= 12 else -1
+                        sample_accepted = int(sample_listener[1]) if sample_listener is not None and len(sample_listener) >= 12 else -1
+                        sample_notifications = int(sample_source[0]) if sample_source is not None and len(sample_source) >= 10 else -1
+                        sample_updates = int(sample_source[1]) if sample_source is not None and len(sample_source) >= 10 else -1
+                        sample_distinct = int(sample_source[4]) if sample_source is not None and len(sample_source) >= 10 else -1
+                        sample = (round(now - (resume_deadline - 5.0), 2), sample_playing,
+                                  sample_position, sample_duration, sample_callbacks,
+                                  sample_accepted, sample_notifications, sample_updates,
+                                  sample_distinct, current_presented)
+                        resume_samples.append(sample)
+                        self.log(
+                            "Video bridge resume sample: cycle=" + str(pause_cycle)
+                            + "; elapsed=" + str(sample[0]) + "s; isPlaying=" + sample_playing
+                            + "; position_ms=" + sample_position + "; duration_ms=" + sample_duration
+                            + "; listener_callbacks=" + str(sample_callbacks)
+                            + "; listener_accepted=" + str(sample_accepted)
+                            + "; notifications=" + str(sample_notifications)
+                            + "; updates=" + str(sample_updates)
+                            + "; distinct_timestamps=" + str(sample_distinct)
+                            + "; presented=" + str(current_presented)
+                            + "; listener_snapshot=" + repr(sample_listener)
+                        )
+                        next_resume_sample = now + 1.0
                     if error_event.is_set():
                         raise RuntimeError("; ".join(callback_errors))
                     frame_event.wait(0.25)
@@ -4600,8 +4646,104 @@ class ChatWallEngineDiagnostics(object):
                     + "; listener_dropped_inactive_delta=" + str(resume_listener_inactive_delta)
                     + "; listener_dispatch_failures_delta=" + str(resume_listener_dispatch_failures_delta)
                     + "; listener_snapshot=" + repr(resumed_listener_stats)
+                    + "; listener_identities_before_resume=" + repr(
+                        tuple(int(paused_listener_stats[i]) for i in range(12, 17))
+                        if paused_listener_stats is not None and len(paused_listener_stats) >= 17 else None)
+                    + "; listener_identities_after_resume=" + repr(
+                        tuple(int(resumed_listener_stats[i]) for i in range(12, 17))
+                        if resumed_listener_stats is not None and len(resumed_listener_stats) >= 17 else None)
                 )
                 if final_frames < paused_count + 5:
+                    rebind_before_listener = resumed_listener_stats
+                    rebind_before_frames = final_frames
+                    rebind_ok = bool(self._call(
+                        "videoDiagnosticReinstallFrameListener",
+                        (Integer(video_id),), (INT_CLASS,),
+                    ))
+                    self.log(
+                        "Video bridge listener rebind experiment: cycle=" + str(pause_cycle)
+                        + "; attempted=True; same_listener_and_handler=True; reinstall_ok=" + str(rebind_ok)
+                        + "; identities_before=" + repr(
+                            tuple(int(rebind_before_listener[i]) for i in range(12, 17))
+                            if rebind_before_listener is not None and len(rebind_before_listener) >= 17 else None)
+                    )
+                    rebind_deadline = time.monotonic() + 3.0
+                    rebind_samples = []
+                    next_rebind_sample = 0.0
+                    while time.monotonic() < rebind_deadline:
+                        now = time.monotonic()
+                        with frame_lock:
+                            current_presented = frame_count[0]
+                        if now >= next_rebind_sample:
+                            sample_player = player_ref[0]
+                            sample_playing = "unavailable"
+                            sample_position = "unavailable"
+                            try:
+                                if sample_player is not None:
+                                    sample_playing = str(bool(sample_player.isPlaying()))
+                                    sample_position = str(int(sample_player.getCurrentPosition()))
+                            except Exception as telemetry_error:
+                                self.log("Video bridge rebind sample MediaPlayer telemetry unavailable: " + str(telemetry_error))
+                            sample_listener = self._call(
+                                "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                            )
+                            sample_source = self._surface_future(
+                                generation, renderer_id, "nativeVideoSourceStats",
+                                (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                            )
+                            sample = (round(now - (rebind_deadline - 3.0), 2), sample_playing,
+                                      sample_position,
+                                      int(sample_listener[0]) if sample_listener is not None and len(sample_listener) >= 12 else -1,
+                                      int(sample_source[1]) if sample_source is not None and len(sample_source) >= 10 else -1,
+                                      int(sample_source[4]) if sample_source is not None and len(sample_source) >= 10 else -1,
+                                      current_presented)
+                            rebind_samples.append(sample)
+                            self.log(
+                                "Video bridge rebind sample: cycle=" + str(pause_cycle)
+                                + "; elapsed=" + str(sample[0]) + "s; isPlaying=" + sample_playing
+                                + "; position_ms=" + sample_position
+                                + "; listener_callbacks=" + str(sample[3])
+                                + "; updates=" + str(sample[4])
+                                + "; distinct_timestamps=" + str(sample[5])
+                                + "; presented=" + str(current_presented)
+                                + "; listener_snapshot=" + repr(sample_listener)
+                            )
+                            next_rebind_sample = now + 1.0
+                        frame_event.wait(0.25)
+                        frame_event.clear()
+                    with frame_lock:
+                        rebind_after_frames = frame_count[0]
+                    rebind_after_listener = self._call(
+                        "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                    )
+                    rebind_after_source = self._surface_future(
+                        generation, renderer_id, "nativeVideoSourceStats",
+                        (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                    )
+                    rebind_callbacks_delta = (
+                        int(rebind_after_listener[0]) - int(rebind_before_listener[0])
+                        if rebind_after_listener is not None and rebind_before_listener is not None else -1
+                    )
+                    rebind_updates_delta = (
+                        int(rebind_after_source[1]) - int(resumed_stats[1])
+                        if rebind_after_source is not None and resumed_stats is not None else -1
+                    )
+                    self.log(
+                        "Video bridge listener rebind result: cycle=" + str(pause_cycle)
+                        + "; reinstall_ok=" + str(rebind_ok)
+                        + "; callback_delta=" + str(rebind_callbacks_delta)
+                        + "; update_delta=" + str(rebind_updates_delta)
+                        + "; presented_delta=" + str(rebind_after_frames - rebind_before_frames)
+                        + "; identities_after=" + repr(
+                            tuple(int(rebind_after_listener[i]) for i in range(12, 17))
+                            if rebind_after_listener is not None and len(rebind_after_listener) >= 17 else None)
+                        + "; reinstall_attempts=" + str(rebind_after_listener[19]
+                            if rebind_after_listener is not None and len(rebind_after_listener) >= 21 else "unavailable")
+                        + "; reinstall_failures=" + str(rebind_after_listener[20]
+                            if rebind_after_listener is not None and len(rebind_after_listener) >= 21 else "unavailable")
+                        + "; resume_samples=" + repr(resume_samples)
+                        + "; rebind_samples=" + repr(rebind_samples)
+                    )
                     raise RuntimeError(
                         "VideoEngine resumed but no further RGBA frames were presented on cycle "
                         + str(pause_cycle)
@@ -4614,6 +4756,10 @@ class ChatWallEngineDiagnostics(object):
                         + "; listener_callbacks_delta=" + str(resume_listener_callbacks_delta)
                         + "; listener_accepted_delta=" + str(resume_listener_accepted_delta)
                         + "; listener_snapshot=" + repr(resumed_listener_stats)
+                        + "; rebind_ok=" + str(rebind_ok)
+                        + "; rebind_callbacks_delta=" + str(rebind_callbacks_delta)
+                        + "; rebind_updates_delta=" + str(rebind_updates_delta)
+                        + "; rebind_presented_delta=" + str(rebind_after_frames - rebind_before_frames)
                     )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(

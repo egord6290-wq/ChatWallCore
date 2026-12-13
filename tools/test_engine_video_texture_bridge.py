@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.46.3-video-frame-callback-telemetry-build1"',
-        '__build_marker__ = "20261214-engine-video-frame-callback-telemetry-011"',
+        '__version__ = "0.46.5-video-resume-rebind-diagnostic-build1"',
+        '__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-013"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -46,11 +46,14 @@ def main() -> None:
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):',
         "distinct_source_frames", "measured_source_fps", "timestamp_api",
-        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "Video bridge pause/resume telemetry:", "Video bridge SurfaceTexture callback telemetry:", "videoFrameListenerStats", "listener_callbacks_delta=", "listener_accepted_delta=", "listener_dispatch_failures_delta=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
+        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "Video bridge pause/resume telemetry:", "Video bridge SurfaceTexture callback telemetry:", "videoFrameListenerStats", "listener_callbacks_delta=", "listener_accepted_delta=", "listener_dispatch_failures_delta=",
+        "Video bridge resume sample:", "Video bridge listener rebind experiment:",
+        "Video bridge rebind sample:", "Video bridge listener rebind result:",
+        "videoDiagnosticReinstallFrameListener", "resume_samples", "rebind_samples", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
     require(core,
         'VERSION = "0.30.1-egl-detach-idempotency-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
-        "videoFrameListenerStats", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
+        "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
         "isBoundToRenderer", "entry.getValue().release()")
     require(graphics,
@@ -67,8 +70,16 @@ def main() -> None:
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
         "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
+        "frameListenerInstallAttempts", "frameListenerInstallFailures",
+        "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
+        "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
+        "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
+    resume_failure_path = engine.split("if final_frames < paused_count + 5:", 1)[1].split(
+        "if resumed_distinct_frames", 1)[0]
+    require(resume_failure_path, "videoDiagnosticReinstallFrameListener",
+            "Video bridge listener rebind experiment:", "Video bridge listener rebind result:")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
     assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
@@ -113,8 +124,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
-        "0.46.3-video-frame-callback-telemetry-build1",
-        "20261214-engine-video-frame-callback-telemetry-011",
+        "0.46.5-video-resume-rebind-diagnostic-build1",
+        "20261214-engine-video-resume-rebind-diagnostic-013",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
