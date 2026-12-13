@@ -71,7 +71,7 @@ def main() -> None:
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
         "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
-        "frameListenerInstallAttempts", "frameListenerInstallFailures", "HandlerThread", "frameDedicatedHandlerInstallAttempts", "frameDedicatedHandlerInstallFailures", "frameCallbackThreadName", "quitHandlerThread",
+        "frameListenerInstallAttempts", "frameListenerInstallFailures", "surfaceTextureHandler", "HandlerThread", "frameDedicatedHandlerInstallAttempts", "frameDedicatedHandlerInstallFailures", "frameCallbackThreadName", "quitHandlerThread",
         "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
         "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
         "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
