@@ -680,11 +680,11 @@ def test_video_session_client(client_class):
     class FailedApi(Api):
         def create_video_session_from_source(self, *args):
             calls.append(("create_video_session_from_source", args)); return False
-    failed = client_class(FailedApi(), 17, "/private/bad.mp4", 1280, 720, *callbacks)
     try:
+        client_class(FailedApi(), 17, "/private/bad.mp4", 1280, 720, *callbacks)
         raise AssertionError("Engine refusal must fail VideoSession construction")
-    except AssertionError:
-        pass
+    except RuntimeError as error:
+        assert "could not prepare" in str(error)
 
 
 def load_media_video_helpers(source):
