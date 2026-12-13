@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.46.6-video-decoder-metrics-diagnostic-build1"',
-        '__build_marker__ = "20261214-engine-video-decoder-metrics-diagnostic-014"',
+        '__version__ = "0.46.7-video-resume-handlerthread-diagnostic-build1"',
+        '__build_marker__ = "20261214-engine-video-resume-handlerthread-diagnostic-015"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -50,11 +50,11 @@ def main() -> None:
         "Video bridge MediaPlayer decoder metrics:", "getMetrics()",
         "MediaPlayer_decoder_metrics=", "Video bridge resume sample:", "Video bridge listener rebind experiment:",
         "Video bridge rebind sample:", "Video bridge listener rebind result:",
-        "videoDiagnosticReinstallFrameListener", "resume_samples", "rebind_samples", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
+        "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "run_dedicated_handler_experiment", "Video bridge dedicated HandlerThread experiment:", "Video bridge dedicated HandlerThread sample:", "Video bridge dedicated HandlerThread result:", "continuous-playback-stall", "pause-resume-stall-cycle-", "resume_samples", "rebind_samples", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
     require(core,
         'VERSION = "0.30.1-egl-detach-idempotency-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
-        "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
+        "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
         "isBoundToRenderer", "entry.getValue().release()")
     require(graphics,
@@ -71,7 +71,7 @@ def main() -> None:
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
         "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
-        "frameListenerInstallAttempts", "frameListenerInstallFailures",
+        "frameListenerInstallAttempts", "frameListenerInstallFailures", "HandlerThread", "frameDedicatedHandlerInstallAttempts", "frameDedicatedHandlerInstallFailures", "frameCallbackThreadName", "quitHandlerThread",
         "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
         "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
         "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
@@ -79,7 +79,7 @@ def main() -> None:
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
     resume_failure_path = engine.split("if final_frames < paused_count + 5:", 1)[1].split(
         "if resumed_distinct_frames", 1)[0]
-    require(resume_failure_path, "videoDiagnosticReinstallFrameListener",
+    require(resume_failure_path, "videoDiagnosticReinstallFrameListener", "run_dedicated_handler_experiment",
             "Video bridge listener rebind experiment:", "Video bridge listener rebind result:")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
