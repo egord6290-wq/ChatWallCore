@@ -4394,7 +4394,7 @@ class ChatWallEngineDiagnostics(object):
                                 + "; dropped_inactive=" + str(listener_stats[3])
                                 + "; dropped_stale_generation=" + str(listener_stats[4])
                                 + "; dropped_stale_source=" + str(listener_stats[5])
-                                + "; dropped_no_handler=" + str(listener_stats[6])
+                                + "; missing_handler=" + str(listener_stats[6])
                                 + "; dispatch_attempts=" + str(listener_stats[7])
                                 + "; dispatch_failures=" + str(listener_stats[8])
                                 + "; listener_generation=" + str(listener_stats[9])
