@@ -956,6 +956,8 @@ def main() -> None:
         raise SystemExit("MP4 import must use an explicit SAF video/mp4 picker without changing image picker behavior")
     if "record.get(\"kind\") == \"video\"" not in source or "playback assignment awaits Video Bridge integration" not in source:
         raise SystemExit("MP4 import must not assign an unplayable video before Video Bridge integration")
+    if 'source_id == selected_id and source.get("kind") == "video"' not in source:
+        raise SystemExit("Selected MP4 catalog entry must survive stale unreferenced-source cleanup")
     print("PASS: persistent private image/MP4 source catalog; legacy schema-1 image records remain compatible.")
     print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
     asset_client_source = source[source.index("class EngineAssetCacheClient(object):"):source.index("class EngineNativeRendererClient(object):")]
