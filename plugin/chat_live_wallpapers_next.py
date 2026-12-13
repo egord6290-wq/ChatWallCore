@@ -18,6 +18,8 @@ from android_utils import run_on_ui_thread
 
 
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024
+MAX_VIDEO_OUTPUT_DIMENSION = 2048
 MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
 MAX_DECODE_DIMENSION = 4096
 SOURCE_PICKER_REQUEST = 0xC7A1
@@ -57,7 +59,48 @@ def media_extension_for_detected_mime(value):
         return ".png"
     if mime_type == "image/jpeg":
         return ".jpg"
-    raise ValueError("Поддерживаются только статические PNG/JPEG; detected MIME=" + (mime_type or "unknown"))
+    if mime_type == "video/mp4":
+        return ".mp4"
+    raise ValueError("Поддерживаются только PNG/JPEG и MP4; detected MIME=" + (mime_type or "unknown"))
+
+
+def is_mp4_container_header(header):
+    """Check ISO-BMFF ftyp brands; provider MIME and filename are not trusted."""
+    if header is None:
+        return False
+    if isinstance(header, str):
+        try:
+            header = header.encode("latin1")
+        except Exception:
+            return False
+    if len(header) < 12 or header[4:8] != b"ftyp":
+        return False
+    accepted = tuple(value.encode("ascii") for value in (
+        "isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "MSNV", "dash"
+    ))
+    brands = [header[8:12]]
+    for offset in range(16, min(len(header), 64), 4):
+        brands.append(header[offset:offset + 4])
+    return any(brand in accepted for brand in brands)
+
+
+def compute_video_output_size(width, height, rotation_degrees=0,
+                              max_dimension=MAX_VIDEO_OUTPUT_DIMENSION):
+    """Return aspect-preserving output dimensions after applying MP4 rotation metadata."""
+    width, height = int(width), int(height)
+    rotation = int(rotation_degrees) % 360
+    max_dimension = int(max_dimension)
+    if (width <= 0 or height <= 0 or width > 32768 or height > 32768
+            or max_dimension <= 0 or rotation not in (0, 90, 180, 270)):
+        raise ValueError("Invalid video dimensions, rotation or output limit")
+    if rotation in (90, 270):
+        width, height = height, width
+    scale = min(1.0, float(max_dimension) / float(max(width, height)))
+    output_width = max(1, int(width * scale))
+    output_height = max(1, int(height * scale))
+    if max(output_width, output_height) > max_dimension:
+        raise ValueError("Video output dimensions exceed configured limit")
+    return output_width, output_height
 
 
 def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
@@ -84,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.18-java-boxed-priority-build1"
-__build_marker__ = "20261213-consumer-java-boxed-priority-012"
+__version__ = "0.7.2-mp4-playback-build1"
+__build_marker__ = "20261213-consumer-mp4-playback-015"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -307,7 +350,8 @@ class MediaSourceCatalog(object):
     SCHEMA_VERSION = 1
     MAX_SOURCES = 128
     MAX_SOURCE_BYTES = 64 * 1024 * 1024
-    ALLOWED_MIME = ("image/png", "image/jpeg")
+    MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024
+    ALLOWED_MIME = ("image/png", "image/jpeg", "video/mp4")
     ROOT = "chat_live_wallpapers_next/sources/"
 
     def __init__(self, getter, setter, logger=None):
@@ -330,25 +374,51 @@ class MediaSourceCatalog(object):
             raise ValueError("source path is outside the private media catalog")
         mime_type = str(record.get("mime_type", "")).lower()
         if mime_type not in cls.ALLOWED_MIME:
-            raise ValueError("unsupported static image MIME type: " + mime_type)
+            raise ValueError("unsupported media MIME type: " + mime_type)
+        kind = str(record.get("kind") or ("video" if mime_type == "video/mp4" else "image")).lower()
+        if kind not in ("image", "video"):
+            raise ValueError("unsupported media source kind: " + kind)
+        if (kind == "image" and mime_type not in ("image/png", "image/jpeg")
+                or kind == "video" and mime_type != "video/mp4"):
+            raise ValueError("media kind does not match detected MIME type")
+        expected_extension = ".mp4" if kind == "video" else (".png" if mime_type == "image/png" else ".jpg")
+        if not relative_path.lower().endswith(expected_extension):
+            raise ValueError("media source extension does not match detected MIME type")
         size_bytes = int(record.get("size_bytes", 0))
         width = int(record.get("width", 0))
         height = int(record.get("height", 0))
-        if size_bytes <= 0 or size_bytes > cls.MAX_SOURCE_BYTES:
-            raise ValueError("source file size is outside the import limit")
+        size_limit = cls.MAX_VIDEO_SOURCE_BYTES if kind == "video" else cls.MAX_SOURCE_BYTES
+        if size_bytes <= 0 or size_bytes > size_limit:
+            raise ValueError("source file size is outside the media import limit")
         if width <= 0 or height <= 0 or width > 32768 or height > 32768:
-            raise ValueError("source image dimensions are invalid or excessive")
-        display_name = str(record.get("display_name", "Imported image")).replace("\\", "/").split("/")[-1][:128]
-        return {
+            raise ValueError("source media dimensions are invalid or excessive")
+        display_name = str(record.get("display_name", "Imported media")).replace("\\", "/").split("/")[-1][:128]
+        value = {
             "source_id": source_id,
             "relative_path": relative_path,
             "mime_type": mime_type,
-            "display_name": display_name or "Imported image",
+            "kind": kind,
+            "display_name": display_name or "Imported media",
             "size_bytes": size_bytes,
             "width": width,
             "height": height,
             "created_at": str(record.get("created_at", ""))[:64],
         }
+        if kind == "video":
+            duration_ms = int(record.get("duration_ms", 0))
+            rotation = int(record.get("rotation_degrees", 0)) % 360
+            if duration_ms <= 0 or duration_ms > 7 * 24 * 60 * 60 * 1000:
+                raise ValueError("video duration is invalid or excessive")
+            if rotation not in (0, 90, 180, 270):
+                raise ValueError("video rotation metadata is unsupported")
+            output_width, output_height = compute_video_output_size(width, height, rotation)
+            value.update({
+                "duration_ms": duration_ms,
+                "rotation_degrees": rotation,
+                "output_width": output_width,
+                "output_height": output_height,
+            })
+        return value
 
     def load(self):
         if self._data is not None:
@@ -725,6 +795,10 @@ class EngineRuntime(object):
         "asset_preload", "asset_get", "asset_state", "asset_failure",
         "asset_invalidate", "asset_stats", "close",
     )
+    VIDEO_METHODS = (
+        "create_video_engine", "create_video_source", "create_video_session_from_source",
+        "video_on_prepared", "video_mark_error", "video_control", "delete_video_source",
+    )
 
     def __init__(self, module, runtime_info):
         self.module = module
@@ -758,6 +832,15 @@ class EngineRuntime(object):
         if result.engine_version == "unknown" or result.native_core_version == "unknown":
             raise RuntimeContractError("Engine или Native Core не сообщил свою версию.")
         return result
+
+    def require_video_bridge(self):
+        if not self.capabilities.get("video.texture_bridge"):
+            raise RuntimeContractError("Installed Engine does not expose video.texture_bridge")
+        missing = [name for name in self.VIDEO_METHODS
+                   if not callable(getattr(self.api, name, None))]
+        if missing:
+            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+        return True
 
     def close(self):
         if self.api is None:
@@ -835,6 +918,10 @@ class EngineNativeRendererClient(object):
             raise RuntimeError("ChatWallEngine refused to create a leased renderer")
         self._surface_attached, self._texture_id, self._closed = False, 0, False
 
+    @property
+    def renderer_id(self):
+        return self._renderer_id
+
     @staticmethod
     def _await(value, label):
         if value is None:
@@ -872,6 +959,30 @@ class EngineNativeRendererClient(object):
             self._log("Typed Runtime Surface attached; renderer=%d texture=%d" % (self._renderer_id, self._texture_id))
             return self._texture_id
 
+    def _present_texture_locked(self, texture_id):
+        texture_id = int(texture_id)
+        if texture_id <= 0:
+            raise ValueError("A valid Engine texture ID is required")
+        Long, Float, Integer = jclass("java.lang.Long"), jclass("java.lang.Float"), jclass("java.lang.Integer")
+        texture_ids = self._primitive_array(Long.TYPE, [texture_id], "setLong")
+        layer_data = self._primitive_array(Float.TYPE, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0], "setFloat")
+        fit_modes = self._primitive_array(Integer.TYPE, [self.FIT_COVER], "setInt")
+        rendered = self._await(self._api.render_scene(
+            self._renderer_id, (0.0, 0.0, 0.0, 1.0), texture_ids, layer_data, fit_modes
+        ), "render_scene")
+        if not bool(rendered):
+            raise RuntimeError("ChatWallEngine atomic COVER scene render failed")
+        self._log("Typed Runtime atomic scene submitted: renderer=%d texture=%d layers=1 fit=cover" %
+                  (self._renderer_id, texture_id))
+        return True
+
+    def present_texture(self, texture_id):
+        """Submit an Engine-owned RGBA texture without uploading or taking ownership of it."""
+        with self._lock:
+            if self._closed or not self._surface_attached:
+                raise RuntimeError("Renderer is not ready to present an Engine-owned texture")
+            return self._present_texture_locked(texture_id)
+
     def present_bitmap(self, bitmap):
         with self._lock:
             if self._closed or not self._surface_attached or self._texture_id <= 0 or bitmap is None:
@@ -879,18 +990,7 @@ class EngineNativeRendererClient(object):
             uploaded = self._await(self._api.upload_bitmap(self._renderer_id, self._texture_id, bitmap), "upload_bitmap")
             if not bool(uploaded):
                 raise RuntimeError("ChatWallEngine Bitmap texture upload failed")
-            Long, Float, Integer = jclass("java.lang.Long"), jclass("java.lang.Float"), jclass("java.lang.Integer")
-            texture_ids = self._primitive_array(Long.TYPE, [self._texture_id], "setLong")
-            layer_data = self._primitive_array(Float.TYPE, [0.0, 0.0, 1.0, 1.0, 0.0, 1.0], "setFloat")
-            fit_modes = self._primitive_array(Integer.TYPE, [self.FIT_COVER], "setInt")
-            rendered = self._await(self._api.render_scene(
-                self._renderer_id, (0.0, 0.0, 0.0, 1.0), texture_ids, layer_data, fit_modes
-            ), "render_scene")
-            if not bool(rendered):
-                raise RuntimeError("ChatWallEngine atomic COVER scene render failed")
-            self._log("Typed Runtime atomic scene submitted: renderer=%d texture=%d layers=1 fit=cover" %
-                      (self._renderer_id, self._texture_id))
-            return True
+            return self._present_texture_locked(self._texture_id)
 
     def detach_surface(self):
         with self._lock:
@@ -930,7 +1030,170 @@ class EngineNativeRendererClient(object):
                     self._renderer_id = 0
 
 
+class EngineVideoSessionClient(object):
+    """Owns one lease-scoped Engine VideoEngine session and its output texture reference."""
+
+    MAX_OUTPUT_DIMENSION = MAX_VIDEO_OUTPUT_DIMENSION
+
+    def __init__(self, runtime_api, renderer_id, path, width, height,
+                 prepared, size_changed, error, frame_available, logger=None):
+        self._api = runtime_api
+        self._renderer_id = int(renderer_id)
+        self._log = logger or (lambda message: None)
+        self._video_engine_id = 0
+        self._source_id = 0
+        self.texture_id = 0
+        self._closed = False
+        self._callbacks = (prepared, size_changed, error, frame_available)
+        width, height = int(width), int(height)
+        if self._renderer_id <= 0 or not path:
+            raise ValueError("A renderer and private MP4 path are required")
+        if (width <= 0 or height <= 0 or width > self.MAX_OUTPUT_DIMENSION
+                or height > self.MAX_OUTPUT_DIMENSION):
+            raise ValueError("Video output dimensions must be within the 2048 px limit")
+        if any(callback is None for callback in self._callbacks):
+            raise ValueError("All Engine VideoEngine callbacks must be retained")
+        required = (
+            "create_video_engine", "create_video_source", "create_video_session_from_source",
+            "video_control", "delete_video_source",
+        )
+        missing = [name for name in required if not callable(getattr(self._api, name, None))]
+        if missing:
+            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+        try:
+            self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
+            if self._video_engine_id <= 0:
+                raise RuntimeError("Engine refused to create a VideoEngine for this renderer")
+            handles = self._await(
+                self._api.create_video_source(self._renderer_id, width, height),
+                "create_video_source",
+            )
+            if handles is None or len(handles) != 2:
+                raise RuntimeError("Engine returned an invalid video source handle pair")
+            self._source_id, self.texture_id = int(handles[0]), int(handles[1])
+            if self._source_id <= 0 or self.texture_id <= 0:
+                raise RuntimeError("Engine returned zero video source/output texture handles")
+            created = self._api.create_video_session_from_source(
+                self._video_engine_id, str(path), self._source_id,
+                prepared, size_changed, error, frame_available, 0.0,
+            )
+            if not bool(created):
+                raise RuntimeError("Engine VideoEngine could not prepare the MP4 source")
+            self._log("Typed Runtime video session created: renderer=%d source=%d texture=%d size=%dx%d volume=0.0" % (
+                self._renderer_id, self._source_id, self.texture_id, width, height
+            ))
+        except Exception:
+            self.close()
+            raise
+
+    @staticmethod
+    def _await(value, label):
+        if value is None:
+            raise RuntimeError("ChatWallEngine returned no result for " + label)
+        getter = getattr(value, "get", None)
+        return getter() if callable(getter) else value
+
+    @property
+    def source_id(self):
+        return self._source_id
+
+    def on_prepared(self, width, height):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        return bool(self._api.video_on_prepared(self._video_engine_id, int(width), int(height)))
+
+    def mark_error(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        self._api.video_mark_error(self._video_engine_id)
+        return True
+
+    def pause(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        self._api.video_control("pause", self._video_engine_id)
+        return True
+
+    def resume(self):
+        if self._closed or self._video_engine_id <= 0:
+            return False
+        return bool(self._api.video_control("resume", self._video_engine_id))
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        video_id, source_id = self._video_engine_id, self._source_id
+        self._video_engine_id = 0
+        self._source_id = 0
+        self.texture_id = 0
+        self._callbacks = ()
+        if video_id > 0:
+            try:
+                self._api.video_control("destroy", video_id)
+            except Exception as error:
+                self._log("VideoEngine destroy warning: " + str(error))
+        if source_id > 0:
+            try:
+                deleted = self._await(
+                    self._api.delete_video_source(self._renderer_id, source_id),
+                    "delete_video_source",
+                )
+                if deleted is False:
+                    self._log("Video source was already released by VideoEngine teardown: source=%d" % source_id)
+            except Exception as error:
+                self._log("Video source cleanup warning: " + str(error))
+
+
 _SurfaceTextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_MediaPlayerPreparedIface = jclass("android.media.MediaPlayer$OnPreparedListener")
+_MediaPlayerSizeChangedIface = jclass("android.media.MediaPlayer$OnVideoSizeChangedListener")
+_MediaPlayerErrorIface = jclass("android.media.MediaPlayer$OnErrorListener")
+_VideoFrameRunnableIface = jclass("java.lang.Runnable")
+
+
+class _ChatWallpaperVideoPreparedCallback(dynamic_proxy(_MediaPlayerPreparedIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onPrepared(self, player):
+        try:
+            self.host._on_video_prepared(
+                self.token, int(player.getVideoWidth()), int(player.getVideoHeight())
+            )
+        except Exception as error:
+            self.host.plugin.log_exception("MP4 prepared callback failed", error)
+
+
+class _ChatWallpaperVideoSizeCallback(dynamic_proxy(_MediaPlayerSizeChangedIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onVideoSizeChanged(self, player, width, height):
+        self.host._on_video_size_changed(self.token, int(width), int(height))
+
+
+class _ChatWallpaperVideoErrorCallback(dynamic_proxy(_MediaPlayerErrorIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def onError(self, player, what, extra):
+        self.host._on_video_error(self.token, int(what), int(extra))
+        return True
+
+
+class _ChatWallpaperVideoFrameCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_frame(self.token)
+
+
 _ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
 
 
@@ -983,6 +1246,11 @@ class ChatWallpaperSurfaceHost(object):
         self._visible = True
         self._lock = threading.RLock()
         self._render_lock = threading.Lock()
+        self.video_session = None
+        self.video_asset_id = None
+        self.video_token = None
+        self._video_frame_pending = False
+        self._video_present_count = 0
 
     def attach(self):
         if self.closed or self.box is not None:
@@ -1066,6 +1334,15 @@ class ChatWallpaperSurfaceHost(object):
                 return
             self._visible = bool(visible)
             box = self.box
+            video_session = self.video_session
+        if video_session is not None:
+            try:
+                if visible:
+                    video_session.resume()
+                else:
+                    video_session.pause()
+            except Exception as error:
+                self.plugin.log("Video wallpaper visibility transition failed: " + str(error))
         if box is None:
             return
 
@@ -1179,6 +1456,7 @@ class ChatWallpaperSurfaceHost(object):
                 renderer = self.renderer
                 renderer_generation = self.renderer_generation
             if renderer is not None and renderer_generation != generation:
+                self._close_video_session_locked()
                 try:
                     renderer.close()
                 except Exception as error:
@@ -1229,6 +1507,13 @@ class ChatWallpaperSurfaceHost(object):
 
     def _present_locked(self, renderer, generation, asset_generation):
         try:
+            source = self.plugin.source_catalog.get(self.asset_id) if self.plugin.source_catalog is not None else None
+            if source is None:
+                raise RuntimeError("Assigned media source disappeared from catalog")
+            if source.get("kind") == "video":
+                self._present_video_locked(renderer, source, generation, asset_generation)
+                return
+            self._close_video_session_locked()
             bitmap = self._wait_for_bitmap(generation, asset_generation)
             if bitmap is None or not self._is_current(generation, asset_generation):
                 return
@@ -1250,6 +1535,142 @@ class ChatWallpaperSurfaceHost(object):
         except Exception as error:
             self.plugin.log_exception("GPU wallpaper presentation failed", error)
 
+    def _close_video_session_locked(self):
+        with self._lock:
+            session = self.video_session
+            self.video_session = None
+            self.video_asset_id = None
+            self.video_token = None
+            self._video_frame_pending = False
+        if session is not None:
+            session.close()
+
+    def _present_video_locked(self, renderer, source, generation, asset_generation):
+        source_id = str(source.get("source_id", ""))
+        token = (int(generation), int(asset_generation), source_id)
+        if self.video_session is not None and self.video_token == token:
+            return
+        self._close_video_session_locked()
+        runtime = self.plugin.engine_runtime
+        if runtime is None:
+            raise RuntimeError("ChatWallEngine Runtime API is unavailable for MP4 playback")
+        runtime.require_video_bridge()
+        source_path = self.plugin._absolute_source_path(source["relative_path"])
+        if not os.path.isfile(source_path):
+            raise RuntimeError("Imported MP4 file is missing: " + source_id)
+        callbacks = (
+            _ChatWallpaperVideoPreparedCallback(self, token),
+            _ChatWallpaperVideoSizeCallback(self, token),
+            _ChatWallpaperVideoErrorCallback(self, token),
+            _ChatWallpaperVideoFrameCallback(self, token),
+        )
+        session = EngineVideoSessionClient(
+            runtime.api, renderer.renderer_id, source_path,
+            int(source["output_width"]), int(source["output_height"]),
+            callbacks[0], callbacks[1], callbacks[2], callbacks[3],
+            logger=self.plugin.log,
+        )
+        if not self._is_current(generation, asset_generation):
+            session.close()
+            return
+        with self._lock:
+            self.video_session = session
+            self.video_asset_id = source_id
+            self.video_token = token
+            self._video_present_count = 0
+            visible = self._visible
+        if not visible:
+            session.pause()
+        self.plugin.log("MP4 wallpaper preparation submitted: dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
+            self.dialog_id, source_id, int(source["duration_ms"]),
+            int(source["output_width"]), int(source["output_height"]), generation,
+        ))
+
+    def _video_callback_is_current(self, token):
+        if token is None or len(token) != 3:
+            return False
+        return self._is_current(token[0], token[1]) and self.asset_id == token[2]
+
+    def _on_video_prepared(self, token, width, height):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        if session is None:
+            return
+        try:
+            if not session.on_prepared(width, height):
+                raise RuntimeError("Engine VideoEngine rejected prepared MP4 callback")
+            self.plugin.log("MP4 wallpaper prepared: dialog=%d decoded=%dx%d" % (
+                self.dialog_id, width, height
+            ))
+        except Exception as error:
+            self.plugin.log_exception("MP4 prepared handoff failed", error)
+
+    def _on_video_size_changed(self, token, width, height):
+        if self._video_callback_is_current(token):
+            self.plugin.log("MP4 decoded video size changed: dialog=%d size=%dx%d" % (
+                self.dialog_id, width, height
+            ))
+
+    def _on_video_error(self, token, what, extra):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        if session is not None:
+            try:
+                session.mark_error()
+            except Exception as error:
+                self.plugin.log("MP4 VideoEngine error handoff failed: " + str(error))
+        self.plugin.log("MP4 wallpaper playback error: dialog=%d what=%d extra=%d" % (
+            self.dialog_id, what, extra
+        ))
+
+    def _on_video_frame(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            if self._video_frame_pending:
+                return
+            self._video_frame_pending = True
+        self._spawn("ChatWallpaperVideoPresent", self._present_video_frame_worker, token)
+
+    def _present_video_frame_worker(self, token):
+        with self._render_lock:
+            try:
+                if not self._video_callback_is_current(token):
+                    return
+                with self._lock:
+                    renderer = self.renderer
+                    session = self.video_session
+                if renderer is None or session is None:
+                    return
+                renderer.present_texture(session.texture_id)
+                with self._lock:
+                    self._video_present_count += 1
+                    count = self._video_present_count
+                if count == 1 or count % 120 == 0:
+                    self.plugin.log("MP4 wallpaper RGBA frame presented: dialog=%d source=%s frames=%d" % (
+                        self.dialog_id, token[2], count
+                    ))
+                box = self.box
+                if box is not None and count == 1:
+                    def reveal_video_frame():
+                        if not self._video_callback_is_current(token):
+                            return
+                        with self._lock:
+                            current_visible = self._visible
+                            current_box = self.box
+                        if current_box is box:
+                            box.setAlpha(1.0 if current_visible else 0.0)
+                    run_on_ui_thread(reveal_video_frame)
+            except Exception as error:
+                self.plugin.log_exception("MP4 wallpaper frame presentation failed", error)
+            finally:
+                with self._lock:
+                    self._video_frame_pending = False
+
     def _cleanup_worker(self, renderer_generation, surface, force):
         with self._render_lock:
             with self._lock:
@@ -1261,6 +1682,7 @@ class ChatWallpaperSurfaceHost(object):
                     self.renderer = None
                     self.renderer_generation = -1
             if should_close:
+                self._close_video_session_locked()
                 try:
                     renderer.close()
                 except Exception as error:
@@ -1328,6 +1750,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._round_layer_last_attempt = {}
         self._source_picker_callback = None
         self._pending_assignment_target = None
+        self._pending_media_kind = "image"
         self._last_picker_result_signature = None
         self._last_picker_result_time = None
         self._chat_menu_item = None
@@ -1496,10 +1919,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.log_exception("Engine Runtime API validation failed", error)
             return False
 
-    def open_media_picker(self, assignment_target=None):
-        """Open SAF picker; optionally assign the imported image to a chat/global slot."""
+    def open_media_picker(self, assignment_target=None, media_kind="image"):
+        """Open SAF picker for static images or MP4 catalog import."""
         try:
+            if media_kind not in ("image", "video"):
+                raise ValueError("Unsupported media picker kind: " + str(media_kind))
             self._pending_assignment_target = assignment_target
+            self._pending_media_kind = media_kind
             fragment = get_last_fragment()
             if fragment is None:
                 raise RuntimeError("Нет активного Telegram fragment")
@@ -1518,13 +1944,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             intent_class = jclass("android.content.Intent")
             intent = intent_class(intent_class.ACTION_OPEN_DOCUMENT)
             intent.addCategory(intent_class.CATEGORY_OPENABLE)
-            intent.setType("image/*")
+            intent.setType("image/*" if media_kind == "image" else "video/mp4")
             intent.addFlags(intent_class.FLAG_GRANT_READ_URI_PERMISSION)
             run_on_ui_thread(lambda: fragment.startActivityForResult(intent, SOURCE_PICKER_REQUEST))
-            self.log("Media picker opened: PNG/JPEG import.")
+            self.log("Media picker opened: %s import." % ("PNG/JPEG" if media_kind == "image" else "MP4"))
             return True
         except Exception as error:
             self._pending_assignment_target = None
+            self._pending_media_kind = "image"
             self.log_exception("media picker open failed", error)
             return False
 
@@ -1535,6 +1962,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 return
             if int(result_code) != -1 or data is None:
                 self._pending_assignment_target = None
+                self._pending_media_kind = "image"
                 self.log("Media import cancelled.")
                 return
             uri = data.getData()
@@ -1558,7 +1986,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._last_picker_result_time = now
                 generation = self._import_generation
                 assignment_target = self._pending_assignment_target
+                media_kind = self._pending_media_kind
                 self._pending_assignment_target = None
+                self._pending_media_kind = "image"
 
             resolver = self.ctx.getContentResolver()
             try:
@@ -1570,7 +2000,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
             worker = threading.Thread(
                 target=self._import_source_worker,
-                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target),
+                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target, media_kind),
                 name="ChatWallMediaImport",
             )
             worker.daemon = True
@@ -1587,7 +2017,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     return
                 jclass("android.widget.Toast").makeText(
                     self.ctx,
-                    "Формат не поддерживается. Выберите статическое изображение PNG или JPEG.",
+                    "Формат не поддерживается. Выберите статическое PNG/JPEG изображение или MP4 видео.",
                     1,
                 ).show()
             except Exception as error:
@@ -1595,7 +2025,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         run_on_ui_thread(show)
 
     def _import_source_worker(self, context, uri, declared_mime, source_id, display_name, generation,
-                              assignment_target=None):
+                              assignment_target=None, media_kind="image"):
         temp_path = None
         final_path = None
         input_stream = None
@@ -1634,8 +2064,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     continue
                 zero_reads = 0
                 total += count
-                if total > MAX_SOURCE_BYTES:
-                    raise ValueError("Исходный файл превышает лимит 64 MiB")
+                size_limit = MAX_VIDEO_SOURCE_BYTES if media_kind == "video" else MAX_SOURCE_BYTES
+                if total > size_limit:
+                    raise ValueError("Исходный файл превышает лимит %d MiB" % (size_limit // (1024 * 1024)))
                 buffer.flip()
                 while buffer.hasRemaining():
                     written = int(output_channel.write(buffer))
@@ -1649,19 +2080,42 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if total <= 0:
                 raise ValueError("Выбран пустой файл")
 
-            options_class = jclass("android.graphics.BitmapFactory$Options")
-            bitmap_factory = jclass("android.graphics.BitmapFactory")
-            bounds = options_class()
-            bounds.inJustDecodeBounds = True
-            bitmap_factory.decodeFile(temp_path, bounds)
-            width = int(bounds.outWidth)
-            height = int(bounds.outHeight)
-            actual_mime = normalize_media_mime(bounds.outMimeType)
-            if width <= 0 or height <= 0:
-                raise ValueError("Файл не является корректным PNG/JPEG изображением")
-            if width > 32768 or height > 32768 or width * height > 536870912:
-                raise ValueError("Размеры изображения превышают безопасные пределы")
-            extension = media_extension_for_detected_mime(actual_mime)
+            duration_ms = rotation_degrees = 0
+            if media_kind == "video":
+                with open(temp_path, "rb") as media_file:
+                    header = media_file.read(64)
+                if not is_mp4_container_header(header):
+                    raise ValueError("Файл не содержит корректную сигнатуру контейнера MP4")
+                retriever = jclass("android.media.MediaMetadataRetriever")()
+                try:
+                    retriever.setDataSource(temp_path)
+                    width = int(retriever.extractMetadata(18) or 0)
+                    height = int(retriever.extractMetadata(19) or 0)
+                    duration_ms = int(retriever.extractMetadata(9) or 0)
+                    rotation_degrees = int(retriever.extractMetadata(24) or 0) % 360
+                finally:
+                    retriever.release()
+                if width <= 0 or height <= 0 or duration_ms <= 0:
+                    raise ValueError("MP4 metadata has invalid dimensions or duration")
+                output_width, output_height = compute_video_output_size(
+                    width, height, rotation_degrees
+                )
+                actual_mime = "video/mp4"
+                extension = ".mp4"
+            else:
+                options_class = jclass("android.graphics.BitmapFactory$Options")
+                bitmap_factory = jclass("android.graphics.BitmapFactory")
+                bounds = options_class()
+                bounds.inJustDecodeBounds = True
+                bitmap_factory.decodeFile(temp_path, bounds)
+                width = int(bounds.outWidth)
+                height = int(bounds.outHeight)
+                actual_mime = normalize_media_mime(bounds.outMimeType)
+                if width <= 0 or height <= 0:
+                    raise ValueError("Файл не является корректным PNG/JPEG изображением")
+                if width > 32768 or height > 32768 or width * height > 536870912:
+                    raise ValueError("Размеры изображения превышают безопасные пределы")
+                extension = media_extension_for_detected_mime(actual_mime)
             final_path = os.path.join(root, source_id + extension)
             self.log("Media MIME verified: source=%s declared=%s detected=%s" % (
                 source_id, declared_mime or "unknown", actual_mime
@@ -1676,12 +2130,20 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 "source_id": source_id,
                 "relative_path": relative_path,
                 "mime_type": actual_mime,
+                "kind": media_kind,
                 "display_name": display_name,
                 "size_bytes": total,
                 "width": width,
                 "height": height,
                 "created_at": datetime.datetime.utcnow().isoformat(),
             }
+            if media_kind == "video":
+                record.update({
+                    "duration_ms": duration_ms,
+                    "rotation_degrees": rotation_degrees,
+                    "output_width": output_width,
+                    "output_height": output_height,
+                })
             run_on_ui_thread(
                 lambda: self._finish_source_import(record, final_path, generation, assignment_target)
             )
@@ -1697,7 +2159,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if not cancelled:
                 self.log_exception("media import worker failed", error)
                 if (isinstance(error, ValueError)
-                        and (str(error).startswith("Поддерживаются только статические PNG/JPEG;")
+                        and (str(error).startswith("Поддерживаются только PNG/JPEG и MP4;")
+                             or str(error).startswith("Файл не содержит корректную сигнатуру контейнера MP4")
                              or str(error) == "Файл не является корректным PNG/JPEG изображением")):
                     self._notify_unsupported_media_format()
         finally:
@@ -1717,6 +2180,62 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     os.remove(final_path)
             except Exception:
                 pass
+            return
+        if record.get("kind") == "video":
+            previous_assignment = None
+            previous_selected = str(self.get_setting("selected_media_source_id_v1", "") or "")
+            assignment_dialog_id = None
+            assignment_committed = False
+            try:
+                if assignment_target == "global":
+                    previous_assignment = self.assignment_store.load()["global"]
+                elif assignment_target is not None:
+                    assignment_dialog_id = _coerce_java_int(assignment_target, "assignment_target")
+                    previous_assignment = self.assignment_store.get_chat_override(assignment_dialog_id)
+                self.source_catalog.add(record)
+                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+                if assignment_target == "global":
+                    assignment_committed = True
+                    self.set_global_assignment(record["source_id"])
+                    self.log("Imported MP4 assigned globally: source=%s" % record["source_id"])
+                elif assignment_target is not None:
+                    assignment_committed = True
+                    self.set_chat_assignment(assignment_dialog_id, record["source_id"])
+                    self.log("Imported MP4 assigned to chat: dialog=%d source=%s" % (
+                        assignment_dialog_id, record["source_id"]
+                    ))
+                self._cleanup_unreferenced_media_sources()
+                self.log("MP4 source imported: id=%s name=%s size=%d duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
+                    record["source_id"], record["display_name"], record["size_bytes"],
+                    record["duration_ms"], record["width"], record["height"],
+                    record["output_width"], record["output_height"], record["rotation_degrees"],
+                ))
+            except Exception as error:
+                if assignment_committed:
+                    try:
+                        if assignment_target == "global":
+                            self.assignment_store.set_global(previous_assignment)
+                        elif assignment_dialog_id is not None:
+                            if previous_assignment is None:
+                                self.assignment_store.clear_chat(assignment_dialog_id)
+                            else:
+                                self.assignment_store.set_chat(assignment_dialog_id, previous_assignment)
+                    except Exception as rollback_error:
+                        self.log_exception("MP4 assignment rollback failed", rollback_error)
+                try:
+                    self.source_catalog.remove(record["source_id"])
+                except Exception:
+                    pass
+                try:
+                    self.set_setting("selected_media_source_id_v1", previous_selected)
+                except Exception:
+                    pass
+                try:
+                    if os.path.exists(final_path):
+                        os.remove(final_path)
+                except Exception:
+                    pass
+                self.log_exception("MP4 media catalog commit failed", error)
             return
         previous_assignment = None
         assignment_dialog_id = None
@@ -1836,8 +2355,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         """Remove replaced imports only after no global/chat slot references them."""
         if self.source_catalog is None or self.assignment_store is None:
             return
+        selected_id = str(self.get_setting("selected_media_source_id_v1", "") or "")
         for source in self.source_catalog.list_sources():
             source_id = source["source_id"]
+            if (source_id == selected_id and source.get("kind") == "video"):
+                continue
             if not self.assignment_store.is_referenced(source_id):
                 self._remove_media_source(source_id)
 
@@ -2515,6 +3037,19 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self.asset_client.remove(dialog_id)
             self._release_chat_surface(dialog_id)
             return
+        if source.get("kind") == "video":
+            self.asset_client.remove(dialog_id)
+            self.log("MP4 wallpaper assignment active: dialog=%d source=%s" % (
+                dialog_id, str(asset_id)
+            ))
+            fragment = fragment or self._active_fragment_for_dialog(dialog_id)
+            if fragment is not None:
+                self._ensure_chat_surface(fragment, dialog_id, asset_id)
+            else:
+                host = self._surface_hosts.get(dialog_id)
+                if host is not None:
+                    host.set_asset(asset_id)
+            return
         try:
             source_path = self._absolute_source_path(source["relative_path"])
         except Exception as error:
@@ -2779,6 +3314,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
         items = []
         items.append(("📁 Выбрать обои для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
+        items.append(("🎞️ Выбрать MP4 для этого чата", lambda d=dialog_id: self.open_media_picker(d, "video")))
         if override is not None:
             items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
         if override != ChatAssignmentStore.OFF:
@@ -2858,6 +3394,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 if action == "import_picker":
                     self.open_media_picker("global")
                     return
+                elif action == "import_video_picker":
+                    self.open_media_picker("global", "video")
+                    return
                 elif action == "refresh_last_chat":
                     self._refresh_active_asset()
                     return
@@ -2899,6 +3438,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 text="Выбрать общие обои",
                 subtext="Выбор PNG/JPEG сразу применит файл и заменит предыдущие общие обои.",
                 on_click=self._make_source_action_handler("import_picker"),
+            ),
+            Text(
+                text="Выбрать общие MP4-обои",
+                subtext="Импорт, проверка и назначение видео всем чатам через Engine Video Texture Bridge.",
+                on_click=self._make_source_action_handler("import_video_picker"),
             ),
             Text(
                 text="Сбросить общие обои",
@@ -2955,8 +3499,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Text("Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Текущий этап: импорт PNG/JPEG и CPU-подготовка через Engine Asset Cache.",
-                subtext="GPU upload и показ обоев ещё не реализованы; настройки эффектов появятся после подключения соответствующего пути Engine.",
+                text="Текущий этап: PNG/JPEG и Engine-backed MP4.",
+                subtext="MP4 декодируется Engine Video Texture Bridge; размер выходной текстуры ограничен 2048 px.",
             ),
         ]
 

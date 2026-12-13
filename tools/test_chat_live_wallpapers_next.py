@@ -7,17 +7,31 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.6.18-java-boxed-priority-build1"',
-    '__build_marker__ = "20261213-consumer-java-boxed-priority-012"',
+    '__version__ = "0.7.2-mp4-playback-build1"',
+    '__build_marker__ = "20261213-consumer-mp4-playback-015"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
+    "class EngineVideoSessionClient(object):",
+    "class _ChatWallpaperVideoPreparedCallback",
+    "class _ChatWallpaperVideoSizeCallback",
+    "class _ChatWallpaperVideoErrorCallback",
+    "class _ChatWallpaperVideoFrameCallback",
+    "def _present_video_locked",
+    "def _present_video_frame_worker",
+    "def require_video_bridge(self):",
+    "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
     "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
     "def normalize_media_mime",
     "def media_extension_for_detected_mime",
+    "def is_mp4_container_header",
+    "def compute_video_output_size",
+    "MAX_VIDEO_SOURCE_BYTES = 256 * 1024 * 1024",
+    "MediaMetadataRetriever",
+    "extractMetadata(24)",
     "def _find_background_anchor",
     "class MediaSourceCatalog(object):",
     "def compute_bitmap_sample_size",
@@ -230,8 +244,12 @@ def load_media_source_catalog(source):
         item for item in tree.body
         if isinstance(item, ast.ClassDef) and item.name == "MediaSourceCatalog"
     )
-    module = ast.Module(body=[node], type_ignores=[])
-    namespace = {"json": __import__("json")}
+    helper = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "compute_video_output_size"
+    )
+    module = ast.Module(body=[helper, node], type_ignores=[])
+    namespace = {"json": __import__("json"), "MAX_VIDEO_OUTPUT_DIMENSION": 2048}
     exec(compile(ast.fix_missing_locations(module), "<MediaSourceCatalog>", "exec"), namespace)
     return namespace["MediaSourceCatalog"]
 
@@ -258,7 +276,25 @@ def test_media_source_catalog(catalog_class) -> None:
     added = catalog.add(record)
     assert added["source_id"] == source_id
     assert catalog.get(source_id)["width"] == 1920
-    assert catalog.snapshot()["source_count"] == 1
+    assert catalog.get(source_id)["kind"] == "image"  # legacy schema-1 records remain valid
+    video_id = "c" * 32
+    video = {
+        "source_id": video_id,
+        "relative_path": "chat_live_wallpapers_next/sources/" + video_id + ".mp4",
+        "mime_type": "video/mp4",
+        "kind": "video",
+        "display_name": "clip.mp4",
+        "size_bytes": 4 * 1024 * 1024,
+        "width": 3840,
+        "height": 2160,
+        "duration_ms": 12500,
+        "rotation_degrees": 90,
+        "created_at": "2026-12-13T00:00:00",
+    }
+    added_video = catalog.add(video)
+    assert added_video["kind"] == "video"
+    assert (added_video["output_width"], added_video["output_height"]) == (1152, 2048)
+    assert catalog.snapshot()["source_count"] == 2
 
     restored = catalog_class(
         lambda: persisted["value"],
@@ -266,6 +302,8 @@ def test_media_source_catalog(catalog_class) -> None:
         logger=events.append,
     )
     assert restored.list_sources()[0]["display_name"] == "wallpaper.png"
+    assert restored.get(video_id)["duration_ms"] == 12500
+    assert restored.remove(video_id)["mime_type"] == "video/mp4"
     assert restored.remove(source_id)["mime_type"] == "image/png"
     assert restored.get(source_id) is None
     assert restored.snapshot()["source_count"] == 0
@@ -283,6 +321,20 @@ def test_media_source_catalog(catalog_class) -> None:
     try:
         catalog_class._validate(invalid)
         raise AssertionError("animated/unsupported MIME must be rejected in static import stage")
+    except ValueError:
+        pass
+    invalid = dict(video)
+    invalid["duration_ms"] = 0
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("zero-duration MP4 must be rejected")
+    except ValueError:
+        pass
+    invalid = dict(video)
+    invalid["relative_path"] = "chat_live_wallpapers_next/sources/" + video_id + ".mov"
+    try:
+        catalog_class._validate(invalid)
+        raise AssertionError("MP4 catalog record must use .mp4 extension")
     except ValueError:
         pass
     invalid = dict(record)
@@ -469,7 +521,7 @@ def test_settings_action_callbacks(plugin_node) -> None:
             raise SystemExit("Wallpaper settings section is missing: " + section)
     if "Медиатека" in rendered or "selected_media_source_id_v1" in rendered:
         raise SystemExit("Settings must not expose a media library or a separate source selector")
-    if actions != {"import_picker", "clear_global"}:
+    if actions != {"import_picker", "import_video_picker", "clear_global"}:
         raise SystemExit("Only direct global picker and global reset actions are allowed: " + repr(sorted(actions)))
     if rendered.count("import_picker") != 1:
         raise SystemExit("Global wallpaper selection must be a single direct picker button")
@@ -561,13 +613,16 @@ def test_native_presentation_client(client_class) -> None:
     client = client_class(api, events.append)
     surface, bitmap = object(), object()
     assert client.attach_surface(surface) == 29 and client.present_bitmap(bitmap) is True
+    assert client.present_texture(44) is True
     assert client.detach_surface() is True
     client.close()
     names = [name for name, _ in calls]
     assert names == ["create_renderer", "attach_surface", "create_texture", "upload_bitmap",
-                     "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
-    scene = next(args for name, args in calls if name == "render_scene")
+                     "render_scene", "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
+    scenes = [args for name, args in calls if name == "render_scene"]
+    scene, video_scene = scenes
     assert scene[0] == 17 and list(scene[2]) == [29]
+    assert video_scene[0] == 17 and list(video_scene[2]) == [44]
     assert list(scene[3]) == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0] and list(scene[4]) == [2]
     assert next(args for name, args in calls if name == "upload_bitmap")[-1] is bitmap
     assert any("atomic scene submitted" in event for event in events)
@@ -584,6 +639,134 @@ def test_native_presentation_client(client_class) -> None:
         assert "upload failed" in str(error)
     assert "render_scene" not in failed_calls
     failed.close()
+
+
+
+
+
+
+
+
+def load_engine_runtime(source):
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineRuntime")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineRuntime>", "exec"), namespace)
+    return namespace["EngineRuntime"]
+
+
+def test_engine_video_capability(runtime_class):
+    class Api:
+        def create_video_engine(self): pass
+        def create_video_source(self): pass
+        def create_video_session_from_source(self): pass
+        def video_on_prepared(self): pass
+        def video_mark_error(self): pass
+        def video_control(self): pass
+        def delete_video_source(self): pass
+    runtime = runtime_class.__new__(runtime_class)
+    runtime.capabilities = {"video.texture_bridge": True}
+    runtime.api = Api()
+    assert runtime.require_video_bridge() is True
+    runtime.capabilities = {"video.texture_bridge": False}
+    try:
+        runtime.require_video_bridge()
+        raise AssertionError("missing Engine video capability must be rejected")
+    except RuntimeError as error:
+        assert "video.texture_bridge" in str(error)
+    runtime.capabilities = {"video.texture_bridge": True}
+    runtime.api = object()
+    try:
+        runtime.require_video_bridge()
+        raise AssertionError("incomplete typed video facade must be rejected")
+    except RuntimeError as error:
+        assert "Typed Engine Video Texture Bridge is incomplete" in str(error)
+
+
+def load_video_session_client(source):
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineVideoSessionClient")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"MAX_VIDEO_OUTPUT_DIMENSION": 2048, "RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineVideoSessionClient>", "exec"), namespace)
+    return namespace["EngineVideoSessionClient"]
+
+
+def test_video_session_client(client_class):
+    calls = []
+    class Future:
+        def __init__(self, value): self.value = value
+        def get(self): calls.append(("future_get", ())); return self.value
+    class Api:
+        def create_video_engine(self, renderer): calls.append(("create_video_engine", (renderer,))); return 7
+        def create_video_source(self, renderer, width, height):
+            calls.append(("create_video_source", (renderer, width, height)))
+            return Future([71, 81])
+        def create_video_session_from_source(self, *args):
+            calls.append(("create_video_session_from_source", args)); return True
+        def video_control(self, action, video_id):
+            calls.append(("video_control", (action, video_id))); return True
+        def video_on_prepared(self, video_id, width, height):
+            calls.append(("video_on_prepared", (video_id, width, height))); return True
+        def video_mark_error(self, video_id):
+            calls.append(("video_mark_error", (video_id,))); return True
+        def delete_video_source(self, renderer, source_id):
+            calls.append(("delete_video_source", (renderer, source_id))); return Future(True)
+    api, events = Api(), []
+    callbacks = (object(), object(), object(), object())
+    client = client_class(api, 17, "/private/clip.mp4", 2048, 1152, *callbacks, logger=events.append)
+    assert client.source_id == 71 and client.texture_id == 81
+    session_args = next(args for name, args in calls if name == "create_video_session_from_source")
+    assert session_args[:3] == (7, "/private/clip.mp4", 71)
+    assert session_args[3:7] == callbacks and session_args[7] == 0.0
+    assert client.on_prepared(1920, 1080) and client.mark_error()
+    assert client.pause() and client.resume()
+    client.close()
+    assert client.texture_id == 0 and client.source_id == 0
+    assert [args[0] for name, args in calls if name == "video_control"] == ["pause", "resume", "destroy"]
+    assert ("delete_video_source", (17, 71)) in calls
+    assert ("video_on_prepared", (7, 1920, 1080)) in calls
+    assert ("video_mark_error", (7,)) in calls
+    assert any("volume=0.0" in event for event in events)
+
+    class FailedApi(Api):
+        def create_video_session_from_source(self, *args):
+            calls.append(("create_video_session_from_source", args)); return False
+    try:
+        client_class(FailedApi(), 17, "/private/bad.mp4", 1280, 720, *callbacks)
+        raise AssertionError("Engine refusal must fail VideoSession construction")
+    except RuntimeError as error:
+        assert "could not prepare" in str(error)
+
+
+def load_media_video_helpers(source):
+    tree = ast.parse(source)
+    names = {"is_mp4_container_header", "compute_video_output_size"}
+    nodes = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
+    if {node.name for node in nodes} != names:
+        raise AssertionError("MP4 validation/size helpers are incomplete")
+    module = ast.Module(body=nodes, type_ignores=[])
+    namespace = {"MAX_VIDEO_OUTPUT_DIMENSION": 2048}
+    exec(compile(ast.fix_missing_locations(module), "<media-video-helpers>", "exec"), namespace)
+    return namespace["is_mp4_container_header"], namespace["compute_video_output_size"]
+
+
+def test_media_video_helpers(is_mp4_header, output_size):
+    header = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41"
+    assert is_mp4_header(header)
+    assert is_mp4_header(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00")
+    assert not is_mp4_header(b"\x00\x00\x00\x18moovisom")
+    assert not is_mp4_header(b"short")
+    assert output_size(3840, 2160, 0) == (2048, 1152)
+    assert output_size(3840, 2160, 90) == (1152, 2048)
+    assert output_size(1280, 720, 0) == (1280, 720)
+    for args in ((0, 720, 0), (1920, 1080, 45), (1920, 1080, 0, 0)):
+        try:
+            output_size(*args)
+            raise AssertionError("invalid MP4 output geometry must be rejected")
+        except ValueError:
+            pass
 
 
 def load_media_mime_helpers(source):
@@ -614,6 +797,47 @@ def test_media_mime_helpers(normalize, extension_for):
             raise AssertionError("unsupported decoded image content must be rejected")
         except ValueError:
             pass
+
+
+
+
+
+def test_video_surface_host_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    host = classes.get("ChatWallpaperSurfaceHost")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if host is None or plugin is None:
+        raise AssertionError("Video wallpaper host/plugin is missing")
+    methods = {node.name: node for node in host.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_present_video_locked", "_close_video_session_locked", "_on_video_prepared",
+        "_on_video_error", "_on_video_frame", "_present_video_frame_worker",
+        "_cleanup_worker", "_video_callback_is_current",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Video host lifecycle methods are incomplete: " + repr(sorted(required - set(methods))))
+    present = ast.get_source_segment(source, methods["_present_video_locked"]) or ""
+    frame = ast.get_source_segment(source, methods["_present_video_frame_worker"]) or ""
+    cleanup = ast.get_source_segment(source, methods["_cleanup_worker"]) or ""
+    dispatch = ast.get_source_segment(source, methods["_present_locked"]) or ""
+    for token in ("runtime.require_video_bridge()", "EngineVideoSessionClient", "output_width", "output_height", "_is_current"):
+        if token not in present:
+            raise AssertionError("MP4 session creation is missing: " + token)
+    for token in ("renderer.present_texture(session.texture_id)", "_video_callback_is_current", "run_on_ui_thread"):
+        if token not in frame:
+            raise AssertionError("Video output texture must be atomically presented and UI reveal posted: " + token)
+    if 'source.get("kind") == "video"' not in dispatch or "_present_video_locked" not in dispatch:
+        raise AssertionError("Video assignments must route to the Engine Video Texture Bridge")
+    if cleanup.find("_close_video_session_locked()") < 0 or cleanup.find("renderer.close()") < 0:
+        raise AssertionError("VideoEngine session must be released before its renderer")
+    if cleanup.find("_close_video_session_locked()") > cleanup.find("renderer.close()"):
+        raise AssertionError("VideoEngine session cleanup must precede renderer teardown")
+    plugin_methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    activate = ast.get_source_segment(source, plugin_methods["_activate_chat_asset"]) or ""
+    if 'source.get("kind") == "video"' not in activate or "_ensure_chat_surface" not in activate:
+        raise AssertionError("Per-chat/global MP4 assignments must reach the chat Surface host")
+    print("PASS: MP4 assignments use Engine-owned VideoEngine output textures and generation-safe host teardown.")
 
 
 def test_surface_host_contract(source):
@@ -681,11 +905,11 @@ def test_surface_host_contract(source):
     notifier_source = ast.get_source_segment(source, notifier) or ""
     if ("run_on_ui_thread(show)" not in notifier_source
             or "android.widget.Toast" not in notifier_source
-            or "PNG или JPEG" not in notifier_source):
+            or "MP4 видео" not in notifier_source):
         raise AssertionError("Unsupported media format must show a user-facing Toast on the UI thread")
     if "_notify_unsupported_media_format()" not in worker_source:
         raise AssertionError("Unsupported decoded media format must trigger the user notification")
-    if "Поддерживаются только статические PNG/JPEG;" not in worker_source:
+    if "Поддерживаются только PNG/JPEG и MP4;" not in worker_source:
         raise AssertionError("Unsupported decoded media formats must be classified before notification")
     if any(token in source for token in ("android.opengl", "EGL14", "GLES20", "nativeGraphicsLoadFromPath")):
         raise AssertionError("Consumer must not own EGL/GLES or load native Engine libraries")
@@ -860,15 +1084,23 @@ def main() -> None:
 
     normalize_mime, extension_for_mime = load_media_mime_helpers(source)
     test_media_mime_helpers(normalize_mime, extension_for_mime)
-    print("PASS: SAF provider MIME is advisory; detected PNG/JPEG content controls validation and extension.")
+    is_mp4_header, output_size = load_media_video_helpers(source)
+    test_media_video_helpers(is_mp4_header, output_size)
+    print("PASS: MP4 ISO-BMFF header validation and rotation-aware 2048px output sizing.")
+    print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
+    test_video_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
     print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
     test_round_video_hierarchy_diagnostics_contract(source)
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
+    test_video_session_client(load_video_session_client(source))
+    test_engine_video_capability(load_engine_runtime(source))
     print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
+    print("PASS: Engine VideoEngine lease ownership, async source creation, muted session setup and cleanup adapter.")
+    print("PASS: MP4 playback is gated by the typed Runtime video.texture_bridge capability.")
     test_java_int_coercer(load_java_int_coercer(source))
     print("PASS: Java boxed Long values normalize safely at the Consumer import/assignment boundary.")
     test_registry(load_registry(source))
@@ -877,7 +1109,17 @@ def main() -> None:
     test_assignment_store(load_assignment_store(source))
     test_media_source_catalog(load_media_source_catalog(source))
     test_sample_size(load_sample_size(source))
-    print("PASS: persistent private PNG/JPEG source catalog, validation, capacity and safe paths.")
+    if ("open_media_picker(\"global\", \"video\")" not in source
+            or 'open_media_picker(d, "video")' not in source
+            or "intent.setType(\"image/*\" if media_kind == \"image\" else \"video/mp4\")" not in source):
+        raise SystemExit("MP4 import must support explicit global/per-chat SAF assignment without changing image picker behavior")
+    if ("Imported MP4 assigned globally" not in source
+            or "Imported MP4 assigned to chat" not in source
+            or "runtime.require_video_bridge()" not in source):
+        raise SystemExit("MP4 assignment and Engine Video Texture Bridge activation must be connected")
+    if 'source_id == selected_id and source.get("kind") == "video"' not in source:
+        raise SystemExit("Selected MP4 catalog entry must survive stale unreferenced-source cleanup")
+    print("PASS: persistent private image/MP4 source catalog; legacy schema-1 image records remain compatible.")
     print("PASS: bounded Bitmap sample sizing respects 4096px and 16 MiB decode limits.")
     asset_client_source = source[source.index("class EngineAssetCacheClient(object):"):source.index("class EngineNativeRendererClient(object):")]
     if "_Integer" in asset_client_source or "integer_type" in asset_client_source:
