@@ -1,0 +1,54 @@
+name: Build Chat Live Wallpapers Consumer
+# Artifact source marker: 20261213-round-video-layer-order-fix-002
+
+on:
+  push:
+    branches: [ plugin/chat-live-wallpapers-next-v1 ]
+    paths:
+      - 'plugin/chat_live_wallpapers_next.py'
+      - 'tools/test_chat_live_wallpapers_next.py'
+      - 'tools/package_chat_live_wallpapers_next.py'
+      - '.github/workflows/build-chat-live-wallpapers-next.yml'
+  pull_request:
+    branches: [ engine/forced-gles2-diagnostic-v1 ]
+    paths:
+      - 'plugin/chat_live_wallpapers_next.py'
+      - 'tools/test_chat_live_wallpapers_next.py'
+      - 'tools/package_chat_live_wallpapers_next.py'
+      - '.github/workflows/build-chat-live-wallpapers-next.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Consumer foundation
+        run: |
+          set -euo pipefail
+          python3 tools/test_chat_live_wallpapers_next.py --source plugin/chat_live_wallpapers_next.py
+      - name: Package standalone Consumer
+        run: |
+          set -euo pipefail
+          mkdir -p build/plugin
+          python3 tools/package_chat_live_wallpapers_next.py \
+            --source plugin/chat_live_wallpapers_next.py \
+            --output build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002
+          path: |
+            build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin
+            build/plugin/ChatLiveWallpapersNext-0.6.15-round-video-layer-order-fix-build2-20261213-round-video-layer-order-fix-002.plugin.sha256
+          if-no-files-found: error
+          retention-days: 30

@@ -1,0 +1,3046 @@
+# -*- coding: utf-8 -*-
+"""New Chat Live Wallpapers Consumer; graphics and media engines stay in ChatWallEngine."""
+import datetime
+import json
+import os
+import sys
+import uuid
+import threading
+import time
+import traceback
+
+from java import jclass, jarray, jint, dynamic_proxy
+from base_plugin import BasePlugin, MethodHook
+from client_utils import get_last_fragment
+from org.telegram.messenger import ApplicationLoader
+from ui.settings import Divider, Header, Text
+from android_utils import run_on_ui_thread
+
+
+MAX_SOURCE_BYTES = 64 * 1024 * 1024
+MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
+MAX_DECODE_DIMENSION = 4096
+SOURCE_PICKER_REQUEST = 0xC7A1
+
+
+def is_duplicate_picker_result(signature, now, previous_signature, previous_time, window_seconds=2.0):
+    """Return True only for the same SAF result repeated inside the short callback window."""
+    if signature != previous_signature or previous_time is None:
+        return False
+    elapsed = float(now) - float(previous_time)
+    return 0.0 <= elapsed <= float(window_seconds)
+
+
+def normalize_media_mime(value):
+    """Normalize provider/decoder MIME strings without trusting them as file identity."""
+    value = str(value or "").split(";", 1)[0].strip().lower()
+    return "image/jpeg" if value == "image/jpg" else value
+
+
+def media_extension_for_detected_mime(value):
+    """Choose a private source extension only from the decoder-confirmed format."""
+    mime_type = normalize_media_mime(value)
+    if mime_type == "image/png":
+        return ".png"
+    if mime_type == "image/jpeg":
+        return ".jpg"
+    raise ValueError("Поддерживаются только статические PNG/JPEG; detected MIME=" + (mime_type or "unknown"))
+
+
+def compute_bitmap_sample_size(width, height, max_dimension=MAX_DECODE_DIMENSION,
+                               max_bytes=MAX_DECODED_BITMAP_BYTES):
+    width = int(width)
+    height = int(height)
+    max_dimension = int(max_dimension)
+    max_bytes = int(max_bytes)
+    if width <= 0 or height <= 0 or max_dimension <= 0 or max_bytes < 4:
+        raise ValueError("Invalid image bounds or decode budget")
+    sample = 1
+    while True:
+        decoded_width = (width + sample - 1) // sample
+        decoded_height = (height + sample - 1) // sample
+        if (decoded_width <= max_dimension and decoded_height <= max_dimension
+                and decoded_width * decoded_height * 4 <= max_bytes):
+            return sample
+        sample *= 2
+        if sample > (1 << 30):
+            raise ValueError("Image dimensions exceed supported decode bounds")
+
+
+__id__ = "chat_live_wallpapers_next"
+__name__ = "Chat Live Wallpapers"
+__description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
+__author__ = "@DeathSpank17"
+__version__ = "0.6.15-round-video-layer-order-fix-build2"
+__build_marker__ = "20261213-round-video-layer-order-fix-002"
+__min_version__ = "13.2.2"
+__category__ = "libraries"
+__icon__ = "ChatWallCorePlugins/1"
+
+
+class RuntimeContractError(RuntimeError):
+    """Raised when the installed Engine does not satisfy Runtime API v1."""
+
+
+class DiagnosticLogBuffer(object):
+    """Thread-safe bounded in-memory diagnostics with full and compact exports."""
+
+    def __init__(self, limit=500):
+        self.limit = max(1, int(limit))
+        self._entries = []
+        self._lock = threading.RLock()
+
+    def append(self, message):
+        timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        line = "[" + timestamp + "] " + str(message)
+        with self._lock:
+            self._entries.append(line)
+            if len(self._entries) > self.limit:
+                del self._entries[:len(self._entries) - self.limit]
+        return line
+
+    def snapshot(self):
+        with self._lock:
+            return list(self._entries)
+
+    def clear(self):
+        with self._lock:
+            self._entries[:] = []
+
+    def compact(self, max_chars=14000):
+        lines = self.snapshot()
+        if not lines:
+            return "Логи пока пусты."
+        selected = []
+        for line in lines:
+            if len(line) > 700:
+                line = line[:697] + "..."
+            selected.append(line)
+        result = "\n".join(selected)
+        if len(result) > max_chars:
+            omitted = len(result) - max_chars
+            result = "[Начало журнала сокращено примерно на %d символов]\n" % omitted + result[-max_chars:]
+        return result
+
+
+class ChatSessionRegistry(object):
+    """Small, graphics-free state model for active Telegram chat fragments."""
+
+    def __init__(self):
+        self.fragments = {}
+        self.active_fragment = None
+        self.active_dialog = None
+        self.last_dialog = None
+        self.generation = 0
+
+    def on_create(self, fragment_key, dialog_id):
+        self.fragments[int(fragment_key)] = int(dialog_id)
+
+    def on_resume(self, fragment_key, dialog_id):
+        fragment_key, dialog_id = int(fragment_key), int(dialog_id)
+        self.fragments[fragment_key] = dialog_id
+        if self.active_fragment != fragment_key or self.active_dialog != dialog_id:
+            self.generation += 1
+        self.active_fragment = fragment_key
+        self.active_dialog = dialog_id
+        self.last_dialog = dialog_id
+        return self.snapshot()
+
+    def on_pause(self, fragment_key):
+        fragment_key = int(fragment_key)
+        if self.active_fragment == fragment_key:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+        return self.snapshot()
+
+    def on_destroy(self, fragment_key):
+        fragment_key = int(fragment_key)
+        self.fragments.pop(fragment_key, None)
+        if self.active_fragment == fragment_key:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+        return self.snapshot()
+
+    def clear(self):
+        self.fragments.clear()
+        if self.active_fragment is not None:
+            self.active_fragment = None
+            self.active_dialog = None
+            self.generation += 1
+        self.last_dialog = None
+
+    def snapshot(self):
+        return {
+            "active_fragment": self.active_fragment,
+            "active_dialog": self.active_dialog,
+            "last_dialog": self.last_dialog,
+            "generation": self.generation,
+            "known_fragments": len(self.fragments),
+        }
+
+
+class ChatAssignmentStore(object):
+    """Versioned global/per-dialog assignment persistence using BasePlugin settings."""
+    SCHEMA_VERSION = 1
+    OFF = "__off__"
+
+    def __init__(self, getter, setter, logger=None):
+        self._get = getter
+        self._set = setter
+        self._log = logger or (lambda message: None)
+        self._data = None
+
+    @staticmethod
+    def _dialog_key(dialog_id):
+        value = int(dialog_id)
+        if value == 0:
+            raise ValueError("dialog_id=0 is not a valid chat identity")
+        return str(value)
+
+    @classmethod
+    def _asset_key(cls, asset_id, allow_off=False):
+        if allow_off and asset_id == cls.OFF:
+            return cls.OFF
+        if asset_id is None:
+            return None
+        value = str(asset_id).strip()
+        if not value or len(value) > 512 or value == cls.OFF:
+            raise ValueError("asset_id must be a non-empty stable key of at most 512 characters")
+        return value
+
+    def load(self):
+        if self._data is not None:
+            return self._data
+        data = {"schema_version": self.SCHEMA_VERSION, "global": None, "chats": {}}
+        try:
+            raw = self._get() or ""
+            if raw:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ValueError("assignment root is not an object")
+                version = int(parsed.get("schema_version", 0))
+                if version != self.SCHEMA_VERSION:
+                    raise ValueError("unsupported assignment schema version: %s" % version)
+                global_key = self._asset_key(parsed.get("global"))
+                chats = parsed.get("chats", {})
+                if not isinstance(chats, dict):
+                    raise ValueError("assignment chats is not an object")
+                valid_chats = {}
+                for key, value in chats.items():
+                    try:
+                        dialog_key = self._dialog_key(key)
+                        asset_key = self._asset_key(value, allow_off=True)
+                        if asset_key is not None:
+                            valid_chats[dialog_key] = asset_key
+                    except Exception as error:
+                        self._log("AssignmentStore: skipped invalid chat entry %s: %s" % (key, error))
+                data = {"schema_version": self.SCHEMA_VERSION, "global": global_key, "chats": valid_chats}
+        except Exception as error:
+            self._log("AssignmentStore: stored data could not be loaded; using empty defaults: %s" % error)
+        self._data = data
+        return self._data
+
+    def _save(self):
+        data = self.load()
+        raw = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        self._set(raw)
+
+    def set_global(self, asset_id):
+        self.load()["global"] = self._asset_key(asset_id)
+        self._save()
+
+    def set_chat(self, dialog_id, asset_id):
+        key = self._dialog_key(dialog_id)
+        value = self._asset_key(asset_id, allow_off=True)
+        if value is None:
+            raise ValueError("Use clear_chat() to remove a chat override")
+        self.load()["chats"][key] = value
+        self._save()
+
+    def clear_chat(self, dialog_id):
+        self.load()["chats"].pop(self._dialog_key(dialog_id), None)
+        self._save()
+
+    def get_chat_override(self, dialog_id):
+        return self.load()["chats"].get(self._dialog_key(dialog_id))
+
+    def resolve(self, dialog_id):
+        own = self.get_chat_override(dialog_id)
+        if own == self.OFF:
+            return None
+        return own if own is not None else self.load()["global"]
+
+    def is_referenced(self, asset_id):
+        value = self._asset_key(asset_id)
+        if value is None:
+            return False
+        data = self.load()
+        return data["global"] == value or value in data["chats"].values()
+
+    def snapshot(self):
+        data = self.load()
+        return {
+            "schema_version": data["schema_version"],
+            "has_global": data["global"] is not None,
+            "chat_overrides": len(data["chats"]),
+            "global": data["global"],
+        }
+
+
+class MediaSourceCatalog(object):
+    """Persistent catalog of app-private imported static PNG/JPEG sources."""
+    SCHEMA_VERSION = 1
+    MAX_SOURCES = 128
+    MAX_SOURCE_BYTES = 64 * 1024 * 1024
+    ALLOWED_MIME = ("image/png", "image/jpeg")
+    ROOT = "chat_live_wallpapers_next/sources/"
+
+    def __init__(self, getter, setter, logger=None):
+        self._get = getter
+        self._set = setter
+        self._log = logger or (lambda message: None)
+        self._data = None
+
+    @classmethod
+    def _validate(cls, record):
+        if not isinstance(record, dict):
+            raise ValueError("source record is not an object")
+        source_id = str(record.get("source_id", "")).strip().lower()
+        if len(source_id) != 32 or any(ch not in "0123456789abcdef" for ch in source_id):
+            raise ValueError("source_id must be a 32-character hexadecimal ID")
+        relative_path = str(record.get("relative_path", "")).replace("\\", "/")
+        parts = relative_path.split("/")
+        if (not relative_path.startswith(cls.ROOT) or ".." in parts
+                or len(parts) != 3 or not parts[-1].startswith(source_id + ".")):
+            raise ValueError("source path is outside the private media catalog")
+        mime_type = str(record.get("mime_type", "")).lower()
+        if mime_type not in cls.ALLOWED_MIME:
+            raise ValueError("unsupported static image MIME type: " + mime_type)
+        size_bytes = int(record.get("size_bytes", 0))
+        width = int(record.get("width", 0))
+        height = int(record.get("height", 0))
+        if size_bytes <= 0 or size_bytes > cls.MAX_SOURCE_BYTES:
+            raise ValueError("source file size is outside the import limit")
+        if width <= 0 or height <= 0 or width > 32768 or height > 32768:
+            raise ValueError("source image dimensions are invalid or excessive")
+        display_name = str(record.get("display_name", "Imported image")).replace("\\", "/").split("/")[-1][:128]
+        return {
+            "source_id": source_id,
+            "relative_path": relative_path,
+            "mime_type": mime_type,
+            "display_name": display_name or "Imported image",
+            "size_bytes": size_bytes,
+            "width": width,
+            "height": height,
+            "created_at": str(record.get("created_at", ""))[:64],
+        }
+
+    def load(self):
+        if self._data is not None:
+            return self._data
+        data = {"schema_version": self.SCHEMA_VERSION, "sources": []}
+        try:
+            raw = self._get() or ""
+            if raw:
+                parsed = json.loads(raw)
+                if not isinstance(parsed, dict):
+                    raise ValueError("catalog root is not an object")
+                if int(parsed.get("schema_version", 0)) != self.SCHEMA_VERSION:
+                    raise ValueError("unsupported media catalog schema")
+                records = parsed.get("sources", [])
+                if not isinstance(records, list):
+                    raise ValueError("catalog sources is not a list")
+                valid = []
+                seen = set()
+                for item in records:
+                    try:
+                        record = self._validate(item)
+                        if record["source_id"] in seen:
+                            continue
+                        seen.add(record["source_id"])
+                        valid.append(record)
+                    except Exception as error:
+                        self._log("MediaSourceCatalog: skipped invalid source: %s" % error)
+                data = {"schema_version": self.SCHEMA_VERSION, "sources": valid[:self.MAX_SOURCES]}
+        except Exception as error:
+            self._log("MediaSourceCatalog: stored data could not be loaded; using empty defaults: %s" % error)
+        self._data = data
+        return self._data
+
+    def _save(self):
+        data = self.load()
+        self._set(json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+    def add(self, record):
+        value = self._validate(record)
+        data = self.load()
+        if any(item["source_id"] == value["source_id"] for item in data["sources"]):
+            raise ValueError("source_id already exists")
+        if len(data["sources"]) >= self.MAX_SOURCES:
+            raise ValueError("media catalog capacity reached")
+        data["sources"].append(value)
+        self._save()
+        return dict(value)
+
+    def get(self, source_id):
+        key = str(source_id)
+        for record in self.load()["sources"]:
+            if record["source_id"] == key:
+                return dict(record)
+        return None
+
+    def list_sources(self):
+        return [dict(item) for item in self.load()["sources"]]
+
+    def remove(self, source_id):
+        data = self.load()
+        key = str(source_id)
+        for index, record in enumerate(data["sources"]):
+            if record["source_id"] == key:
+                removed = data["sources"].pop(index)
+                self._save()
+                return dict(removed)
+        return None
+
+    def snapshot(self):
+        data = self.load()
+        return {"schema_version": data["schema_version"], "source_count": len(data["sources"])}
+
+
+
+class EngineAssetCacheClient(object):
+    """Namespaced Consumer adapter for the Engine-owned CPU Asset Cache Manager."""
+    PREFIX = "chat_live_wallpapers_next"
+    PRIORITY_BACKGROUND = 0
+    PRIORITY_NEAR_TERM = 1
+    PRIORITY_IMMEDIATE = 2
+    STATE_NAMES = {
+        0: "missing",
+        1: "queued",
+        2: "decoding",
+        3: "prepared",
+        4: "failed",
+    }
+
+    def __init__(self, asset_api, logger=None, string_type=None,
+                 long_type=None, integer_type=None):
+        self._api = asset_api
+        self._log = logger or (lambda message: None)
+        self._String = string_type or str
+        self._Long = long_type or int
+        self._Integer = integer_type or int
+        self._bindings = {}
+        self._callables = {}
+
+    @classmethod
+    def chat_key(cls, dialog_id):
+        value = int(dialog_id)
+        if value == 0:
+            raise ValueError("dialog_id=0 is not a valid chat identity")
+        return cls.PREFIX + ":chat:" + str(value)
+
+    @classmethod
+    def cache_key(cls, asset_id):
+        value = str(asset_id).strip()
+        if not value or len(value) > 512:
+            raise ValueError("asset_id must be a non-empty stable key of at most 512 characters")
+        return cls.PREFIX + ":asset:" + value
+
+    def _invoke(self, name, *args):
+        method = self._api.get(name)
+        if method is None:
+            raise RuntimeError("Engine Asset Cache method is unavailable: " + name)
+        return method.invoke(None, *args)
+
+    def bind(self, dialog_id, asset_id):
+        dialog_id = int(dialog_id)
+        chat_id = self.chat_key(dialog_id)
+        key = self.cache_key(asset_id)
+        current = self._bindings.get(dialog_id)
+        if current is not None and current["cache_key"] == key:
+            return current
+        if current is not None:
+            self.remove(dialog_id)
+        generation = int(self._invoke(
+            "assign", self._String(chat_id), self._String(key)
+        ))
+        if generation <= 0:
+            raise RuntimeError("Engine Asset Cache rejected assignment for dialog " + str(dialog_id))
+        binding = {
+            "dialog_id": dialog_id,
+            "asset_id": str(asset_id),
+            "chat_key": chat_id,
+            "cache_key": key,
+            "generation": generation,
+            "lease": None,
+        }
+        self._bindings[dialog_id] = binding
+        self._log("Asset cache assignment: dialog=%d key=%s generation=%d" % (
+            dialog_id, key, generation
+        ))
+        return binding
+
+    def activate(self, dialog_id, asset_id):
+        binding = self.bind(dialog_id, asset_id)
+        if binding["lease"] is None:
+            lease = int(self._invoke(
+                "activate",
+                self._String(binding["chat_key"]),
+                self._Long(binding["generation"]),
+            ))
+            if lease <= 0:
+                raise RuntimeError("Engine Asset Cache failed to acquire active lease")
+            binding["lease"] = lease
+        return dict(binding)
+
+    def preload(self, dialog_id, asset_id, decoder, priority=PRIORITY_NEAR_TERM):
+        if decoder is None:
+            raise ValueError("A Java Callable decoder is required")
+        priority = int(priority)
+        if priority < self.PRIORITY_BACKGROUND or priority > self.PRIORITY_IMMEDIATE:
+            raise ValueError("Unsupported Asset Cache priority: " + str(priority))
+        binding = self.bind(dialog_id, asset_id)
+        token = (binding["dialog_id"], binding["generation"], binding["cache_key"])
+        self._callables[token] = decoder
+        try:
+            accepted = bool(self._invoke(
+                "preload",
+                self._String(binding["chat_key"]),
+                self._String(binding["cache_key"]),
+                self._Long(binding["generation"]),
+                self._Integer(priority),
+                decoder,
+            ))
+        except Exception:
+            self._callables.pop(token, None)
+            raise
+        if accepted:
+            self._log("Asset cache preload queued: dialog=%d priority=%d key=%s" % (
+                binding["dialog_id"], priority, binding["cache_key"]
+            ))
+        else:
+            self._callables.pop(token, None)
+            self._log("Asset cache preload rejected: dialog=%d key=%s" % (
+                binding["dialog_id"], binding["cache_key"]
+            ))
+        return accepted
+
+    def state(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return 0
+        value = int(self._invoke("state", self._String(binding["cache_key"])))
+        if value not in (1, 2):
+            self._callables.pop((
+                binding["dialog_id"], binding["generation"], binding["cache_key"]
+            ), None)
+        return value
+
+    def state_name(self, dialog_id):
+        return self.STATE_NAMES.get(self.state(dialog_id), "unknown")
+
+    def get(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return None
+        return self._invoke("get", self._String(binding["cache_key"]))
+
+    def failure(self, dialog_id):
+        binding = self._bindings.get(int(dialog_id))
+        if binding is None:
+            return None
+        value = self._invoke("failure", self._String(binding["cache_key"]))
+        return None if value is None else str(value)
+
+    def release(self, dialog_id):
+        dialog_id = int(dialog_id)
+        binding = self._bindings.get(dialog_id)
+        if binding is None or binding["lease"] is None:
+            return True
+        lease = binding["lease"]
+        released = bool(self._invoke(
+            "deactivate",
+            self._String(binding["chat_key"]),
+            self._Long(binding["generation"]),
+            self._Long(lease),
+        ))
+        binding["lease"] = None
+        if not released:
+            self._log("Asset cache lease was already stale: dialog=%d generation=%d lease=%d" % (
+                dialog_id, binding["generation"], lease
+            ))
+        return released
+
+    def remove(self, dialog_id):
+        dialog_id = int(dialog_id)
+        binding = self._bindings.get(dialog_id)
+        if binding is None:
+            return False
+        try:
+            self.release(dialog_id)
+        except Exception as error:
+            # remove_assignment also clears Engine-side active leases; do not leak
+            # this Consumer's assignment if a separate deactivate call fails.
+            self._log("Asset cache lease release warning before removal: dialog=%d error=%s" % (
+                dialog_id, error
+            ))
+        self._invoke("remove_assignment", self._String(binding["chat_key"]))
+        self._bindings.pop(dialog_id, None)
+        self._callables.pop((
+            binding["dialog_id"], binding["generation"], binding["cache_key"]
+        ), None)
+        self._log("Asset cache assignment removed: dialog=%d" % dialog_id)
+        return True
+
+    def decoder_finished(self, dialog_id, generation, cache_key):
+        self._callables.pop((int(dialog_id), int(generation), str(cache_key)), None)
+
+    def invalidate(self, asset_id):
+        key = self.cache_key(asset_id)
+        self._invoke("invalidate", self._String(key))
+        for token in list(self._callables.keys()):
+            if token[2] == key:
+                self._callables.pop(token, None)
+
+    def stats(self):
+        value = self._invoke("stats")
+        return str(value)
+
+    def close(self):
+        for dialog_id in list(self._bindings.keys()):
+            try:
+                self.remove(dialog_id)
+            except Exception as error:
+                self._log("Asset cache cleanup failed for dialog=%d: %s" % (
+                    dialog_id, error
+                ))
+        self._callables.clear()
+
+
+class _ChatLifecycleHook(MethodHook):
+    """Dispatches a single lifecycle callback without changing Telegram behavior."""
+
+    def __init__(self, plugin, event, phase):
+        super().__init__()
+        self.plugin = plugin
+        self.event = event
+        self.phase = phase
+
+    def before_hooked_method(self, param):
+        if self.phase == "before":
+            self._dispatch(param)
+
+    def after_hooked_method(self, param):
+        if self.phase == "after":
+            self._dispatch(param)
+
+    def _dispatch(self, param):
+        try:
+            self.plugin._on_chat_lifecycle(self.event, param)
+        except Exception as error:
+            self.plugin.log_exception("chat lifecycle " + self.event, error)
+
+
+class _PhotoViewerFullscreenHook(MethodHook):
+    """Logs both sides of Telegram PhotoViewer transitions without changing playback."""
+
+    def __init__(self, plugin, event):
+        super().__init__()
+        self.plugin = plugin
+        self.event = event
+
+    def before_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._log_photo_viewer_hook(param, self.event, "before")
+        except Exception as error:
+            self.plugin.log_exception("PhotoViewer fullscreen before " + self.event, error)
+
+    def after_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._on_photo_viewer_fullscreen_state(param, self.event)
+        except Exception as error:
+            self.plugin.log_exception("PhotoViewer fullscreen after " + self.event, error)
+
+
+class _RoundVideoDiagnosticRunnable(dynamic_proxy(jclass("java.lang.Runnable"))):
+    """Main-thread polling callback for read-only round-video diagnostics."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def run(self):
+        if self.plugin._unloading:
+            return
+        self.plugin._poll_round_video_diagnostics()
+
+
+class _MediaPickerResultHook(MethodHook):
+    """Receives Android SAF results through the supported BasePlugin hook API."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def after_hooked_method(self, param):
+        if self.plugin._unloading:
+            return
+        try:
+            self.plugin._on_media_picker_result(param)
+        except Exception as error:
+            self.plugin.log_exception("media picker result callback", error)
+
+
+class EngineRuntime(object):
+    """Validated, non-owning view of the already-loaded ChatWallEngine API."""
+
+    NATIVE_METHODS = (
+        "create_renderer",
+        "attach_surface",
+        "session_state",
+        "create_texture",
+        "upload_bitmap",
+        "draw_fit",
+        "delete_texture",
+        "frame_begin",
+        "frame_end",
+        "detach_surface",
+        "destroy_renderer",
+    )
+    ASSET_METHODS = (
+        "assign",
+        "remove_assignment",
+        "activate",
+        "deactivate",
+        "preload",
+        "get",
+        "state",
+        "failure",
+        "invalidate",
+        "stats",
+    )
+    VIDEO_METHODS = (
+        "create",
+        "createSession",
+        "start",
+        "onPrepared",
+        "markError",
+        "release",
+        "pause",
+        "resume",
+        "destroy",
+    )
+
+    def __init__(self, module, runtime):
+        self.module = module
+        self.runtime = runtime
+        self.engine_version = str(getattr(module, "__version__", "unknown"))
+        self.native_core_version = str(runtime.get("version", "unknown"))
+        self.native_api = runtime.get("native_api")
+        self.asset_api = runtime.get("asset_api")
+        self.video_api = runtime.get("video_api")
+
+    @classmethod
+    def resolve(cls):
+        module = sys.modules.get("chatwall_engine")
+        engine = getattr(module, "_ACTIVE_INSTANCE", None) if module is not None else None
+        getter = getattr(engine, "get_runtime_api", None) if engine is not None else None
+        runtime = getter() if callable(getter) else None
+        if not isinstance(runtime, dict):
+            raise RuntimeContractError(
+                "ChatWallEngine не загружен. Сначала включи отдельный Engine."
+            )
+        if int(runtime.get("api_version", 0)) != 1:
+            raise RuntimeContractError("Требуется ChatWallEngine Runtime API v1.")
+
+        result = cls(module, runtime)
+        result._validate_map("native_api", result.native_api, cls.NATIVE_METHODS)
+        result._validate_map("asset_api", result.asset_api, cls.ASSET_METHODS)
+        result._validate_map("video_api", result.video_api, cls.VIDEO_METHODS)
+        if result.engine_version == "unknown" or result.native_core_version == "unknown":
+            raise RuntimeContractError("Engine или Native Core не сообщил свою версию.")
+        return result
+
+    @staticmethod
+    def _validate_map(label, methods, required):
+        if not isinstance(methods, dict):
+            raise RuntimeContractError("ChatWallEngine " + label + " недоступен.")
+        missing = [name for name in required if methods.get(name) is None]
+        if missing:
+            raise RuntimeContractError(
+                "В " + label + " отсутствуют методы: " + ", ".join(missing)
+            )
+
+
+_SourcePickerClickIface = jclass("android.content.DialogInterface$OnClickListener")
+
+
+class _SourcePickerDialogClick(dynamic_proxy(_SourcePickerClickIface)):
+    """Keeps a typed Android list-dialog callback alive while the picker is shown."""
+
+    def __init__(self, plugin, source_ids, assignment_target=None):
+        super().__init__()
+        self.plugin = plugin
+        self.source_ids = list(source_ids)
+        self.assignment_target = assignment_target
+
+    def onClick(self, dialog, which):
+        try:
+            index = int(which)
+            if index < 0 or index >= len(self.source_ids):
+                return
+            source_id = self.source_ids[index]
+            if not self.plugin._select_media_source(source_id):
+                return
+            if self.assignment_target == "global":
+                self.plugin.set_global_assignment(source_id)
+                message = "Обои назначены для всех чатов"
+            elif self.assignment_target is not None:
+                self.plugin.set_chat_assignment(int(self.assignment_target), source_id)
+                message = "Обои назначены для этого чата"
+            else:
+                return
+            jclass("android.widget.Toast").makeText(self.plugin.ctx, message, 0).show()
+            self.plugin.log("Chat menu assignment applied: target=%s source=%s" % (
+                str(self.assignment_target), str(source_id)
+            ))
+        except Exception as error:
+            self.plugin.log_exception("media source selection callback", error)
+
+
+class _ActionMenuDialogClick(dynamic_proxy(_SourcePickerClickIface)):
+    """Retains callbacks for the per-chat wallpaper action dialog."""
+    def __init__(self, plugin, actions):
+        super().__init__()
+        self.plugin = plugin
+        self.actions = list(actions)
+    def onClick(self, dialog, which):
+        try:
+            index = int(which)
+            if 0 <= index < len(self.actions):
+                self.actions[index]()
+        except Exception as error:
+            self.plugin.log_exception("chat menu callback", error)
+
+
+
+class EngineNativeRendererClient(object):
+    """Consumer-owned presentation adapter; all graphics work is delegated to Engine Runtime API."""
+
+    FIT_COVER = 2
+
+    def __init__(self, native_api, logger, integer_type, long_type, float_type):
+        required = (
+            "create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+            "frame_begin", "draw_fit", "frame_end", "delete_texture",
+            "detach_surface", "destroy_renderer",
+        )
+        missing = [name for name in required if not callable(getattr(native_api.get(name), "invoke", None))]
+        if missing:
+            raise RuntimeContractError("Native presentation API is incomplete: " + repr(missing))
+        self._api = native_api
+        self._log = logger
+        self._Integer = integer_type
+        self._Long = long_type
+        self._Float = float_type
+        self._lock = threading.RLock()
+        self._renderer_id = int(native_api["create_renderer"].invoke(None))
+        if self._renderer_id <= 0:
+            raise RuntimeError("ChatWallEngine refused to create a Native renderer")
+        self._surface_attached = False
+        self._texture_id = 0
+        self._closed = False
+
+    def _future(self, name, *args):
+        future = self._api[name].invoke(None, *args)
+        if future is None:
+            raise RuntimeError("ChatWallEngine returned no Future for " + name)
+        return future.get()
+
+    def attach_surface(self, surface):
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("Native renderer client is closed")
+            if self._surface_attached:
+                raise RuntimeError("Native renderer already has an attached Surface")
+            if surface is None:
+                raise ValueError("Android Surface is required")
+            attached = self._future(
+                "attach_surface", self._Integer(self._renderer_id), surface
+            )
+            if int(attached or 0) <= 0:
+                raise RuntimeError("ChatWallEngine Surface attachment failed")
+            self._surface_attached = True
+            try:
+                texture_id = self._future(
+                    "create_texture", self._Integer(self._renderer_id)
+                )
+                self._texture_id = int(texture_id or 0)
+                if self._texture_id <= 0:
+                    raise RuntimeError("ChatWallEngine texture allocation failed")
+            except Exception:
+                try:
+                    self._future("detach_surface", self._Integer(self._renderer_id))
+                finally:
+                    self._surface_attached = False
+                raise
+            self._log("Native presentation Surface attached; renderer=%d texture=%d" % (
+                self._renderer_id, self._texture_id
+            ))
+            return self._texture_id
+
+    def present_bitmap(self, bitmap):
+        with self._lock:
+            if self._closed or not self._surface_attached or self._texture_id <= 0:
+                raise RuntimeError("Native renderer is not ready for Bitmap presentation")
+            if bitmap is None:
+                raise ValueError("Prepared Engine Asset Cache Bitmap is required")
+            uploaded = self._future(
+                "upload_bitmap", self._Integer(self._renderer_id),
+                self._Long(self._texture_id), bitmap
+            )
+            if not bool(uploaded):
+                raise RuntimeError("ChatWallEngine Bitmap texture upload failed")
+            begun = self._future(
+                "frame_begin", self._Integer(self._renderer_id),
+                self._Float(0.0), self._Float(0.0),
+                self._Float(0.0), self._Float(1.0)
+            )
+            if not bool(begun):
+                raise RuntimeError("ChatWallEngine frame begin failed")
+            draw_error = None
+            try:
+                drawn = self._future(
+                    "draw_fit", self._Integer(self._renderer_id),
+                    self._Long(self._texture_id),
+                    self._Float(0.0), self._Float(0.0),
+                    self._Float(1.0), self._Float(1.0),
+                    self._Float(0.0), self._Float(1.0),
+                    self._Integer(self.FIT_COVER)
+                )
+                if not bool(drawn):
+                    raise RuntimeError("ChatWallEngine COVER texture draw failed")
+            except Exception as error:
+                draw_error = error
+            ended = self._future("frame_end", self._Integer(self._renderer_id))
+            if draw_error is not None:
+                raise draw_error
+            if not bool(ended):
+                raise RuntimeError("ChatWallEngine frame end failed")
+            self._log("Native presentation frame submitted: renderer=%d texture=%d fit=cover" % (
+                self._renderer_id, self._texture_id
+            ))
+            return True
+
+    def detach_surface(self):
+        with self._lock:
+            if self._closed:
+                return False
+            if not self._surface_attached:
+                return True
+            texture_id = self._texture_id
+            self._texture_id = 0
+            delete_error = None
+            if texture_id > 0:
+                try:
+                    deleted = self._future(
+                        "delete_texture", self._Integer(self._renderer_id),
+                        self._Long(texture_id)
+                    )
+                    if not bool(deleted):
+                        raise RuntimeError("ChatWallEngine texture deletion failed")
+                except Exception as error:
+                    delete_error = error
+            try:
+                detached = self._future(
+                    "detach_surface", self._Integer(self._renderer_id)
+                )
+                if not bool(detached):
+                    raise RuntimeError("ChatWallEngine Surface detach failed")
+            finally:
+                self._surface_attached = False
+            if delete_error is not None:
+                raise delete_error
+            self._log("Native presentation Surface detached: renderer=%d" % self._renderer_id)
+            return True
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            try:
+                self.detach_surface()
+            finally:
+                self._closed = True
+                self._api["destroy_renderer"].invoke(
+                    None, self._Integer(self._renderer_id)
+                )
+                self._renderer_id = 0
+
+
+_SurfaceTextureListenerIface = jclass("android.view.TextureView$SurfaceTextureListener")
+_ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
+
+
+class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    def onSurfaceTextureAvailable(self, surface_texture, width, height):
+        self.host.on_surface_available(surface_texture, width, height)
+
+    def onSurfaceTextureSizeChanged(self, surface_texture, width, height):
+        self.host.on_surface_size_changed(surface_texture, width, height)
+
+    def onSurfaceTextureDestroyed(self, surface_texture):
+        self.host.on_surface_destroyed()
+        return True
+
+    def onSurfaceTextureUpdated(self, surface_texture):
+        pass
+
+
+class _ChatWallpaperLayoutCallback(dynamic_proxy(_ViewLayoutChangeListenerIface)):
+    def __init__(self, host):
+        super().__init__()
+        self.host = host
+
+    def onLayoutChange(self, view, left, top, right, bottom,
+                       old_left, old_top, old_right, old_bottom):
+        self.host.fit()
+
+
+class ChatWallpaperSurfaceHost(object):
+    """TextureView host only; renderer, EGL/GLES and GPU resources remain Engine-owned."""
+
+    def __init__(self, plugin, fragment, dialog_id, asset_id):
+        self.plugin = plugin
+        self.fragment = fragment
+        self.dialog_id = int(dialog_id)
+        self.fragment_key = plugin._fragment_key(fragment)
+        self.asset_id = str(asset_id)
+        self.root = self.parent = self.anchor = None
+        self.box = self.view = self.texture_callback = self.layout_callback = None
+        self.surface = None
+        self.renderer = None
+        self.renderer_generation = -1
+        self.generation = 0
+        self.asset_generation = 0
+        self.closed = False
+        self._visible = True
+        self._lock = threading.RLock()
+        self._render_lock = threading.Lock()
+
+    def attach(self):
+        if self.closed or self.box is not None:
+            return
+        root = self.fragment.getFragmentView()
+        if root is None:
+            raise RuntimeError("ChatActivityFragmentView is not available")
+        anchor = self.plugin._find_background_anchor(root)
+        if anchor is None:
+            raise RuntimeError("Telegram BackgroundView anchor was not found")
+        parent = anchor.getParent()
+        if parent is None:
+            raise RuntimeError("Telegram BackgroundView has no parent ViewGroup")
+
+        FrameLayout = jclass("android.widget.FrameLayout")
+        FrameLP = jclass("android.widget.FrameLayout$LayoutParams")
+        ViewGroupLP = jclass("android.view.ViewGroup$LayoutParams")
+        TextureView = jclass("android.view.TextureView")
+        box = FrameLayout(root.getContext())
+        box.setBackgroundColor(jclass("android.graphics.Color").BLACK)
+        box.setAlpha(0.0)
+        view = TextureView(root.getContext())
+        view.setOpaque(True)
+        view.setFocusable(False)
+        view.setFocusableInTouchMode(False)
+        view.setClickable(False)
+        callback = _ChatWallpaperTextureCallback(self)
+        view.setSurfaceTextureListener(callback)
+        box.addView(view, FrameLP(-1, -1))
+
+        index = int(parent.indexOfChild(anchor))
+        if index < 0:
+            raise RuntimeError("Telegram BackgroundView is no longer attached")
+        parent.addView(box, index + 1, ViewGroupLP(-1, -1))
+        layout_callback = _ChatWallpaperLayoutCallback(self)
+        anchor.addOnLayoutChangeListener(layout_callback)
+        box.addOnLayoutChangeListener(layout_callback)
+        self.root, self.parent, self.anchor = root, parent, anchor
+        self.box, self.view = box, view
+        self.texture_callback, self.layout_callback = callback, layout_callback
+        self.fit()
+        self.plugin.log("GPU chat host inserted: dialog=%d anchor=%s index=%d" % (
+            self.dialog_id, str(anchor.getClass().getName()), index
+        ))
+        try:
+            if bool(view.isAvailable()):
+                texture = view.getSurfaceTexture()
+                if texture is not None:
+                    self.on_surface_available(texture, int(view.getWidth()), int(view.getHeight()))
+        except Exception as error:
+            self.plugin.log("GPU TextureView initial availability check: " + str(error))
+
+    def fit(self):
+        box, anchor, parent = self.box, self.anchor, self.parent
+        if box is None or anchor is None or parent is None or self.closed:
+            return
+        try:
+            if anchor.getParent() is not parent:
+                return
+            width, height = int(anchor.getWidth()), int(anchor.getHeight())
+            if width <= 0 or height <= 0:
+                return
+            lp = box.getLayoutParams()
+            if lp is not None and (int(lp.width) != width or int(lp.height) != height):
+                lp.width, lp.height = width, height
+                box.setLayoutParams(lp)
+            box.setTranslationX(float(anchor.getX()) - float(box.getLeft()))
+            box.setTranslationY(float(anchor.getY()) - float(box.getTop()))
+            box.setScaleX(float(anchor.getScaleX()))
+            box.setScaleY(float(anchor.getScaleY()))
+            box.setRotation(float(anchor.getRotation()))
+            box.setPivotX(float(anchor.getPivotX()))
+            box.setPivotY(float(anchor.getPivotY()))
+        except Exception as error:
+            self.plugin.log("GPU chat host fit failed: " + str(error))
+
+    def set_visible(self, visible):
+        """Hide/show the Android wrapper without detaching its Surface or Engine renderer."""
+        with self._lock:
+            if self.closed:
+                return
+            self._visible = bool(visible)
+            box = self.box
+        if box is None:
+            return
+
+        def apply_visibility():
+            with self._lock:
+                if self.closed or self.box is not box:
+                    return
+                current_visible = self._visible
+            try:
+                box.setAlpha(1.0 if current_visible else 0.0)
+            except Exception as error:
+                self.plugin.log("GPU chat host visibility update failed: " + str(error))
+
+        run_on_ui_thread(apply_visibility)
+
+    def _spawn(self, name, target, *args):
+        worker = threading.Thread(target=target, args=args, name=name)
+        worker.daemon = True
+        worker.start()
+
+    def on_surface_available(self, surface_texture, width, height):
+        try:
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+            surface = jclass("android.view.Surface")(surface_texture)
+            with self._lock:
+                if self.closed:
+                    surface.release()
+                    return
+                self.generation += 1
+                generation = self.generation
+                self.surface = surface
+                asset_generation = self.asset_generation
+            self.plugin.log("GPU Surface available: dialog=%d size=%dx%d generation=%d" % (
+                self.dialog_id, int(width), int(height), generation
+            ))
+            self._spawn("ChatWallpaperGPUAttach", self._attach_worker,
+                        generation, asset_generation, surface)
+        except Exception as error:
+            self.plugin.log_exception("GPU Surface creation failed", error)
+
+    def on_surface_size_changed(self, surface_texture, width, height):
+        try:
+            surface_texture.setDefaultBufferSize(max(1, int(width)), max(1, int(height)))
+        except Exception as error:
+            self.plugin.log("GPU Surface buffer resize failed: " + str(error))
+        with self._lock:
+            if self.closed:
+                return
+            generation, asset_generation = self.generation, self.asset_generation
+        self._spawn("ChatWallpaperGPURedraw", self._refresh_worker,
+                    generation, asset_generation)
+
+    def on_surface_destroyed(self):
+        with self._lock:
+            if self.closed:
+                return
+            old_generation = self.generation
+            old_surface = self.surface
+            self.surface = None
+            self.generation += 1
+            next_generation = self.generation
+        self.plugin.log("GPU Surface destroyed: dialog=%d generation=%d" % (
+            self.dialog_id, next_generation
+        ))
+        self._spawn("ChatWallpaperGPUDetach", self._cleanup_worker,
+                    old_generation, old_surface, False)
+
+    def set_asset(self, asset_id):
+        with self._lock:
+            if self.closed:
+                return
+            self.asset_id = str(asset_id)
+            self.asset_generation += 1
+            generation, asset_generation = self.generation, self.asset_generation
+        self._spawn("ChatWallpaperGPURefresh", self._refresh_worker,
+                    generation, asset_generation)
+
+    def _is_current(self, generation, asset_generation):
+        with self._lock:
+            return (not self.closed and self.generation == generation
+                    and self.asset_generation == asset_generation)
+
+    def _wait_for_bitmap(self, generation, asset_generation):
+        for _ in range(200):
+            if not self._is_current(generation, asset_generation):
+                return None
+            client = self.plugin.asset_client
+            if client is None:
+                return None
+            state = client.state(self.dialog_id)
+            if state == 3:
+                bitmap = client.get(self.dialog_id)
+                if bitmap is not None:
+                    return bitmap
+            elif state == 4:
+                raise RuntimeError("Engine Asset Cache decode failed: " + str(client.failure(self.dialog_id)))
+            elif state == 0:
+                raise RuntimeError("Engine Asset Cache binding disappeared before GPU upload")
+            time.sleep(0.1)
+        raise RuntimeError("Timed out waiting for Engine Asset Cache Bitmap preparation")
+
+    def _native_types(self):
+        return (
+            jclass("java.lang.Integer"),
+            jclass("java.lang.Long"),
+            jclass("java.lang.Float"),
+        )
+
+    def _attach_worker(self, generation, asset_generation, surface):
+        with self._render_lock:
+            if not self._is_current(generation, asset_generation):
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+                return
+            with self._lock:
+                renderer = self.renderer
+                renderer_generation = self.renderer_generation
+            if renderer is not None and renderer_generation != generation:
+                try:
+                    renderer.close()
+                except Exception as error:
+                    self.plugin.log("GPU stale renderer cleanup failed: " + str(error))
+                with self._lock:
+                    if self.renderer is renderer:
+                        self.renderer = None
+                        self.renderer_generation = -1
+                renderer = None
+            if renderer is None:
+                try:
+                    Integer, Long, Float = self._native_types()
+                    runtime = self.plugin.engine_runtime
+                    if runtime is None:
+                        raise RuntimeError("ChatWallEngine Runtime API is unavailable")
+                    renderer = EngineNativeRendererClient(
+                        runtime.native_api, self.plugin.log, Integer, Long, Float
+                    )
+                    renderer.attach_surface(surface)
+                    if not self._is_current(generation, asset_generation):
+                        renderer.close()
+                        surface.release()
+                        return
+                    with self._lock:
+                        self.renderer = renderer
+                        self.renderer_generation = generation
+                except Exception as error:
+                    self.plugin.log_exception("GPU renderer attach failed", error)
+                    try:
+                        if renderer is not None:
+                            renderer.close()
+                    except Exception:
+                        pass
+                    try:
+                        surface.release()
+                    except Exception:
+                        pass
+                    return
+            self._present_locked(renderer, generation, asset_generation)
+
+    def _refresh_worker(self, generation, asset_generation):
+        with self._render_lock:
+            if not self._is_current(generation, asset_generation):
+                return
+            with self._lock:
+                renderer = self.renderer
+                renderer_generation = self.renderer_generation
+            if renderer is None or renderer_generation != generation:
+                return
+            self._present_locked(renderer, generation, asset_generation)
+
+    def _present_locked(self, renderer, generation, asset_generation):
+        try:
+            bitmap = self._wait_for_bitmap(generation, asset_generation)
+            if bitmap is None or not self._is_current(generation, asset_generation):
+                return
+            renderer.present_bitmap(bitmap)
+            self.plugin.log("GPU wallpaper frame presented: dialog=%d bitmap=%dx%d generation=%d" % (
+                self.dialog_id, int(bitmap.getWidth()), int(bitmap.getHeight()), generation
+            ))
+            box = self.box
+            if box is not None:
+                def reveal_presented_frame():
+                    if not self._is_current(generation, asset_generation):
+                        return
+                    with self._lock:
+                        current_visible = self._visible
+                        current_box = self.box
+                    if current_box is box:
+                        box.setAlpha(1.0 if current_visible else 0.0)
+                run_on_ui_thread(reveal_presented_frame)
+        except Exception as error:
+            self.plugin.log_exception("GPU wallpaper presentation failed", error)
+
+    def _cleanup_worker(self, renderer_generation, surface, force):
+        with self._render_lock:
+            with self._lock:
+                renderer = self.renderer
+                should_close = renderer is not None and (
+                    force or self.renderer_generation == renderer_generation
+                )
+                if should_close:
+                    self.renderer = None
+                    self.renderer_generation = -1
+            if should_close:
+                try:
+                    renderer.close()
+                except Exception as error:
+                    self.plugin.log("GPU renderer cleanup failed: " + str(error))
+            if surface is not None:
+                try:
+                    surface.release()
+                except Exception:
+                    pass
+
+    def close(self):
+        with self._lock:
+            if self.closed:
+                return
+            self.closed = True
+            old_generation = self.generation
+            old_surface = self.surface
+            self.surface = None
+            self.generation += 1
+        try:
+            if self.view is not None and self.texture_callback is not None:
+                self.view.setSurfaceTextureListener(None)
+            if self.anchor is not None and self.layout_callback is not None:
+                self.anchor.removeOnLayoutChangeListener(self.layout_callback)
+            if self.box is not None and self.layout_callback is not None:
+                self.box.removeOnLayoutChangeListener(self.layout_callback)
+        except Exception as error:
+            self.plugin.log("GPU chat host listener cleanup: " + str(error))
+        box = self.box
+        if box is not None:
+            def remove_view():
+                try:
+                    parent = box.getParent()
+                    if parent is not None:
+                        parent.removeView(box)
+                except Exception as error:
+                    self.plugin.log("GPU chat host view removal failed: " + str(error))
+            run_on_ui_thread(remove_view)
+        self._spawn("ChatWallpaperGPUClose", self._cleanup_worker,
+                    old_generation, old_surface, True)
+        self.plugin.log("GPU chat host closed: dialog=%d" % self.dialog_id)
+
+
+class ChatLiveWallpapersNextPlugin(BasePlugin):
+    """Consumer foundation. It never loads, shuts down or owns the Engine."""
+
+    def __init__(self):
+        super().__init__()
+        self.ctx = None
+        self.engine_runtime = None
+        self.engine_status = "Engine ещё не проверен"
+        self.log_buffer = DiagnosticLogBuffer(500)
+        self.chat_registry = ChatSessionRegistry()
+        self.assignment_store = None
+        self.asset_client = None
+        self.source_catalog = None
+        self._surface_hosts = {}
+        self._fullscreen_video_active = False
+        self._round_diag_handler = None
+        self._round_diag_callback = None
+        self._round_diag_last_signature = None
+        self._round_diag_poll_count = 0
+        self._round_layer_methods = None
+        self._round_layer_moves = {}
+        self._round_layer_last_attempt = {}
+        self._source_picker_callback = None
+        self._pending_assignment_target = None
+        self._last_picker_result_signature = None
+        self._last_picker_result_time = None
+        self._chat_menu_item = None
+        self._chat_menu_registered = False
+        self._picker_hooked_classes = set()
+        self._picker_hooks = []
+        self._import_generation = 0
+        self._import_lock = threading.RLock()
+        self._hooks = []
+        self._hook_status = {}
+        self._unloading = False
+
+    def log(self, message):
+        line = self.log_buffer.append(message)
+        try:
+            super().log("[LiveWallpapersNext] " + line)
+        except Exception:
+            pass
+
+    def _clipboard_text(self, text, label, success_message):
+        try:
+            clip_data = jclass("android.content.ClipData")
+            manager = self.ctx.getSystemService("clipboard")
+            if manager is None:
+                raise RuntimeError("Буфер обмена недоступен")
+            manager.setPrimaryClip(clip_data.newPlainText(label, text))
+            jclass("android.widget.Toast").makeText(self.ctx, success_message, 0).show()
+            return True
+        except Exception as error:
+            self.log_exception("clipboard export failed", error)
+            try:
+                jclass("android.widget.Toast").makeText(self.ctx, "Не удалось скопировать логи", 0).show()
+            except Exception:
+                pass
+            return False
+
+    def copy_logs_to_clipboard(self):
+        entries = self.log_buffer.snapshot()
+        text = "\n".join(entries) if entries else "Логи пока пусты."
+        self._clipboard_text(
+            text, "ChatLiveWallpapersNext Full Logs",
+            "Полные логи скопированы (%d строк)" % len(entries)
+        )
+
+    def copy_compact_logs_to_clipboard(self):
+        state = self.chat_registry.snapshot()
+        hooks = ", ".join(
+            name + "=" + ("OK" if ready else "FAIL")
+            for name, ready in sorted(self._hook_status.items())
+        ) or "not-installed"
+        header = (
+            "Consumer: " + __version__ + "\n"
+            "Build: " + __build_marker__ + "\n"
+            "Engine: " + str(self.engine_status) + "\n"
+            "Active dialog: " + str(state["active_dialog"]) + "\n"
+            "Generation: " + str(state["generation"]) + "\n"
+            "Tracked fragments: " + str(state["known_fragments"]) + "\n"
+            "Hooks: " + hooks + "\n---- LOG ----\n"
+        )
+        self._clipboard_text(
+            header + self.log_buffer.compact(12000),
+            "ChatLiveWallpapersNext Compact Diagnostics",
+            "Краткий диагностический отчёт скопирован"
+        )
+
+    def show_logs_dialog(self):
+        def show():
+            try:
+                activity = None
+                try:
+                    fragment = get_last_fragment()
+                    if fragment is not None:
+                        activity = fragment.getParentActivity()
+                except Exception:
+                    activity = None
+                if activity is None:
+                    activity = self.ctx
+                entries = self.log_buffer.snapshot()
+                message = "\n".join(entries) if entries else "Логи пока пусты."
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle("Логи Consumer (%d/%d)" % (len(entries), self.log_buffer.limit))
+                builder.setMessage(message)
+                builder.setPositiveButton("Закрыть", None)
+                builder.show()
+            except Exception as error:
+                self.log_exception("show logs dialog failed", error)
+        run_on_ui_thread(show)
+
+    def clear_logs(self):
+        self.log_buffer.clear()
+        try:
+            jclass("android.widget.Toast").makeText(self.ctx, "Логи очищены", 0).show()
+        except Exception:
+            pass
+
+    def log_exception(self, label, error):
+        self.log("ERROR: " + str(label) + ": " + str(error))
+        details = traceback.format_exc()
+        if details and details.strip() != "NoneType: None":
+            for line in details.rstrip().splitlines():
+                self.log("TRACE: " + line)
+
+    def on_plugin_load(self):
+        self._unloading = False
+        self.ctx = ApplicationLoader.applicationContext
+        self.assignment_store = ChatAssignmentStore(
+            lambda: self.get_setting("assignments_v1", ""),
+            lambda raw: self.set_setting("assignments_v1", raw),
+            logger=self.log,
+        )
+        self.source_catalog = MediaSourceCatalog(
+            lambda: self.get_setting("media_sources_v1", ""),
+            lambda raw: self.set_setting("media_sources_v1", raw),
+            logger=self.log,
+        )
+        with self._import_lock:
+            self._import_generation += 1
+        self._picker_hooked_classes.clear()
+        source_state = self.source_catalog.snapshot()
+        self.log("MediaSourceCatalog ready: schema=%d sources=%d" % (
+            source_state["schema_version"], source_state["source_count"]
+        ))
+        assignment_state = self.assignment_store.snapshot()
+        self._cleanup_unreferenced_media_sources()
+        self.log(
+            "AssignmentStore ready: schema=%d global=%s chat_overrides=%d" % (
+                assignment_state["schema_version"],
+                assignment_state["has_global"],
+                assignment_state["chat_overrides"],
+            )
+        )
+        self.refresh_engine_runtime()
+        self._install_chat_hooks()
+        self._install_photo_viewer_hooks()
+        self._register_chat_menu_item()
+        self._seed_current_chat()
+        self._start_round_video_diagnostics()
+        self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
+
+    def refresh_engine_runtime(self):
+        try:
+            runtime = EngineRuntime.resolve()
+            if self.asset_client is not None:
+                self.asset_client.close()
+            self.engine_runtime = runtime
+            self.asset_client = EngineAssetCacheClient(
+                runtime.asset_api,
+                logger=self.log,
+                string_type=jclass("java.lang.String"),
+                long_type=jclass("java.lang.Long"),
+                integer_type=jclass("java.lang.Integer"),
+            )
+            self.engine_status = (
+                "Runtime API v1 · Engine " + runtime.engine_version
+                + " · Native Core " + runtime.native_core_version
+            )
+            self.log("Runtime API v1 validated; " + self.engine_status)
+            return True
+        except Exception as error:
+            self.engine_runtime = None
+            self.engine_status = str(error)
+            self.log_exception("Engine Runtime API validation failed", error)
+            return False
+
+    def open_media_picker(self, assignment_target=None):
+        """Open SAF picker; optionally assign the imported image to a chat/global slot."""
+        try:
+            self._pending_assignment_target = assignment_target
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("Нет активного Telegram fragment")
+            fragment_class = fragment.getClass()
+            class_name = str(fragment_class.getName())
+            if class_name not in self._picker_hooked_classes:
+                method = self._find_activity_result_method(fragment_class)
+                callback = _MediaPickerResultHook(self)
+                self.hook_method(method, callback)
+                self._picker_hooks.append(callback)
+                self._picker_hooked_classes.add(class_name)
+                self.log("Media picker result hook installed: %s.%s" % (
+                    str(method.getDeclaringClass().getSimpleName()),
+                    str(method.getName()),
+                ))
+            intent_class = jclass("android.content.Intent")
+            intent = intent_class(intent_class.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(intent_class.CATEGORY_OPENABLE)
+            intent.setType("image/*")
+            intent.addFlags(intent_class.FLAG_GRANT_READ_URI_PERMISSION)
+            run_on_ui_thread(lambda: fragment.startActivityForResult(intent, SOURCE_PICKER_REQUEST))
+            self.log("Media picker opened: PNG/JPEG import.")
+            return True
+        except Exception as error:
+            self._pending_assignment_target = None
+            self.log_exception("media picker open failed", error)
+            return False
+
+    def _on_media_picker_result(self, param):
+        try:
+            request_code, result_code, data = param.args
+            if int(request_code) != SOURCE_PICKER_REQUEST:
+                return
+            if int(result_code) != -1 or data is None:
+                self._pending_assignment_target = None
+                self.log("Media import cancelled.")
+                return
+            uri = data.getData()
+            if uri is None:
+                raise RuntimeError("Android вернул пустой URI")
+
+            # ExteraGram may deliver the same Android result through the hooked
+            # fragment callback more than once. Deduplicate before consuming the
+            # assignment target, allocating an ID or starting an import worker.
+            signature = str(request_code) + ":" + str(result_code) + ":" + str(uri.toString())
+            now = time.monotonic()
+            with self._import_lock:
+                if is_duplicate_picker_result(
+                    signature, now,
+                    self._last_picker_result_signature,
+                    self._last_picker_result_time,
+                ):
+                    self.log("Duplicate media picker result ignored: uri=%s" % str(uri))
+                    return
+                self._last_picker_result_signature = signature
+                self._last_picker_result_time = now
+                generation = self._import_generation
+                assignment_target = self._pending_assignment_target
+                self._pending_assignment_target = None
+
+            resolver = self.ctx.getContentResolver()
+            try:
+                declared_mime = normalize_media_mime(resolver.getType(uri))
+            except Exception as mime_error:
+                declared_mime = ""
+                self.log("Media provider MIME unavailable; content decoder will determine format: " + str(mime_error))
+            source_id = uuid.uuid4().hex
+            display_name = str(uri.getLastPathSegment() or ("image-" + source_id[:8]))
+            worker = threading.Thread(
+                target=self._import_source_worker,
+                args=(self.ctx, uri, declared_mime, source_id, display_name, generation, assignment_target),
+                name="ChatWallMediaImport",
+            )
+            worker.daemon = True
+            worker.start()
+            self.log("Media import started: source=%s declared_mime=%s" % (source_id, declared_mime or "unknown"))
+        except Exception as error:
+            self.log_exception("media picker result failed", error)
+
+    def _notify_unsupported_media_format(self):
+        """Show a user-facing explanation when decoded media is not PNG/JPEG."""
+        def show():
+            try:
+                if self.ctx is None or self._unloading:
+                    return
+                jclass("android.widget.Toast").makeText(
+                    self.ctx,
+                    "Формат не поддерживается. Выберите статическое изображение PNG или JPEG.",
+                    1,
+                ).show()
+            except Exception as error:
+                self.log_exception("unsupported media format notification failed", error)
+        run_on_ui_thread(show)
+
+    def _import_source_worker(self, context, uri, declared_mime, source_id, display_name, generation,
+                              assignment_target=None):
+        temp_path = None
+        final_path = None
+        input_stream = None
+        output_stream = None
+        try:
+            root = os.path.join(
+                str(context.getFilesDir().getAbsolutePath()),
+                "chat_live_wallpapers_next",
+                "sources",
+            )
+            os.makedirs(root, exist_ok=True)
+            temp_path = os.path.join(root, source_id + ".tmp")
+            input_stream = context.getContentResolver().openInputStream(uri)
+            if input_stream is None:
+                raise RuntimeError("ContentResolver returned no input stream")
+            channels = jclass("java.nio.channels.Channels")
+            byte_buffer = jclass("java.nio.ByteBuffer")
+            source_channel = channels.newChannel(input_stream)
+            output_stream = jclass("java.io.FileOutputStream")(temp_path)
+            output_channel = output_stream.getChannel()
+            buffer = byte_buffer.allocate(65536)
+            total = 0
+            zero_reads = 0
+            while True:
+                with self._import_lock:
+                    if self._unloading or generation != self._import_generation:
+                        raise RuntimeError("media import cancelled by lifecycle change")
+                buffer.clear()
+                count = int(source_channel.read(buffer))
+                if count < 0:
+                    break
+                if count == 0:
+                    zero_reads += 1
+                    if zero_reads > 100:
+                        raise RuntimeError("ContentResolver stream stopped making progress")
+                    continue
+                zero_reads = 0
+                total += count
+                if total > MAX_SOURCE_BYTES:
+                    raise ValueError("Исходный файл превышает лимит 64 MiB")
+                buffer.flip()
+                while buffer.hasRemaining():
+                    written = int(output_channel.write(buffer))
+                    if written <= 0:
+                        raise RuntimeError("Unable to write imported media bytes")
+            output_stream.flush()
+            output_stream.close()
+            output_stream = None
+            input_stream.close()
+            input_stream = None
+            if total <= 0:
+                raise ValueError("Выбран пустой файл")
+
+            options_class = jclass("android.graphics.BitmapFactory$Options")
+            bitmap_factory = jclass("android.graphics.BitmapFactory")
+            bounds = options_class()
+            bounds.inJustDecodeBounds = True
+            bitmap_factory.decodeFile(temp_path, bounds)
+            width = int(bounds.outWidth)
+            height = int(bounds.outHeight)
+            actual_mime = normalize_media_mime(bounds.outMimeType)
+            if width <= 0 or height <= 0:
+                raise ValueError("Файл не является корректным PNG/JPEG изображением")
+            if width > 32768 or height > 32768 or width * height > 536870912:
+                raise ValueError("Размеры изображения превышают безопасные пределы")
+            extension = media_extension_for_detected_mime(actual_mime)
+            final_path = os.path.join(root, source_id + extension)
+            self.log("Media MIME verified: source=%s declared=%s detected=%s" % (
+                source_id, declared_mime or "unknown", actual_mime
+            ))
+            with self._import_lock:
+                if self._unloading or generation != self._import_generation:
+                    raise RuntimeError("media import cancelled before catalog commit")
+            os.replace(temp_path, final_path)
+            temp_path = None
+            relative_path = "chat_live_wallpapers_next/sources/" + source_id + extension
+            record = {
+                "source_id": source_id,
+                "relative_path": relative_path,
+                "mime_type": actual_mime,
+                "display_name": display_name,
+                "size_bytes": total,
+                "width": width,
+                "height": height,
+                "created_at": datetime.datetime.utcnow().isoformat(),
+            }
+            run_on_ui_thread(
+                lambda: self._finish_source_import(record, final_path, generation, assignment_target)
+            )
+        except Exception as error:
+            for path in (temp_path, final_path):
+                if path and os.path.exists(path):
+                    try:
+                        os.remove(path)
+                    except Exception:
+                        pass
+            with self._import_lock:
+                cancelled = self._unloading or generation != self._import_generation
+            if not cancelled:
+                self.log_exception("media import worker failed", error)
+                if (isinstance(error, ValueError)
+                        and (str(error).startswith("Поддерживаются только статические PNG/JPEG;")
+                             or str(error) == "Файл не является корректным PNG/JPEG изображением")):
+                    self._notify_unsupported_media_format()
+        finally:
+            for stream in (input_stream, output_stream):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+
+    def _finish_source_import(self, record, final_path, generation, assignment_target=None):
+        with self._import_lock:
+            stale = self._unloading or generation != self._import_generation
+        if stale or self.source_catalog is None:
+            try:
+                if os.path.exists(final_path):
+                    os.remove(final_path)
+            except Exception:
+                pass
+            return
+        previous_assignment = None
+        try:
+            if assignment_target == "global":
+                previous_assignment = self.assignment_store.load()["global"]
+            elif assignment_target is not None:
+                previous_assignment = self.assignment_store.get_chat_override(int(assignment_target))
+            else:
+                raise RuntimeError("Media picker requires an explicit global or chat target")
+            self.source_catalog.add(record)
+            # Commit the replacement first; only then collect sources no longer
+            # referenced by any global or per-chat slot.
+            if assignment_target == "global":
+                self.set_global_assignment(record["source_id"])
+                self.log("Imported image assigned globally: source=%s" % str(record["source_id"]))
+            else:
+                self.set_chat_assignment(int(assignment_target), record["source_id"])
+                self.log("Imported image assigned to chat: dialog=%d source=%s" % (
+                    int(assignment_target), str(record["source_id"])
+                ))
+            self._cleanup_unreferenced_media_sources()
+            self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
+                record["source_id"], record["display_name"], record["mime_type"],
+                record["size_bytes"], record["width"], record["height"],
+            ))
+        except Exception as error:
+            # Restore the previous slot if assignment failed after persistence.
+            try:
+                if assignment_target == "global":
+                    self.assignment_store.set_global(previous_assignment)
+                elif assignment_target is not None:
+                    if previous_assignment is None:
+                        self.assignment_store.clear_chat(int(assignment_target))
+                    else:
+                        self.assignment_store.set_chat(int(assignment_target), previous_assignment)
+                self.source_catalog.remove(record["source_id"])
+            except Exception as rollback_error:
+                self.log_exception("media replacement rollback failed", rollback_error)
+            try:
+                if os.path.exists(final_path):
+                    os.remove(final_path)
+            except Exception:
+                pass
+            self.log_exception("media catalog commit failed", error)
+
+    def _absolute_source_path(self, relative_path):
+        if self.ctx is None:
+            raise RuntimeError("Consumer context is unavailable")
+        files_dir = str(self.ctx.getFilesDir().getAbsolutePath())
+        root = os.path.abspath(os.path.join(files_dir, "chat_live_wallpapers_next", "sources"))
+        candidate = os.path.abspath(os.path.join(files_dir, *str(relative_path).split("/")))
+        if not candidate.startswith(root + os.sep):
+            raise ValueError("Media source path escaped the private catalog")
+        return candidate
+
+    @staticmethod
+    def _decode_static_bitmap(path):
+        bitmap_factory = jclass("android.graphics.BitmapFactory")
+        options_class = jclass("android.graphics.BitmapFactory$Options")
+        bounds = options_class()
+        bounds.inJustDecodeBounds = True
+        bitmap_factory.decodeFile(path, bounds)
+        width = int(bounds.outWidth)
+        height = int(bounds.outHeight)
+        if width <= 0 or height <= 0:
+            raise ValueError("BitmapFactory could not read source dimensions")
+        sample = compute_bitmap_sample_size(width, height)
+        options = options_class()
+        options.inSampleSize = sample
+        options.inPreferredConfig = jclass("android.graphics.Bitmap$Config").ARGB_8888
+        options.inMutable = False
+        bitmap = bitmap_factory.decodeFile(path, options)
+        if bitmap is None:
+            raise RuntimeError("BitmapFactory returned null for imported static image")
+        try:
+            size_bytes = int(bitmap.getAllocationByteCount())
+        except Exception:
+            size_bytes = int(bitmap.getByteCount())
+        if size_bytes <= 0 or size_bytes > MAX_DECODED_BITMAP_BYTES:
+            try:
+                bitmap.recycle()
+            except Exception:
+                pass
+            raise RuntimeError("Decoded Bitmap exceeded the 16 MiB preparation budget")
+        return bitmap
+
+    def _create_bitmap_decoder(self, dialog_id, asset_id, source_path):
+        client = self.asset_client
+        binding = client._bindings[int(dialog_id)]
+        generation = binding["generation"]
+        cache_key = binding["cache_key"]
+        callable_class = jclass("java.util.concurrent.Callable")
+        plugin = self
+
+        class StaticBitmapDecoder(dynamic_proxy(callable_class)):
+            def call(self):
+                try:
+                    return plugin._decode_static_bitmap(source_path)
+                finally:
+                    client.decoder_finished(dialog_id, generation, cache_key)
+
+        return StaticBitmapDecoder()
+
+    def _assign_source_to_active_chat(self, source_id):
+        state = self.chat_registry.snapshot()
+        dialog_id = state["active_dialog"]
+        if dialog_id is None:
+            self.log("Cannot assign media source: no active chat.")
+            return False
+        self.set_chat_assignment(dialog_id, source_id)
+        return True
+
+    def _cleanup_unreferenced_media_sources(self):
+        """Remove replaced imports only after no global/chat slot references them."""
+        if self.source_catalog is None or self.assignment_store is None:
+            return
+        for source in self.source_catalog.list_sources():
+            source_id = source["source_id"]
+            if not self.assignment_store.is_referenced(source_id):
+                self._remove_media_source(source_id)
+
+    def _remove_media_source(self, source_id):
+        if self.source_catalog is None:
+            return False
+        if self.assignment_store is not None and self.assignment_store.is_referenced(source_id):
+            self.log("Media source removal blocked: clear its global/per-chat assignments first.")
+            return False
+        record = self.source_catalog.get(source_id)
+        if record is None:
+            return False
+        if self.asset_client is not None:
+            for dialog_id, binding in list(self.asset_client._bindings.items()):
+                if binding["asset_id"] == source_id:
+                    self.asset_client.remove(dialog_id)
+            self.asset_client.invalidate(source_id)
+        removed = self.source_catalog.remove(source_id)
+        if removed is None:
+            return False
+        try:
+            path = self._absolute_source_path(removed["relative_path"])
+            if os.path.exists(path):
+                os.remove(path)
+        except Exception as error:
+            self.log_exception("media source file removal failed", error)
+        self.log("Media source removed: " + str(source_id))
+        return True
+
+    @staticmethod
+    def _find_chat_method(chat_class, method_name, parameter_types):
+        """Find lifecycle methods declared on ChatActivity or its Telegram superclasses."""
+        current = chat_class
+        while current is not None:
+            try:
+                return current.getDeclaredMethod(method_name, *parameter_types)
+            except Exception:
+                current = current.getSuperclass()
+        raise AttributeError("No matching lifecycle method: " + method_name)
+
+    @staticmethod
+    def _find_activity_result_method(fragment_class):
+        """Find the exact SAF callback signature without private hook helpers."""
+        current = fragment_class
+        expected = ("int", "int", "android.content.Intent")
+        while current is not None:
+            for method in current.getDeclaredMethods():
+                if str(method.getName()) != "onActivityResultFragment":
+                    continue
+                parameter_types = method.getParameterTypes()
+                if len(parameter_types) != len(expected):
+                    continue
+                actual = tuple(str(parameter_types[index].getName())
+                               for index in range(len(parameter_types)))
+                if actual == expected:
+                    return method
+            current = current.getSuperclass()
+        raise AttributeError(
+            "No onActivityResultFragment(int, int, Intent) method found in fragment hierarchy"
+        )
+
+    def _install_chat_hooks(self):
+        """Install only lifecycle observers; never modify a ChatActivity or its views."""
+        try:
+            loader = self.ctx.getClassLoader()
+            chat_class = loader.loadClass("org.telegram.ui.ChatActivity")
+            context_class = jclass("android.content.Context")
+            specs = (
+                ("createView", [context_class], "create", "after"),
+                ("onResume", [], "resume", "after"),
+                ("onPause", [], "pause", "before"),
+                ("onFragmentDestroy", [], "destroy", "before"),
+            )
+            for method_name, parameter_types, event, phase in specs:
+                try:
+                    method = self._find_chat_method(chat_class, method_name, parameter_types)
+                    callback = _ChatLifecycleHook(self, event, phase)
+                    self.hook_method(method, callback)
+                    self._hooks.append(callback)
+                    self._hook_status[method_name] = True
+                    self.log("Chat hook installed: %s.%s" % (
+                        str(method.getDeclaringClass().getSimpleName()), method_name
+                    ))
+                except Exception as error:
+                    self._hook_status[method_name] = False
+                    self.log("Chat hook unavailable: ChatActivity.%s: %s" % (method_name, error))
+            required_ok = bool(
+                self._hook_status.get("createView") and self._hook_status.get("onResume")
+            )
+            self.log("Chat lifecycle observers %s; pause/destroy availability=%s/%s" % (
+                "ready" if required_ok else "partial",
+                self._hook_status.get("onPause"), self._hook_status.get("onFragmentDestroy")
+            ))
+            return required_ok
+        except Exception as error:
+            self.log_exception("Chat lifecycle hook installation failed", error)
+            return False
+
+    @staticmethod
+    def _find_photo_viewer_method(viewer_class, method_name, expected_parameters):
+        """Find a specific PhotoViewer overload by stable Java parameter names."""
+        current = viewer_class
+        while current is not None:
+            for method in current.getDeclaredMethods():
+                if str(method.getName()) != method_name:
+                    continue
+                parameters = method.getParameterTypes()
+                if len(parameters) != len(expected_parameters):
+                    continue
+                matched = True
+                for index, expected in enumerate(expected_parameters):
+                    parameter = parameters[index]
+                    actual = (str(parameter.getSimpleName()) if expected == "PhotoViewerProvider"
+                              else str(parameter.getName()))
+                    if actual != expected:
+                        matched = False
+                        break
+                if matched:
+                    return method
+            current = current.getSuperclass()
+        raise AttributeError("No matching PhotoViewer method: " + method_name)
+
+    def _install_photo_viewer_hooks(self):
+        """Observe only the full-screen video PhotoViewer overload and its close/PiP exits."""
+        try:
+            loader = self.ctx.getClassLoader()
+            viewer_class = loader.loadClass("org.telegram.ui.PhotoViewer")
+            specs = (
+                ("openPhoto", (
+                    "org.telegram.messenger.MessageObject", "long", "long", "long",
+                    "PhotoViewerProvider", "boolean"
+                ), "open"),
+                ("closePhoto", ("boolean", "boolean"), "close"),
+                ("switchToPip", (), "pip"),
+            )
+            required = {"openPhoto", "closePhoto"}
+            installed = set()
+            for method_name, signature, event in specs:
+                try:
+                    method = self._find_photo_viewer_method(viewer_class, method_name, signature)
+                    self.log("PhotoViewer hook target: event=%s signature=%s" % (
+                        event, str(method.toGenericString())
+                    ))
+                    callback = _PhotoViewerFullscreenHook(self, event)
+                    self.hook_method(method, callback)
+                    self._hooks.append(callback)
+                    installed.add(method_name)
+                    self.log("PhotoViewer hook installed: %s" % method_name)
+                except Exception as error:
+                    self.log("PhotoViewer hook unavailable: %s: %s" % (method_name, error))
+            ready = required.issubset(installed)
+            self._hook_status["photoViewerFullscreen"] = ready
+            self.log("PhotoViewer fullscreen observer %s; PiP=%s" % (
+                "ready" if ready else "partial",
+                "available" if "switchToPip" in installed else "unavailable",
+            ))
+            return ready
+        except Exception as error:
+            self._hook_status["photoViewerFullscreen"] = False
+            self.log_exception("PhotoViewer hook installation failed", error)
+            return False
+
+    @staticmethod
+    def _photo_viewer_method_label(param):
+        try:
+            method = param.method
+            return str(method.toGenericString())
+        except Exception:
+            return "method-unavailable"
+
+    @staticmethod
+    def _photo_viewer_args_label(param, event):
+        try:
+            args = param.args
+            values = []
+            for index in range(len(args)):
+                value = args[index]
+                if value is None:
+                    label = "null"
+                elif event == "open" and index == 5:
+                    label = "boolean=" + str(bool(value))
+                else:
+                    try:
+                        label = str(value.getClass().getName())
+                    except Exception:
+                        label = str(type(value).__name__)
+                values.append("%d:%s" % (index, label))
+            return "[" + ", ".join(values) + "]"
+        except Exception as error:
+            return "args-unavailable:" + str(error)
+
+    def _log_photo_viewer_hook(self, param, event, phase):
+        viewer = param.thisObject
+        try:
+            active = bool(viewer.isOpenedFullScreenVideo())
+            state = str(active)
+        except Exception as error:
+            state = "query-error:" + str(error)
+        try:
+            viewer_class = str(viewer.getClass().getName())
+        except Exception:
+            viewer_class = "viewer-class-unavailable"
+        self.log("PhotoViewer hook observed: phase=%s event=%s method=%s viewer=%s fullscreen=%s args=%s" % (
+            str(phase), str(event), self._photo_viewer_method_label(param),
+            viewer_class, state, self._photo_viewer_args_label(param, event)
+        ))
+
+    def _on_photo_viewer_fullscreen_state(self, param, event):
+        if self._unloading:
+            return
+        viewer = param.thisObject
+        try:
+            active = bool(viewer.isOpenedFullScreenVideo())
+        except Exception as error:
+            self.log_exception("PhotoViewer fullscreen state query failed: event=" + str(event), error)
+            return
+        self._log_photo_viewer_hook(param, event, "after")
+        self._set_fullscreen_video_active(active, event)
+
+    def _set_fullscreen_video_active(self, active, event):
+        active = bool(active)
+        changed = self._fullscreen_video_active != active
+        hosts = list(self._surface_hosts.items())
+        self.log("Fullscreen video state observed: active=%s event=%s changed=%s hosts=%d" % (
+            str(active), str(event), str(changed), len(hosts)
+        ))
+        if not changed:
+            return
+        self._fullscreen_video_active = active
+        for dialog_id, host in hosts:
+            host.set_visible(not active)
+        self.log("Fullscreen video visibility applied: active=%s affected_hosts=%d" % (
+            str(active), len(hosts)
+        ))
+
+    def _start_round_video_diagnostics(self):
+        """Start read-only MediaController/View hierarchy sampling on Android's main thread."""
+        try:
+            Handler = jclass("android.os.Handler")
+            Looper = jclass("android.os.Looper")
+            self._round_diag_handler = Handler(Looper.getMainLooper())
+            self._round_diag_callback = _RoundVideoDiagnosticRunnable(self)
+            self._round_diag_last_signature = None
+            self._round_diag_poll_count = 0
+            self._round_diag_handler.postDelayed(self._round_diag_callback, 250)
+            self._hook_status["roundVideoHierarchy"] = True
+            self.log("Round-video hierarchy diagnostics started: interval=250ms mode=read-only")
+            return True
+        except Exception as error:
+            self._hook_status["roundVideoHierarchy"] = False
+            self.log_exception("Round-video hierarchy diagnostics start failed", error)
+            return False
+
+    def _stop_round_video_diagnostics(self):
+        handler = self._round_diag_handler
+        callback = self._round_diag_callback
+        self._round_diag_handler = None
+        self._round_diag_callback = None
+        if handler is not None and callback is not None:
+            try:
+                handler.removeCallbacks(callback)
+            except Exception as error:
+                self.log("Round-video diagnostics callback cleanup failed: " + str(error))
+        self._round_diag_last_signature = None
+        self._round_layer_methods = None
+        self._round_layer_moves.clear()
+        self._round_layer_last_attempt.clear()
+
+    @staticmethod
+    def _round_diag_class_name(view):
+        try:
+            return str(view.getClass().getName()).rsplit(".", 1)[-1]
+        except Exception:
+            return "class-unavailable"
+
+    @staticmethod
+    def _round_diag_field(fragment, field_name):
+        current = fragment.getClass()
+        while current is not None:
+            try:
+                field = current.getDeclaredField(field_name)
+                field.setAccessible(True)
+                return field.get(fragment)
+            except Exception:
+                try:
+                    current = current.getSuperclass()
+                except Exception:
+                    current = None
+        return None
+
+    def _round_diag_media_state(self, fragment):
+        try:
+            controller_class = jclass("org.telegram.messenger.MediaController")
+            controller = controller_class.getInstance()
+            message = controller.getPlayingMessageObject() if controller is not None else None
+            if message is None:
+                return "message=null round=false dialog=null"
+            try:
+                round_video = bool(message.isRoundVideo())
+            except Exception as error:
+                round_video = "query-error:" + str(error)
+            try:
+                playing_dialog = int(message.getDialogId())
+            except Exception:
+                playing_dialog = "unknown"
+            try:
+                message_class = str(message.getClass().getName())
+            except Exception:
+                message_class = "class-unavailable"
+            try:
+                current_dialog = int(fragment.getDialogId())
+            except Exception:
+                current_dialog = "unknown"
+            return "message=%s round=%s dialog=%s chat=%s matches=%s" % (
+                message_class, str(round_video), str(playing_dialog),
+                str(current_dialog),
+                str(playing_dialog == current_dialog) if isinstance(playing_dialog, int) and isinstance(current_dialog, int) else "unknown",
+            )
+        except Exception as error:
+            return "query-error=" + str(error)
+
+    def _round_diag_hierarchy(self, fragment):
+        host = None
+        try:
+            dialog_id = int(fragment.getDialogId())
+            host = self._surface_hosts.get(dialog_id)
+        except Exception:
+            pass
+        if host is None or host.box is None:
+            return "host=missing", None
+
+        parent = host.parent
+        if parent is None:
+            return "parent=missing", None
+        try:
+            count = int(parent.getChildCount())
+            width, height = int(parent.getWidth()), int(parent.getHeight())
+            wallpaper_index = int(parent.indexOfChild(host.box))
+            background_index = -1
+            round_view = self._round_diag_field(fragment, "roundVideoContainer")
+            round_index = int(parent.indexOfChild(round_view)) if round_view is not None else -1
+            round_class = self._round_diag_class_name(round_view) if round_view is not None else "missing"
+            children = []
+            fallback_candidates = []
+            for index in range(count):
+                child = parent.getChildAt(index)
+                if child is None:
+                    children.append("%d:null" % index)
+                    continue
+                name = self._round_diag_class_name(child)
+                child_width, child_height = int(child.getWidth()), int(child.getHeight())
+                visibility = int(child.getVisibility())
+                if "BackgroundView" in name:
+                    background_index = index
+                if ("ChatActivity$" in name and child_width > 0
+                        and abs(child_width - child_height) <= 2
+                        and child_width >= width * 0.4 and visibility == 0):
+                    fallback_candidates.append("%s@%d:%dx%d" % (name, index, child_width, child_height))
+                children.append("%d:%s:v%d:%dx%d" % (
+                    index, name, visibility, child_width, child_height
+                ))
+            summary = (
+                "parent=%s:%dx%d children=%d wallpaper=%d background=%d "
+                "roundField=%s@%d fallbackCandidates=[%s] hierarchy=[%s]"
+            ) % (
+                self._round_diag_class_name(parent), width, height, count,
+                wallpaper_index, background_index, round_class, round_index,
+                ",".join(fallback_candidates), ";".join(children),
+            )
+            return summary, round_view
+        except Exception as error:
+            return "hierarchy-query-error=" + str(error), None
+
+    def _round_diag_is_round_video_for_chat(self, fragment):
+        try:
+            controller = jclass("org.telegram.messenger.MediaController").getInstance()
+            message = controller.getPlayingMessageObject() if controller is not None else None
+            if message is None or not bool(message.isRoundVideo()):
+                return False
+            return int(message.getDialogId()) == int(fragment.getDialogId())
+        except Exception as error:
+            self.log("Round-video layer state unavailable: " + str(error))
+            return False
+
+    def _round_diag_find_round_container(self, fragment, host):
+        parent = host.parent
+        if parent is None or host.box is None:
+            return None, "parent-or-host-missing"
+        host_index = int(parent.indexOfChild(host.box))
+        if host_index < 0:
+            return None, "wallpaper-not-attached"
+        round_view = self._round_diag_field(fragment, "roundVideoContainer")
+        if round_view is not None:
+            try:
+                if round_view.getParent() == parent and int(parent.indexOfChild(round_view)) >= 0:
+                    return round_view, "roundVideoContainer"
+            except Exception:
+                pass
+        try:
+            parent_width = int(parent.getWidth())
+            for index in range(host_index):
+                candidate = parent.getChildAt(index)
+                if candidate is None:
+                    continue
+                name = self._round_diag_class_name(candidate)
+                width, height = int(candidate.getWidth()), int(candidate.getHeight())
+                if ("ChatActivity$" in name and width > 0
+                        and abs(width - height) <= 2
+                        and width >= parent_width * 0.4
+                        and int(candidate.getVisibility()) == 0):
+                    return candidate, "geometry-fallback"
+        except Exception as error:
+            self.log("Round-video container fallback failed: " + str(error))
+        return None, "container-not-found"
+
+    def _round_layer_move_host(self, host, target_index, reason):
+        parent, box = host.parent, host.box
+        if parent is None or box is None:
+            return False
+        current_index = int(parent.indexOfChild(box))
+        target_index = int(target_index)
+        if current_index < 0 or target_index < 0 or target_index >= current_index:
+            return False
+        dialog_id = int(host.dialog_id)
+        if self._round_layer_moves.get(dialog_id, 0) >= 8:
+            return False
+        signature = "%s:%d:%d:%s" % (
+            str(host.fragment_key), current_index, target_index, str(reason)
+        )
+        if self._round_layer_last_attempt.get(dialog_id) == signature:
+            return False
+        self._round_layer_last_attempt[dialog_id] = signature
+        try:
+            if self._round_layer_methods is None:
+                loader = self.ctx.getClassLoader()
+                ViewGroup = loader.loadClass("android.view.ViewGroup")
+                View = loader.loadClass("android.view.View")
+                LayoutParams = loader.loadClass("android.view.ViewGroup$LayoutParams")
+                detach = ViewGroup.getDeclaredMethod("detachViewFromParent", View)
+                attach = ViewGroup.getDeclaredMethod(
+                    "attachViewToParent", View, jclass("java.lang.Integer").TYPE, LayoutParams
+                )
+                detach.setAccessible(True)
+                attach.setAccessible(True)
+                self._round_layer_methods = (detach, attach)
+            detach, attach = self._round_layer_methods
+            layout_params = box.getLayoutParams()
+            detach.invoke(parent, box)
+            attach.invoke(parent, box, jint(target_index), layout_params)
+            parent.requestLayout()
+            parent.invalidate()
+            self._round_layer_moves[dialog_id] = self._round_layer_moves.get(dialog_id, 0) + 1
+            self.log("Round-video layer order corrected: dialog=%d wallpaper=%d->%d below=%s moves=%d" % (
+                dialog_id, current_index, target_index, str(reason),
+                self._round_layer_moves[dialog_id],
+            ))
+            return True
+        except Exception as error:
+            self.log_exception("Round-video wallpaper host reorder failed; Surface left attached", error)
+            return False
+
+    def _ensure_round_video_layer_order(self, fragment):
+        if not self._round_diag_is_round_video_for_chat(fragment):
+            try:
+                dialog_id = int(fragment.getDialogId())
+                self._round_layer_moves.pop(dialog_id, None)
+                self._round_layer_last_attempt.pop(dialog_id, None)
+            except Exception:
+                pass
+            return
+        try:
+            dialog_id = int(fragment.getDialogId())
+            host = self._surface_hosts.get(dialog_id)
+            if host is None or host.box is None or host.fragment_key != self._fragment_key(fragment):
+                return
+            round_view, reason = self._round_diag_find_round_container(fragment, host)
+            if round_view is None:
+                return
+            parent = host.parent
+            round_index = int(parent.indexOfChild(round_view))
+            wallpaper_index = int(parent.indexOfChild(host.box))
+            if round_index >= 0 and wallpaper_index > round_index:
+                self._round_layer_move_host(host, round_index, reason)
+        except Exception as error:
+            self.log_exception("Round-video layer ordering check failed", error)
+
+    def _poll_round_video_diagnostics(self):
+        """Sample playback identity and the host's sibling ViewGroup; never mutates the hierarchy."""
+        handler = self._round_diag_handler
+        callback = self._round_diag_callback
+        if self._unloading or handler is None or callback is None:
+            return
+        try:
+            fragment = get_last_fragment()
+            if fragment is None or str(fragment.getClass().getSimpleName()) != "ChatActivity":
+                signature = "fragment=not-chat"
+                if signature != self._round_diag_last_signature:
+                    self._round_diag_last_signature = signature
+                    self.log("Round-video diagnostic state: " + signature)
+            else:
+                media = self._round_diag_media_state(fragment)
+                hierarchy, round_view = self._round_diag_hierarchy(fragment)
+                self._ensure_round_video_layer_order(fragment)
+                try:
+                    round_geometry = (
+                        "%s:%dx%d:%d,%d:visibility=%d" % (
+                            self._round_diag_class_name(round_view),
+                            int(round_view.getWidth()), int(round_view.getHeight()),
+                            int(round_view.getLeft()), int(round_view.getTop()),
+                            int(round_view.getVisibility()),
+                        ) if round_view is not None else "missing"
+                    )
+                except Exception as error:
+                    round_geometry = "geometry-error:" + str(error)
+                signature = "media={" + media + "} roundGeometry={" + round_geometry + "} " + hierarchy
+                if signature != self._round_diag_last_signature:
+                    self._round_diag_last_signature = signature
+                    self.log("Round-video diagnostic state changed: " + signature)
+            self._round_diag_poll_count += 1
+        except Exception as error:
+            self.log_exception("Round-video diagnostic poll failed", error)
+        finally:
+            if not self._unloading and self._round_diag_handler is handler:
+                try:
+                    active = False
+                    try:
+                        current = get_last_fragment()
+                        active = (
+                            current is not None
+                            and str(current.getClass().getSimpleName()) == "ChatActivity"
+                            and self._round_diag_is_round_video_for_chat(current)
+                        )
+                    except Exception:
+                        pass
+                    handler.postDelayed(callback, 100 if active else 250)
+                except Exception as error:
+                    self.log("Round-video diagnostics reschedule failed: " + str(error))
+
+    @staticmethod
+    def _fragment_key(fragment):
+        return int(jclass("java.lang.System").identityHashCode(fragment))
+
+    @staticmethod
+    def _dialog_id(fragment):
+        dialog_id = int(fragment.getDialogId())
+        if dialog_id == 0:
+            raise ValueError("ChatActivity returned invalid dialog_id=0")
+        return dialog_id
+
+    def _on_chat_lifecycle(self, event, param):
+        if self._unloading:
+            return
+        fragment = param.thisObject
+        if str(fragment.getClass().getSimpleName()) != "ChatActivity":
+            return
+        fragment_key = self._fragment_key(fragment)
+        dialog_id = self._dialog_id(fragment)
+
+        if event == "create":
+            self.chat_registry.on_create(fragment_key, dialog_id)
+        elif event == "resume":
+            self.chat_registry.on_resume(fragment_key, dialog_id)
+        elif event == "pause":
+            self.chat_registry.on_pause(fragment_key)
+        elif event == "destroy":
+            self.chat_registry.on_destroy(fragment_key)
+        else:
+            return
+
+        state = self.chat_registry.snapshot()
+        self.log(
+            "Chat lifecycle: event=%s dialog=%d fragment=%d active=%s generation=%d tracked=%d" % (
+                event,
+                dialog_id,
+                fragment_key,
+                str(state["active_fragment"]),
+                state["generation"],
+                state["known_fragments"],
+            )
+        )
+        try:
+            if self.asset_client is not None:
+                if event == "resume":
+                    self._activate_chat_asset(dialog_id, fragment)
+                elif event == "pause":
+                    # Ignore a late pause if another fragment for this same dialog is active.
+                    if state["active_dialog"] != dialog_id:
+                        self._release_chat_surface(dialog_id)
+                        self.asset_client.release(dialog_id)
+                elif event == "destroy":
+                    # Keep the runtime assignment while another fragment for this dialog survives.
+                    if dialog_id not in self.chat_registry.fragments.values():
+                        self._release_chat_surface(dialog_id)
+                        self.asset_client.remove(dialog_id)
+        except Exception as error:
+            self.log_exception("Asset Cache lifecycle " + event, error)
+
+    def _find_background_anchor(self, root):
+        """Find Telegram's own BackgroundView without replacing its chat layout."""
+        def walk(view, depth):
+            if view is None or depth > 4:
+                return None
+            try:
+                if "BackgroundView" in str(view.getClass().getName()):
+                    return view
+                count = int(view.getChildCount())
+            except Exception:
+                return None
+            for index in range(count):
+                found = walk(view.getChildAt(index), depth + 1)
+                if found is not None:
+                    return found
+            return None
+        return walk(root, 0)
+
+    def _ensure_chat_surface(self, fragment, dialog_id, asset_id):
+        if fragment is None or self._unloading:
+            return
+        fragment_key = self._fragment_key(fragment)
+        current = self._surface_hosts.get(int(dialog_id))
+        if current is not None and current.fragment_key == fragment_key:
+            current.set_asset(asset_id)
+            return
+        if current is not None:
+            current.close()
+        host = ChatWallpaperSurfaceHost(self, fragment, dialog_id, asset_id)
+        if self._fullscreen_video_active:
+            host.set_visible(False)
+        self._surface_hosts[int(dialog_id)] = host
+
+        def attach():
+            if self._unloading or self._surface_hosts.get(int(dialog_id)) is not host:
+                host.close()
+                return
+            try:
+                host.attach()
+            except Exception as error:
+                self.log_exception("GPU chat host attach failed", error)
+                if self._surface_hosts.get(int(dialog_id)) is host:
+                    self._surface_hosts.pop(int(dialog_id), None)
+                host.close()
+        run_on_ui_thread(attach)
+
+    def _release_chat_surface(self, dialog_id):
+        host = self._surface_hosts.pop(int(dialog_id), None)
+        if host is not None:
+            host.close()
+
+    def _active_fragment_for_dialog(self, dialog_id):
+        try:
+            fragment = get_last_fragment()
+            if (fragment is not None
+                    and str(fragment.getClass().getSimpleName()) == "ChatActivity"
+                    and self._dialog_id(fragment) == int(dialog_id)):
+                return fragment
+        except Exception:
+            pass
+        return None
+
+    def _activate_chat_asset(self, dialog_id, fragment=None):
+        dialog_id = int(dialog_id)
+        if self.asset_client is None or self.assignment_store is None:
+            return
+        asset_id = self.assignment_store.resolve(dialog_id)
+        if asset_id is None:
+            self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
+            self.log("Asset cache: no wallpaper assigned for dialog=%d" % dialog_id)
+            return
+        source = self.source_catalog.get(asset_id) if self.source_catalog is not None else None
+        if source is None:
+            self.log("Asset cache source missing from MediaSourceCatalog: dialog=%d asset=%s" % (
+                dialog_id, str(asset_id)
+            ))
+            self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
+            return
+        try:
+            source_path = self._absolute_source_path(source["relative_path"])
+        except Exception as error:
+            self.log_exception("media source path validation failed", error)
+            self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
+            return
+        if not os.path.isfile(source_path):
+            self.log("Media source file is missing: source=%s" % str(asset_id))
+            self.asset_client.remove(dialog_id)
+            self._release_chat_surface(dialog_id)
+            return
+        binding = self.asset_client.activate(dialog_id, asset_id)
+        state_value = self.asset_client.state(dialog_id)
+        if state_value == 0:
+            decoder = self._create_bitmap_decoder(dialog_id, asset_id, source_path)
+            accepted = self.asset_client.preload(
+                dialog_id, asset_id, decoder,
+                EngineAssetCacheClient.PRIORITY_IMMEDIATE,
+            )
+            state_value = self.asset_client.state(dialog_id)
+            if not accepted:
+                self.log("Asset Cache rejected static image preload: dialog=%d source=%s" % (
+                    dialog_id, str(asset_id)
+                ))
+        state_name = EngineAssetCacheClient.STATE_NAMES.get(state_value, "unknown")
+        if state_value == 3:
+            bitmap = self.asset_client.get(dialog_id)
+            if bitmap is None:
+                self.log("Asset Cache reports prepared but returned no Bitmap: source=%s" % str(asset_id))
+            else:
+                self.log("Static image prepared in Engine Asset Cache: dialog=%d source=%s size=%dx%d" % (
+                    dialog_id, str(asset_id), int(bitmap.getWidth()), int(bitmap.getHeight())
+                ))
+        elif state_value == 4:
+            self.log("Static image preparation failed: source=%s reason=%s" % (
+                str(asset_id), str(self.asset_client.failure(dialog_id))
+            ))
+        else:
+            self.log("Static image preparation state: dialog=%d source=%s state=%s" % (
+                dialog_id, str(asset_id), state_name
+            ))
+        self.log(
+            "Asset cache active: dialog=%d asset=%s state=%s generation=%d lease=%d" % (
+                dialog_id, str(asset_id), state_name,
+                binding["generation"], binding["lease"],
+            )
+        )
+        fragment = fragment or self._active_fragment_for_dialog(dialog_id)
+        if fragment is not None:
+            self._ensure_chat_surface(fragment, dialog_id, asset_id)
+        else:
+            host = self._surface_hosts.get(dialog_id)
+            if host is not None:
+                host.set_asset(asset_id)
+
+
+    def _seed_current_chat(self):
+        """Cover the case where the plugin is enabled while a chat is already open."""
+        try:
+            fragment = get_last_fragment()
+            if fragment is None or str(fragment.getClass().getSimpleName()) != "ChatActivity":
+                return
+            self._on_chat_lifecycle("create", type("HookParam", (), {"thisObject": fragment})())
+            self._on_chat_lifecycle("resume", type("HookParam", (), {"thisObject": fragment})())
+        except Exception as error:
+            self.log_exception("initial active chat detection", error)
+
+    def set_global_assignment(self, asset_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        if asset_id is not None and (self.source_catalog is None or self.source_catalog.get(asset_id) is None):
+            raise ValueError("Global assignment must reference an imported MediaSourceCatalog entry")
+        self.assignment_store.set_global(asset_id)
+        self.log("Assignment changed: global=%s" % (str(asset_id) if asset_id else "none"))
+        active_dialog = self.chat_registry.snapshot()["active_dialog"]
+        if active_dialog is not None:
+            self._activate_chat_asset(active_dialog)
+
+    def set_chat_assignment(self, dialog_id, asset_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        if self.source_catalog is None or self.source_catalog.get(asset_id) is None:
+            raise ValueError("Chat assignment must reference an imported MediaSourceCatalog entry")
+        self.assignment_store.set_chat(dialog_id, asset_id)
+        self.log("Assignment changed: dialog=%d asset=%s" % (int(dialog_id), asset_id))
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
+            self._activate_chat_asset(dialog_id)
+
+    def clear_chat_assignment(self, dialog_id):
+        if self.assignment_store is None:
+            raise RuntimeError("AssignmentStore is not initialized")
+        self.assignment_store.clear_chat(dialog_id)
+        self.log("Assignment override cleared: dialog=%d" % int(dialog_id))
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id):
+            self._activate_chat_asset(dialog_id)
+
+    def _selected_media_source(self):
+        source_id = str(self.get_setting("selected_media_source_id_v1", "") or "")
+        if not source_id or self.source_catalog is None:
+            return None
+        source = self.source_catalog.get(source_id)
+        if source is None:
+            self.log("Selected media source is no longer in the catalog: " + source_id)
+            return None
+        return source
+
+    def _select_media_source(self, source_id):
+        source = self.source_catalog.get(source_id) if self.source_catalog is not None else None
+        if source is None:
+            self.log("Cannot select missing media source: " + str(source_id))
+            return False
+        self.set_setting("selected_media_source_id_v1", str(source_id))
+        self.log("Selected media source: %s (%s)" % (str(source_id), source["display_name"]))
+        try:
+            jclass("android.widget.Toast").makeText(
+                self.ctx, "Выбрано: " + str(source["display_name"]), 0
+            ).show()
+        except Exception:
+            pass
+        return True
+
+    def _show_media_source_selector(self, assignment_target=None):
+        sources = self.source_catalog.list_sources() if self.source_catalog is not None else []
+        if not sources:
+            self.log("Media source selector opened with an empty catalog")
+            try:
+                jclass("android.widget.Toast").makeText(self.ctx, "Медиатека пуста", 0).show()
+            except Exception:
+                pass
+            return
+
+        def show():
+            try:
+                activity = None
+                try:
+                    fragment = get_last_fragment()
+                    if fragment is not None:
+                        activity = fragment.getParentActivity()
+                except Exception:
+                    activity = None
+                if activity is None:
+                    activity = jclass("org.telegram.ui.LaunchActivity").instance
+                if activity is None:
+                    raise RuntimeError("Не удалось получить Activity для выбора изображения")
+
+                labels = [
+                    "%s · %dx%d · %s" % (
+                        source["display_name"], source["width"], source["height"],
+                        source["mime_type"]
+                    )
+                    for source in sources
+                ]
+                source_ids = [source["source_id"] for source in sources]
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle(
+                    "Выбрать общие обои" if assignment_target == "global"
+                    else "Выбрать обои для чата" if assignment_target is not None
+                    else "Выбрать изображение"
+                )
+                callback = _SourcePickerDialogClick(self, source_ids, assignment_target)
+                self._source_picker_callback = callback
+                builder.setItems(jarray(jclass("java.lang.String"))(labels), callback)
+                builder.setNegativeButton("Отмена", None)
+                builder.show()
+                self.log("Media source selector shown: sources=%d target=%s" % (
+                    len(sources), str(assignment_target)
+                ))
+            except Exception as error:
+                self.log_exception("show media source selector failed", error)
+        run_on_ui_thread(show)
+
+    def _current_chat_dialog_id(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is not None and str(fragment.getClass().getSimpleName()) == "ChatActivity":
+                dialog_id = int(fragment.getDialogId())
+                return dialog_id if dialog_id != 0 else None
+        except Exception as error:
+            self.log("Current chat lookup failed: " + str(error))
+        state = self.chat_registry.snapshot()
+        return state["active_dialog"] if state["active_dialog"] is not None else state["last_dialog"]
+
+    def _register_chat_menu_item(self):
+        """Expose the Consumer in Telegram's native per-chat three-dot action menu."""
+        try:
+            from base_plugin import MenuItemData, MenuItemType
+
+            def on_click(context):
+                dialog_id = None
+                try:
+                    if isinstance(context, dict) and context.get("dialog_id") is not None:
+                        dialog_id = int(context.get("dialog_id"))
+                except Exception:
+                    dialog_id = None
+                if dialog_id is None:
+                    dialog_id = self._current_chat_dialog_id()
+                if dialog_id is None or int(dialog_id) == 0:
+                    self.log("Chat action menu clicked without a resolvable dialog ID")
+                    return
+                run_on_ui_thread(lambda: self.open_chat_menu(int(dialog_id)))
+
+            try:
+                item = MenuItemData(
+                    menu_type=MenuItemType.CHAT_ACTION_MENU,
+                    text="Живые обои",
+                    on_click=on_click,
+                    item_id="chat_live_wallpapers_next_menu",
+                    icon="msg_photos",
+                )
+            except TypeError:
+                item = MenuItemData(
+                    menu_type=MenuItemType.CHAT_ACTION_MENU,
+                    text="Живые обои",
+                    on_click=on_click,
+                )
+            self._chat_menu_item = item
+            self.add_menu_item(item)
+            self._chat_menu_registered = True
+            self.log("Chat action menu item registered: Живые обои")
+            return True
+        except Exception as error:
+            self._chat_menu_registered = False
+            self.log_exception("chat action menu registration failed", error)
+            return False
+
+    def _dialog_title(self, dialog_id):
+        try:
+            user_config = jclass("org.telegram.messenger.UserConfig")
+            messages_controller = jclass("org.telegram.messenger.MessagesController")
+            controller = messages_controller.getInstance(user_config.selectedAccount)
+            if int(dialog_id) > 0:
+                user = controller.getUser(jclass("java.lang.Long").valueOf(int(dialog_id)).longValue())
+                if user is not None:
+                    name = ((str(user.first_name or "")) + " " + (str(user.last_name or ""))).strip()
+                    if name:
+                        return name
+            else:
+                chat = controller.getChat(jclass("java.lang.Long").valueOf(-int(dialog_id)).longValue())
+                if chat is not None and chat.title:
+                    return str(chat.title)
+        except Exception:
+            pass
+        return "ID " + str(int(dialog_id))
+
+    def open_chat_menu(self, dialog_id):
+        dialog_id = int(dialog_id)
+        if dialog_id == 0:
+            self.log("Refusing to open chat wallpaper menu for dialog_id=0")
+            return
+        override = self.assignment_store.get_chat_override(dialog_id)
+        effective = self.assignment_store.resolve(dialog_id)
+        source = self.source_catalog.get(effective) if effective and self.source_catalog is not None else None
+        if override == ChatAssignmentStore.OFF:
+            state = "отключены"
+        elif override is not None:
+            state = "индивидуальные"
+        elif effective is not None:
+            state = "общие"
+        else:
+            state = "не заданы"
+        title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
+        items = []
+        items.append(("📁 Выбрать обои для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
+        if override is not None:
+            items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
+        if override != ChatAssignmentStore.OFF:
+            items.append(("🚫 Отключить обои в этом чате", lambda d=dialog_id: self._disable_chat_from_menu(d)))
+        else:
+            items.append(("▶️ Включить наследование общих обоев", lambda d=dialog_id: self._clear_chat_from_menu(d)))
+        if source is not None:
+            items.append(("Сейчас: " + str(source["display_name"]), lambda: None))
+        self._show_action_menu(title, items)
+
+    def _clear_chat_from_menu(self, dialog_id):
+        self.clear_chat_assignment(dialog_id)
+        jclass("android.widget.Toast").makeText(self.ctx, "Чат использует общие обои", 0).show()
+
+    def _disable_chat_from_menu(self, dialog_id):
+        self.assignment_store.set_chat(dialog_id, ChatAssignmentStore.OFF)
+        self.log("Assignment changed from chat menu: dialog=%d state=off" % int(dialog_id))
+        jclass("android.widget.Toast").makeText(self.ctx, "Обои отключены в этом чате", 0).show()
+        if self.chat_registry.snapshot()["active_dialog"] == int(dialog_id) and self.asset_client is not None:
+            self.asset_client.remove(dialog_id)
+
+    def _show_action_menu(self, title, items):
+        def show():
+            try:
+                fragment = get_last_fragment()
+                activity = fragment.getParentActivity() if fragment is not None else None
+                if activity is None:
+                    activity = jclass("org.telegram.ui.LaunchActivity").instance
+                if activity is None:
+                    raise RuntimeError("Не удалось получить Activity для меню обоев")
+                labels = [label for label, callback in items]
+                callbacks = [callback for label, callback in items]
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle(title)
+                # Keep the Java listener strongly referenced for the lifetime of the dialog.
+                self._chat_menu_callback = _ActionMenuDialogClick(self, callbacks)
+                builder.setItems(jarray(jclass("java.lang.String"))(labels), self._chat_menu_callback)
+                builder.setNegativeButton("Отмена", None)
+                builder.show()
+                self.log("Chat wallpaper menu shown: entries=%d" % len(items))
+            except Exception as error:
+                self.log_exception("chat wallpaper menu display failed", error)
+        run_on_ui_thread(show)
+
+    def _assign_selected_globally(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        self.set_global_assignment(source["source_id"])
+
+    def _assign_selected_to_last_chat(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        dialog_id = self.chat_registry.snapshot()["last_dialog"]
+        if dialog_id is None:
+            self.log("Cannot assign media source: no previously opened chat.")
+            raise RuntimeError("Сначала открой чат, которому нужно назначить обои")
+        self.set_chat_assignment(dialog_id, source["source_id"])
+        self.log("Selected image assigned to last opened chat: dialog=%d" % int(dialog_id))
+
+    def _remove_selected_media_source(self):
+        source = self._selected_media_source()
+        if source is None:
+            raise RuntimeError("Сначала выбери изображение в медиатеке")
+        source_id = source["source_id"]
+        if not self._remove_media_source(source_id):
+            raise RuntimeError("Источник не удалён: сначала сбрось его назначения")
+        self.set_setting("selected_media_source_id_v1", "")
+        self.log("Selected media source removed and selection cleared: " + str(source_id))
+
+    def _make_source_action_handler(self, action):
+        """Create a Text.on_click callback with the documented single-View signature."""
+        def handle_click(view):
+            self.log("Settings action clicked: %s" % str(action))
+            try:
+                if action == "import_picker":
+                    self.open_media_picker("global")
+                    return
+                elif action == "refresh_last_chat":
+                    self._refresh_active_asset()
+                    return
+                elif action == "assign_global_selected":
+                    self._assign_selected_globally()
+                    message = "Изображение назначено глобально"
+                elif action == "assign_last_chat_selected":
+                    self._assign_selected_to_last_chat()
+                    message = "Изображение назначено последнему открытому чату"
+                elif action == "remove_selected":
+                    self._remove_selected_media_source()
+                    message = "Источник удалён"
+                elif action == "clear_global":
+                    self.set_global_assignment(None)
+                    message = "Глобальное назначение сброшено"
+                elif action == "clear_last_chat":
+                    if not self._clear_last_chat_assignment():
+                        raise RuntimeError("Нет ранее открытого чата")
+                    message = "Назначение последнего чата сброшено"
+                else:
+                    raise ValueError("Unknown settings action: " + str(action))
+                self.log("Settings action completed: %s" % str(action))
+                jclass("android.widget.Toast").makeText(self.ctx, message, 0).show()
+            except Exception as error:
+                self.log_exception("settings action failed: " + str(action), error)
+                try:
+                    jclass("android.widget.Toast").makeText(
+                        self.ctx, "Не удалось выполнить действие: " + str(error), 0
+                    ).show()
+                except Exception:
+                    pass
+        return handle_click
+
+    def _media_settings_rows(self):
+        # Keep settings action-oriented: no passive status rows or counters.
+        return [
+            Header(text="Общие обои (для всех чатов)"),
+            Text(
+                text="Выбрать общие обои",
+                subtext="Выбор PNG/JPEG сразу применит файл и заменит предыдущие общие обои.",
+                on_click=self._make_source_action_handler("import_picker"),
+            ),
+            Text(
+                text="Сбросить общие обои",
+                on_click=self._make_source_action_handler("clear_global"),
+            ),
+            Divider(),
+            Header(text="Обои отдельных чатов"),
+            Text(
+                text="Индивидуальные обои выбираются в меню ⋮ → «Живые обои» нужного чата.",
+            ),
+        ]
+
+    def _refresh_active_asset(self):
+        state = self.chat_registry.snapshot()
+        dialog_id = state["active_dialog"] if state["active_dialog"] is not None else state["last_dialog"]
+        if dialog_id is None:
+            self.log("Asset Cache refresh skipped: no previously opened chat.")
+            return
+        asset_id = self.assignment_store.resolve(dialog_id) if self.assignment_store is not None else None
+        if asset_id is not None and self.asset_client is not None:
+            if self.asset_client.state(dialog_id) == 4:
+                self.asset_client.invalidate(asset_id)
+                self.log("Retrying failed static image preparation: source=%s" % str(asset_id))
+        self._activate_chat_asset(dialog_id)
+
+    def _clear_last_chat_assignment(self):
+        dialog_id = self.chat_registry.snapshot()["last_dialog"]
+        if dialog_id is None:
+            self.log("Cannot clear chat assignment: no previously opened chat.")
+            return False
+        self.clear_chat_assignment(dialog_id)
+        return True
+
+    def create_settings(self):
+        return [
+            Header(text="Chat Live Wallpapers"),
+        ] + self._media_settings_rows() + [
+            Divider(),
+            Header(text="Отладка и логи"),
+            Text(
+                text="Показать логи плагина",
+                subtext="Последние %d событий" % len(self.log_buffer.snapshot()),
+                on_click=lambda *args: self.show_logs_dialog(),
+            ),
+            Text(text="Скопировать полные логи",
+                 on_click=lambda *args: self.copy_logs_to_clipboard()),
+            Text(
+                text="Скопировать краткий отчёт",
+                subtext="Версии, состояние чатов, хуки и последние события",
+                on_click=lambda *args: self.copy_compact_logs_to_clipboard(),
+            ),
+            Text(text="Очистить логи",
+                 on_click=lambda *args: self.clear_logs()),
+            Divider(),
+            Text("Consumer " + __version__ + " · " + __build_marker__),
+            Text(
+                text="Текущий этап: импорт PNG/JPEG и CPU-подготовка через Engine Asset Cache.",
+                subtext="GPU upload и показ обоев ещё не реализованы; настройки эффектов появятся после подключения соответствующего пути Engine.",
+            ),
+        ]
+
+    def on_plugin_unload(self):
+        self._unloading = True
+        self._stop_round_video_diagnostics()
+        with self._import_lock:
+            self._import_generation += 1
+        self.chat_registry.clear()
+        self._fullscreen_video_active = False
+        for dialog_id in list(self._surface_hosts.keys()):
+            self._release_chat_surface(dialog_id)
+        self._surface_hosts.clear()
+        if self.asset_client is not None:
+            self.asset_client.close()
+            self.asset_client = None
+        self.engine_runtime = None
+        self.assignment_store = None
+        self.source_catalog = None
+        self._source_picker_callback = None
+        self._chat_menu_item = None
+        self._chat_menu_callback = None
+        self._chat_menu_registered = False
+        self._picker_hooked_classes.clear()
+        self._picker_hooks[:] = []
+        self.ctx = None
+        self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
+
+
+__all__ = ["ChatLiveWallpapersNextPlugin"]
