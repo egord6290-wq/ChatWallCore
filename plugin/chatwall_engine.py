@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.11-video-texture-diagnostic-build2"
-__build_marker__ = "20261213-engine-video-texture-diagnostic-002"
+__version__ = "0.44.12-video-frame-serialization-build1"
+__build_marker__ = "20261213-engine-video-frame-serialization-003"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3552,37 +3552,15 @@ class ChatWallEngineDiagnostics(object):
             draw_pending = [False]
 
             def render_video_frame():
-                frame_started = False
                 try:
                     plugin._ensure_surface_test_active(generation, renderer_id)
-                    frame_started = bool(plugin._surface_future(
-                        generation, renderer_id, "nativeFrameBegin",
-                        (Integer(renderer_id), Float(0.012), Float(0.018), Float(0.028), Float(1.0)),
-                        (INT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS),
+                    presented = bool(plugin._surface_future(
+                        generation, renderer_id, "nativeVideoSourcePresent",
+                        (Integer(renderer_id), Long(source_id)),
+                        (INT_CLASS, LONG_CLASS),
                     ))
-                    if not frame_started:
-                        raise RuntimeError("nativeFrameBegin rejected a decoded video frame")
-                    drawn = bool(plugin._surface_future(
-                        generation, renderer_id, "nativeDrawTextureRegionFit",
-                        (
-                            Integer(renderer_id), Long(output_texture),
-                            Float(0.0), Float(0.0), Float(1.0), Float(1.0),
-                            Float(0.0), Float(1.0), Integer(2),
-                        ),
-                        (INT_CLASS, LONG_CLASS, FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS,
-                         FLOAT_CLASS, FLOAT_CLASS, FLOAT_CLASS, INT_CLASS),
-                    ))
-                    ended = bool(plugin._surface_future(
-                        generation, renderer_id, "nativeFrameEnd",
-                        (Integer(renderer_id),),
-                        (INT_CLASS,),
-                    ))
-                    frame_started = False
-                    if not drawn or not ended:
-                        raise RuntimeError(
-                            "RGBA output composition failed: draw=" + str(drawn)
-                            + " frameEnd=" + str(ended)
-                        )
+                    if not presented:
+                        raise RuntimeError("Atomic Engine video frame presentation failed")
                     with frame_lock:
                         frame_count[0] += 1
                         count = frame_count[0]
@@ -3594,14 +3572,6 @@ class ChatWallEngineDiagnostics(object):
                     callback_errors.append("frame callback: " + str(exception))
                     error_event.set()
                     plugin.log_exception("Video bridge frame callback failed", exception)
-                    if frame_started:
-                        try:
-                            plugin._surface_future(
-                                generation, renderer_id, "nativeFrameEnd",
-                                (Integer(renderer_id),), (INT_CLASS,),
-                            )
-                        except Exception:
-                            pass
                 finally:
                     with draw_lock:
                         draw_pending[0] = False
@@ -3663,7 +3633,20 @@ class ChatWallEngineDiagnostics(object):
             with frame_lock:
                 first_pass_frames = frame_count[0]
             if first_pass_frames < 12:
-                raise RuntimeError("Insufficient decoded/presented frames: " + str(first_pass_frames))
+                stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)),
+                    (INT_CLASS, LONG_CLASS),
+                )
+                stats_text = "unavailable" if stats is None else (
+                    "notifications=" + str(stats[0]) + ", updates=" + str(stats[1])
+                    + ", update_failures=" + str(stats[2]) + ", coalesced=" + str(stats[3])
+                )
+                self.log("Video bridge frame pipeline stats: " + stats_text)
+                raise RuntimeError(
+                    "Insufficient decoded/presented frames: " + str(first_pass_frames)
+                    + "; " + stats_text
+                )
             self.log("Video bridge playback: " + str(first_pass_frames) + " RGBA frames presented.")
 
             self._ensure_surface_test_active(generation, renderer_id)
