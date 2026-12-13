@@ -88,7 +88,7 @@ public final class VideoEngine {
             Object looper = looperClass.getMethod("getMainLooper").invoke(null);
             Object handler = handlerClass.getConstructor(looperClass).newInstance(looper);
             InvocationHandler invocation = new InvocationHandler() {
-                @Override public Object invoke(Object proxy, Method method, Object[] args) {
+                @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
                     if ("hashCode".equals(method.getName())) return Integer.valueOf(System.identityHashCode(proxy));
                     if ("equals".equals(method.getName())) return Boolean.valueOf(
                             args != null && args.length == 1 && proxy == args[0]);
