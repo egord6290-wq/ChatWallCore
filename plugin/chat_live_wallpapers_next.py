@@ -1574,6 +1574,7 @@ class ChatWallpaperSurfaceHost(object):
         with self._lock:
             self.video_session = session
             self.video_asset_id = source_id
+            self._video_present_count = 0
             visible = self._visible
         if not visible:
             session.pause()
@@ -1920,8 +1921,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         try:
             if media_kind not in ("image", "video"):
                 raise ValueError("Unsupported media picker kind: " + str(media_kind))
-            if media_kind == "video" and assignment_target is not None:
-                raise ValueError("MP4 catalog import is not assignable until Video Bridge playback lands")
             self._pending_assignment_target = assignment_target
             self._pending_media_kind = media_kind
             fragment = get_last_fragment()
@@ -2180,14 +2179,46 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 pass
             return
         if record.get("kind") == "video":
+            previous_assignment = None
+            assignment_dialog_id = None
+            assignment_committed = False
             try:
+                if assignment_target == "global":
+                    previous_assignment = self.assignment_store.load()["global"]
+                elif assignment_target is not None:
+                    assignment_dialog_id = _coerce_java_int(assignment_target, "assignment_target")
+                    previous_assignment = self.assignment_store.get_chat_override(assignment_dialog_id)
                 self.source_catalog.add(record)
-                self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
-                self.log("MP4 imported into private media catalog; playback assignment awaits Video Bridge integration: source=%s duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
-                    record["source_id"], record["duration_ms"], record["width"], record["height"],
+                if assignment_target == "global":
+                    self.set_global_assignment(record["source_id"])
+                    assignment_committed = True
+                    self.log("Imported MP4 assigned globally: source=%s" % record["source_id"])
+                elif assignment_target is not None:
+                    self.set_chat_assignment(assignment_dialog_id, record["source_id"])
+                    assignment_committed = True
+                    self.log("Imported MP4 assigned to chat: dialog=%d source=%s" % (
+                        assignment_dialog_id, record["source_id"]
+                    ))
+                else:
+                    self.set_setting("selected_media_source_id_v1", str(record["source_id"]))
+                self._cleanup_unreferenced_media_sources()
+                self.log("MP4 source imported: id=%s name=%s size=%d duration_ms=%d source=%dx%d output=%dx%d rotation=%d" % (
+                    record["source_id"], record["display_name"], record["size_bytes"],
+                    record["duration_ms"], record["width"], record["height"],
                     record["output_width"], record["output_height"], record["rotation_degrees"],
                 ))
             except Exception as error:
+                if assignment_committed:
+                    try:
+                        if assignment_target == "global":
+                            self.assignment_store.set_global(previous_assignment)
+                        elif assignment_dialog_id is not None:
+                            if previous_assignment is None:
+                                self.assignment_store.clear_chat(assignment_dialog_id)
+                            else:
+                                self.assignment_store.set_chat(assignment_dialog_id, previous_assignment)
+                    except Exception as rollback_error:
+                        self.log_exception("MP4 assignment rollback failed", rollback_error)
                 try:
                     self.source_catalog.remove(record["source_id"])
                 except Exception:
@@ -3275,7 +3306,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             state = "не заданы"
         title = "Обои чата «%s» — %s" % (self._dialog_title(dialog_id), state)
         items = []
-        items.append(("📁 Выбрать обои для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
+        items.append(("📁 Выбрать изображение для этого чата", lambda d=dialog_id: self.open_media_picker(d)))
+        items.append(("🎞️ Выбрать MP4 для этого чата", lambda d=dialog_id: self.open_media_picker(d, "video")))
         if override is not None:
             items.append(("↩️ Вернуть общие обои", lambda d=dialog_id: self._clear_chat_from_menu(d)))
         if override != ChatAssignmentStore.OFF:
@@ -3356,7 +3388,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     self.open_media_picker("global")
                     return
                 elif action == "import_video_picker":
-                    self.open_media_picker(None, "video")
+                    self.open_media_picker("global", "video")
                     return
                 elif action == "refresh_last_chat":
                     self._refresh_active_asset()
@@ -3401,8 +3433,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 on_click=self._make_source_action_handler("import_picker"),
             ),
             Text(
-                text="Импортировать MP4",
-                subtext="Проверка и сохранение видео в медиатеку; назначение появится после подключения Video Bridge.",
+                text="Выбрать общие MP4-обои",
+                subtext="Импорт, проверка и назначение видео всем чатам через Engine Video Texture Bridge.",
                 on_click=self._make_source_action_handler("import_video_picker"),
             ),
             Text(
@@ -3460,8 +3492,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             Divider(),
             Text("Consumer " + __version__ + " · " + __build_marker__),
             Text(
-                text="Текущий этап: PNG/JPEG работают; MP4 импортируется и проверяется.",
-                subtext="Воспроизведение MP4 будет подключено отдельным этапом через Engine Video Texture Bridge.",
+                text="Текущий этап: PNG/JPEG и Engine-backed MP4.",
+                subtext="MP4 декодируется Engine Video Texture Bridge; размер выходной текстуры ограничен 2048 px.",
             ),
         ]
 
