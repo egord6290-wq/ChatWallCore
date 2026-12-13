@@ -512,7 +512,7 @@ def test_settings_action_callbacks(plugin_node) -> None:
             raise SystemExit("Wallpaper settings section is missing: " + section)
     if "Медиатека" in rendered or "selected_media_source_id_v1" in rendered:
         raise SystemExit("Settings must not expose a media library or a separate source selector")
-    if actions != {"import_picker", "clear_global"}:
+    if actions != {"import_picker", "import_video_picker", "clear_global"}:
         raise SystemExit("Only direct global picker and global reset actions are allowed: " + repr(sorted(actions)))
     if rendered.count("import_picker") != 1:
         raise SystemExit("Global wallpaper selection must be a single direct picker button")
