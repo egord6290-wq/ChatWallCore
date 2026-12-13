@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Static contract guards for the typed Runtime API, leases and adaptive CPU cache."""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def require(source, *tokens):
+    for token in tokens:
+        assert token in source, "missing runtime API contract token: " + token
+
+
+def main():
+    engine = read("plugin/chatwall_engine.py")
+    core = read("src/main/java/com/chatwallcore/ChatWallCore.java")
+    cache = read("src/main/java/com/chatwallcore/AssetCacheManager.java")
+    graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
+    build = read(".github/workflows/build-engine-plugin.yml")
+    docs = read("native/RUNTIME_API_CONTRACT_V1.md")
+    lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
+
+    require(engine,
+        '__version__ = "0.45.0-runtime-api-ownership-build1"',
+        '__build_marker__ = "20261213-engine-runtime-api-ownership-007"',
+        'class EngineRuntimeFacade(object):',
+        'API_VERSION = 1', 'API_REVISION = 2',
+        '"renderer.consumer_leases": True',
+        '"renderer.serial_executor": True',
+        '"renderer.atomic_scene": True',
+        'def get_runtime_api(self, consumer_id=None):',
+        '"api_revision": 2', '"runtime": facade',
+        'create_renderer_for_lease', 'destroy_renderer_for_lease',
+        'def render_scene(', 'def create_video_engine(',
+        'def close(self):', 'release_lease',
+        'RUNTIME_LEASE_RELEASE')
+    assert "test_budget_bytes" not in engine
+    assert "ASSET_CACHE_TEST: temporary_cpu_budget_bytes" not in engine
+    typed = engine.split('"api_revision": 2', 1)[1].split('def on_plugin_load', 1)[0]
+    assert '"core_class"' not in typed and '"class_loader"' not in typed
+    assert '"native_api": self._native_api' in engine, "legacy v1 bridge must remain during migration"
+
+    require(cache,
+        'DEFAULT_BUDGET = 32L * 1024L * 1024L',
+        'MAX_BUDGET = 128L * 1024L * 1024L',
+        'private long maxBudgetBytes = MAX_BUDGET',
+        'private long budgetBytes = DEFAULT_BUDGET',
+        'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
+
+    require(core,
+        'VERSION = "0.29.0-runtime-api-ownership-build1"',
+        'NATIVE_RENDERER_OWNERS',
+        'RUNTIME_LEASE_RENDERERS',
+        'acquireRuntimeLease(String ownerId)',
+        'createNativeRendererForLease(int leaseId)',
+        'destroyNativeRendererForLease(int leaseId, int rendererId)',
+        'releaseRuntimeLease(int leaseId)',
+        'nativeRendererBelongsToLease(int leaseId, int rendererId)',
+        'createVideoEngineForLease(int leaseId, int rendererId)',
+        'NATIVE_RENDERER_OWNERS.remove(Integer.valueOf(id))',
+        'renderer.close()')
+
+    require(graphics,
+        'Executors.newSingleThreadExecutor',
+        'new Thread(task, "ChatWallNativeRender")',
+        'Future<Boolean> renderScene(',
+        'NativeGraphics.frameBegin(sessionId',
+        'NativeGraphics.frameEnd(sessionId)')
+
+    require(lease_test,
+        'acquireRuntimeLease("chat_live_wallpapers_next")',
+        'releaseRuntimeLease(first)',
+        'Runtime lease smoke passed')
+
+    require(docs,
+        'api_revision = 2',
+        'get_runtime_api("chat_live_wallpapers_next")',
+        'runtime.close()',
+        '32 MiB working budget',
+        '128 MiB maximum',
+        'Future.get()',
+        'ChatWallNativeRender')
+
+    require(build,
+        'runtimeLeaseSmoke',
+        'tools/test_engine_runtime_api.py',
+        'Быстрая проверка EGL (автозакрытие)',
+        'Расширенная GPU-регрессия (долгая)')
+
+    print("Engine typed Runtime API and ownership guards: PASS")
+
+
+if __name__ == "__main__":
+    main()
