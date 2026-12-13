@@ -100,6 +100,7 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 - The Video Texture Bridge diagnostic must not stop after reaching a minimum frame count. It keeps MediaPlayer active for at least one full selected clip when the duration permits, with a bounded 30-second diagnostic window for long files.
 - During that window, it samples MediaPlayer position and Engine distinct source-frame timestamps. A playback stop, position stall, or source-frame stall lasting more than three seconds fails the diagnostic before pause/resume and cleanup.
 - For clips longer than the bounded window, the result must identify that the complete clip was not covered; passing this bounded run is not proof of full-file playback.
+- After continuous playback, the diagnostic performs three pause/resume cycles on the same MediaPlayer/source pair and requires at least five new presented frames and five new distinct source timestamps after every resume.
 
 ## Required validation before device release
 
