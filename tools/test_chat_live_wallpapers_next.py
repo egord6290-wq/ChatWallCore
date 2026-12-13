@@ -313,29 +313,16 @@ def load_asset_cache_client(source):
 
 
 def test_asset_cache_client(client_class) -> None:
-    assignments = {}
-    active = {}
-    states = {}
-    queued = []
-    generations = [0]
-    leases = [0]
-
-    class FakeMethod:
-        def __init__(self, callback):
-            self.callback = callback
-
-        def invoke(self, target, *args):
-            return self.callback(*args)
+    assignments, active, states, queued = {}, {}, {}, []
+    generations, leases = [0], [0]
 
     def assign(chat_id, cache_key):
         generations[0] += 1
         assignments[chat_id] = (cache_key, generations[0])
         return generations[0]
-
     def remove_assignment(chat_id):
         assignments.pop(chat_id, None)
         active.pop(chat_id, None)
-
     def activate(chat_id, generation):
         current = assignments.get(chat_id)
         if current is None or current[1] != generation:
@@ -343,73 +330,58 @@ def test_asset_cache_client(client_class) -> None:
         leases[0] += 1
         active[chat_id] = (generation, leases[0])
         return leases[0]
-
     def deactivate(chat_id, generation, lease):
         if active.get(chat_id) != (generation, lease):
             return False
         active.pop(chat_id, None)
         return True
-
     def preload(chat_id, key, generation, priority, decoder):
-        current = assignments.get(chat_id)
-        if current != (key, generation):
+        if assignments.get(chat_id) != (key, generation):
             return False
         queued.append((chat_id, key, generation, priority, decoder))
         states[key] = 1
         return True
 
-    api = {
-        "assign": FakeMethod(assign),
-        "remove_assignment": FakeMethod(remove_assignment),
-        "activate": FakeMethod(activate),
-        "deactivate": FakeMethod(deactivate),
-        "preload": FakeMethod(preload),
-        "get": FakeMethod(lambda key: "prepared:" + key if states.get(key) == 3 else None),
-        "state": FakeMethod(lambda key: states.get(key, 0)),
-        "failure": FakeMethod(lambda key: None),
-        "invalidate": FakeMethod(lambda key: states.pop(key, None)),
-        "stats": FakeMethod(lambda: "entries=0 queued=%d" % len(queued)),
-    }
-    events = []
+    class TypedApi:
+        asset_assign = staticmethod(assign)
+        asset_remove_assignment = staticmethod(remove_assignment)
+        asset_activate = staticmethod(activate)
+        asset_deactivate = staticmethod(deactivate)
+        asset_preload = staticmethod(preload)
+        asset_get = staticmethod(lambda key: "prepared:" + key if states.get(key) == 3 else None)
+        asset_state = staticmethod(lambda key: states.get(key, 0))
+        asset_failure = staticmethod(lambda key: None)
+        asset_invalidate = staticmethod(lambda key: states.pop(key, None))
+        asset_stats = staticmethod(lambda: "entries=0 queued=%d" % len(queued))
+
+    api, events = TypedApi(), []
     client = client_class(api, events.append, str, int, int)
     binding = client.activate(-100123, "asset:wallpaper")
     assert binding["chat_key"] == "chat_live_wallpapers_next:chat:-100123"
     assert binding["cache_key"] == "chat_live_wallpapers_next:asset:asset:wallpaper"
     assert binding["generation"] > 0 and binding["lease"] > 0
-
     decoder = object()
     assert client.preload(-100123, "asset:wallpaper", decoder, client_class.PRIORITY_IMMEDIATE)
-    assert queued[-1][3] == client_class.PRIORITY_IMMEDIATE
-    assert queued[-1][4] is decoder
-    assert client.state_name(-100123) == "queued"
-    assert client.get(-100123) is None
-
+    assert queued[-1][3] == client_class.PRIORITY_IMMEDIATE and queued[-1][4] is decoder
+    assert client.state_name(-100123) == "queued" and client.get(-100123) is None
     old_generation, old_lease = binding["generation"], binding["lease"]
     assert client.release(-100123)
-    assert not api["deactivate"].invoke(None, binding["chat_key"], old_generation, old_lease)
-
+    assert not api.asset_deactivate(binding["chat_key"], old_generation, old_lease)
     rebound = client.activate(-100123, "asset:wallpaper")
-    assert rebound["generation"] == old_generation
-    assert rebound["lease"] != old_lease
+    assert rebound["generation"] == old_generation and rebound["lease"] != old_lease
     assert active[binding["chat_key"]] == (rebound["generation"], rebound["lease"])
-
     try:
         client.preload(-100123, "asset:wallpaper", decoder, 3)
         raise AssertionError("priority outside Engine contract must be rejected")
     except ValueError:
         pass
-
     assert client.remove(-100123)
-    assert binding["chat_key"] not in assignments
-    assert binding["chat_key"] not in active
-
-    # If exact lease release fails, remove_assignment must still clear the
-    # Consumer-owned Engine lease and assignment rather than leaking a pin.
+    assert binding["chat_key"] not in assignments and binding["chat_key"] not in active
     client.activate(789, "asset:cleanup")
-    original_deactivate = api["deactivate"].callback
+    original_deactivate = api.asset_deactivate
     def failed_deactivate(chat_id, generation, lease):
         raise RuntimeError("simulated deactivate failure")
-    api["deactivate"].callback = failed_deactivate
+    api.asset_deactivate = failed_deactivate
     try:
         client.release(789)
         raise AssertionError("deactivate failure must be propagated")
@@ -418,16 +390,14 @@ def test_asset_cache_client(client_class) -> None:
     assert client._bindings[789]["lease"] is not None
     assert client.remove(789)
     assert "chat_live_wallpapers_next:chat:789" not in assignments
-    api["deactivate"].callback = original_deactivate
-
+    api.asset_deactivate = original_deactivate
     client.activate(456, "asset:second")
     client.close()
-    assert assignments == {}
-    assert active == {}
+    assert assignments == {} and active == {}
     assert any("Asset cache assignment removed" in event for event in events)
     try:
         client.chat_key(0)
-        raise AssertionError("dialog_id=0 must be rejected by the Engine adapter")
+        raise AssertionError("dialog_id=0 must be rejected")
     except ValueError:
         pass
 
@@ -545,76 +515,79 @@ def test_picker_result_deduplication(helper) -> None:
 
 def load_native_presentation_client(source):
     tree = ast.parse(source)
-    node = next(
-        item for item in tree.body
-        if isinstance(item, ast.ClassDef) and item.name == "EngineNativeRendererClient"
-    )
+    node = next(item for item in tree.body
+                if isinstance(item, ast.ClassDef) and item.name == "EngineNativeRendererClient")
     module = ast.Module(body=[node], type_ignores=[])
-    namespace = {"threading": __import__("threading"),
-                 "RuntimeContractError": RuntimeError}
+    class PrimitiveArray:
+        @staticmethod
+        def newInstance(component, size): return [None] * size
+        @staticmethod
+        def setLong(array, index, value): array[index] = int(value)
+        @staticmethod
+        def setFloat(array, index, value): array[index] = float(value)
+        @staticmethod
+        def setInt(array, index, value): array[index] = int(value)
+    class Box:
+        TYPE = object()
+    def fake_jclass(name):
+        if name == "java.lang.reflect.Array": return PrimitiveArray
+        if name in ("java.lang.Long", "java.lang.Float", "java.lang.Integer"): return Box
+        raise AssertionError("Unexpected Java class in host test: " + name)
+    namespace = {"threading": __import__("threading"), "RuntimeContractError": RuntimeError,
+                 "jclass": fake_jclass}
     exec(compile(ast.fix_missing_locations(module), "<EngineNativeRendererClient>", "exec"), namespace)
     return namespace["EngineNativeRendererClient"]
 
 
 def test_native_presentation_client(client_class) -> None:
     calls = []
-
     class Future:
-        def __init__(self, value):
-            self.value = value
-        def get(self):
-            return self.value
-
-    class Method:
-        def __init__(self, name, value):
-            self.name, self.value = name, value
-        def invoke(self, target, *args):
-            calls.append((self.name, args))
-            return self.value(*args) if callable(self.value) else self.value
-
-    api = {
-        "create_renderer": Method("create_renderer", 17),
-        "attach_surface": Method("attach_surface", Future(501)),
-        "create_texture": Method("create_texture", Future(29)),
-        "upload_bitmap": Method("upload_bitmap", Future(True)),
-        "frame_begin": Method("frame_begin", Future(True)),
-        "draw_fit": Method("draw_fit", Future(True)),
-        "frame_end": Method("frame_end", Future(True)),
-        "delete_texture": Method("delete_texture", Future(True)),
-        "detach_surface": Method("detach_surface", Future(True)),
-        "destroy_renderer": Method("destroy_renderer", None),
-    }
-    events = []
-    client = client_class(api, events.append, int, int, float)
+        def __init__(self, value): self.value = value
+        def get(self): return self.value
+    class TypedApi:
+        def create_renderer(self): calls.append(("create_renderer", ())); return 17
+        def attach_surface(self, *args): calls.append(("attach_surface", args)); return Future(501)
+        def create_texture(self, *args): calls.append(("create_texture", args)); return Future(29)
+        def upload_bitmap(self, *args): calls.append(("upload_bitmap", args)); return Future(True)
+        def render_scene(self, *args): calls.append(("render_scene", args)); return Future(True)
+        def delete_texture(self, *args): calls.append(("delete_texture", args)); return Future(True)
+        def detach_surface(self, *args): calls.append(("detach_surface", args)); return Future(True)
+        def destroy_renderer(self, *args): calls.append(("destroy_renderer", args)); return True
+    events, api = [], TypedApi()
+    client = client_class(api, events.append)
     surface, bitmap = object(), object()
     assert client.attach_surface(surface) == 29
     assert client.present_bitmap(bitmap) is True
     assert client.detach_surface() is True
     client.close()
     names = [name for name, _ in calls]
-    assert names == [
-        "create_renderer", "attach_surface", "create_texture", "upload_bitmap",
-        "frame_begin", "draw_fit", "frame_end", "delete_texture",
-        "detach_surface", "destroy_renderer",
-    ]
-    draw = next(args for name, args in calls if name == "draw_fit")
-    assert draw[-1] == 2  # COVER
-    upload = next(args for name, args in calls if name == "upload_bitmap")
-    assert upload[-1] is bitmap
+    assert names == ["create_renderer", "attach_surface", "create_texture", "upload_bitmap",
+                     "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
+    scene = next(args for name, args in calls if name == "render_scene")
+    assert scene[0] == 17 and list(scene[2]) == [29]
+    assert list(scene[3]) == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0]
+    assert list(scene[4]) == [2]
+    assert next(args for name, args in calls if name == "upload_bitmap")[-1] is bitmap
     assert any("Surface attached" in event for event in events)
-    assert any("frame submitted" in event for event in events)
+    assert any("atomic scene submitted" in event for event in events)
 
-    broken = dict(api)
-    broken["upload_bitmap"] = Method("upload_bitmap", Future(False))
-    failed = client_class(broken, lambda message: None, int, int, float)
+    failed_calls = []
+    class BrokenApi(TypedApi):
+        def upload_bitmap(self, *args):
+            failed_calls.append("upload_bitmap")
+            return Future(False)
+        def render_scene(self, *args):
+            failed_calls.append("render_scene")
+            return Future(True)
+    failed = client_class(BrokenApi(), lambda message: None)
     failed.attach_surface(surface)
     try:
         failed.present_bitmap(bitmap)
-        raise AssertionError("failed Bitmap upload must not submit a frame")
+        raise AssertionError("failed Bitmap upload must not submit a scene")
     except RuntimeError as error:
         assert "upload failed" in str(error)
+    assert "render_scene" not in failed_calls
     failed.close()
-
 
 
 def load_media_mime_helpers(source):
