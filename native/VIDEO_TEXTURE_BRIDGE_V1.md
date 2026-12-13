@@ -52,6 +52,10 @@ The Engine plugin exposes a separate **Engine Video Texture Bridge** diagnostic.
 
 The diagnostic requires a device-supported MP4 video codec. Its successful log result is `VIDEO_TEXTURE_BRIDGE PASS`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
 
+## Playback-stall telemetry
+
+The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.
+
 ## Resource bounds
 
 - Each renderer session permits at most two live video sources. The limit bounds concurrent decoder surfaces and GPU render targets; source creation fails cleanly when the limit is reached.
