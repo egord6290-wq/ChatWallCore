@@ -42,7 +42,7 @@ def main() -> None:
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):')
     require(core,
-        'VERSION = "0.28.5-video-frame-serialization-build1"',
+        'VERSION = "0.28.6-video-timestamp-verification-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "distinct decoded frame timestamps did not advance",
