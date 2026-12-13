@@ -30,8 +30,8 @@ def main() -> None:
     video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
 
     require(engine,
-        '__version__ = "0.44.13-video-timestamp-verification-build1"',
-        '__build_marker__ = "20261213-engine-video-timestamp-verification-004"',
+        '__version__ = "0.44.14-video-playback-telemetry-build1"',
+        '__build_marker__ = "20261213-engine-video-playback-telemetry-005"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -42,7 +42,7 @@ def main() -> None:
         '"createSource"', '"updateSource"', '"deleteSource"',
         'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):',
         "distinct_source_frames", "measured_source_fps", "timestamp_api",
-        "VideoEngine resumed presentations but distinct decoded timestamps did not advance")
+        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance")
     require(core,
         'VERSION = "0.28.6-video-timestamp-verification-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
@@ -106,8 +106,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.9-video-texture-bridge-build2",
-        "0.44.13-video-timestamp-verification-build1",
-        "20261213-engine-video-timestamp-verification-004",
+        "0.44.14-video-playback-telemetry-build1",
+        "20261213-engine-video-playback-telemetry-005",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
