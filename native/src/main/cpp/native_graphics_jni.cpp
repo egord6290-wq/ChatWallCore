@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <cmath>
 #include <new>
 #include <vector>
 #include <string>
@@ -520,6 +521,80 @@ Java_com_chatwallcore_NativeGraphics_nativeTextureDrawRegionFit(JNIEnv*, jclass,
             static_cast<WlcTextureId>(handle), x, y, width, height, rotation, opacity,
             static_cast<int>(fitMode)) ? JNI_TRUE : JNI_FALSE;
 }
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeRenderScene(
+        JNIEnv* env, jclass, jlong id,
+        jfloat clearRed, jfloat clearGreen, jfloat clearBlue, jfloat clearAlpha,
+        jlongArray textureIdsArray, jfloatArray layerDataArray, jintArray fitModesArray) {
+    if (env == nullptr || id == 0 || textureIdsArray == nullptr
+            || layerDataArray == nullptr || fitModesArray == nullptr
+            || !std::isfinite(clearRed) || !std::isfinite(clearGreen)
+            || !std::isfinite(clearBlue) || !std::isfinite(clearAlpha)
+            || clearRed < 0.0f || clearRed > 1.0f
+            || clearGreen < 0.0f || clearGreen > 1.0f
+            || clearBlue < 0.0f || clearBlue > 1.0f
+            || clearAlpha < 0.0f || clearAlpha > 1.0f) {
+        wlc_graphics_internal_set_last_error("Invalid native scene command buffer arguments");
+        return JNI_FALSE;
+    }
+
+    const jsize count = env->GetArrayLength(textureIdsArray);
+    if (count < 1 || count > 16
+            || env->GetArrayLength(layerDataArray) != count * 6
+            || env->GetArrayLength(fitModesArray) != count) {
+        wlc_graphics_internal_set_last_error("Scene command buffer requires 1..16 layers and matching arrays");
+        return JNI_FALSE;
+    }
+
+    jlong textureIds[16] = {};
+    jfloat layerData[96] = {};
+    jint fitModes[16] = {};
+    env->GetLongArrayRegion(textureIdsArray, 0, count, textureIds);
+    env->GetFloatArrayRegion(layerDataArray, 0, count * 6, layerData);
+    env->GetIntArrayRegion(fitModesArray, 0, count, fitModes);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+
+    for (jsize i = 0; i < count; ++i) {
+        const jsize offset = i * 6;
+        const jfloat x = layerData[offset];
+        const jfloat y = layerData[offset + 1];
+        const jfloat width = layerData[offset + 2];
+        const jfloat height = layerData[offset + 3];
+        const jfloat rotation = layerData[offset + 4];
+        const jfloat opacity = layerData[offset + 5];
+        if (textureIds[i] <= 0 || !std::isfinite(x) || !std::isfinite(y)
+                || !std::isfinite(width) || !std::isfinite(height)
+                || !std::isfinite(rotation) || !std::isfinite(opacity)
+                || x < 0.0f || y < 0.0f || width <= 0.0f || height <= 0.0f
+                || x + width > 1.0f || y + height > 1.0f
+                || opacity < 0.0f || opacity > 1.0f
+                || fitModes[i] < 0 || fitModes[i] > 2) {
+            wlc_graphics_internal_set_last_error("Scene command buffer contains an invalid layer");
+            return JNI_FALSE;
+        }
+    }
+
+    const WlcSessionId sessionId = static_cast<WlcSessionId>(id);
+    if (!wlc_graphics_frame_begin(sessionId, clearRed, clearGreen, clearBlue, clearAlpha)) {
+        return JNI_FALSE;
+    }
+    bool allLayersDrawn = true;
+    for (jsize i = 0; i < count; ++i) {
+        const jsize offset = i * 6;
+        if (!wlc_graphics_texture_draw_region_fit(sessionId,
+                static_cast<WlcTextureId>(textureIds[i]),
+                layerData[offset], layerData[offset + 1],
+                layerData[offset + 2], layerData[offset + 3],
+                layerData[offset + 4], layerData[offset + 5],
+                static_cast<int32_t>(fitModes[i]))) {
+            allLayersDrawn = false;
+            break;
+        }
+    }
+    const bool presented = wlc_graphics_frame_end(sessionId);
+    return allLayersDrawn && presented ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_chatwallcore_NativeGraphics_nativeFrameEnd(JNIEnv*, jclass, jlong id) {
     return wlc_graphics_frame_end(static_cast<WlcSessionId>(id)) ? JNI_TRUE : JNI_FALSE;
