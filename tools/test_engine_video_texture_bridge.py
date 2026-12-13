@@ -65,7 +65,7 @@ def main() -> None:
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
         "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
-        "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameDroppedNoHandler",
+        "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
         "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
