@@ -3976,6 +3976,109 @@ class ChatWallEngineDiagnostics(object):
                             pass
 
 
+    def _run_runtime_lease_lifecycle_test(self, renderer_id, generation, surface):
+        """Device soak: repeated Consumer lease -> renderer -> EGL/GPU -> lease release."""
+        owner = "chatwall_engine_diagnostic_runtime_lease"
+        future_class = Class.forName(String("java.util.concurrent.Future"))
+        is_done_method = self._core_class.getDeclaredMethod(String("nativeFutureIsDone"), future_class)
+        get_value_method = self._core_class.getDeclaredMethod(String("nativeFutureGet"), future_class)
+        is_done_method.setAccessible(True)
+        get_value_method.setAccessible(True)
+
+        def await_future(future, label):
+            if future is None:
+                raise RuntimeError(label + ": Engine returned a null Future")
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                self._ensure_surface_test_active(generation, renderer_id)
+                if bool(is_done_method.invoke(None, future)):
+                    value = get_value_method.invoke(None, future)
+                    if value is None:
+                        raise RuntimeError(label + ": Future completed without a value")
+                    return value
+                time.sleep(0.01)
+            raise RuntimeError(label + ": timed out after 10 seconds")
+
+        self.log("RUNTIME_LEASE_LIFECYCLE: starting 8 renderer/EGL/GPU create-release cycles.")
+        # The base diagnostic renderer must relinquish this Surface before a leased
+        # renderer can attach it. It remains alive but detached until outer cleanup.
+        detached = self._surface_future(
+            generation, renderer_id, "nativeDetachSurface",
+            (Integer(renderer_id),), (INT_CLASS,))
+        if detached is None:
+            raise RuntimeError("RUNTIME_LEASE_LIFECYCLE: base renderer detach returned no session")
+        baseline_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
+        self.log("RUNTIME_LEASE_LIFECYCLE: baseline EGL sessions after base detach=" + str(baseline_sessions))
+
+        for cycle in range(1, 9):
+            self._ensure_surface_test_active(generation, renderer_id)
+            runtime = self._engine.get_runtime_api(owner)["runtime"]
+            leased_renderer = 0
+            try:
+                leased_renderer = int(runtime.create_renderer())
+                self.log("RUNTIME_LEASE_LIFECYCLE: cycle " + str(cycle) + "/8 lease acquired; renderer=" + str(leased_renderer))
+                session_id = int(await_future(runtime.attach_surface(leased_renderer, surface),
+                                              "cycle " + str(cycle) + " Surface attach"))
+                if session_id <= 0:
+                    raise RuntimeError("cycle " + str(cycle) + ": leased EGL attach failed")
+                texture_id = int(await_future(runtime.create_texture(leased_renderer),
+                                              "cycle " + str(cycle) + " texture allocation"))
+                target_id = int(await_future(runtime.create_render_target(leased_renderer, 128, 128),
+                                             "cycle " + str(cycle) + " render-target allocation"))
+                if texture_id <= 0 or target_id <= 0:
+                    raise RuntimeError("cycle " + str(cycle) + ": GPU resource allocation returned an invalid handle")
+                stats = runtime.resource_stats()
+                if "owner=" + owner not in stats or "renderers=1" not in stats:
+                    raise RuntimeError("cycle " + str(cycle) + ": renderer was not registered to its Consumer lease: " + stats)
+
+                if cycle == 1:
+                    foreign = self._engine.get_runtime_api(owner + "_foreign_probe")["runtime"]
+                    try:
+                        rejected = False
+                        try:
+                            foreign.attach_surface(leased_renderer, surface)
+                        except ValueError:
+                            rejected = True
+                        if not rejected:
+                            raise RuntimeError("foreign Consumer unexpectedly accepted another lease's renderer ID")
+                        self.log("RUNTIME_LEASE_LIFECYCLE: cross-Consumer renderer access rejected.")
+                    finally:
+                        foreign.close()
+
+                deleted = await_future(runtime.delete_texture(leased_renderer, texture_id),
+                                        "cycle " + str(cycle) + " texture deletion")
+                if not bool(deleted):
+                    raise RuntimeError("cycle " + str(cycle) + ": texture deletion returned false")
+                await_future(runtime.detach_surface(leased_renderer),
+                             "cycle " + str(cycle) + " Surface detach")
+                if not runtime.close():
+                    raise RuntimeError("cycle " + str(cycle) + ": Consumer lease release returned false")
+                runtime = None
+
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    active_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
+                    lease_stats = str(self._call("runtimeLeaseStats"))
+                    if active_sessions == baseline_sessions and ("owner=" + owner) not in lease_stats:
+                        break
+                    time.sleep(0.02)
+                else:
+                    raise RuntimeError("cycle " + str(cycle) + ": EGL session or Consumer lease survived release; sessions="
+                                       + str(self._call("nativeGraphicsActiveSessionCount"))
+                                       + "; leases=" + str(self._call("runtimeLeaseStats")))
+                self.log("RUNTIME_LEASE_LIFECYCLE: cycle " + str(cycle) + "/8 PASS; renderer resources and EGL session released.")
+            finally:
+                if runtime is not None:
+                    try:
+                        runtime.close()
+                    except Exception as cleanup_error:
+                        self.log("RUNTIME_LEASE_LIFECYCLE: lease cleanup warning: " + str(cleanup_error))
+
+        self._status = "Успех: Runtime API Consumer lease lifecycle — 8/8 циклов; renderer, GPU resources и EGL sessions освобождены."
+        self.log("RUNTIME_LEASE_LIFECYCLE PASS: cycles=8; foreign_renderer_rejected=True; baseline_sessions="
+                 + str(baseline_sessions) + "; " + str(self._call("runtimeLeaseStats")))
+
     def _run_video_texture_bridge_test(self, renderer_id, generation):
         """Device diagnostic for MediaPlayer -> Engine SurfaceTexture -> OES -> RGBA."""
         uri = self._selected_video_uri
@@ -4654,6 +4757,9 @@ class ChatWallEngineDiagnostics(object):
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: texture lifecycle stress starting.")
                     self._run_texture_lifecycle_stress_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: Consumer Runtime API lease lifecycle stress starting.")
+                    self._run_runtime_lease_lifecycle_test(renderer_id, generation, surface)
                     self.log("Diagnostic worker: all extended stages completed.")
                 else:
                     self._status = "Успех: быстрая EGL-проверка; JNI upload, Bitmap upload/update и compositor path подтверждены."
