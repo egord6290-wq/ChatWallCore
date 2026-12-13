@@ -13,7 +13,7 @@ assert api["runtime"].supports("renderer.consumer_leases")
 runtime = api["runtime"]
 ```
 
-The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic scene submission, video sources/sessions and prepared-asset cache operations. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
+The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic and persistent scene composition, channel masks, GPU effects, custom shaders, video sources/sessions and prepared-asset cache operations. Array-based scene/effect/shader calls accept Java primitive arrays matching their declared element types. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
 
 The no-argument `get_runtime_api()` result is a deprecated v1 compatibility surface. It retains `native_api`, `asset_api`, `video_api`, `core_class` and `class_loader` for existing Consumers during migration. These implementation details are not part of the stable typed contract and must not be used by new Consumers. Existing v1 method names and signatures are not removed by this revision.
 
@@ -28,6 +28,11 @@ The typed facade currently advertises:
 - `renderer.atomic_scene`
 - `renderer.surface_recovery`
 - `texture.upload_and_composite`
+- `scene.persistent_layers`
+- `scene.groups`
+- `effects.gpu_chain`
+- `shader.custom`
+- `mask.channel_sampling`
 - `video.texture_bridge`
 - `asset_cache.adaptive_cpu_budget`
 
