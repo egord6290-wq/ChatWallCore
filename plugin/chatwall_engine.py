@@ -260,6 +260,200 @@ class EngineRuntimeFacade(object):
                             Float(x), Float(y), Float(width), Float(height),
                             Float(rotation), Float(opacity), Integer(fit_mode))
 
+    def graphics_available(self):
+        return bool(self._method("_native_api", "graphics_available"))
+
+    def graphics_version(self):
+        return str(self._method("_native_api", "graphics_version"))
+
+    def graphics_last_error(self):
+        return str(self._method("_native_api", "graphics_last_error"))
+
+    def session_state(self, renderer_id):
+        return self._method("_native_api", "session_state", Integer(self._renderer(renderer_id)))
+
+    def gles_context_info(self, renderer_id):
+        return self._method("_native_api", "gles_context_info", Integer(self._renderer(renderer_id)))
+
+    def draw_texture(self, renderer_id, texture_id):
+        return self._method("_native_api", "draw_texture", Integer(self._renderer(renderer_id)),
+                            Long(self._id(texture_id, "texture_id")))
+
+    def draw_texture_tint(self, renderer_id, texture_id, rect, rotation, opacity, tint_rgba):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        if rect is None or len(rect) != 4 or tint_rgba is None or len(tint_rgba) != 4:
+            raise ValueError("rect and tint_rgba must each contain four values")
+        x, y, width, height = [float(v) for v in rect]
+        rotation = float(rotation)
+        opacity = self._unit(opacity, "opacity")
+        tint = [self._unit(v, "tint channel") for v in tint_rgba]
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid normalized draw rectangle")
+        return self._method("_native_api", "draw_texture_tint", Integer(renderer_id), Long(texture_id),
+                            Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity),
+                            Float(tint[0]), Float(tint[1]), Float(tint[2]), Float(tint[3]))
+
+    def draw_texture_channels(self, renderer_id, texture_id, mask_texture_id,
+                              channel_mode, mask_channel, rect, rotation, opacity, uv):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        mask_texture_id = self._id(mask_texture_id, "mask_texture_id")
+        if rect is None or len(rect) != 4 or uv is None or len(uv) != 4:
+            raise ValueError("rect and uv must each contain four values")
+        x, y, width, height = [float(v) for v in rect]
+        rotation = float(rotation)
+        opacity = self._unit(opacity, "opacity")
+        uv_values = [self._unit(v, "uv") for v in uv]
+        if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1:
+            raise ValueError("invalid normalized draw rectangle")
+        if int(channel_mode) < 0 or int(mask_channel) < 0:
+            raise ValueError("channel modes must be non-negative")
+        return self._method("_native_api", "draw_channels", Integer(renderer_id), Long(texture_id),
+                            Long(mask_texture_id), Integer(int(channel_mode)), Integer(int(mask_channel)),
+                            Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity),
+                            Float(uv_values[0]), Float(uv_values[1]), Float(uv_values[2]), Float(uv_values[3]))
+
+    def blur_texture(self, renderer_id, texture_id, radius):
+        radius = int(radius)
+        if radius < 1 or radius > 24:
+            raise ValueError("Gaussian blur radius must be 1..24")
+        return self._method("_native_api", "blur_texture", Integer(self._renderer(renderer_id)),
+                            Long(self._id(texture_id, "texture_id")), Integer(radius))
+
+    def execute_effects(self, renderer_id, source_texture_id, output_texture_id,
+                        pass_types, pass_parameters):
+        renderer_id = self._renderer(renderer_id)
+        source_texture_id = self._id(source_texture_id, "source_texture_id")
+        output_texture_id = self._id(output_texture_id, "output_texture_id")
+        if source_texture_id == output_texture_id or pass_types is None or pass_parameters is None:
+            raise ValueError("effects require distinct textures and non-null pass arrays")
+        if len(pass_types) < 1 or len(pass_types) > 8:
+            raise ValueError("effects chain must contain 1..8 passes")
+        return self._method("_native_api", "execute_effects", Integer(renderer_id),
+                            Long(source_texture_id), Long(output_texture_id), pass_types, pass_parameters)
+
+    def register_custom_shader(self, renderer_id, shader_id, revision, gles2_source,
+                              gles3_source, parameter_names, parameter_types,
+                              defaults, minimums, maximums, integer_defaults,
+                              integer_minimums, integer_maximums, parameter_flags):
+        renderer_id = self._renderer(renderer_id)
+        if not shader_id or not gles2_source or not gles3_source:
+            raise ValueError("shader ID and both GLES shader sources are required")
+        revision = self._id(revision, "revision")
+        arrays = (parameter_names, parameter_types, defaults, minimums, maximums,
+                  integer_defaults, integer_minimums, integer_maximums, parameter_flags)
+        if any(value is None for value in arrays) or len(parameter_names) > 32:
+            raise ValueError("custom shader parameter arrays are invalid")
+        count = len(parameter_names)
+        if any(len(value) != count for value in arrays[1:]):
+            raise ValueError("custom shader parameter arrays must have matching lengths")
+        return self._method("_native_api", "register_custom_shader", Integer(renderer_id),
+                            String(shader_id), Integer(revision), String(gles2_source), String(gles3_source),
+                            parameter_names, parameter_types, defaults, minimums, maximums,
+                            integer_defaults, integer_minimums, integer_maximums, parameter_flags)
+
+    def has_custom_shader(self, renderer_id, shader_id, revision):
+        return self._method("_native_api", "has_custom_shader", Integer(self._renderer(renderer_id)),
+                            Long(self._id(shader_id, "shader_id")), Integer(self._id(revision, "revision")))
+
+    def unregister_custom_shader(self, renderer_id, shader_id):
+        return self._method("_native_api", "unregister_custom_shader", Integer(self._renderer(renderer_id)),
+                            Long(self._id(shader_id, "shader_id")))
+
+    def execute_custom_shader(self, renderer_id, source_texture_id, output_texture_id,
+                              shader_id, revision, parameter_types, float_values, integer_values):
+        renderer_id = self._renderer(renderer_id)
+        source_texture_id = self._id(source_texture_id, "source_texture_id")
+        output_texture_id = self._id(output_texture_id, "output_texture_id")
+        if source_texture_id == output_texture_id or parameter_types is None:
+            raise ValueError("custom shader requires distinct textures and parameter arrays")
+        if float_values is None or integer_values is None:
+            raise ValueError("custom shader value arrays must not be null")
+        return self._method("_native_api", "execute_custom_shader", Integer(renderer_id),
+                            Long(source_texture_id), Long(output_texture_id),
+                            Long(self._id(shader_id, "shader_id")), Integer(self._id(revision, "revision")),
+                            parameter_types, float_values, integer_values)
+
+    def scene_layer_add(self, renderer_id, texture_id, x, y, width, height,
+                        rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        x, y, width, height, rotation = [float(v) for v in (x, y, width, height, rotation)]
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or fit_mode not in (0, 1, 2)
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid persistent scene layer geometry")
+        return int(self._method("_native_api", "scene_layer_add", Integer(renderer_id), Long(texture_id),
+                                Double(x), Double(y), Double(width), Double(height),
+                                Double(rotation), Double(opacity), Integer(fit_mode)))
+
+    def scene_layer_update(self, renderer_id, layer_id, x, y, width, height,
+                           rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        layer_id = self._id(layer_id, "layer_id")
+        x, y, width, height, rotation = [float(v) for v in (x, y, width, height, rotation)]
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or fit_mode not in (0, 1, 2)
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid persistent scene layer geometry")
+        return bool(self._method("_native_api", "scene_layer_update", Integer(renderer_id), Integer(layer_id),
+                                 Double(x), Double(y), Double(width), Double(height),
+                                 Double(rotation), Double(opacity), Integer(fit_mode)))
+
+    def scene_layer_set_order(self, renderer_id, layer_id, order):
+        return bool(self._method("_native_api", "scene_layer_set_order", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id")), Integer(int(order))))
+
+    def scene_layer_remove(self, renderer_id, layer_id):
+        return bool(self._method("_native_api", "scene_layer_remove", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id"))))
+
+    def scene_group_add(self, renderer_id, parent_group_id=0, order=0, opacity=1.0, visible=True):
+        opacity = self._unit(opacity, "opacity")
+        return int(self._method("_native_api", "scene_group_add", Integer(self._renderer(renderer_id)),
+                                Integer(int(parent_group_id)), Integer(int(order)), Double(opacity),
+                                Integer(1 if visible else 0)))
+
+    def scene_group_update(self, renderer_id, group_id, order, opacity=1.0, visible=True):
+        opacity = self._unit(opacity, "opacity")
+        return bool(self._method("_native_api", "scene_group_update", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id")), Integer(int(order)), Double(opacity),
+                                 Integer(1 if visible else 0)))
+
+    def scene_group_set_parent(self, renderer_id, group_id, parent_group_id):
+        return bool(self._method("_native_api", "scene_group_set_parent", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id")), Integer(int(parent_group_id))))
+
+    def scene_layer_set_group(self, renderer_id, layer_id, group_id):
+        return bool(self._method("_native_api", "scene_layer_set_group", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id")), Integer(int(group_id))))
+
+    def scene_group_remove(self, renderer_id, group_id):
+        return bool(self._method("_native_api", "scene_group_remove", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id"))))
+
+    def scene_group_count(self, renderer_id):
+        return int(self._method("_native_api", "scene_group_count", Integer(self._renderer(renderer_id))))
+
+    def scene_layer_count(self, renderer_id):
+        return int(self._method("_native_api", "scene_layer_count", Integer(self._renderer(renderer_id))))
+
+    def scene_clear(self, renderer_id):
+        return int(self._method("_native_api", "scene_clear", Integer(self._renderer(renderer_id))))
+
+    def scene_render(self, renderer_id, clear_rgba):
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        return self._method("_native_api", "scene_render", Integer(self._renderer(renderer_id)),
+                            Double(rgba[0]), Double(rgba[1]), Double(rgba[2]), Double(rgba[3]))
+
     def frame_begin(self, renderer_id, clear_rgba):
         if clear_rgba is None or len(clear_rgba) != 4:
             raise ValueError("clear_rgba must contain four channels")
@@ -351,6 +545,11 @@ class EngineRuntimeFacade(object):
         if not chat_id or not cache_key:
             raise ValueError("chat_id and cache_key are required")
         return int(self._method("_asset_api", "assign", String(chat_id), String(cache_key)))
+
+    def asset_remove_assignment(self, chat_id):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
+        return self._method("_asset_api", "remove_assignment", String(chat_id))
 
     def asset_activate(self, chat_id, generation):
         if not chat_id:
