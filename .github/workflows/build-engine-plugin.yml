@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1, engine/video-resume-diagnostic-telemetry-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -118,22 +118,22 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
           grep -q '0.30.1-egl-detach-idempotency-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin'
-          grep -q '0.46.1-egl-detach-idempotency-build1' "$PLUGIN"
-          grep -q '20261213-engine-egl-detach-idempotency-009' "$PLUGIN"
+          PLUGIN='build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin'
+          grep -q '0.46.2-video-resume-diagnostic-build1' "$PLUGIN"
+          grep -q '20261213-engine-video-resume-diagnostic-010' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_runtime_api.py
           python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -153,6 +153,7 @@ jobs:
           grep -q 'MediaPlayer position stalled for more than 3 seconds during playback' "$PLUGIN"
           grep -q 'MediaPlayer stopped before the continuous playback window ended' "$PLUGIN"
           grep -q 'Video bridge pause/resume cycle ' "$PLUGIN"
+          grep -q 'Video bridge pause/resume telemetry:' "$PLUGIN"
           grep -q 'class EngineRuntimeFacade' "$PLUGIN"
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 2' "$PLUGIN"
@@ -167,12 +168,12 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin > ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin > ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009
+          name: ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010
           path: |
-            build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
-            build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin.sha256
+            build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin
+            build/plugin/ChatWallEngine-0.46.2-video-resume-diagnostic-build1-20261213-engine-video-resume-diagnostic-010.plugin.sha256
           if-no-files-found: error
           retention-days: 30
