@@ -102,8 +102,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.36.9-video-texture-bridge-build2",
-        "0.44.11-video-texture-diagnostic-build1",
-        "20261213-engine-video-texture-diagnostic-001",
+        "0.44.11-video-texture-diagnostic-build2",
+        "20261213-engine-video-texture-diagnostic-002",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:",
