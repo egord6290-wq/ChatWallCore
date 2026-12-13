@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.14-video-playback-telemetry-build1"
-__build_marker__ = "20261213-engine-video-playback-telemetry-005"
+__version__ = "0.44.15-video-continuous-playback-build1"
+__build_marker__ = "20261213-engine-video-continuous-playback-006"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3643,9 +3643,22 @@ class ChatWallEngineDiagnostics(object):
             if not frame_event.wait(10.0):
                 raise RuntimeError("No decoded OES frame reached the Engine RGBA output within 10 seconds")
 
-            playback_deadline = time.monotonic() + 8.0
+            player = player_ref[0]
+            if player is None:
+                raise RuntimeError("MediaPlayer reference disappeared after prepare")
+            initial_duration_ms = int(player.getDuration())
+            if initial_duration_ms <= 0:
+                raise RuntimeError("MediaPlayer returned an invalid duration: " + str(initial_duration_ms))
+            # Keep playback alive for at least one full clip when practical.
+            # Very long user-selected files are bounded to 30 seconds per diagnostic run.
+            playback_window_seconds = min(30.0, max(8.0, initial_duration_ms / 1000.0 + 1.0))
+            playback_started = time.monotonic()
+            playback_deadline = playback_started + playback_window_seconds
             playback_samples = []
+            distinct_frame_samples = []
             next_playback_log = 0.0
+            last_distinct_advance = playback_started
+            last_distinct_count = -1
             while time.monotonic() < playback_deadline:
                 now = time.monotonic()
                 player = player_ref[0]
@@ -3654,19 +3667,42 @@ class ChatWallEngineDiagnostics(object):
                         playing = bool(player.isPlaying())
                         position_ms = int(player.getCurrentPosition())
                         duration_ms = int(player.getDuration())
-                        sample = (round(8.0 - max(0.0, playback_deadline - now), 1), playing, position_ms, duration_ms)
+                        elapsed = round(now - playback_started, 1)
+                        sample = (elapsed, playing, position_ms, duration_ms)
                         playback_samples.append(sample)
-                        self.log("MediaPlayer playback telemetry: elapsed=" + str(sample[0])
+                        source_stats = self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceStats",
+                            (Integer(renderer_id), Long(source_id)),
+                            (INT_CLASS, LONG_CLASS),
+                        )
+                        if source_stats is None or len(source_stats) < 10:
+                            raise RuntimeError("Video source statistics unavailable during continuous playback")
+                        distinct_count = int(source_stats[4])
+                        distinct_frame_samples.append((elapsed, distinct_count))
+                        if distinct_count > last_distinct_count:
+                            last_distinct_count = distinct_count
+                            last_distinct_advance = now
+                        elif now - last_distinct_advance > 3.0:
+                            raise RuntimeError(
+                                "Decoded source frames stalled for more than 3 seconds during playback; "
+                                + "MediaPlayer position=" + str(position_ms)
+                                + "ms; distinct_frames=" + str(distinct_count)
+                            )
+                        self.log("MediaPlayer playback telemetry: elapsed=" + str(elapsed)
                                  + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
-                                 + "ms duration=" + str(duration_ms) + "ms info_events="
-                                 + str(playback_info["count"]) + " completion_events="
-                                 + str(playback_completion["count"]))
+                                 + "ms duration=" + str(duration_ms) + "ms distinct_source_frames="
+                                 + str(distinct_count) + " info_events=" + str(playback_info["count"])
+                                 + " completion_events=" + str(playback_completion["count"]))
+                        if not playing:
+                            raise RuntimeError(
+                                "MediaPlayer stopped before the continuous playback window ended at "
+                                + str(elapsed) + "s; position=" + str(position_ms) + "ms"
+                            )
                     except Exception as telemetry_error:
+                        if isinstance(telemetry_error, RuntimeError):
+                            raise
                         self.log("MediaPlayer playback telemetry unavailable: " + str(telemetry_error))
                     next_playback_log = now + 1.0
-                with frame_lock:
-                    if frame_count[0] >= 12:
-                        break
                 if error_event.is_set():
                     raise RuntimeError("; ".join(callback_errors))
                 frame_event.wait(0.25)
@@ -3675,13 +3711,30 @@ class ChatWallEngineDiagnostics(object):
                 first_pass_frames = frame_count[0]
             if playback_samples:
                 positions = [sample[2] for sample in playback_samples]
+                position_advanced = any(
+                    positions[index] != positions[index - 1]
+                    for index in range(1, len(positions))
+                )
                 self.log("MediaPlayer playback summary: samples=" + str(len(playback_samples))
-                         + "; position_advanced=" + str(bool(max(positions) > min(positions)))
+                         + "; continuous_window_seconds=" + ("%.1f" % playback_window_seconds)
+                         + "; full_clip_window=" + str(initial_duration_ms / 1000.0 + 1.0 <= 30.0)
+                         + "; position_advanced=" + str(position_advanced)
                          + "; first_position_ms=" + str(positions[0]) + "; last_position_ms=" + str(positions[-1])
                          + "; final_isPlaying=" + str(playback_samples[-1][1])
+                         + "; distinct_frame_samples=" + repr(distinct_frame_samples)
                          + "; info_events=" + str(playback_info["count"])
                          + "; last_info=" + str(playback_info["last_what"]) + "/" + str(playback_info["last_extra"])
                          + "; completion_events=" + str(playback_completion["count"]))
+                if len(playback_samples) < 3 or not position_advanced:
+                    raise RuntimeError(
+                        "MediaPlayer position did not advance across the continuous playback window: "
+                        + repr(playback_samples)
+                    )
+                if not playback_samples[-1][1]:
+                    raise RuntimeError("MediaPlayer was not playing at the end of the continuous playback window")
+            else:
+                raise RuntimeError("No MediaPlayer playback telemetry samples were collected")
+
             stats = self._surface_future(
                 generation, renderer_id, "nativeVideoSourceStats",
                 (Integer(renderer_id), Long(source_id)),
