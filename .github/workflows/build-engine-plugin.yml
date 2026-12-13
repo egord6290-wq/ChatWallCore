@@ -171,6 +171,7 @@ jobs:
           grep -q 'frameCallbacks' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDroppedInactive' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDispatchFailures' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'surfaceTextureHandler' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'diagnosticReinstallFrameListenerOnDedicatedThread' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDedicatedHandlerInstallFailures' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'videoFrameListenerStats' src/main/java/com/chatwallcore/ChatWallCore.java
