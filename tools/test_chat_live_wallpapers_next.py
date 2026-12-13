@@ -15,6 +15,12 @@ REQUIRED_SOURCE = (
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
     "class EngineVideoSessionClient(object):",
+    "class _ChatWallpaperVideoPreparedCallback",
+    "class _ChatWallpaperVideoSizeCallback",
+    "class _ChatWallpaperVideoErrorCallback",
+    "class _ChatWallpaperVideoFrameCallback",
+    "def _present_video_locked",
+    "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
@@ -661,6 +667,10 @@ def test_video_session_client(client_class):
             calls.append(("create_video_session_from_source", args)); return True
         def video_control(self, action, video_id):
             calls.append(("video_control", (action, video_id))); return True
+        def video_on_prepared(self, video_id, width, height):
+            calls.append(("video_on_prepared", (video_id, width, height))); return True
+        def video_mark_error(self, video_id):
+            calls.append(("video_mark_error", (video_id,))); return True
         def delete_video_source(self, renderer, source_id):
             calls.append(("delete_video_source", (renderer, source_id))); return Future(True)
     api, events = Api(), []
@@ -670,11 +680,14 @@ def test_video_session_client(client_class):
     session_args = next(args for name, args in calls if name == "create_video_session_from_source")
     assert session_args[:3] == (7, "/private/clip.mp4", 71)
     assert session_args[3:7] == callbacks and session_args[7] == 0.0
+    assert client.on_prepared(1920, 1080) and client.mark_error()
     assert client.pause() and client.resume()
     client.close()
     assert client.texture_id == 0 and client.source_id == 0
     assert [args[0] for name, args in calls if name == "video_control"] == ["pause", "resume", "destroy"]
     assert ("delete_video_source", (17, 71)) in calls
+    assert ("video_on_prepared", (7, 1920, 1080)) in calls
+    assert ("video_mark_error", (7,)) in calls
     assert any("volume=0.0" in event for event in events)
 
     class FailedApi(Api):
@@ -744,6 +757,47 @@ def test_media_mime_helpers(normalize, extension_for):
             raise AssertionError("unsupported decoded image content must be rejected")
         except ValueError:
             pass
+
+
+
+
+
+def test_video_surface_host_contract(source):
+    tree = ast.parse(source)
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    host = classes.get("ChatWallpaperSurfaceHost")
+    plugin = classes.get("ChatLiveWallpapersNextPlugin")
+    if host is None or plugin is None:
+        raise AssertionError("Video wallpaper host/plugin is missing")
+    methods = {node.name: node for node in host.body if isinstance(node, ast.FunctionDef)}
+    required = {
+        "_present_video_locked", "_close_video_session_locked", "_on_video_prepared",
+        "_on_video_error", "_on_video_frame", "_present_video_frame_worker",
+        "_cleanup_worker", "_video_callback_is_current",
+    }
+    if not required.issubset(methods):
+        raise AssertionError("Video host lifecycle methods are incomplete: " + repr(sorted(required - set(methods))))
+    present = ast.get_source_segment(source, methods["_present_video_locked"]) or ""
+    frame = ast.get_source_segment(source, methods["_present_video_frame_worker"]) or ""
+    cleanup = ast.get_source_segment(source, methods["_cleanup_worker"]) or ""
+    dispatch = ast.get_source_segment(source, methods["_present_locked"]) or ""
+    for token in ("runtime.require_video_bridge()", "EngineVideoSessionClient", "output_width", "output_height", "_is_current"):
+        if token not in present:
+            raise AssertionError("MP4 session creation is missing: " + token)
+    for token in ("renderer.present_texture(session.texture_id)", "_video_callback_is_current", "run_on_ui_thread"):
+        if token not in frame:
+            raise AssertionError("Video output texture must be atomically presented and UI reveal posted: " + token)
+    if 'source.get("kind") == "video"' not in dispatch or "_present_video_locked" not in dispatch:
+        raise AssertionError("Video assignments must route to the Engine Video Texture Bridge")
+    if cleanup.find("_close_video_session_locked()") < 0 or cleanup.find("renderer.close()") < 0:
+        raise AssertionError("VideoEngine session must be released before its renderer")
+    if cleanup.find("_close_video_session_locked()") > cleanup.find("renderer.close()"):
+        raise AssertionError("VideoEngine session cleanup must precede renderer teardown")
+    plugin_methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    activate = ast.get_source_segment(source, plugin_methods["_activate_chat_asset"]) or ""
+    if 'source.get("kind") == "video"' not in activate or "_ensure_chat_surface" not in activate:
+        raise AssertionError("Per-chat/global MP4 assignments must reach the chat Surface host")
+    print("PASS: MP4 assignments use Engine-owned VideoEngine output textures and generation-safe host teardown.")
 
 
 def test_surface_host_contract(source):
@@ -995,6 +1049,7 @@ def main() -> None:
     print("PASS: MP4 ISO-BMFF header validation and rotation-aware 2048px output sizing.")
     print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
+    test_video_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
     print("PASS: Telegram PhotoViewer fullscreen-video visibility is observed without Surface teardown.")
@@ -1012,10 +1067,14 @@ def main() -> None:
     test_assignment_store(load_assignment_store(source))
     test_media_source_catalog(load_media_source_catalog(source))
     test_sample_size(load_sample_size(source))
-    if "open_media_picker(None, \"video\")" not in source or "intent.setType(\"image/*\" if media_kind == \"image\" else \"video/mp4\")" not in source:
-        raise SystemExit("MP4 import must use an explicit SAF video/mp4 picker without changing image picker behavior")
-    if "record.get(\"kind\") == \"video\"" not in source or "playback assignment awaits Video Bridge integration" not in source:
-        raise SystemExit("MP4 import must not assign an unplayable video before Video Bridge integration")
+    if ("open_media_picker(\"global\", \"video\")" not in source
+            or 'open_media_picker(d, "video")' not in source
+            or "intent.setType(\"image/*\" if media_kind == \"image\" else \"video/mp4\")" not in source):
+        raise SystemExit("MP4 import must support explicit global/per-chat SAF assignment without changing image picker behavior")
+    if ("Imported MP4 assigned globally" not in source
+            or "Imported MP4 assigned to chat" not in source
+            or "runtime.require_video_bridge()" not in source):
+        raise SystemExit("MP4 assignment and Engine Video Texture Bridge activation must be connected")
     if 'source_id == selected_id and source.get("kind") == "video"' not in source:
         raise SystemExit("Selected MP4 catalog entry must survive stale unreferenced-source cleanup")
     print("PASS: persistent private image/MP4 source catalog; legacy schema-1 image records remain compatible.")
