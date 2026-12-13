@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.5-video-resume-rebind-diagnostic-build1"
-__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-013"
+__version__ = "0.46.6-video-decoder-metrics-diagnostic-build1"
+__build_marker__ = "20261214-engine-video-decoder-metrics-diagnostic-014"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4356,6 +4356,7 @@ class ChatWallEngineDiagnostics(object):
             last_position_advance = playback_started
             last_position_ms = None
             last_listener_stats = None
+            last_player_metrics = "unavailable"
             while time.monotonic() < playback_deadline:
                 now = time.monotonic()
                 player = player_ref[0]
@@ -4401,6 +4402,15 @@ class ChatWallEngineDiagnostics(object):
                                 + "; state=" + str(listener_stats[10])
                                 + "; active=" + str(listener_stats[11])
                             )
+                        try:
+                            metrics_snapshot = player.getMetrics()
+                            last_player_metrics = str(metrics_snapshot)
+                        except Exception as metrics_error:
+                            last_player_metrics = "unavailable:" + str(metrics_error)
+                        self.log(
+                            "Video bridge MediaPlayer decoder metrics: elapsed=" + str(elapsed)
+                            + "s; metrics=" + last_player_metrics
+                        )
                         distinct_count = int(source_stats[4])
                         distinct_frame_samples.append((elapsed, distinct_count))
                         if distinct_count > last_distinct_count:
@@ -4412,6 +4422,7 @@ class ChatWallEngineDiagnostics(object):
                                 + "MediaPlayer position=" + str(position_ms)
                                 + "ms; distinct_frames=" + str(distinct_count)
                                 + "; SurfaceTexture_callback_stats=" + repr(last_listener_stats)
+                                + "; MediaPlayer_decoder_metrics=" + last_player_metrics
                             )
                         self.log("MediaPlayer playback telemetry: elapsed=" + str(elapsed)
                                  + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
