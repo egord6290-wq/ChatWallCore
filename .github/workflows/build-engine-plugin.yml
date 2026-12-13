@@ -118,22 +118,22 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-          grep -q '0.30.0-scene-command-buffer-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin'
-          grep -q '0.46.0-scene-command-buffer-build1' "$PLUGIN"
-          grep -q '20261213-engine-scene-command-buffer-008' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          grep -q '0.30.1-egl-detach-idempotency-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin'
+          grep -q '0.46.1-egl-detach-idempotency-build1' "$PLUGIN"
+          grep -q '20261213-engine-egl-detach-idempotency-009' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_runtime_api.py
           python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -167,12 +167,12 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin > ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin > ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008
+          name: ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009
           path: |
-            build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin
-            build/plugin/ChatWallEngine-0.46.0-scene-command-buffer-build1-20261213-engine-scene-command-buffer-008.plugin.sha256
+            build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin
+            build/plugin/ChatWallEngine-0.46.1-egl-detach-idempotency-build1-20261213-engine-egl-detach-idempotency-009.plugin.sha256
           if-no-files-found: error
           retention-days: 30
