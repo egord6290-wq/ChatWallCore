@@ -4826,7 +4826,6 @@ class ChatWallEngineDiagnostics(object):
                         frame_event.clear()
                     with frame_lock:
                         rebind_after_frames = frame_count[0]
-                    dedicated_result = run_dedicated_handler_experiment("pause-resume-stall-cycle-" + str(pause_cycle))
                     rebind_after_listener = self._call(
                         "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
                     )
@@ -4834,6 +4833,7 @@ class ChatWallEngineDiagnostics(object):
                         generation, renderer_id, "nativeVideoSourceStats",
                         (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
                     )
+                    dedicated_result = run_dedicated_handler_experiment("pause-resume-stall-cycle-" + str(pause_cycle))
                     rebind_callbacks_delta = (
                         int(rebind_after_listener[0]) - int(rebind_before_listener[0])
                         if rebind_after_listener is not None and rebind_before_listener is not None else -1
