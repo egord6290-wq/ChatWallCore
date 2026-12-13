@@ -4382,7 +4382,9 @@ class ChatWallEngineDiagnostics(object):
                     "Video bridge dedicated HandlerThread experiment: reason=" + reason
                     + "; attempted=True; reinstall_ok=" + str(reinstall_ok)
                     + "; handler_thread_identity=" + str(
-                        int(installed_listener[21]) if installed_listener is not None and len(installed_listener) >= 25 else -1)
+                        int(installed_listener[21]) if installed_listener is not None and len(installed_listener) >= 26 else -1)
+                    + "; consumer_dispatch_handler_identity=" + str(
+                        int(installed_listener[25]) if installed_listener is not None and len(installed_listener) >= 26 else -1)
                     + "; callback_thread_before=" + str(callback_thread_before)
                 )
                 deadline = time.monotonic() + 3.0
