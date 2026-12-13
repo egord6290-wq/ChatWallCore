@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.6-video-decoder-metrics-diagnostic-build1"
-__build_marker__ = "20261214-engine-video-decoder-metrics-diagnostic-014"
+__version__ = "0.46.7-video-resume-handlerthread-diagnostic-build1"
+__build_marker__ = "20261214-engine-video-resume-handlerthread-diagnostic-015"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4357,6 +4357,106 @@ class ChatWallEngineDiagnostics(object):
             last_position_ms = None
             last_listener_stats = None
             last_player_metrics = "unavailable"
+
+            def run_dedicated_handler_experiment(reason):
+                before_listener = self._call(
+                    "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                )
+                before_source = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                )
+                callback_thread_before = self._call(
+                    "videoFrameCallbackThreadName", (Integer(video_id),), (INT_CLASS,)
+                )
+                with frame_lock:
+                    before_presented = frame_count[0]
+                reinstall_ok = bool(self._call(
+                    "videoDiagnosticReinstallFrameListenerOnDedicatedThread",
+                    (Integer(video_id),), (INT_CLASS,),
+                ))
+                installed_listener = self._call(
+                    "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                )
+                self.log(
+                    "Video bridge dedicated HandlerThread experiment: reason=" + reason
+                    + "; attempted=True; reinstall_ok=" + str(reinstall_ok)
+                    + "; handler_thread_identity=" + str(
+                        int(installed_listener[21]) if installed_listener is not None and len(installed_listener) >= 25 else -1)
+                    + "; callback_thread_before=" + str(callback_thread_before)
+                )
+                deadline = time.monotonic() + 3.0
+                next_sample = 0.0
+                samples = []
+                while time.monotonic() < deadline:
+                    now = time.monotonic()
+                    if now >= next_sample:
+                        sample_listener = self._call(
+                            "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                        )
+                        sample_source = self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceStats",
+                            (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                        )
+                        sample_player = player_ref[0]
+                        try:
+                            sample_playing = str(bool(sample_player.isPlaying())) if sample_player is not None else "unavailable"
+                            sample_position = str(int(sample_player.getCurrentPosition())) if sample_player is not None else "unavailable"
+                        except Exception:
+                            sample_playing = sample_position = "unavailable"
+                        with frame_lock:
+                            presented_now = frame_count[0]
+                        callback_count = int(sample_listener[0]) if sample_listener is not None and len(sample_listener) >= 12 else -1
+                        update_count = int(sample_source[1]) if sample_source is not None and len(sample_source) >= 10 else -1
+                        callback_thread = self._call(
+                            "videoFrameCallbackThreadName", (Integer(video_id),), (INT_CLASS,)
+                        )
+                        samples.append((round(now - (deadline - 3.0), 2), sample_playing,
+                                        sample_position, callback_count, update_count,
+                                        presented_now, callback_thread))
+                        self.log(
+                            "Video bridge dedicated HandlerThread sample: reason=" + reason
+                            + "; elapsed=" + str(samples[-1][0]) + "s; isPlaying=" + sample_playing
+                            + "; position_ms=" + sample_position
+                            + "; callbacks=" + str(callback_count)
+                            + "; updates=" + str(update_count)
+                            + "; presented=" + str(presented_now)
+                            + "; callback_thread=" + str(callback_thread)
+                            + "; listener_snapshot=" + repr(sample_listener)
+                        )
+                        next_sample = now + 1.0
+                    frame_event.wait(0.25)
+                    frame_event.clear()
+                after_listener = self._call(
+                    "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                )
+                after_source = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                )
+                with frame_lock:
+                    after_presented = frame_count[0]
+                callback_delta = (
+                    int(after_listener[0]) - int(before_listener[0])
+                    if after_listener is not None and before_listener is not None else -1
+                )
+                update_delta = (
+                    int(after_source[1]) - int(before_source[1])
+                    if after_source is not None and before_source is not None else -1
+                )
+                result = (
+                    "reinstall_ok=" + str(reinstall_ok)
+                    + "; callback_delta=" + str(callback_delta)
+                    + "; update_delta=" + str(update_delta)
+                    + "; presented_delta=" + str(after_presented - before_presented)
+                    + "; callback_thread_after=" + str(self._call(
+                        "videoFrameCallbackThreadName", (Integer(video_id),), (INT_CLASS,)
+                    ))
+                    + "; samples=" + repr(samples)
+                )
+                self.log("Video bridge dedicated HandlerThread result: reason=" + reason + "; " + result)
+                return result
+
             while time.monotonic() < playback_deadline:
                 now = time.monotonic()
                 player = player_ref[0]
@@ -4417,12 +4517,14 @@ class ChatWallEngineDiagnostics(object):
                             last_distinct_count = distinct_count
                             last_distinct_advance = now
                         elif now - last_distinct_advance > 3.0:
+                            dedicated_result = run_dedicated_handler_experiment("continuous-playback-stall")
                             raise RuntimeError(
                                 "Decoded source frames stalled for more than 3 seconds during playback; "
                                 + "MediaPlayer position=" + str(position_ms)
                                 + "ms; distinct_frames=" + str(distinct_count)
                                 + "; SurfaceTexture_callback_stats=" + repr(last_listener_stats)
                                 + "; MediaPlayer_decoder_metrics=" + last_player_metrics
+                                + "; dedicated_handler_experiment=" + dedicated_result
                             )
                         self.log("MediaPlayer playback telemetry: elapsed=" + str(elapsed)
                                  + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
@@ -4724,6 +4826,7 @@ class ChatWallEngineDiagnostics(object):
                         frame_event.clear()
                     with frame_lock:
                         rebind_after_frames = frame_count[0]
+                    dedicated_result = run_dedicated_handler_experiment("pause-resume-stall-cycle-" + str(pause_cycle))
                     rebind_after_listener = self._call(
                         "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
                     )
@@ -4771,6 +4874,7 @@ class ChatWallEngineDiagnostics(object):
                         + "; rebind_callbacks_delta=" + str(rebind_callbacks_delta)
                         + "; rebind_updates_delta=" + str(rebind_updates_delta)
                         + "; rebind_presented_delta=" + str(rebind_after_frames - rebind_before_frames)
+                        + "; dedicated_handler_experiment=" + dedicated_result
                     )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(
