@@ -642,10 +642,10 @@ def load_media_video_helpers(source):
 
 
 def test_media_video_helpers(is_mp4_header, output_size):
-    header = b"\\x00\\x00\\x00\\x18ftypisom\\x00\\x00\\x02\\x00isomiso2mp41"
+    header = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2mp41"
     assert is_mp4_header(header)
-    assert is_mp4_header(b"\\x00\\x00\\x00\\x18ftypmp42\\x00\\x00\\x00\\x00")
-    assert not is_mp4_header(b"\\x00\\x00\\x00\\x18moovisom")
+    assert is_mp4_header(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00")
+    assert not is_mp4_header(b"\x00\x00\x00\x18moovisom")
     assert not is_mp4_header(b"short")
     assert output_size(3840, 2160, 0) == (2048, 1152)
     assert output_size(3840, 2160, 90) == (1152, 2048)
