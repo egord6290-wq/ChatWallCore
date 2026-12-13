@@ -1,0 +1,118 @@
+# Video Texture Bridge v1
+
+## Status
+
+Implemented additive Engine capability on `engine/video-texture-bridge-v1`. Native/DEX builds are being validated; real-device playback and compositor integration remain unverified.
+
+## Goal
+
+Feed decoded Android video frames into the existing ChatWallEngine compositor as ordinary Engine-owned RGBA textures. Video must not be presented as a separate Android view or as an independent overlay above the Engine surface.
+
+## Ownership
+
+- ChatWallEngine owns the external GPU texture, SurfaceTexture, Surface, frame handoff, conversion target, and all EGL/GLES work.
+- VideoEngine owns MediaPlayer configuration and playback state. It writes decoded frames only to the Engine-provided Surface.
+- Consumer owns media assignment, chat identity, user settings, and chat lifecycle signals. It never creates SurfaceTexture/Surface or accesses EGL/GLES. It may submit the ordinary Engine output texture through `native_api` as part of its complete scene.
+- Native Core owns external-texture allocation, frame conversion, resource accounting, and publication of the resulting ordinary texture.
+- The OES texture is private to the video-source implementation. It is not exposed as a regular WlcTextureId and cannot be passed to ordinary sampler2D draw operations.
+
+## Frame pipeline
+
+1. The Engine render session allocates a GL_TEXTURE_EXTERNAL_OES texture while its EGL context is current.
+2. Engine creates the matching SurfaceTexture on the renderer's serialized render thread and binds a MediaPlayer Surface to it.
+3. MediaPlayer decodes into that Surface. Frame-available notifications are coalesced and submitted to the same renderer executor; decoder callbacks never issue GLES calls.
+4. A single render-thread transaction makes the owning EGL context current, calls SurfaceTexture.updateTexImage(), reads its 4x4 transform matrix, and blits the external image into an Engine-owned RGBA8 texture.
+5. The RGBA8 texture is registered as a normal Engine render-target texture and returned to the Consumer as an ordinary output texture handle. It can be passed to the existing `native_api` texture-draw operations and composed with other Consumer-submitted scene layers.
+6. The Engine coalesces decoder notifications, updates the RGBA target and posts the optional frame `Runnable` to the main looper. The Consumer responds by submitting its complete scene through Runtime API; Engine still owns all EGL/GLES execution.
+
+
+## Runtime API v1 additions
+
+The Engine adds these methods without removing the existing VideoEngine compatibility methods:
+
+- `video_api.createForRenderer(rendererId)` creates a VideoEngine bound to the selected Engine renderer.
+- `video_api.createSource(rendererId, width, height)` asynchronously creates an opaque source and returns `[sourceId, outputTextureId]`. The OES name and SurfaceTexture remain private to Engine.
+- `video_api.createSessionFromSource(videoEngineId, path, sourceId, preparedListener, sizeListener, errorListener, frameListener, volume)` binds MediaPlayer to the Engine-owned SurfaceTexture. The optional frame listener is a Java `Runnable` posted to the main looper after the newest frame is copied into the ordinary RGBA output texture.
+- `video_api.updateSource(rendererId, sourceId)` manually samples the newest frame into the output texture.
+- `video_api.deleteSource(rendererId, sourceId)` releases a source that has not been transferred to a VideoEngine session.
+- The existing VideoEngine start/pause/resume/release/destroy controls remain available. A source-backed session installs an Engine-owned frame-available listener; callbacks are coalesced and submitted to the renderer executor.
+
+The source-backed playback path does not draw directly to the Surface or add a separate Android overlay. The Consumer receives only the ordinary RGBA output texture handle and frame notifications; it never receives a SurfaceTexture, Surface, EGL object, external OES name, or native pointer.
+
+## Standalone Engine device diagnostic
+
+The Engine plugin exposes a separate **Engine Video Texture Bridge** diagnostic. It does not modify Consumer or wallpaper assignments.
+
+1. The tester selects an MP4 through Android's document picker. The diagnostic copies the content URI into the Engine app cache (maximum 128 MiB) and reads the encoded dimensions with Android MediaMetadataRetriever.
+2. It creates an Engine-owned video source with a bounded RGBA output target (maximum dimension 1280 px for this diagnostic).
+3. It creates a renderer-bound VideoEngine and sends MediaPlayer output to the Engine-owned Surface.
+4. Engine frame callbacks schedule SurfaceTexture.updateTexImage and OES-to-RGBA conversion on the renderer executor. The diagnostic draws the returned ordinary RGBA texture through the Engine frame API.
+5. The diagnostic verifies prepare/start, at least 12 successful presentations, at least 12 distinct SurfaceTexture frame timestamps, timestamp progression after pause/resume, and source deletion. It reports source-frame timestamp span and measured source FPS as a decoder-flow metric (not a pixel-difference or display-refresh measurement). It removes its temporary MP4 from app cache.
+6. Renderer teardown remains the final cleanup guard for EGL and any session-owned resources.
+
+The diagnostic requires a device-supported MP4 video codec. Its successful log result is `VIDEO_TEXTURE_BRIDGE PASS`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
+
+## Playback-stall telemetry
+
+The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.
+
+## Resource bounds
+
+- Each renderer session permits at most two live video sources. The limit bounds concurrent decoder surfaces and GPU render targets; source creation fails cleanly when the limit is reached.
+- Each RGBA output target is limited to 4096 px per dimension and 64 MiB, and its allocation is still charged against the Engine's shared GPU budget. The Consumer should size the output for the active presentation viewport rather than blindly allocating at the encoded video's maximum resolution.
+- A VideoEngine session owns the source after `createSessionFromSource`. Releasing/destroying that session also releases its SurfaceTexture, external OES object and RGBA output target. A source not transferred to a VideoEngine session must be explicitly deleted through `video_api.deleteSource`.
+
+## Synchronization and backpressure
+
+- All EGL/GLES and SurfaceTexture.updateTexImage() operations are serialized on the owning NativeGraphics.Renderer executor.
+- Frame-available callbacks are notifications, not a frame queue. Multiple pending notifications may be coalesced; the newest decoded frame is sampled.
+- Diagnostic presentation uses one renderer-executor transaction for frame begin, output-texture draw, and frame end; decoder updates cannot be interleaved inside those boundaries.
+- Track frame notifications, successful SurfaceTexture updates, failed updates, and coalesced callbacks so a stalled pipeline reports its failing stage.
+- A stale callback must be rejected using a source/session generation token.
+- No blocking wait is allowed on Android's UI thread.
+- Frame conversion and compositor presentation must not overlap another operation on the same EGL session.
+
+## Resource and lifecycle rules
+
+- Every source is bound to one renderer/session generation and has an opaque Engine handle.
+- The external OES object and RGBA output texture are accounted and released by Engine. The OES object is not counted as an independently uploadable public texture.
+- Enforce existing per-texture/session dimension and memory budgets before allocation. Reject invalid or oversized video dimensions without disturbing the current wallpaper assignment.
+- Release order: stop accepting frame callbacks; pause/release MediaPlayer; release its Surface; release SurfaceTexture; delete OES and RGBA GPU resources on the owning render thread.
+- Surface detach, chat pause/destroy, Consumer unload, and renderer shutdown must cancel pending frame work before releasing source resources.
+- Context loss invalidates GL object names. A source must be recreated/rebound or fail into a recoverable error state; stale handles must never be reused.
+- The static PNG/JPEG path and all existing Engine diagnostics remain unchanged.
+
+## GLES compatibility
+
+- The primary path follows the Engine's selected GLES3 profile and uses the matching external-image shader extension when available.
+- Preserve a GLSL ES 1.00/GLES2-compatible fallback where the required external-image extension is present.
+- Capability detection and shader compilation must fail closed with a useful diagnostic. Do not silently route video through a Consumer TextureView overlay.
+
+## Runtime API compatibility
+
+- Additive Runtime API v1 methods only; do not remove or change existing method signatures.
+- Consumers receive opaque video-session/source identifiers and ordinary output texture handles only where the public contract explicitly permits them.
+- No secondary-DEX implementation classes or native pointers cross the Python/Java bridge.
+- Keep existing VideoEngine compatibility methods until callers and tests have migrated.
+
+## Continuous playback diagnostic
+
+- The Video Texture Bridge diagnostic must not stop after reaching a minimum frame count. It keeps MediaPlayer active for at least one full selected clip when the duration permits, with a bounded 30-second diagnostic window for long files.
+- During that window, it samples MediaPlayer position and Engine distinct source-frame timestamps. A playback stop, position stall, or source-frame stall lasting more than three seconds fails the diagnostic before pause/resume and cleanup.
+- For clips longer than the bounded window, the result must identify that the complete clip was not covered; passing this bounded run is not proof of full-file playback.
+- After continuous playback, the diagnostic performs three pause/resume cycles on the same MediaPlayer/source pair and requires at least five new presented frames and five new distinct source timestamps after every resume.
+
+## Required validation before device release
+
+- Host tests: source-handle limits, stale-generation rejection, resource accounting, failure cleanup, and unchanged static texture behavior.
+- Native Android build: GLES2/GLES3 shader variants, JNI signatures/exports, and all supported ABIs.
+- CI regression guards: preserve both mandatory Engine diagnostics and the complete existing native test matrix.
+- Device tests: create/play/pause/resume/replace/release; repeated frame updates; resize; chat pause/destroy/recreate; Surface detach/reattach; unsupported extension; context loss/recovery; no stale frames or resource leaks.
+- Visual confirmation must show video inside the Engine-rendered wallpaper surface, with subsequent Engine effects/compositor layers still functioning.
+
+## Non-goals for this stage
+
+- GIF and animated WebP decoders.
+- Consumer UI and media-picker changes.
+- Glass panels or new effects.
+- Replacing the existing static asset pipeline.

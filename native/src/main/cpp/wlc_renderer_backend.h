@@ -71,6 +71,25 @@ public:
     virtual bool drawTexture(WlcBackendTextureHandle texture,
                              const WlcTextureSampling& sampling,
                              int32_t viewportWidth, int32_t viewportHeight) = 0;
+    // Optional video-source hooks. The external image is private to the backend;
+    // only its copied RGBA render-target texture enters the ordinary compositor.
+    virtual bool createExternalTexture(WlcBackendTextureHandle* output) {
+        if (output != nullptr) *output = 0;
+        return false;
+    }
+    virtual bool destroyExternalTexture(WlcBackendTextureHandle texture) {
+        (void)texture; return false;
+    }
+    virtual bool copyExternalTextureToRenderTarget(
+            WlcBackendTextureHandle externalTexture,
+            WlcBackendFramebufferHandle framebuffer,
+            uint32_t width, uint32_t height,
+            int32_t parentWidth, int32_t parentHeight,
+            const float transform[16]) {
+        (void)externalTexture; (void)framebuffer; (void)width; (void)height;
+        (void)parentWidth; (void)parentHeight; (void)transform; return false;
+    }
+
     // Render-target textures use GL-native vertical origin. Backends that do
     // not distinguish origins retain the legacy draw behavior by default.
     virtual bool drawRenderTargetTexture(WlcBackendTextureHandle texture,

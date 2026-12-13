@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Static contract guards for the Engine-owned SurfaceTexture/GPU video bridge."""
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def require(source: str, *tokens: str) -> None:
+    for token in tokens:
+        assert token in source, "missing video bridge contract token: " + token
+
+
+def main() -> None:
+    engine = read("plugin/chatwall_engine.py")
+    core = read("src/main/java/com/chatwallcore/ChatWallCore.java")
+    graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
+    video = read("src/main/java/com/chatwallcore/VideoEngine.java")
+    public_api = read("native/include/wlc_graphics.h")
+    native_core = read("native/src/main/cpp/native_graphics.cpp")
+    jni = read("native/src/main/cpp/native_graphics_jni.cpp")
+    adapter = read("native/src/main/cpp/wlc_gles_external_texture_adapter.cpp")
+    cmake = read("native/CMakeLists.txt")
+    engine_workflow = read(".github/workflows/build-engine-plugin.yml")
+    native_workflow = read(".github/workflows/build-native.yml")
+    video_docs = read("native/VIDEO_TEXTURE_BRIDGE_V1.md")
+
+    playback_block = engine.split("playback_window_seconds = min(30.0", 1)[1].split(
+        "with frame_lock:", 1)[0]
+    assert "if frame_count[0] >= 12" not in playback_block, (
+        "continuous playback diagnostic must not exit after the minimum frame count")
+    require(engine,
+        '__version__ = "0.44.15-video-continuous-playback-build1"',
+        '__build_marker__ = "20261213-engine-video-continuous-playback-006"',
+        'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
+        'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
+        'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
+        'VIDEO_TEXTURE_BRIDGE PASS:', 'VIDEO_TEXTURE_BRIDGE FAIL:',
+        'draw_pending = [False]', 'target=render_video_frame',
+        'videoPause', 'videoResume',
+        '"createForRenderer"', '"createSessionFromSource"',
+        '"createSource"', '"updateSource"', '"deleteSource"',
+        'RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))', 'class FrameListener(dynamic_proxy(Runnable)):',
+        "distinct_source_frames", "measured_source_fps", "timestamp_api",
+        "PlaybackInfoListener", "PlaybackCompletionListener", "MediaPlayer playback telemetry:", "MediaPlayer playback summary:", "playback_window_seconds", "continuous_window_seconds=", "distinct_frame_samples", "Decoded source frames stalled for more than 3 seconds during playback", "MediaPlayer position stalled for more than 3 seconds during playback", "MediaPlayer stopped before the continuous playback window ended", "position_advanced=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
+    require(core,
+        'VERSION = "0.28.6-video-timestamp-verification-build1"',
+        "createVideoEngineForRenderer", "videoCreateSessionFromSource",
+        "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
+        "nativeVideoSourcePresent", "nativeVideoSourceStats",
+        "isBoundToRenderer", "entry.getValue().release()")
+    require(graphics,
+        "class VideoSourceState", "createVideoSource", "updateVideoSource",
+        "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
+        "nativeUpdateVideoSource", "nativeDeleteVideoSource",
+        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet",
+        "newInstance(Integer.valueOf((int) handles[1]))",
+        "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
+        "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()")
+    require(video,
+        "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
+        "setOnFrameAvailableListener", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
+        "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
+    require(video, "private boolean prepareAsync()", "return prepareAsync()")
+    source_session = video.split("createSessionFromSource", 1)[1].split(
+        "private boolean installFrameAvailableListener", 1)[0]
+    assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
+        "SurfaceTexture frame listener must be installed before MediaPlayer starts preparing")
+
+    require(public_api,
+        "WlcVideoSourceId", "WlcVideoFrameUpdateCallback",
+        "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete")
+    require(native_core,
+        'constexpr char kVersion[] = "0.36.9-video-texture-bridge-build2";',
+        "kMaxSessionVideoSources = 2", "videoSources",
+        "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete", "copyExternalTextureToRenderTarget")
+    require(jni,
+        "nativeCreateVideoSource", "nativeUpdateVideoSource", "nativeDeleteVideoSource",
+        "updateTexImage", "getTransformMatrix", "updateSurfaceTextureFrame")
+    require(adapter,
+        "GL_TEXTURE_EXTERNAL_OES", "GL_OES_EGL_image_external",
+        "GL_OES_EGL_image_external_essl3", "baseExternalAvailable", "useEs3Shader", "samplerExternalOES",
+        "uTextureMatrix", "eglGetProcAddress", "wlc_gles_external_texture_copy")
+    external_create = adapter.split("GLuint wlc_gles_external_texture_create", 1)[1].split(
+        "bool wlc_gles_external_texture_copy", 1)[0]
+    assert "glActiveTexture(GL_TEXTURE0)" in external_create, (
+        "SurfaceTexture texture name must be bound on texture unit zero")
+    assert "glBindTexture(kTextureExternalOes, 0)" not in external_create, (
+        "SurfaceTexture constructor requires its external texture name to remain bound")
+
+    android_target = cmake.split("if(ANDROID)", 1)[1]
+    require(android_target, "src/main/cpp/wlc_gles_external_texture_adapter.cpp")
+    host_shader_smoke = cmake.split("add_executable(wlc_gles_shader_manager_smoke", 1)[1].split(")", 1)[0]
+    assert "wlc_gles_external_texture_adapter.cpp" not in host_shader_smoke, (
+        "Android-only external image adapter must not enter the host GLES stub target")
+
+    video_frame_scheduler = graphics.split(
+        "public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized Future<Boolean> deleteVideoSource", 1)[0]
+    assert "NativeGraphics.frameBegin(" not in video_frame_scheduler, (
+        "video updates must not bypass Consumer scene composition")
+    assert "textureDrawRegionFit(" not in video_frame_scheduler, (
+        "video updates must not draw a fullscreen overlay outside the scene")
+
+    require(engine_workflow,
+        "0.36.9-video-texture-bridge-build2",
+        "0.44.15-video-continuous-playback-build1",
+        "20261213-engine-video-continuous-playback-006",
+        "Проверить Engine Video Texture Bridge",
+        "Выбрать MP4 для Video Bridge теста",
+        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
+        "Быстрая проверка EGL (автозакрытие)",
+        "Расширенная GPU-регрессия (долгая)")
+    require(video_docs,
+        "Each renderer session permits at most two live video sources",
+        "4096 px per dimension and 64 MiB",
+        "Engine's shared GPU budget",
+        "source-backed playback path does not draw directly to the Surface")
+
+    require(native_workflow,
+        "ChatWallNative-0.36.9-video-texture-bridge-build2",
+        "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
+        "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource",
+        "Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource",
+        "wlc_graphics_video_source_create",
+        "wlc_graphics_video_source_update",
+        "wlc_graphics_video_source_delete")
+
+    print("Engine video texture bridge static guards: PASS")
+
+
+if __name__ == "__main__":
+    main()

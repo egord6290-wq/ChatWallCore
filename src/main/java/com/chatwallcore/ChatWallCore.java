@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.28.1-gles-context-info-build2";
+    public static final String VERSION = "0.28.6-video-timestamp-verification-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -249,6 +249,17 @@ public final class ChatWallCore {
         return VIDEO_ENGINES.get(Integer.valueOf(id));
     }
 
+    /** Creates a VideoEngine bound to one Engine renderer session. */
+    public static synchronized int createVideoEngineForRenderer(int rendererId) {
+        if (!initialized) initialize();
+        NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
+        if (renderer == null) return 0;
+        int id = nextVideoId++;
+        if (nextVideoId <= 0) nextVideoId = 1;
+        VIDEO_ENGINES.put(Integer.valueOf(id), new VideoEngine(renderer));
+        return id;
+    }
+
     public static synchronized int createVideoEngine() {
         if (!initialized) initialize();
         int id = nextVideoId++;
@@ -265,6 +276,15 @@ public final class ChatWallCore {
         return engine != null && engine.createSession(path, texture, preparedListener,
                 sizeListener, errorListener, (float) volume);
     }
+    /** Creates a MediaPlayer session using an Engine-owned video source. */
+    public static boolean videoCreateSessionFromSource(int id, String path, long sourceId,
+            Object preparedListener, Object sizeListener, Object errorListener,
+            Runnable frameListener, double volume) {
+        VideoEngine engine = findVideoEngine(id);
+        return engine != null && engine.createSessionFromSource(path, sourceId,
+                preparedListener, sizeListener, errorListener, frameListener, (float) volume);
+    }
+
     public static boolean videoStart(int id) {
         VideoEngine engine = findVideoEngine(id);
         return engine != null && engine.start();
@@ -334,6 +354,35 @@ public final class ChatWallCore {
 
     // Future is a platform class, so no object loaded by this secondary DEX
     // crosses the embedded-Python bridge.
+    /** Creates an Engine-owned external video source and RGBA output texture. */
+    public static synchronized Future<long[]> nativeVideoSourceCreate(
+            int id, int width, int height) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.createVideoSource(width, height);
+    }
+
+    /** Updates the SurfaceTexture and converts the newest frame on the owning render thread. */
+    public static synchronized Future<Boolean> nativeVideoSourceUpdate(
+            int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.updateVideoSource(sourceId);
+    }
+
+    /** Releases the OES source and its ordinary RGBA output texture. */
+    public static synchronized Future<Boolean> nativeVideoSourceDelete(int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.deleteVideoSource(sourceId);
+    }
+    /** Atomic diagnostic presentation and renderer-thread video-source counters. */
+    public static synchronized Future<Boolean> nativeVideoSourcePresent(int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.presentVideoSource(sourceId);
+    }
+    public static synchronized Future<long[]> nativeVideoSourceStats(int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getVideoSourceStats(sourceId);
+    }
+
     public static synchronized Future<Long> nativeAttachSurface(int id, Object surface) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.attachSurface(surface);
@@ -878,7 +927,17 @@ public final class ChatWallCore {
                 NATIVE_RENDERERS.remove(Integer.valueOf(id));
         SCENE_LAYERS.remove(Integer.valueOf(id));
         SCENE_GROUPS.remove(Integer.valueOf(id));
-        if (renderer != null) renderer.close();
+        if (renderer != null) {
+            ArrayList<Integer> boundVideoEngines = new ArrayList<Integer>();
+            for (Map.Entry<Integer, VideoEngine> entry : VIDEO_ENGINES.entrySet()) {
+                if (entry.getValue().isBoundToRenderer(renderer)) {
+                    entry.getValue().release();
+                    boundVideoEngines.add(entry.getKey());
+                }
+            }
+            for (Integer videoId : boundVideoEngines) VIDEO_ENGINES.remove(videoId);
+            renderer.close();
+        }
     }
 
     public static synchronized void shutdown() {

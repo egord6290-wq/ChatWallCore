@@ -25,6 +25,7 @@ from org.telegram.ui import LaunchActivity
 from android_utils import run_on_ui_thread
 
 OBJECT_CLASS = Class.forName(String("java.lang.Object"))
+RUNNABLE_CLASS = Class.forName(String("java.lang.Runnable"))
 STRING_CLASS = String.getClass()
 INT_CLASS = Integer.TYPE
 FLOAT_CLASS = Float.TYPE
@@ -43,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.7-egl-context-query-build1"
-__build_marker__ = "20261212-engine-egl-context-query-001"
+__version__ = "0.44.15-video-continuous-playback-build1"
+__build_marker__ = "20261213-engine-video-continuous-playback-006"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -52,6 +53,7 @@ __icon__ = "ChatWallCorePlugins/0"
 LOG_TAG = __id__
 DIAGNOSTIC_VISUAL_HOLD_MS = 500
 IMAGE_PICKER_REQUEST = 62019
+VIDEO_PICKER_REQUEST = 62020
 
 DEX_BEGIN = "# === CHATWALL DEX BEGIN ==="
 DEX_END = "# === CHATWALL DEX END ==="
@@ -180,6 +182,11 @@ class ChatWallEnginePlugin(BasePlugin):
             init.invoke(None)
 
             video_api = {
+                "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
+                "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, RUNNABLE_CLASS, Double.TYPE),
+                "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
+                "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
+                "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
                 "create": core.getDeclaredMethod("createVideoEngine"),
                 "createSession": core.getDeclaredMethod("videoCreateSession", Integer.TYPE, String, Object, Object, Object, Object, Double.TYPE),
                 "start": core.getDeclaredMethod("videoStart", Integer.TYPE),
@@ -639,6 +646,8 @@ class ChatWallEngineDiagnostics(object):
         self._logs_dialog = None
         self._image_picker_hooked = False
         self._selected_image_uri = None
+        self._selected_video_uri = None
+        self._video_bridge_diagnostics = False
         self._diagnostic_running = False
         self._extended_diagnostics = False
         self._pool_soak_diagnostics = False
@@ -836,6 +845,16 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_image_picker(),
             ),
             Text(
+                text="Выбрать MP4 для Video Bridge теста",
+                icon="msg_gallery",
+                on_click=lambda _: self._open_video_picker(),
+            ),
+            Text(
+                text="Проверить Engine Video Texture Bridge",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test(False, video_bridge=True),
+            ),
+            Text(
                 text="Быстрая проверка EGL (автозакрытие)",
                 icon="msg_settings",
                 on_click=lambda _: self._open_surface_test(False),
@@ -1018,7 +1037,7 @@ class ChatWallEngineDiagnostics(object):
         from android_utils import run_on_ui_thread
         run_on_ui_thread(show_dialog)
 
-    def _open_surface_test(self, extended=False, pool_soak=False):
+    def _open_surface_test(self, extended=False, pool_soak=False, video_bridge=False):
         self._extended_diagnostics = bool(extended)
         self._pool_soak_diagnostics = bool(pool_soak)
         with self._lock:
@@ -1030,7 +1049,15 @@ class ChatWallEngineDiagnostics(object):
                     return
             except Exception:
                 pass
-        if self._pool_soak_diagnostics:
+        self._video_bridge_diagnostics = bool(video_bridge)
+        if self._video_bridge_diagnostics and self._selected_video_uri is None:
+            self.log("VIDEO_TEXTURE_BRIDGE: сначала выбери MP4 в настройках Engine.")
+            self._status = "Сначала выбери MP4 для проверки Video Texture Bridge."
+            self._refresh_status()
+            return
+        if self._video_bridge_diagnostics:
+            launch_label = "Engine Video Texture Bridge."
+        elif self._pool_soak_diagnostics:
             launch_label = "длительного Render Target Pool soak-теста."
         elif self._extended_diagnostics:
             launch_label = "расширенной GPU-регрессии."
@@ -3085,30 +3112,64 @@ class ChatWallEngineDiagnostics(object):
         except Exception as exception:
             self.log_exception("Image picker failed", exception)
 
+    def _open_video_picker(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is None:
+                raise RuntimeError("Нет активного Telegram fragment")
+            intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            intent.addCategory(Intent.CATEGORY_OPENABLE)
+            intent.setType("video/mp4")
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+            if not self._image_picker_hooked:
+                fragment_class = fragment.getClass()
+                fragment_class_name = str(fragment_class.getName())
+                self.log("Video picker: resolving result callback on live class " + fragment_class_name)
+                self._image_picker_hooked = self.hook_private(
+                    fragment_class,
+                    "onActivityResultFragment",
+                    ("int", "int", "android.content.Intent"),
+                    self._on_image_picker_result,
+                )
+            if not self._image_picker_hooked:
+                raise RuntimeError("У текущего fragment не найден onActivityResultFragment(int, int, Intent)")
+            run_on_ui_thread(lambda: fragment.startActivityForResult(intent, VIDEO_PICKER_REQUEST))
+            self.log("Video picker: открыт системный выбор MP4.")
+        except Exception as exception:
+            self.log_exception("Video picker failed", exception)
+
     def _on_image_picker_result(self, param):
         try:
             request, result, data = param.args
-            if int(request) != IMAGE_PICKER_REQUEST:
+            request = int(request)
+            if request not in (IMAGE_PICKER_REQUEST, VIDEO_PICKER_REQUEST):
                 return
+            source_name = "Image" if request == IMAGE_PICKER_REQUEST else "Video"
             if int(result) != Activity.RESULT_OK or data is None:
-                self.log("Image picker: выбор отменён.")
+                self.log(source_name + " picker: выбор отменён.")
                 return
             uri = data.getData()
             if uri is None:
-                self.log("Image picker: Android вернул пустой URI.")
+                self.log(source_name + " picker: Android вернул пустой URI.")
                 return
             try:
                 flags = int(data.getFlags()) & int(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if flags:
                     ApplicationLoader.applicationContext.getContentResolver().takePersistableUriPermission(uri, flags)
-                    self.log("Image source: persistable read permission acquired.")
+                    self.log(source_name + " source: persistable read permission acquired.")
             except Exception as permission_error:
-                self.log("Image source: persistent permission unavailable; current grant will be used: " + str(permission_error))
-            self._selected_image_uri = uri
-            self.log("Image source selected: " + str(uri))
-            self._status = "Изображение выбрано; запусти EGL-тест для загрузки в GPU-сцену."
+                self.log(source_name + " source: persistent permission unavailable; current grant will be used: " + str(permission_error))
+            if request == IMAGE_PICKER_REQUEST:
+                self._selected_image_uri = uri
+                self.log("Image source selected: " + str(uri))
+                self._status = "Изображение выбрано; запусти EGL-тест для загрузки в GPU-сцену."
+            else:
+                self._selected_video_uri = uri
+                self.log("Video source selected: " + str(uri))
+                self._status = "MP4 выбран; запусти отдельную проверку Engine Video Texture Bridge."
         except Exception as exception:
-            self.log_exception("Image picker result failed", exception)
+            self.log_exception("Media picker result failed", exception)
 
     def _run_real_image_test(self, renderer_id, generation):
         self.log("Real image stage: entry; checking selected URI.")
@@ -3324,6 +3385,529 @@ class ChatWallEngineDiagnostics(object):
                         except Exception:
                             pass
 
+
+    def _run_video_texture_bridge_test(self, renderer_id, generation):
+        """Device diagnostic for MediaPlayer -> Engine SurfaceTexture -> OES -> RGBA."""
+        uri = self._selected_video_uri
+        if uri is None:
+            raise RuntimeError("No MP4 selected for Video Texture Bridge diagnostic")
+
+        context = ApplicationLoader.applicationContext
+        cache_path = os.path.join(
+            str(context.getCacheDir().getAbsolutePath()),
+            "chatwall_engine_video_bridge_test.mp4",
+        )
+        input_stream = None
+        input_channel = None
+        output_stream = None
+        output_channel = None
+        source_id = 0
+        output_texture = 0
+        video_id = 0
+        stop_frames = [False]
+        frame_count = [0]
+        frame_lock = threading.Lock()
+        frame_event = threading.Event()
+        prepared_event = threading.Event()
+        error_event = threading.Event()
+        callback_errors = []
+
+        copy_succeeded = False
+        try:
+            self._ensure_surface_test_active(generation, renderer_id)
+            self.log("Video bridge stage: copying selected content URI into Engine cache.")
+            input_stream = context.getContentResolver().openInputStream(uri)
+            if input_stream is None:
+                raise RuntimeError("ContentResolver returned a null video stream")
+            channels = _J("java.nio.channels.Channels")
+            input_channel = channels.newChannel(input_stream)
+            output_stream = _J("java.io.FileOutputStream")(String(cache_path))
+            output_channel = output_stream.getChannel()
+            copied_bytes = 0
+            copy_limit = 128 * 1024 * 1024
+            while copied_bytes < copy_limit:
+                amount = int(output_channel.transferFrom(
+                    input_channel, copied_bytes, min(1024 * 1024, copy_limit - copied_bytes)
+                ))
+                if amount <= 0:
+                    break
+                copied_bytes += amount
+            if copied_bytes < 1024:
+                raise RuntimeError("Selected MP4 is empty or too small: " + str(copied_bytes) + " bytes")
+            if copied_bytes >= copy_limit:
+                raise RuntimeError("Selected MP4 exceeds the 128 MiB diagnostic import limit")
+            self.log("Video bridge source copied: " + str(copied_bytes) + " bytes.")
+            copy_succeeded = True
+        finally:
+            for stream in (input_channel, input_stream, output_channel, output_stream):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except Exception:
+                        pass
+            if not copy_succeeded:
+                try:
+                    if os.path.isfile(cache_path):
+                        os.remove(cache_path)
+                except Exception:
+                    pass
+
+        retriever = None
+        try:
+            try:
+                retriever = _J("android.media.MediaMetadataRetriever")()
+                retriever.setDataSource(String(cache_path))
+                source_width = int(str(retriever.extractMetadata(18)))
+                source_height = int(str(retriever.extractMetadata(19)))
+                if source_width <= 0 or source_height <= 0:
+                    raise RuntimeError("MediaMetadataRetriever returned invalid video dimensions")
+            except Exception:
+                try:
+                    if os.path.isfile(cache_path):
+                        os.remove(cache_path)
+                except Exception:
+                    pass
+                raise
+        finally:
+            if retriever is not None:
+                try:
+                    retriever.release()
+                except Exception:
+                    pass
+        scale = min(1.0, 1280.0 / float(max(source_width, source_height)))
+        target_width = max(2, int(source_width * scale))
+        target_height = max(2, int(source_height * scale))
+        target_width -= target_width % 2
+        target_height -= target_height % 2
+        if target_width * target_height * 4 > 64 * 1024 * 1024:
+            raise RuntimeError("Diagnostic RGBA target exceeds the 64 MiB source limit")
+        self.log(
+            "Video bridge metadata: source=" + str(source_width) + "x" + str(source_height)
+            + "; Engine source=" + str(target_width) + "x" + str(target_height)
+        )
+
+        try:
+            self._ensure_surface_test_active(generation, renderer_id)
+            handles = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceCreate",
+                (Integer(renderer_id), Integer(target_width), Integer(target_height)),
+                (INT_CLASS, INT_CLASS, INT_CLASS),
+            )
+            if handles is None or len(handles) < 2:
+                raise RuntimeError("Engine nativeVideoSourceCreate returned no source handles")
+            source_id = int(handles[0])
+            output_texture = int(handles[1])
+            if source_id == 0 or output_texture == 0:
+                raise RuntimeError("Engine returned an invalid video source/output texture handle")
+            self.log(
+                "Engine video source created: source=" + str(source_id)
+                + " output_rgba_texture=" + str(output_texture)
+            )
+
+            video_id = int(self._call(
+                "createVideoEngineForRenderer",
+                (Integer(renderer_id),),
+                (INT_CLASS,),
+            ))
+            if video_id <= 0:
+                raise RuntimeError("Engine could not create a renderer-bound VideoEngine")
+
+            plugin = self
+            prepared_type = _J("android.media.MediaPlayer$OnPreparedListener")
+            error_type = _J("android.media.MediaPlayer$OnErrorListener")
+
+            playback_info = {"count": 0, "last_what": 0, "last_extra": 0}
+            playback_completion = {"count": 0}
+            player_ref = [None]
+            info_type = _J("android.media.MediaPlayer$OnInfoListener")
+            completion_type = _J("android.media.MediaPlayer$OnCompletionListener")
+
+            class PlaybackInfoListener(dynamic_proxy(info_type)):
+                def onInfo(self, player, what, extra):
+                    playback_info["count"] += 1
+                    playback_info["last_what"] = int(what)
+                    playback_info["last_extra"] = int(extra)
+                    plugin.log("MediaPlayer info: what=" + str(what) + " extra=" + str(extra))
+                    return False
+
+            class PlaybackCompletionListener(dynamic_proxy(completion_type)):
+                def onCompletion(self, player):
+                    playback_completion["count"] += 1
+                    plugin.log("MediaPlayer completion callback received.")
+
+            class PreparedListener(dynamic_proxy(prepared_type)):
+                def onPrepared(self, player):
+                    try:
+                        player_ref[0] = player
+                        player.setOnInfoListener(PlaybackInfoListener())
+                        player.setOnCompletionListener(PlaybackCompletionListener())
+                        width = int(player.getVideoWidth())
+                        height = int(player.getVideoHeight())
+                        plugin.log("MediaPlayer prepared: decoded video=" + str(width) + "x" + str(height))
+                        started = bool(plugin._call(
+                            "videoOnPrepared",
+                            (Integer(video_id), Integer(width), Integer(height)),
+                            (INT_CLASS, INT_CLASS, INT_CLASS),
+                        ))
+                        if not started:
+                            raise RuntimeError("VideoEngine rejected prepared callback or MediaPlayer start")
+                    except Exception as exception:
+                        callback_errors.append("onPrepared: " + str(exception))
+                        error_event.set()
+                        plugin.log_exception("Video bridge prepared callback failed", exception)
+                    finally:
+                        prepared_event.set()
+
+            class ErrorListener(dynamic_proxy(error_type)):
+                def onError(self, player, what, extra):
+                    message = "MediaPlayer error what=" + str(what) + " extra=" + str(extra)
+                    callback_errors.append(message)
+                    error_event.set()
+                    plugin.log("VIDEO_TEXTURE_BRIDGE: " + message)
+                    try:
+                        plugin._call("videoMarkError", (Integer(video_id),), (INT_CLASS,))
+                    except Exception:
+                        pass
+                    return True
+
+            draw_lock = threading.Lock()
+            draw_pending = [False]
+
+            def render_video_frame():
+                try:
+                    plugin._ensure_surface_test_active(generation, renderer_id)
+                    presented = bool(plugin._surface_future(
+                        generation, renderer_id, "nativeVideoSourcePresent",
+                        (Integer(renderer_id), Long(source_id)),
+                        (INT_CLASS, LONG_CLASS),
+                    ))
+                    if not presented:
+                        raise RuntimeError("Atomic Engine video frame presentation failed")
+                    with frame_lock:
+                        frame_count[0] += 1
+                        count = frame_count[0]
+                    frame_event.set()
+                    if count == 1 or count % 30 == 0:
+                        plugin.log("Video bridge RGBA frame presented: count=" + str(count))
+                except Exception as exception:
+                    stop_frames[0] = True
+                    callback_errors.append("frame callback: " + str(exception))
+                    error_event.set()
+                    plugin.log_exception("Video bridge frame callback failed", exception)
+                finally:
+                    with draw_lock:
+                        draw_pending[0] = False
+
+            class FrameListener(dynamic_proxy(Runnable)):
+                def run(self):
+                    if stop_frames[0]:
+                        return
+                    with draw_lock:
+                        if draw_pending[0]:
+                            return
+                        draw_pending[0] = True
+                    try:
+                        threading.Thread(
+                            target=render_video_frame,
+                            name="chatwall-video-bridge-frame",
+                            daemon=True,
+                        ).start()
+                    except Exception as exception:
+                        with draw_lock:
+                            draw_pending[0] = False
+                        callback_errors.append("frame dispatch: " + str(exception))
+                        error_event.set()
+                        plugin.log_exception("Video bridge frame dispatch failed", exception)
+
+            prepared_listener = PreparedListener()
+            error_listener = ErrorListener()
+            frame_listener = FrameListener()
+            session_created = bool(self._call(
+                "videoCreateSessionFromSource",
+                (
+                    Integer(video_id), String(cache_path), Long(source_id),
+                    prepared_listener, None, error_listener, frame_listener, Double(0.0),
+                ),
+                (
+                    INT_CLASS, STRING_CLASS, LONG_CLASS, OBJECT_CLASS, OBJECT_CLASS,
+                    OBJECT_CLASS, RUNNABLE_CLASS, DOUBLE_CLASS,
+                ),
+            ))
+            if not session_created:
+                raise RuntimeError("VideoEngine could not create/prepare a source-backed MediaPlayer session")
+            self.log("Video bridge stage: MediaPlayer prepareAsync submitted (audio muted).")
+            if not prepared_event.wait(15.0):
+                raise RuntimeError("MediaPlayer prepare timeout after 15 seconds")
+            if error_event.is_set():
+                raise RuntimeError("; ".join(callback_errors))
+            if not frame_event.wait(10.0):
+                raise RuntimeError("No decoded OES frame reached the Engine RGBA output within 10 seconds")
+
+            player = player_ref[0]
+            if player is None:
+                raise RuntimeError("MediaPlayer reference disappeared after prepare")
+            initial_duration_ms = int(player.getDuration())
+            if initial_duration_ms <= 0:
+                raise RuntimeError("MediaPlayer returned an invalid duration: " + str(initial_duration_ms))
+            # Keep playback alive for at least one full clip when practical.
+            # Very long user-selected files are bounded to 30 seconds per diagnostic run.
+            playback_window_seconds = min(30.0, max(8.0, initial_duration_ms / 1000.0 + 1.0))
+            playback_started = time.monotonic()
+            playback_deadline = playback_started + playback_window_seconds
+            playback_samples = []
+            distinct_frame_samples = []
+            next_playback_log = 0.0
+            last_distinct_advance = playback_started
+            last_distinct_count = -1
+            last_position_advance = playback_started
+            last_position_ms = None
+            while time.monotonic() < playback_deadline:
+                now = time.monotonic()
+                player = player_ref[0]
+                if player is not None and now >= next_playback_log:
+                    try:
+                        playing = bool(player.isPlaying())
+                        position_ms = int(player.getCurrentPosition())
+                        duration_ms = int(player.getDuration())
+                        elapsed = round(now - playback_started, 1)
+                        sample = (elapsed, playing, position_ms, duration_ms)
+                        playback_samples.append(sample)
+                        if last_position_ms is None or position_ms != last_position_ms:
+                            last_position_ms = position_ms
+                            last_position_advance = now
+                        elif now - last_position_advance > 3.0:
+                            raise RuntimeError(
+                                "MediaPlayer position stalled for more than 3 seconds during playback; "
+                                + "position=" + str(position_ms) + "ms"
+                            )
+                        source_stats = self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceStats",
+                            (Integer(renderer_id), Long(source_id)),
+                            (INT_CLASS, LONG_CLASS),
+                        )
+                        if source_stats is None or len(source_stats) < 10:
+                            raise RuntimeError("Video source statistics unavailable during continuous playback")
+                        distinct_count = int(source_stats[4])
+                        distinct_frame_samples.append((elapsed, distinct_count))
+                        if distinct_count > last_distinct_count:
+                            last_distinct_count = distinct_count
+                            last_distinct_advance = now
+                        elif now - last_distinct_advance > 3.0:
+                            raise RuntimeError(
+                                "Decoded source frames stalled for more than 3 seconds during playback; "
+                                + "MediaPlayer position=" + str(position_ms)
+                                + "ms; distinct_frames=" + str(distinct_count)
+                            )
+                        self.log("MediaPlayer playback telemetry: elapsed=" + str(elapsed)
+                                 + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
+                                 + "ms duration=" + str(duration_ms) + "ms distinct_source_frames="
+                                 + str(distinct_count) + " info_events=" + str(playback_info["count"])
+                                 + " completion_events=" + str(playback_completion["count"]))
+                        if not playing:
+                            raise RuntimeError(
+                                "MediaPlayer stopped before the continuous playback window ended at "
+                                + str(elapsed) + "s; position=" + str(position_ms) + "ms"
+                            )
+                    except Exception as telemetry_error:
+                        if isinstance(telemetry_error, RuntimeError):
+                            raise
+                        self.log("MediaPlayer playback telemetry unavailable: " + str(telemetry_error))
+                    next_playback_log = now + 1.0
+                if error_event.is_set():
+                    raise RuntimeError("; ".join(callback_errors))
+                frame_event.wait(0.25)
+                frame_event.clear()
+            with frame_lock:
+                first_pass_frames = frame_count[0]
+            if playback_samples:
+                positions = [sample[2] for sample in playback_samples]
+                position_advanced = any(
+                    positions[index] != positions[index - 1]
+                    for index in range(1, len(positions))
+                )
+                self.log("MediaPlayer playback summary: samples=" + str(len(playback_samples))
+                         + "; continuous_window_seconds=" + ("%.1f" % playback_window_seconds)
+                         + "; full_clip_window=" + str(initial_duration_ms / 1000.0 + 1.0 <= 30.0)
+                         + "; position_advanced=" + str(position_advanced)
+                         + "; first_position_ms=" + str(positions[0]) + "; last_position_ms=" + str(positions[-1])
+                         + "; final_isPlaying=" + str(playback_samples[-1][1])
+                         + "; distinct_frame_samples=" + repr(distinct_frame_samples)
+                         + "; info_events=" + str(playback_info["count"])
+                         + "; last_info=" + str(playback_info["last_what"]) + "/" + str(playback_info["last_extra"])
+                         + "; completion_events=" + str(playback_completion["count"]))
+                if len(playback_samples) < 3 or not position_advanced:
+                    raise RuntimeError(
+                        "MediaPlayer position did not advance across the continuous playback window: "
+                        + repr(playback_samples)
+                    )
+                if not playback_samples[-1][1]:
+                    raise RuntimeError("MediaPlayer was not playing at the end of the continuous playback window")
+            else:
+                raise RuntimeError("No MediaPlayer playback telemetry samples were collected")
+
+            stats = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            if stats is None or len(stats) < 10:
+                raise RuntimeError("Video bridge timestamp statistics are unavailable")
+            stats_text = (
+                "notifications=" + str(stats[0]) + ", updates=" + str(stats[1])
+                + ", update_failures=" + str(stats[2]) + ", coalesced=" + str(stats[3])
+                + ", distinct_timestamps=" + str(stats[4])
+                + ", duplicate_timestamps=" + str(stats[5])
+                + ", non_monotonic_timestamps=" + str(stats[6])
+                + ", timestamp_api=" + ("available" if stats[9] else "unavailable")
+            )
+            self.log("Video bridge frame pipeline stats: " + stats_text)
+            if first_pass_frames < 12:
+                raise RuntimeError(
+                    "Insufficient presented frames: " + str(first_pass_frames) + "; playback_samples="
+                    + repr(playback_samples) + "; info_events=" + str(playback_info["count"])
+                    + "; completion_events=" + str(playback_completion["count"]) + "; " + stats_text
+                )
+            if not stats[9] or stats[4] < 12:
+                raise RuntimeError(
+                    "Insufficient distinct decoded frame timestamps: " + str(stats[4])
+                    + " (minimum 12); " + stats_text
+                )
+            first_timestamp = int(stats[7])
+            last_timestamp = int(stats[8])
+            timestamp_span = max(0, last_timestamp - first_timestamp)
+            measured_fps = (
+                float(max(0, int(stats[4]) - 1)) * 1000000000.0 / float(timestamp_span)
+                if timestamp_span > 0 else 0.0
+            )
+            self.log(
+                "Video bridge visual motion metrics: presented=" + str(first_pass_frames)
+                + "; distinct_source_frames=" + str(stats[4])
+                + "; measured_source_fps=" + ("%.2f" % measured_fps)
+                + "; duplicate_timestamps=" + str(stats[5])
+            )
+
+            final_frames = 0
+            resumed_distinct_frames = 0
+            for pause_cycle in range(1, 4):
+                self._ensure_surface_test_active(generation, renderer_id)
+                paused_stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)),
+                    (INT_CLASS, LONG_CLASS),
+                )
+                paused_distinct_frames = (
+                    int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
+                )
+                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
+                time.sleep(0.35)
+                with frame_lock:
+                    paused_count = frame_count[0]
+                resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
+                if not resumed:
+                    raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
+                resume_deadline = time.monotonic() + 5.0
+                while time.monotonic() < resume_deadline:
+                    with frame_lock:
+                        if frame_count[0] >= paused_count + 5:
+                            break
+                    if error_event.is_set():
+                        raise RuntimeError("; ".join(callback_errors))
+                    frame_event.wait(0.25)
+                    frame_event.clear()
+                with frame_lock:
+                    final_frames = frame_count[0]
+                if final_frames < paused_count + 5:
+                    raise RuntimeError(
+                        "VideoEngine resumed but no further RGBA frames were presented on cycle "
+                        + str(pause_cycle)
+                    )
+                resumed_stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)),
+                    (INT_CLASS, LONG_CLASS),
+                )
+                resumed_distinct_frames = (
+                    int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
+                )
+                if resumed_distinct_frames < paused_distinct_frames + 5:
+                    raise RuntimeError(
+                        "VideoEngine resumed presentations but distinct decoded timestamps did not advance: "
+                        + str(paused_distinct_frames) + "->" + str(resumed_distinct_frames)
+                        + "; cycle=" + str(pause_cycle)
+                    )
+                self.log(
+                    "Video bridge pause/resume cycle " + str(pause_cycle) + "/3: PASS; frames before pause="
+                    + str(paused_count) + "; frames after resume=" + str(final_frames)
+                    + "; distinct_source_frames=" + str(paused_distinct_frames)
+                    + "->" + str(resumed_distinct_frames)
+                )
+
+            stop_frames[0] = True
+            self._call("videoRelease", (Integer(video_id),), (INT_CLASS,))
+            self._call("videoDestroy", (Integer(video_id),), (INT_CLASS,))
+            video_id = 0
+            deleted = bool(self._surface_future(
+                generation, renderer_id, "nativeVideoSourceDelete",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            ))
+            still_alive = bool(self._surface_future(
+                generation, renderer_id, "nativeVideoSourceUpdate",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            ))
+            if still_alive:
+                raise RuntimeError(
+                    "Video source remained updateable after release; delete_now=" + str(deleted)
+                )
+            self.log(
+                "Video bridge cleanup: source absent after VideoEngine release; "
+                + "explicit_delete=" + str(deleted) + "."
+            )
+            source_id = 0
+            self._status = (
+                "Успех: Engine Video Texture Bridge — MediaPlayer, OES→RGBA, "
+                "scene draw, pause/resume and source cleanup."
+            )
+            self.log("VIDEO_TEXTURE_BRIDGE PASS: presented_frames=" + str(final_frames)
+                     + "; distinct_source_frames=" + str(resumed_distinct_frames)
+                     + "; pause_resume=PASS; source_cleanup=PASS.")
+            self.log(self._status)
+        finally:
+            stop_frames[0] = True
+            if video_id > 0:
+                try:
+                    self._call("videoRelease", (Integer(video_id),), (INT_CLASS,))
+                    self._call("videoDestroy", (Integer(video_id),), (INT_CLASS,))
+                except Exception as cleanup_error:
+                    self.log("Video bridge VideoEngine cleanup warning: " + str(cleanup_error))
+            if source_id > 0:
+                try:
+                    deleted = bool(self._surface_future(
+                        generation, renderer_id, "nativeVideoSourceDelete",
+                        (Integer(renderer_id), Long(source_id)),
+                        (INT_CLASS, LONG_CLASS),
+                    ))
+                    still_alive = bool(self._surface_future(
+                        generation, renderer_id, "nativeVideoSourceUpdate",
+                        (Integer(renderer_id), Long(source_id)),
+                        (INT_CLASS, LONG_CLASS),
+                    ))
+                    if still_alive:
+                        self.log(
+                            "VIDEO_TEXTURE_BRIDGE CLEANUP FAIL: source still updateable; "
+                            + "delete_now=" + str(deleted)
+                        )
+                    else:
+                        self.log("Video bridge cleanup verified: source no longer updateable.")
+                except Exception as cleanup_error:
+                    self.log("Video bridge source cleanup deferred to renderer teardown: " + str(cleanup_error))
+            try:
+                if os.path.isfile(cache_path):
+                    os.remove(cache_path)
+            except Exception as cleanup_error:
+                self.log("Video bridge temp-file cleanup warning: " + str(cleanup_error))
+
     def _surface_created(self, surface):
         self.log("Surface: surfaceCreated")
         with self._lock:
@@ -3431,7 +4015,13 @@ class ChatWallEngineDiagnostics(object):
                     self.log(self._status)
                 finally:
                     bitmap.recycle()
-                if self._pool_soak_diagnostics:
+                if self._video_bridge_diagnostics:
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: Engine video texture bridge starting.")
+                    self._run_video_texture_bridge_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic worker: Engine video texture bridge completed.")
+                elif self._pool_soak_diagnostics:
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: dedicated Render Target Pool soak starting.")
                     self._run_render_target_pool_soak_test(renderer_id, generation)
@@ -3501,6 +4091,9 @@ class ChatWallEngineDiagnostics(object):
                     )
                 else:
                     self._status = "EGL test failed: " + str(exception)
+                    if self._video_bridge_diagnostics:
+                        self._status = "VIDEO_TEXTURE_BRIDGE FAIL: " + str(exception)
+                        self.log(self._status)
                     if self._pool_soak_diagnostics:
                         self._update_diagnostic_overlay("RENDER TARGET POOL SOAK\nFAIL\n" + str(exception)[:180], "error")
                     self.log_exception("Surface attach/render failed", exception)
