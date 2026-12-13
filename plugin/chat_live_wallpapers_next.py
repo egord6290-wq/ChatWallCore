@@ -1667,7 +1667,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     return
                 jclass("android.widget.Toast").makeText(
                     self.ctx,
-                    "Формат не поддерживается. Выберите статическое изображение PNG или JPEG.",
+                    "Формат не поддерживается. Выберите статическое PNG/JPEG изображение или MP4 видео.",
                     1,
                 ).show()
             except Exception as error:
