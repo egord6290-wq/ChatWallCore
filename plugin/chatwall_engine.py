@@ -162,8 +162,9 @@ class EngineRuntimeFacade(object):
     def _id(value, name):
         if isinstance(value, bool):
             raise TypeError(name + " must be a positive integer")
+        original = value
         value = int(value)
-        if value <= 0:
+        if value <= 0 or float(original) != value:
             raise ValueError(name + " must be a positive integer")
         return value
 
@@ -370,13 +371,20 @@ class EngineRuntimeFacade(object):
     def asset_stats(self):
         return str(self._method("_asset_api", "stats"))
 
+    def resource_stats(self):
+        return str(self._method("_native_api", "lease_stats"))
+
     def close(self):
         if self._closed:
             return False
         self._closed = True
         try:
-            return bool(self._engine._native_api["release_lease"].invoke(
+            released = bool(self._engine._native_api["release_lease"].invoke(
                 None, Integer(self._lease_id)))
+            self._engine.log("RUNTIME_LEASE_RELEASED: owner=" + self.consumer_id
+                             + "; released=" + str(released)
+                             + "; " + str(self._engine._native_api["lease_stats"].invoke(None)))
+            return released
         finally:
             self._renderers.clear()
             self._video_engines.clear()
@@ -503,6 +511,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "create_renderer_for_lease": core.getDeclaredMethod("createNativeRendererForLease", Integer.TYPE),
                 "destroy_renderer_for_lease": core.getDeclaredMethod("destroyNativeRendererForLease", Integer.TYPE, Integer.TYPE),
                 "release_lease": core.getDeclaredMethod("releaseRuntimeLease", Integer.TYPE),
+                "lease_stats": core.getDeclaredMethod("runtimeLeaseStats"),
                 "render_scene": core.getDeclaredMethod("nativeRenderScene", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, _J("[J"), _J("[F"), _J("[I")),
                 "available": core.getDeclaredMethod("nativeGraphicsAvailable"),
                 "load_library": core.getDeclaredMethod("nativeGraphicsLoadFromPath", String),
@@ -606,6 +615,8 @@ class ChatWallEnginePlugin(BasePlugin):
                 raise RuntimeError("Unable to acquire Engine resource lease for " + owner)
             facade = EngineRuntimeFacade(self, owner, lease_id)
             self._runtime_facades[owner] = facade
+            self.log("RUNTIME_LEASE_ACQUIRED: owner=" + owner + "; lease=" + str(lease_id)
+                     + "; " + str(self._native_api["lease_stats"].invoke(None)))
         return {
             "api_version": 1, "api_revision": 2,
             "version": self._native_core_version,
