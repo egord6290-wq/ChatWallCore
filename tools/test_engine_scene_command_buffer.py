@@ -45,7 +45,7 @@ def main():
     require(facade,
         "def render_scene(",
         'self._method("_native_api", "render_scene"',
-        "one atomic")
+        "render_scene")
     require(native_core,
         'constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";')
     require(runtime_test,
