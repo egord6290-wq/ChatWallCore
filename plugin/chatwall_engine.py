@@ -281,7 +281,8 @@ class EngineRuntimeFacade(object):
             x, y, w, h, angle, opacity = [float(layer_data[offset + j]) for j in range(6)]
             self._unit(opacity, "layer opacity")
             if (w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1 or y + h > 1
-                    or int(fit_modes[i]) not in (0, 1, 2)):
+                    or int(fit_modes[i]) not in (0, 1, 2)
+                    or any(v != v or abs(v) == float("inf") for v in (x, y, w, h, angle))):
                 raise ValueError("invalid scene layer at index " + str(i))
         return self._method("_native_api", "render_scene", Integer(renderer_id),
                             Float(rgba[0]), Float(rgba[1]), Float(rgba[2]), Float(rgba[3]),
@@ -347,17 +348,21 @@ class EngineRuntimeFacade(object):
         return int(self._method("_asset_api", "assign", String(chat_id), String(cache_key)))
 
     def asset_activate(self, chat_id, generation):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
         return int(self._method("_asset_api", "activate", String(chat_id),
                                 Long(self._id(generation, "generation"))))
 
     def asset_deactivate(self, chat_id, generation, lease_token):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
         return bool(self._method("_asset_api", "deactivate", String(chat_id),
                                  Long(self._id(generation, "generation")),
                                  Long(self._id(lease_token, "lease_token"))))
 
     def asset_preload(self, chat_id, cache_key, generation, priority, decoder):
-        if not chat_id or not cache_key or not callable(decoder):
-            raise ValueError("chat_id, cache_key and callable decoder are required")
+        if not chat_id or not cache_key or decoder is None:
+            raise ValueError("chat_id, cache_key and Java Callable decoder are required")
         if int(priority) not in (0, 1, 2):
             raise ValueError("priority must be 0, 1 or 2")
         return bool(self._method("_asset_api", "preload", String(chat_id), String(cache_key),
@@ -365,15 +370,23 @@ class EngineRuntimeFacade(object):
                                  Integer(int(priority)), decoder))
 
     def asset_get(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
         return self._method("_asset_api", "get", String(cache_key))
 
     def asset_state(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
         return int(self._method("_asset_api", "state", String(cache_key)))
 
     def asset_failure(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
         return self._method("_asset_api", "failure", String(cache_key))
 
     def asset_invalidate(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
         return self._method("_asset_api", "invalidate", String(cache_key))
 
     def asset_stats(self):
