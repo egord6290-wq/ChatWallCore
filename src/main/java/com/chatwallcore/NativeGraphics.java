@@ -13,6 +13,7 @@ import java.util.Locale;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Optional JNI entry point for the standalone ChatWall native graphics engine.
@@ -468,6 +469,10 @@ public final class NativeGraphics {
         final Object surfaceTexture;
         final long outputTextureId;
         final AtomicBoolean framePending = new AtomicBoolean(false);
+        final AtomicLong frameNotifications = new AtomicLong();
+        final AtomicLong frameUpdates = new AtomicLong();
+        final AtomicLong frameUpdateFailures = new AtomicLong();
+        final AtomicLong coalescedNotifications = new AtomicLong();
         VideoSourceState(Object texture, long output) {
             surfaceTexture = texture;
             outputTextureId = output;
@@ -962,6 +967,52 @@ public final class NativeGraphics {
         }
 
         /**
+         * Presents the current video output as one indivisible diagnostic frame.
+         * Keeping begin/draw/end in one executor task prevents decoder updates from
+         * being queued between the native render-pass boundaries.
+         */
+        public synchronized Future<Boolean> presentVideoSource(final long sourceId) {
+            return executor.submit(new Callable<Boolean>() {
+                @Override public Boolean call() {
+                    if (closed || sessionId == 0L) return Boolean.FALSE;
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null || !NativeGraphics.frameBegin(sessionId,
+                            0.012f, 0.018f, 0.028f, 1.0f)) return Boolean.FALSE;
+                    boolean drawn = false;
+                    boolean ended = false;
+                    try {
+                        drawn = NativeGraphics.textureDrawRegionFit(sessionId,
+                                state.outputTextureId, 0.0f, 0.0f, 1.0f, 1.0f,
+                                0.0f, 1.0f, 2);
+                    } finally {
+                        ended = NativeGraphics.frameEnd(sessionId);
+                    }
+                    return Boolean.valueOf(drawn && ended);
+                }
+            });
+        }
+
+        /** Snapshot: notifications, successful OES updates, failed updates, coalesced callbacks. */
+        public synchronized Future<long[]> getVideoSourceStats(final long sourceId) {
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null) return new long[] {0L, 0L, 0L, 0L};
+                    return new long[] {
+                        state.frameNotifications.get(), state.frameUpdates.get(),
+                        state.frameUpdateFailures.get(), state.coalescedNotifications.get()
+                    };
+                }
+            });
+        }
+
+        /**
          * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
          * conversion target. Result: [sourceId, outputTextureId]. SurfaceTexture
          * and the external OES name never leave the Engine.
@@ -1041,14 +1092,23 @@ public final class NativeGraphics {
             synchronized (videoSurfaceTextures) {
                 state = videoSurfaceTextures.get(Long.valueOf(sourceId));
             }
-            if (closed || sessionId == 0L || state == null
-                    || !state.framePending.compareAndSet(false, true)) return;
+            if (state == null) return;
+            state.frameNotifications.incrementAndGet();
+            if (closed || sessionId == 0L
+                    || !state.framePending.compareAndSet(false, true)) {
+                state.coalescedNotifications.incrementAndGet();
+                return;
+            }
             executor.submit(new Runnable() {
                 @Override public void run() {
                     try {
-                        if (closed || sessionId == 0L
-                                || !NativeGraphics.nativeUpdateVideoSource(
-                                        sessionId, sourceId, state.surfaceTexture)) return;
+                        if (closed || sessionId == 0L) return;
+                        if (!NativeGraphics.nativeUpdateVideoSource(
+                                sessionId, sourceId, state.surfaceTexture)) {
+                            state.frameUpdateFailures.incrementAndGet();
+                            return;
+                        }
+                        state.frameUpdates.incrementAndGet();
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
