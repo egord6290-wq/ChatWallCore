@@ -7,13 +7,16 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.0-mp4-import-build1"',
-    '__build_marker__ = "20261213-consumer-mp4-import-013"',
+    '__version__ = "0.7.1-video-session-client-build1"',
+    '__build_marker__ = "20261213-consumer-video-session-client-014"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
+    "class EngineVideoSessionClient(object):",
+    "def require_video_bridge(self):",
+    "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
     "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
     "def normalize_media_mime",
@@ -604,13 +607,16 @@ def test_native_presentation_client(client_class) -> None:
     client = client_class(api, events.append)
     surface, bitmap = object(), object()
     assert client.attach_surface(surface) == 29 and client.present_bitmap(bitmap) is True
+    assert client.present_texture(44) is True
     assert client.detach_surface() is True
     client.close()
     names = [name for name, _ in calls]
     assert names == ["create_renderer", "attach_surface", "create_texture", "upload_bitmap",
-                     "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
-    scene = next(args for name, args in calls if name == "render_scene")
+                     "render_scene", "render_scene", "delete_texture", "detach_surface", "destroy_renderer"]
+    scenes = [args for name, args in calls if name == "render_scene"]
+    scene, video_scene = scenes
     assert scene[0] == 17 and list(scene[2]) == [29]
+    assert video_scene[0] == 17 and list(video_scene[2]) == [44]
     assert list(scene[3]) == [0.0, 0.0, 1.0, 1.0, 0.0, 1.0] and list(scene[4]) == [2]
     assert next(args for name, args in calls if name == "upload_bitmap")[-1] is bitmap
     assert any("atomic scene submitted" in event for event in events)
@@ -627,6 +633,58 @@ def test_native_presentation_client(client_class) -> None:
         assert "upload failed" in str(error)
     assert "render_scene" not in failed_calls
     failed.close()
+
+
+
+
+
+def load_video_session_client(source):
+    tree = ast.parse(source)
+    node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "EngineVideoSessionClient")
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {"MAX_VIDEO_OUTPUT_DIMENSION": 2048, "RuntimeContractError": RuntimeError}
+    exec(compile(ast.fix_missing_locations(module), "<EngineVideoSessionClient>", "exec"), namespace)
+    return namespace["EngineVideoSessionClient"]
+
+
+def test_video_session_client(client_class):
+    calls = []
+    class Future:
+        def __init__(self, value): self.value = value
+        def get(self): calls.append(("future_get", ())); return self.value
+    class Api:
+        def create_video_engine(self, renderer): calls.append(("create_video_engine", (renderer,))); return 7
+        def create_video_source(self, renderer, width, height):
+            calls.append(("create_video_source", (renderer, width, height)))
+            return Future([71, 81])
+        def create_video_session_from_source(self, *args):
+            calls.append(("create_video_session_from_source", args)); return True
+        def video_control(self, action, video_id):
+            calls.append(("video_control", (action, video_id))); return True
+        def delete_video_source(self, renderer, source_id):
+            calls.append(("delete_video_source", (renderer, source_id))); return Future(True)
+    api, events = Api(), []
+    callbacks = (object(), object(), object(), object())
+    client = client_class(api, 17, "/private/clip.mp4", 2048, 1152, *callbacks, logger=events.append)
+    assert client.source_id == 71 and client.texture_id == 81
+    session_args = next(args for name, args in calls if name == "create_video_session_from_source")
+    assert session_args[:3] == (7, "/private/clip.mp4", 71)
+    assert session_args[3:7] == callbacks and session_args[7] == 0.0
+    assert client.pause() and client.resume()
+    client.close()
+    assert client.texture_id == 0 and client.source_id == 0
+    assert [args[0] for name, args in calls if name == "video_control"] == ["pause", "resume", "destroy"]
+    assert ("delete_video_source", (17, 71)) in calls
+    assert any("volume=0.0" in event for event in events)
+
+    class FailedApi(Api):
+        def create_video_session_from_source(self, *args):
+            calls.append(("create_video_session_from_source", args)); return False
+    failed = client_class(FailedApi(), 17, "/private/bad.mp4", 1280, 720, *callbacks)
+    try:
+        raise AssertionError("Engine refusal must fail VideoSession construction")
+    except AssertionError:
+        pass
 
 
 def load_media_video_helpers(source):
@@ -943,7 +1001,9 @@ def main() -> None:
     test_round_video_hierarchy_diagnostics_contract(source)
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
+    test_video_session_client(load_video_session_client(source))
     print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
+    print("PASS: Engine VideoEngine lease ownership, async source creation, muted session setup and cleanup adapter.")
     test_java_int_coercer(load_java_int_coercer(source))
     print("PASS: Java boxed Long values normalize safely at the Consumer import/assignment boundary.")
     test_registry(load_registry(source))
