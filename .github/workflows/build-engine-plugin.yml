@@ -157,6 +157,10 @@ jobs:
           grep -q 'Video bridge SurfaceTexture callback telemetry:' "$PLUGIN"
           grep -q 'videoFrameListenerStats' "$PLUGIN"
           grep -q 'resume_listener_callbacks_delta=' "$PLUGIN"
+          grep -q 'frameCallbacks' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'frameDroppedInactive' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'frameDispatchFailures' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'videoFrameListenerStats' src/main/java/com/chatwallcore/ChatWallCore.java
           grep -q 'class EngineRuntimeFacade' "$PLUGIN"
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 2' "$PLUGIN"
