@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Package the standalone Chat Live Wallpapers Consumer without Engine payloads."""
+import argparse
+import ast
+from pathlib import Path
+
+
+REQUIRED = (
+    '__id__ = "chat_live_wallpapers_next"',
+    '__version__ = "0.6.15-round-video-layer-order-fix-build2"',
+    '__build_marker__ = "20261213-round-video-layer-order-fix-002"',
+    "class EngineRuntime(object):",
+    "class ChatLiveWallpapersNextPlugin(BasePlugin):",
+    "class DiagnosticLogBuffer(object):",
+    "class ChatAssignmentStore(object):",
+    "class EngineAssetCacheClient(object):",
+    "class EngineNativeRendererClient(object):",
+    "class ChatWallpaperSurfaceHost(object):",
+    "class _PhotoViewerFullscreenHook(MethodHook):",
+    "class _RoundVideoDiagnosticRunnable",
+    "def _install_photo_viewer_hooks",
+    "def _set_fullscreen_video_active",
+    "def _start_round_video_diagnostics",
+    "def _stop_round_video_diagnostics",
+    "def _poll_round_video_diagnostics",
+    "def _round_diag_media_state",
+    "def _round_diag_hierarchy",
+    "def _round_diag_is_round_video_for_chat",
+    "def _round_diag_find_round_container",
+    "def _round_layer_move_host",
+    "def _ensure_round_video_layer_order",
+    "detachViewFromParent",
+    "attachViewToParent",
+    "def set_visible",
+    "def normalize_media_mime",
+    "def media_extension_for_detected_mime",
+    "TextureView",
+    "SurfaceTextureListener",
+    "class MediaSourceCatalog(object):",
+    "def open_media_picker",
+    "def _find_activity_result_method",
+    "class _MediaPickerResultHook(MethodHook):",
+    "self.hook_method(method, callback)",
+    "def _import_source_worker",
+    "def _decode_static_bitmap",
+    "def compute_bitmap_sample_size",
+    "def is_duplicate_picker_result",
+    "ACTION_OPEN_DOCUMENT",
+    "BitmapFactory",
+    'self.get_setting("media_sources_v1", "")',
+    'self.get_setting("assignments_v1", "")',
+    "def set_global_assignment",
+    "def _make_source_action_handler",
+    "Settings action clicked:",
+    "on_click=self._make_source_action_handler(",
+    "def handle_click(view)",
+    "class _SourcePickerDialogClick",
+    "class _ActionMenuDialogClick",
+    "def _register_chat_menu_item",
+    "MenuItemType.CHAT_ACTION_MENU",
+    "def open_chat_menu",
+    "def _show_action_menu",
+    "Выбрать обои для этого чата",
+    "Выбрать общие обои",
+    "def _cleanup_unreferenced_media_sources",
+    "previous_assignment",
+    "def set_chat_assignment",
+    "def clear_chat_assignment",
+    "def show_logs_dialog",
+    "def copy_logs_to_clipboard",
+    "def copy_compact_logs_to_clipboard",
+    "def clear_logs",
+    "get_runtime_api",
+    "api_version",
+    "native_api",
+    "asset_api",
+    "video_api",
+    "on_plugin_unload",
+)
+FORBIDDEN = (
+    "CHATWALL DEX BEGIN",
+    "CHATWALL NATIVE BEGIN",
+    "base64.b64decode",
+    "lzma.decompress",
+    "DexClassLoader",
+    "android.opengl",
+    "EGL14",
+    "GLES20",
+    "System.load",
+    "nativeGraphicsLoadFromPath",
+)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+
+    source = args.source.read_text(encoding="utf-8")
+    missing = [item for item in REQUIRED if item not in source]
+    forbidden = [item for item in FORBIDDEN if item in source]
+    if missing:
+        raise SystemExit("Missing Consumer foundation contract: " + repr(missing))
+    if forbidden:
+        raise SystemExit("Consumer must not embed/load Engine or call EGL/GLES: " + repr(forbidden))
+    ast.parse(source, filename=str(args.source))
+    compile(source, str(args.output), "exec")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(source, encoding="utf-8")
+    print("Created %s (%d bytes)" % (args.output, args.output.stat().st_size))
+
+
+if __name__ == "__main__":
+    main()
