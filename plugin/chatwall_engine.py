@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.13-video-timestamp-verification-build1"
-__build_marker__ = "20261213-engine-video-timestamp-verification-004"
+__version__ = "0.44.14-video-playback-telemetry-build1"
+__build_marker__ = "20261213-engine-video-playback-telemetry-005"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3516,9 +3516,31 @@ class ChatWallEngineDiagnostics(object):
             prepared_type = _J("android.media.MediaPlayer$OnPreparedListener")
             error_type = _J("android.media.MediaPlayer$OnErrorListener")
 
+            playback_info = {"count": 0, "last_what": 0, "last_extra": 0}
+            playback_completion = {"count": 0}
+            player_ref = [None]
+            info_type = _J("android.media.MediaPlayer$OnInfoListener")
+            completion_type = _J("android.media.MediaPlayer$OnCompletionListener")
+
+            class PlaybackInfoListener(dynamic_proxy(info_type)):
+                def onInfo(self, player, what, extra):
+                    playback_info["count"] += 1
+                    playback_info["last_what"] = int(what)
+                    playback_info["last_extra"] = int(extra)
+                    plugin.log("MediaPlayer info: what=" + str(what) + " extra=" + str(extra))
+                    return False
+
+            class PlaybackCompletionListener(dynamic_proxy(completion_type)):
+                def onCompletion(self, player):
+                    playback_completion["count"] += 1
+                    plugin.log("MediaPlayer completion callback received.")
+
             class PreparedListener(dynamic_proxy(prepared_type)):
                 def onPrepared(self, player):
                     try:
+                        player_ref[0] = player
+                        player.setOnInfoListener(PlaybackInfoListener())
+                        player.setOnCompletionListener(PlaybackCompletionListener())
                         width = int(player.getVideoWidth())
                         height = int(player.getVideoHeight())
                         plugin.log("MediaPlayer prepared: decoded video=" + str(width) + "x" + str(height))
@@ -3622,7 +3644,26 @@ class ChatWallEngineDiagnostics(object):
                 raise RuntimeError("No decoded OES frame reached the Engine RGBA output within 10 seconds")
 
             playback_deadline = time.monotonic() + 8.0
+            playback_samples = []
+            next_playback_log = 0.0
             while time.monotonic() < playback_deadline:
+                now = time.monotonic()
+                player = player_ref[0]
+                if player is not None and now >= next_playback_log:
+                    try:
+                        playing = bool(player.isPlaying())
+                        position_ms = int(player.getCurrentPosition())
+                        duration_ms = int(player.getDuration())
+                        sample = (round(8.0 - max(0.0, playback_deadline - now), 1), playing, position_ms, duration_ms)
+                        playback_samples.append(sample)
+                        self.log("MediaPlayer playback telemetry: elapsed=" + str(sample[0])
+                                 + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
+                                 + "ms duration=" + str(duration_ms) + "ms info_events="
+                                 + str(playback_info["count"]) + " completion_events="
+                                 + str(playback_completion["count"]))
+                    except Exception as telemetry_error:
+                        self.log("MediaPlayer playback telemetry unavailable: " + str(telemetry_error))
+                    next_playback_log = now + 1.0
                 with frame_lock:
                     if frame_count[0] >= 12:
                         break
@@ -3632,6 +3673,15 @@ class ChatWallEngineDiagnostics(object):
                 frame_event.clear()
             with frame_lock:
                 first_pass_frames = frame_count[0]
+            if playback_samples:
+                positions = [sample[2] for sample in playback_samples]
+                self.log("MediaPlayer playback summary: samples=" + str(len(playback_samples))
+                         + "; position_advanced=" + str(bool(max(positions) > min(positions)))
+                         + "; first_position_ms=" + str(positions[0]) + "; last_position_ms=" + str(positions[-1])
+                         + "; final_isPlaying=" + str(playback_samples[-1][1])
+                         + "; info_events=" + str(playback_info["count"])
+                         + "; last_info=" + str(playback_info["last_what"]) + "/" + str(playback_info["last_extra"])
+                         + "; completion_events=" + str(playback_completion["count"]))
             stats = self._surface_future(
                 generation, renderer_id, "nativeVideoSourceStats",
                 (Integer(renderer_id), Long(source_id)),
@@ -3650,7 +3700,9 @@ class ChatWallEngineDiagnostics(object):
             self.log("Video bridge frame pipeline stats: " + stats_text)
             if first_pass_frames < 12:
                 raise RuntimeError(
-                    "Insufficient presented frames: " + str(first_pass_frames) + "; " + stats_text
+                    "Insufficient presented frames: " + str(first_pass_frames) + "; playback_samples="
+                    + repr(playback_samples) + "; info_events=" + str(playback_info["count"])
+                    + "; completion_events=" + str(playback_completion["count"]) + "; " + stats_text
                 )
             if not stats[9] or stats[4] < 12:
                 raise RuntimeError(
