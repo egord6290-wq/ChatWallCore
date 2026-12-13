@@ -2,11 +2,13 @@ name: Build ChatWall Native
 
 on:
   push:
-    branches: [ main, engine/custom-shader-runtime-api-v1, engine/resource-pool-diagnostics-v1, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/gles-texture-pipeline-draw-integration-v1, engine/gles-renderer-session-pipeline-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-build-boundary-v1, engine/shader-manager-foundation-v1, engine/shader-session-lifecycle-v1, engine/shader-texture-pipeline-integration-v1, engine/shader-manager-blur-integration-v1, engine/effects-texture-origin-contract-v1, engine/effects-chain-regression-v1, engine/effects-color-adjust-implementation-v1, engine/effects-color-adjust-runtime-api-v1, engine/forced-gles2-diagnostic-v1 ]
+    branches: [ main, engine/custom-shader-runtime-api-v1, engine/resource-pool-diagnostics-v1, native/bootstrap, native/session-diagnostics, native/bitmap-upload, native/texture-reuse, native/texture-handles, native/texture-lifecycle, native/compositor-core, native/texture-sampling, native/texture-atlas, native/atlas-alpha-bleed, native/layer-color-modulation, native/alpha-mask-composition, native/layer-transform-pivot, native/image-fit-modes, native/scene-composition, native/scene-layer-management, native/scene-cancel-handling, native/bitmap-texture-upload, native/fullscreen-image-preview, native/image-preview-diagnostic-controls, native/texture-pixel-formats, native/r8-rg8-texture-formats, native/texture-channel-semantics, native/multi-mask-composition, native/layer-blend-modes, native/scene-group-hierarchy, native/gpu-render-targets, native/render-target-pooling, engine/compositor-geometry-mask-policy-v1, engine/compositor-draw-packet-v2, engine/compositor-command-executor-v1, engine/gles-compositor-adapter-module-v1, engine/gles-render-target-adapter-v1, engine/gles-blur-adapter-v1, engine/gles-texture-storage-adapter-v1, engine/gles-texture-pipeline-adapter-v1, engine/gles-texture-draw-adapter-v1, engine/gles-failure-hardening-v1, engine/gles-frame-adapter-v1, engine/gles-texture-draw-viewport-v1, engine/gles-frame-presentation-v1, engine/gles-pass-state-adapter-v1, engine/gles-texture-object-adapter-v1, engine/gles-texture-resource-adapter-v1, engine/gles-error-adapter-v1, engine/gles-texture-format-adapter-v1, engine/backend-neutral-resource-manager-v1, engine/renderer-backend-contract-v1, engine/renderer-backend-interface-v1, engine/gles-renderer-session-ownership-v1, engine/gles-renderer-backend-v1, engine/gles-texture-pipeline-draw-integration-v1, engine/gles-renderer-session-pipeline-lifecycle-v1, engine/android-egl-platform-host-integration-v1, engine/graphics-core-build-boundary-v1, engine/shader-manager-foundation-v1, engine/shader-session-lifecycle-v1, engine/shader-texture-pipeline-integration-v1, engine/shader-manager-blur-integration-v1, engine/effects-texture-origin-contract-v1, engine/effects-chain-regression-v1, engine/effects-color-adjust-implementation-v1, engine/effects-color-adjust-runtime-api-v1, engine/forced-gles2-diagnostic-v1, engine/scene-command-buffer-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/com/chatwallcore/NativeGraphics.java'
       - '.github/workflows/build-native.yml'
+      - 'tools/test_native_exports.py'
+      - 'tools/test_engine_scene_command_buffer.py'
   pull_request:
     paths:
       - 'native/**'
@@ -34,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           cmake -S native -B build/native-core-host -DCMAKE_BUILD_TYPE=Release
+          python3 tools/test_engine_scene_command_buffer.py
           cmake --build build/native-core-host --target \
             wlc_graphics_core_host_smoke \
             wlc_graphics_resource_manager_integration_smoke \
@@ -104,6 +107,7 @@ jobs:
           test -s build/native/libwlc_graphics.so
           LLVM_NM="$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
           "$LLVM_NM" -D --defined-only build/native/libwlc_graphics.so > build/native/exports.txt
+          python3 tools/test_native_exports.py build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetVersion' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetLastError' build/native/exports.txt
           grep -q 'Java_com_chatwallcore_NativeGraphics_nativeGetActiveSessionCount' build/native/exports.txt
@@ -174,7 +178,7 @@ jobs:
       - name: Upload native library
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.9-video-texture-bridge-build2-${{ matrix.abi }}
+          name: ChatWallNative-0.37.0-scene-command-buffer-build1-${{ matrix.abi }}
           path: build/native/libwlc_graphics.so
           if-no-files-found: error
           retention-days: 30
@@ -197,19 +201,19 @@ jobs:
         run: |
           set -euo pipefail
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            source="build/native-bundle/downloaded/ChatWallNative-0.36.9-video-texture-bridge-build2-${abi}/libwlc_graphics.so"
+            source="build/native-bundle/downloaded/ChatWallNative-0.37.0-scene-command-buffer-build1-${abi}/libwlc_graphics.so"
             test -s "$source"
             mkdir -p "build/native-bundle/lib/${abi}"
             cp "$source" "build/native-bundle/lib/${abi}/libwlc_graphics.so"
           done
           cp native/README.md build/native-bundle/README.md
           cd build/native-bundle
-          zip -qr ../ChatWallNative-0.36.9-video-texture-bridge-build2-all-abis.zip lib README.md
+          zip -qr ../ChatWallNative-0.37.0-scene-command-buffer-build1-all-abis.zip lib README.md
 
       - name: Upload combined ABI bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallNative-0.36.9-video-texture-bridge-build2-all-abis
-          path: build/ChatWallNative-0.36.9-video-texture-bridge-build2-all-abis.zip
+          name: ChatWallNative-0.37.0-scene-command-buffer-build1-all-abis
+          path: build/ChatWallNative-0.37.0-scene-command-buffer-build1-all-abis.zip
           if-no-files-found: error
           retention-days: 30

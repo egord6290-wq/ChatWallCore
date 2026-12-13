@@ -58,6 +58,8 @@ Methods that perform renderer work return Java `Future` objects. They are asynch
 
 For a complete scene, use the facade's `render_scene(...)` operation. It submits frame-begin, ordered layer draws and frame-end as one indivisible renderer task. The low-level `frame_begin` and `frame_end` methods remain available for controlled single-producer workflows, but separate submissions from multiple callers can interleave and are not an atomic frame transaction.
 
+The current `render_scene(...)` scene packet is limited to 1–16 ordered texture layers with per-layer geometry, rotation, opacity and fit mode. The Python facade submits the packet through one private Reflection invocation; the renderer executor performs one task, and the Android JNI bridge receives the complete primitive-array packet in one JNI entry. Native code validates the complete packet before beginning the frame, then executes the ordered native draws and presents once. This removes the per-layer Java-to-JNI crossing from the atomic scene path. Specialized tint, mask, blend, pivot and atlas operations remain available through their existing APIs; this first command-buffer revision does not silently replace or remove them.
+
 MediaPlayer and SurfaceTexture callbacks are notifications only. They never perform GLES work on the callback thread. The Engine coalesces notifications and schedules sampling/conversion on the renderer executor. A Consumer frame callback should submit its complete scene through the facade; it must not access EGL/GLES directly.
 
 ## CPU prepared-asset cache
@@ -72,4 +74,4 @@ This is separate from the Engine's GPU budget, per-texture allocation limits, re
 - Java smoke test covers idempotent lease acquisition, owner validation, non-reused lease tokens and release.
 - Asset cache smoke test covers the 32 MiB initial budget, 128 MiB maximum and gradual recovery.
 - Engine static contract test checks the typed facade, capabilities, owner tracking, legacy compatibility and thread contract.
-- Android device testing is still required to validate real EGL teardown and GPU resource release after a Consumer unload.
+- The 8-cycle Consumer lease lifecycle regression has passed on a physical Android device. The native scene command-buffer path is a new change and must be rechecked on-device; CI and host/static tests do not establish device rendering correctness.

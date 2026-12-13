@@ -966,26 +966,10 @@ public final class NativeGraphics {
             }
             return executor.submit(new Callable<Boolean>() {
                 @Override public Boolean call() {
-                    if (sessionId == 0L || !NativeGraphics.frameBegin(
-                            sessionId, clearRed, clearGreen, clearBlue, clearAlpha)) {
-                        return Boolean.FALSE;
-                    }
-                    boolean allLayersDrawn = true;
-                    for (int i = 0; i < ownedTextureIds.length; i++) {
-                        int offset = i * 6;
-                        boolean drawn = NativeGraphics.textureDrawRegionFit(
-                                sessionId, ownedTextureIds[i],
-                                ownedLayerData[offset], ownedLayerData[offset + 1],
-                                ownedLayerData[offset + 2], ownedLayerData[offset + 3],
-                                ownedLayerData[offset + 4], ownedLayerData[offset + 5],
-                                ownedFitModes[i]);
-                        if (!drawn) {
-                            allLayersDrawn = false;
-                            break;
-                        }
-                    }
-                    boolean presented = NativeGraphics.frameEnd(sessionId);
-                    return Boolean.valueOf(allLayersDrawn && presented);
+                    if (sessionId == 0L) return Boolean.FALSE;
+                    return Boolean.valueOf(NativeGraphics.nativeRenderScene(
+                            sessionId, clearRed, clearGreen, clearBlue, clearAlpha,
+                            ownedTextureIds, ownedLayerData, ownedFitModes));
                 }
             });
         }
@@ -1666,6 +1650,9 @@ public final class NativeGraphics {
             float pivotX, float pivotY);
     private static native boolean nativeTextureDrawRegionFit(long sessionId, long textureId, float x, float y, float width, float height, float rotationRadians, float opacity, int fitMode);
     private static native boolean nativeFrameEnd(long sessionId);
+    private static native boolean nativeRenderScene(long sessionId,
+            float clearRed, float clearGreen, float clearBlue, float clearAlpha,
+            long[] textureIds, float[] layerData, int[] fitModes);
     private static native boolean nativeDrawTexture(long sessionId, long textureId);
     private static native boolean nativeBlurTexture(long sessionId, long textureId, int radius);
     private static native boolean nativeExecuteEffects(long sessionId, long sourceTexture, long outputTarget, int[] passTypes, float[] parameters);

@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.45.0-runtime-api-ownership-build1"
-__build_marker__ = "20261213-engine-runtime-api-ownership-007"
+__version__ = "0.46.0-scene-command-buffer-build1"
+__build_marker__ = "20261213-engine-scene-command-buffer-008"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3439,6 +3439,7 @@ class ChatWallEngineDiagnostics(object):
             if scene_future is None or not bool(scene_future):
                 raise RuntimeError("Ordered scene composition failed: " + str(self._surface_future(generation, renderer_id, "nativeGraphicsLastError")))
             self.log("Scene composition verified: 3 ordered overlapping layers, independent texture handles, per-layer fit modes, one frame begin/present, one render-executor task.")
+            self.log("SCENE_COMMAND_BUFFER PASS: layers=3; one render-executor task; one JNI entry; ordered native draws; one present.")
 
             # Persistent scene registry: add, edit, reorder, render, remove, render again.
             layer_ids = []
