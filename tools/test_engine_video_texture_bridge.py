@@ -124,8 +124,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
-        "0.46.3-video-frame-callback-telemetry-build1",
-        "20261214-engine-video-frame-callback-telemetry-011",
+        "0.46.4-video-resume-rebind-diagnostic-build1",
+        "20261214-engine-video-resume-rebind-diagnostic-012",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
