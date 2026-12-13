@@ -133,7 +133,7 @@ jobs:
           grep -q 'distinct_source_frames' "$PLUGIN"
           grep -q 'measured_source_fps' "$PLUGIN"
           grep -q 'timestamp_api' "$PLUGIN"
-          grep -q 'distinct decoded frame timestamps did not advance' "$PLUGIN"
+          grep -q 'VideoEngine resumed presentations but distinct decoded timestamps did not advance' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
