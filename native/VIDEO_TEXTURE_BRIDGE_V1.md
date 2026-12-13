@@ -47,7 +47,7 @@ The Engine plugin exposes a separate **Engine Video Texture Bridge** diagnostic.
 2. It creates an Engine-owned video source with a bounded RGBA output target (maximum dimension 1280 px for this diagnostic).
 3. It creates a renderer-bound VideoEngine and sends MediaPlayer output to the Engine-owned Surface.
 4. Engine frame callbacks schedule SurfaceTexture.updateTexImage and OES-to-RGBA conversion on the renderer executor. The diagnostic draws the returned ordinary RGBA texture through the Engine frame API.
-5. The diagnostic verifies prepare/start, at least 12 presented frames, pause/resume and source deletion. It removes its temporary MP4 from app cache.
+5. The diagnostic verifies prepare/start, at least 12 successful presentations, at least 12 distinct SurfaceTexture frame timestamps, timestamp progression after pause/resume, and source deletion. It reports source-frame timestamp span and measured source FPS as a decoder-flow metric (not a pixel-difference or display-refresh measurement). It removes its temporary MP4 from app cache.
 6. Renderer teardown remains the final cleanup guard for EGL and any session-owned resources.
 
 The diagnostic requires a device-supported MP4 video codec. Its successful log result is `VIDEO_TEXTURE_BRIDGE PASS`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
