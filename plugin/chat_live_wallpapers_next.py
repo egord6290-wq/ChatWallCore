@@ -1178,7 +1178,6 @@ class ChatWallpaperSurfaceHost(object):
                 renderer = None
             if renderer is None:
                 try:
-                    Integer, Long, Float = self._native_types()
                     runtime = self.plugin.engine_runtime
                     if runtime is None:
                         raise RuntimeError("ChatWallEngine Runtime API is unavailable")
