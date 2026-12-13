@@ -71,6 +71,7 @@ def main():
         'NativeGraphics.frameEnd(sessionId)')
 
     require(lease_test,
+        'verifyRuntimeReflectionContract()', 'nativeSceneLayerAdd',
         'acquireRuntimeLease("chat_live_wallpapers_next")',
         'releaseRuntimeLease(first)',
         'Runtime lease smoke passed')
