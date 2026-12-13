@@ -797,7 +797,7 @@ def main() -> None:
     if not {"resolve", "close"}.issubset(runtime_methods):
         raise SystemExit("Typed Runtime API discovery/lease cleanup methods are incomplete")
     runtime_source = ast.get_source_segment(source, runtime) or ""
-    if ("get_runtime_api(cls.CONSUMER_ID)" not in runtime_source
+    if ("getter(cls.CONSUMER_ID)" not in runtime_source
             or "renderer.consumer_leases" not in runtime_source
             or "renderer.atomic_scene" not in runtime_source
             or "_validate_map" in runtime_source or "native_api" in runtime_source):
