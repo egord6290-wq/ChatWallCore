@@ -25,6 +25,7 @@ def main():
         "public synchronized Future<Boolean> executeEffects(", 1)[0]
     require(render_scene,
         "NativeGraphics.nativeRenderScene(",
+        "SCENE_COMMAND_BUFFER PASS:"
         "ownedTextureIds, ownedLayerData, ownedFitModes")
     assert "NativeGraphics.textureDrawRegionFit(" not in render_scene, (
         "scene layers must not cross JNI individually")
