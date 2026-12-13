@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.15-video-continuous-playback-build1"
-__build_marker__ = "20261213-engine-video-continuous-playback-006"
+__version__ = "0.45.0-runtime-api-ownership-build1"
+__build_marker__ = "20261213-engine-runtime-api-ownership-007"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -98,6 +98,550 @@ def _read_payload(begin_marker, end_marker):
         return None
 
 
+class EngineRuntimeFacade(object):
+    """Typed, lease-scoped API. Reflection objects remain private to ChatWallEngine."""
+
+    API_VERSION = 1
+    API_REVISION = 2
+    CAPABILITIES = {
+        "api.typed_facade": True,
+        "api.capability_flags": True,
+        "renderer.consumer_leases": True,
+        "renderer.serial_executor": True,
+        "renderer.atomic_scene": True,
+        "renderer.surface_recovery": True,
+        "texture.upload_and_composite": True,
+        "scene.persistent_layers": True,
+        "scene.groups": True,
+        "effects.gpu_chain": True,
+        "shader.custom": True,
+        "mask.channel_sampling": True,
+        "video.texture_bridge": True,
+        "asset_cache.adaptive_cpu_budget": True,
+    }
+
+    def __init__(self, engine, consumer_id, lease_id):
+        self._engine = engine
+        self.consumer_id = consumer_id
+        self._lease_id = int(lease_id)
+        self._renderers = set()
+        self._video_engines = set()
+        self._closed = False
+
+    @property
+    def capabilities(self):
+        return dict(self.CAPABILITIES)
+
+    def supports(self, name):
+        return bool(self.CAPABILITIES.get(str(name), False))
+
+    def _open(self):
+        if self._closed:
+            raise RuntimeError("Engine runtime lease is closed")
+
+    def _renderer(self, value):
+        self._open()
+        value = self._id(value, "renderer_id")
+        if value not in self._renderers:
+            raise ValueError("renderer_id is not owned by this Consumer lease")
+        return value
+
+    def _method(self, group, name, *args):
+        self._open()
+        methods = getattr(self._engine, group)
+        method = methods.get(name)
+        if method is None:
+            raise RuntimeError("Runtime capability is unavailable: " + name)
+        return method.invoke(None, *args)
+
+    @staticmethod
+    def _unit(value, name):
+        value = float(value)
+        if value != value or abs(value) == float("inf") or value < 0.0 or value > 1.0:
+            raise ValueError(name + " must be finite and in [0, 1]")
+        return value
+
+    @staticmethod
+    def _id(value, name):
+        if isinstance(value, bool):
+            raise TypeError(name + " must be a positive integer")
+        original = value
+        value = int(value)
+        if value <= 0 or float(original) != value:
+            raise ValueError(name + " must be a positive integer")
+        return value
+
+    def create_renderer(self):
+        self._open()
+        value = int(self._method("_native_api", "create_renderer_for_lease",
+                                 Integer(self._lease_id)))
+        if value <= 0:
+            raise RuntimeError("Unable to create leased renderer")
+        self._renderers.add(value)
+        return value
+
+    def destroy_renderer(self, renderer_id):
+        renderer_id = self._renderer(renderer_id)
+        result = bool(self._method("_native_api", "destroy_renderer_for_lease",
+                                   Integer(self._lease_id), Integer(renderer_id)))
+        if result:
+            self._renderers.discard(renderer_id)
+        return result
+
+    def attach_surface(self, renderer_id, surface, diagnostic_gles2=False):
+        renderer_id = self._renderer(renderer_id)
+        if surface is None:
+            raise ValueError("surface must not be null")
+        key = "attach_surface_gles2_diagnostic" if diagnostic_gles2 else "attach_surface"
+        return self._method("_native_api", key, Integer(renderer_id), surface)
+
+    def detach_surface(self, renderer_id):
+        return self._method("_native_api", "detach_surface", Integer(self._renderer(renderer_id)))
+
+    def recover_surface(self, renderer_id, surface):
+        renderer_id = self._renderer(renderer_id)
+        if surface is None:
+            raise ValueError("surface must not be null")
+        return self._method("_native_api", "recover_surface", Integer(renderer_id), surface)
+
+    def create_texture(self, renderer_id):
+        return self._method("_native_api", "create_texture", Integer(self._renderer(renderer_id)))
+
+    def create_textures(self, renderer_id, count):
+        count = self._id(count, "count")
+        if count > 16:
+            raise ValueError("count exceeds the 16-texture session limit")
+        return self._method("_native_api", "create_textures",
+                            Integer(self._renderer(renderer_id)), Integer(count))
+
+    def create_render_target(self, renderer_id, width, height):
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if width > 4096 or height > 4096 or width * height * 4 > 64 * 1024 * 1024:
+            raise ValueError("render target exceeds the 4096 px / 64 MiB GPU limit")
+        return self._method("_native_api", "create_render_target",
+                            Integer(self._renderer(renderer_id)), Integer(width), Integer(height))
+
+    def delete_texture(self, renderer_id, texture_id):
+        return self._method("_native_api", "delete_texture",
+                            Integer(self._renderer(renderer_id)), Long(self._id(texture_id, "texture_id")))
+
+    def upload_bitmap(self, renderer_id, texture_id, bitmap):
+        if bitmap is None:
+            raise ValueError("bitmap must not be null")
+        return self._method("_native_api", "upload_bitmap",
+                            Integer(self._renderer(renderer_id)), Long(self._id(texture_id, "texture_id")), bitmap)
+
+    def upload_rgba(self, renderer_id, texture_id, pixels, width, height):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if pixels is None or not pixels.isDirect():
+            raise TypeError("pixels must be a direct ByteBuffer")
+        required = width * height * 4
+        if width > 8192 or height > 8192 or required > 64 * 1024 * 1024:
+            raise ValueError("RGBA upload exceeds the 64 MiB limit")
+        if int(pixels.remaining()) < required:
+            raise ValueError("RGBA ByteBuffer is smaller than width * height * 4")
+        return self._method("_native_api", "upload_texture", Integer(renderer_id),
+                            Long(texture_id), pixels, Integer(width), Integer(height))
+
+    def draw_fit(self, renderer_id, texture_id, x, y, width, height,
+                 rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        x, y, width, height, rotation = map(float, (x, y, width, height, rotation))
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (fit_mode not in (0, 1, 2) or width <= 0 or height <= 0
+                or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid normalized layer geometry or fit_mode")
+        return self._method("_native_api", "draw_fit", Integer(renderer_id), Long(texture_id),
+                            Float(x), Float(y), Float(width), Float(height),
+                            Float(rotation), Float(opacity), Integer(fit_mode))
+
+    def graphics_available(self):
+        return bool(self._method("_native_api", "graphics_available"))
+
+    def graphics_version(self):
+        return str(self._method("_native_api", "graphics_version"))
+
+    def graphics_last_error(self):
+        return str(self._method("_native_api", "graphics_last_error"))
+
+    def session_state(self, renderer_id):
+        return self._method("_native_api", "session_state", Integer(self._renderer(renderer_id)))
+
+    def gles_context_info(self, renderer_id):
+        return self._method("_native_api", "gles_context_info", Integer(self._renderer(renderer_id)))
+
+    def draw_texture(self, renderer_id, texture_id):
+        return self._method("_native_api", "draw_texture", Integer(self._renderer(renderer_id)),
+                            Long(self._id(texture_id, "texture_id")))
+
+    def draw_texture_tint(self, renderer_id, texture_id, rect, rotation, opacity, tint_rgba):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        if rect is None or len(rect) != 4 or tint_rgba is None or len(tint_rgba) != 4:
+            raise ValueError("rect and tint_rgba must each contain four values")
+        x, y, width, height = [float(v) for v in rect]
+        rotation = float(rotation)
+        opacity = self._unit(opacity, "opacity")
+        tint = [self._unit(v, "tint channel") for v in tint_rgba]
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid normalized draw rectangle")
+        return self._method("_native_api", "draw_texture_tint", Integer(renderer_id), Long(texture_id),
+                            Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity),
+                            Float(tint[0]), Float(tint[1]), Float(tint[2]), Float(tint[3]))
+
+    def draw_texture_channels(self, renderer_id, texture_id, mask_texture_id,
+                              channel_mode, mask_channel, rect, rotation, opacity, uv):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        mask_texture_id = int(mask_texture_id)
+        if mask_texture_id < 0:
+            raise ValueError("mask_texture_id must be zero or a positive integer")
+        if rect is None or len(rect) != 4 or uv is None or len(uv) != 4:
+            raise ValueError("rect and uv must each contain four values")
+        x, y, width, height = [float(v) for v in rect]
+        rotation = float(rotation)
+        opacity = self._unit(opacity, "opacity")
+        uv_values = [self._unit(v, "uv") for v in uv]
+        if width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1:
+            raise ValueError("invalid normalized draw rectangle")
+        if int(channel_mode) < 0 or int(mask_channel) < 0:
+            raise ValueError("channel modes must be non-negative")
+        return self._method("_native_api", "draw_channels", Integer(renderer_id), Long(texture_id),
+                            Long(mask_texture_id), Integer(int(channel_mode)), Integer(int(mask_channel)),
+                            Float(x), Float(y), Float(width), Float(height), Float(rotation), Float(opacity),
+                            Float(uv_values[0]), Float(uv_values[1]), Float(uv_values[2]), Float(uv_values[3]))
+
+    def blur_texture(self, renderer_id, texture_id, radius):
+        radius = int(radius)
+        if radius < 1 or radius > 24:
+            raise ValueError("Gaussian blur radius must be 1..24")
+        return self._method("_native_api", "blur_texture", Integer(self._renderer(renderer_id)),
+                            Long(self._id(texture_id, "texture_id")), Integer(radius))
+
+    def execute_effects(self, renderer_id, source_texture_id, output_texture_id,
+                        pass_types, pass_parameters):
+        renderer_id = self._renderer(renderer_id)
+        source_texture_id = self._id(source_texture_id, "source_texture_id")
+        output_texture_id = self._id(output_texture_id, "output_texture_id")
+        if source_texture_id == output_texture_id or pass_types is None or pass_parameters is None:
+            raise ValueError("effects require distinct textures and non-null pass arrays")
+        if len(pass_types) < 1 or len(pass_types) > 8:
+            raise ValueError("effects chain must contain 1..8 passes")
+        return self._method("_native_api", "execute_effects", Integer(renderer_id),
+                            Long(source_texture_id), Long(output_texture_id), pass_types, pass_parameters)
+
+    def register_custom_shader(self, renderer_id, shader_id, revision, gles2_source,
+                              gles3_source, parameter_names, parameter_types,
+                              defaults, minimums, maximums, integer_defaults,
+                              integer_minimums, integer_maximums, parameter_flags):
+        renderer_id = self._renderer(renderer_id)
+        if not shader_id or not gles2_source or not gles3_source:
+            raise ValueError("shader ID and both GLES shader sources are required")
+        revision = self._id(revision, "revision")
+        arrays = (parameter_names, parameter_types, defaults, minimums, maximums,
+                  integer_defaults, integer_minimums, integer_maximums, parameter_flags)
+        if any(value is None for value in arrays) or len(parameter_names) > 32:
+            raise ValueError("custom shader parameter arrays are invalid")
+        count = len(parameter_names)
+        if any(len(value) != count for value in arrays[1:]):
+            raise ValueError("custom shader parameter arrays must have matching lengths")
+        return self._method("_native_api", "register_custom_shader", Integer(renderer_id),
+                            String(shader_id), Integer(revision), String(gles2_source), String(gles3_source),
+                            parameter_names, parameter_types, defaults, minimums, maximums,
+                            integer_defaults, integer_minimums, integer_maximums, parameter_flags)
+
+    def has_custom_shader(self, renderer_id, shader_id, revision):
+        return self._method("_native_api", "has_custom_shader", Integer(self._renderer(renderer_id)),
+                            Long(self._id(shader_id, "shader_id")), Integer(self._id(revision, "revision")))
+
+    def unregister_custom_shader(self, renderer_id, shader_id):
+        return self._method("_native_api", "unregister_custom_shader", Integer(self._renderer(renderer_id)),
+                            Long(self._id(shader_id, "shader_id")))
+
+    def execute_custom_shader(self, renderer_id, source_texture_id, output_texture_id,
+                              shader_id, revision, parameter_types, float_values, integer_values):
+        renderer_id = self._renderer(renderer_id)
+        source_texture_id = self._id(source_texture_id, "source_texture_id")
+        output_texture_id = self._id(output_texture_id, "output_texture_id")
+        if source_texture_id == output_texture_id or parameter_types is None:
+            raise ValueError("custom shader requires distinct textures and parameter arrays")
+        if float_values is None or integer_values is None:
+            raise ValueError("custom shader value arrays must not be null")
+        return self._method("_native_api", "execute_custom_shader", Integer(renderer_id),
+                            Long(source_texture_id), Long(output_texture_id),
+                            Long(self._id(shader_id, "shader_id")), Integer(self._id(revision, "revision")),
+                            parameter_types, float_values, integer_values)
+
+    def scene_layer_add(self, renderer_id, texture_id, x, y, width, height,
+                        rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        texture_id = self._id(texture_id, "texture_id")
+        x, y, width, height, rotation = [float(v) for v in (x, y, width, height, rotation)]
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or fit_mode not in (0, 1, 2)
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid persistent scene layer geometry")
+        return int(self._method("_native_api", "scene_layer_add", Integer(renderer_id), Long(texture_id),
+                                Double(x), Double(y), Double(width), Double(height),
+                                Double(rotation), Double(opacity), Integer(fit_mode)))
+
+    def scene_layer_update(self, renderer_id, layer_id, x, y, width, height,
+                           rotation=0.0, opacity=1.0, fit_mode=2):
+        renderer_id = self._renderer(renderer_id)
+        layer_id = self._id(layer_id, "layer_id")
+        x, y, width, height, rotation = [float(v) for v in (x, y, width, height, rotation)]
+        opacity = self._unit(opacity, "opacity")
+        fit_mode = int(fit_mode)
+        if (width <= 0 or height <= 0 or x < 0 or y < 0 or x + width > 1 or y + height > 1
+                or fit_mode not in (0, 1, 2)
+                or any(v != v or abs(v) == float("inf") for v in (x, y, width, height, rotation))):
+            raise ValueError("invalid persistent scene layer geometry")
+        return bool(self._method("_native_api", "scene_layer_update", Integer(renderer_id), Integer(layer_id),
+                                 Double(x), Double(y), Double(width), Double(height),
+                                 Double(rotation), Double(opacity), Integer(fit_mode)))
+
+    def scene_layer_set_order(self, renderer_id, layer_id, order):
+        return bool(self._method("_native_api", "scene_layer_set_order", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id")), Integer(int(order))))
+
+    def scene_layer_remove(self, renderer_id, layer_id):
+        return bool(self._method("_native_api", "scene_layer_remove", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id"))))
+
+    def scene_group_add(self, renderer_id, parent_group_id=0, order=0, opacity=1.0, visible=True):
+        opacity = self._unit(opacity, "opacity")
+        return int(self._method("_native_api", "scene_group_add", Integer(self._renderer(renderer_id)),
+                                Integer(int(parent_group_id)), Integer(int(order)), Double(opacity),
+                                Integer(1 if visible else 0)))
+
+    def scene_group_update(self, renderer_id, group_id, order, opacity=1.0, visible=True):
+        opacity = self._unit(opacity, "opacity")
+        return bool(self._method("_native_api", "scene_group_update", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id")), Integer(int(order)), Double(opacity),
+                                 Integer(1 if visible else 0)))
+
+    def scene_group_set_parent(self, renderer_id, group_id, parent_group_id):
+        return bool(self._method("_native_api", "scene_group_set_parent", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id")), Integer(int(parent_group_id))))
+
+    def scene_layer_set_group(self, renderer_id, layer_id, group_id):
+        return bool(self._method("_native_api", "scene_layer_set_group", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(layer_id, "layer_id")), Integer(int(group_id))))
+
+    def scene_group_remove(self, renderer_id, group_id):
+        return bool(self._method("_native_api", "scene_group_remove", Integer(self._renderer(renderer_id)),
+                                 Integer(self._id(group_id, "group_id"))))
+
+    def scene_group_count(self, renderer_id):
+        return int(self._method("_native_api", "scene_group_count", Integer(self._renderer(renderer_id))))
+
+    def scene_layer_count(self, renderer_id):
+        return int(self._method("_native_api", "scene_layer_count", Integer(self._renderer(renderer_id))))
+
+    def scene_clear(self, renderer_id):
+        return int(self._method("_native_api", "scene_clear", Integer(self._renderer(renderer_id))))
+
+    def scene_render(self, renderer_id, clear_rgba):
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        return self._method("_native_api", "scene_render", Integer(self._renderer(renderer_id)),
+                            Double(rgba[0]), Double(rgba[1]), Double(rgba[2]), Double(rgba[3]))
+
+    def frame_begin(self, renderer_id, clear_rgba):
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        return self._method("_native_api", "frame_begin", Integer(self._renderer(renderer_id)),
+                            Float(rgba[0]), Float(rgba[1]), Float(rgba[2]), Float(rgba[3]))
+
+    def frame_end(self, renderer_id):
+        return self._method("_native_api", "frame_end", Integer(self._renderer(renderer_id)))
+
+    def render_scene(self, renderer_id, clear_rgba, texture_ids, layer_data, fit_modes):
+        renderer_id = self._renderer(renderer_id)
+        if clear_rgba is None or len(clear_rgba) != 4:
+            raise ValueError("clear_rgba must contain four channels")
+        if texture_ids is None or layer_data is None or fit_modes is None:
+            raise ValueError("scene arrays must not be null")
+        count = len(texture_ids)
+        if count < 1 or count > 16 or len(layer_data) != count * 6 or len(fit_modes) != count:
+            raise ValueError("scene requires 1..16 textures, six floats per layer and one fit mode per layer")
+        rgba = [self._unit(v, "clear channel") for v in clear_rgba]
+        for i in range(count):
+            self._id(texture_ids[i], "texture_id")
+            offset = i * 6
+            x, y, w, h, angle, opacity = [float(layer_data[offset + j]) for j in range(6)]
+            self._unit(opacity, "layer opacity")
+            if (w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1 or y + h > 1
+                    or int(fit_modes[i]) not in (0, 1, 2)
+                    or any(v != v or abs(v) == float("inf") for v in (x, y, w, h, angle))):
+                raise ValueError("invalid scene layer at index " + str(i))
+        return self._method("_native_api", "render_scene", Integer(renderer_id),
+                            Float(rgba[0]), Float(rgba[1]), Float(rgba[2]), Float(rgba[3]),
+                            texture_ids, layer_data, fit_modes)
+
+    def create_video_engine(self, renderer_id):
+        video_id = int(self._method("_chatwall_video_class", "createForLease",
+                                    Integer(self._lease_id), Integer(self._renderer(renderer_id))))
+        if video_id <= 0:
+            raise RuntimeError("Unable to create a VideoEngine for this renderer lease")
+        self._video_engines.add(video_id)
+        return video_id
+
+    def create_video_source(self, renderer_id, width, height):
+        width, height = self._id(width, "width"), self._id(height, "height")
+        if width > 4096 or height > 4096 or width * height * 4 > 64 * 1024 * 1024:
+            raise ValueError("video output exceeds the 4096 px / 64 MiB GPU limit")
+        return self._method("_chatwall_video_class", "createSource",
+                            Integer(self._renderer(renderer_id)), Integer(width), Integer(height))
+
+    def update_video_source(self, renderer_id, source_id):
+        return self._method("_chatwall_video_class", "updateSource",
+                            Integer(self._renderer(renderer_id)),
+                            Long(self._id(source_id, "source_id")))
+
+    def delete_video_source(self, renderer_id, source_id):
+        return self._method("_chatwall_video_class", "deleteSource",
+                            Integer(self._renderer(renderer_id)),
+                            Long(self._id(source_id, "source_id")))
+
+    def create_video_session_from_source(self, video_engine_id, path, source_id,
+                                         prepared=None, size_changed=None, error=None,
+                                         frame_available=None, volume=1.0):
+        if not path:
+            raise ValueError("video path must not be empty")
+        volume = float(volume)
+        if volume != volume or abs(volume) == float("inf") or volume < 0 or volume > 1:
+            raise ValueError("volume must be finite and in [0, 1]")
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "createSessionFromSource",
+                            Integer(video_engine_id), String(path),
+                            Long(self._id(source_id, "source_id")), prepared, size_changed,
+                            error, frame_available, Double(volume))
+
+    def video_on_prepared(self, video_engine_id, width, height):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        width, height = self._id(width, "width"), self._id(height, "height")
+        return self._method("_chatwall_video_class", "onPrepared",
+                            Integer(video_engine_id), Integer(width), Integer(height))
+
+    def video_mark_error(self, video_engine_id):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "markError", Integer(video_engine_id))
+
+    def bitmap_upload_stats(self):
+        return str(self._method("_native_api", "bitmap_upload_stats"))
+
+    def video_control(self, action, video_engine_id):
+        methods = {"start": "start", "pause": "pause", "resume": "resume",
+                   "release": "release", "destroy": "destroy"}
+        if action not in methods:
+            raise ValueError("unsupported video action")
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        result = self._method("_chatwall_video_class", methods[action], Integer(video_engine_id))
+        if action == "destroy":
+            self._video_engines.discard(video_engine_id)
+        return result
+
+    def asset_assign(self, chat_id, cache_key):
+        if not chat_id or not cache_key:
+            raise ValueError("chat_id and cache_key are required")
+        return int(self._method("_asset_api", "assign", String(chat_id), String(cache_key)))
+
+    def asset_remove_assignment(self, chat_id):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
+        return self._method("_asset_api", "remove_assignment", String(chat_id))
+
+    def asset_activate(self, chat_id, generation):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
+        return int(self._method("_asset_api", "activate", String(chat_id),
+                                Long(self._id(generation, "generation"))))
+
+    def asset_deactivate(self, chat_id, generation, lease_token):
+        if not chat_id:
+            raise ValueError("chat_id must not be empty")
+        return bool(self._method("_asset_api", "deactivate", String(chat_id),
+                                 Long(self._id(generation, "generation")),
+                                 Long(self._id(lease_token, "lease_token"))))
+
+    def asset_preload(self, chat_id, cache_key, generation, priority, decoder):
+        if not chat_id or not cache_key or decoder is None:
+            raise ValueError("chat_id, cache_key and Java Callable decoder are required")
+        if int(priority) not in (0, 1, 2):
+            raise ValueError("priority must be 0, 1 or 2")
+        return bool(self._method("_asset_api", "preload", String(chat_id), String(cache_key),
+                                 Long(self._id(generation, "generation")),
+                                 Integer(int(priority)), decoder))
+
+    def asset_get(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
+        return self._method("_asset_api", "get", String(cache_key))
+
+    def asset_state(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
+        return int(self._method("_asset_api", "state", String(cache_key)))
+
+    def asset_failure(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
+        return self._method("_asset_api", "failure", String(cache_key))
+
+    def asset_invalidate(self, cache_key):
+        if not cache_key:
+            raise ValueError("cache_key must not be empty")
+        return self._method("_asset_api", "invalidate", String(cache_key))
+
+    def asset_stats(self):
+        return str(self._method("_asset_api", "stats"))
+
+    def resource_stats(self):
+        return str(self._method("_native_api", "lease_stats"))
+
+    def close(self):
+        if self._closed:
+            return False
+        self._closed = True
+        try:
+            released = bool(self._engine._native_api["release_lease"].invoke(
+                None, Integer(self._lease_id)))
+            self._engine.log("RUNTIME_LEASE_RELEASED: owner=" + self.consumer_id
+                             + "; released=" + str(released)
+                             + "; " + str(self._engine._native_api["lease_stats"].invoke(None)))
+            return released
+        finally:
+            self._renderers.clear()
+            self._video_engines.clear()
+            if self._engine._runtime_facades.get(self.consumer_id) is self:
+                self._engine._runtime_facades.pop(self.consumer_id, None)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class ChatWallEnginePlugin(BasePlugin):
     def __init__(self):
         super().__init__()
@@ -111,6 +655,7 @@ class ChatWallEnginePlugin(BasePlugin):
         self._native_status = "Нативное ядро не загружено"
         self._native_api = {}
         self._asset_api = {}
+        self._runtime_facades = {}
         self._memory_callbacks = None
         self._activity_callbacks = None
         self._application = None
@@ -183,6 +728,7 @@ class ChatWallEnginePlugin(BasePlugin):
 
             video_api = {
                 "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
+                "createForLease": core.getDeclaredMethod("createVideoEngineForLease", Integer.TYPE, Integer.TYPE),
                 "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, RUNNABLE_CLASS, Double.TYPE),
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
                 "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
@@ -205,6 +751,30 @@ class ChatWallEnginePlugin(BasePlugin):
 
             native_api = {
                 "create_renderer": core.getDeclaredMethod("createNativeRenderer"),
+                "acquire_lease": core.getDeclaredMethod("acquireRuntimeLease", String),
+                "create_renderer_for_lease": core.getDeclaredMethod("createNativeRendererForLease", Integer.TYPE),
+                "destroy_renderer_for_lease": core.getDeclaredMethod("destroyNativeRendererForLease", Integer.TYPE, Integer.TYPE),
+                "release_lease": core.getDeclaredMethod("releaseRuntimeLease", Integer.TYPE),
+                "lease_stats": core.getDeclaredMethod("runtimeLeaseStats"),
+                "render_scene": core.getDeclaredMethod("nativeRenderScene", Integer.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, Float.TYPE, _J("[J"), _J("[F"), _J("[I")),
+                "graphics_available": core.getDeclaredMethod("nativeGraphicsAvailable"),
+                "graphics_version": core.getDeclaredMethod("nativeGraphicsVersion"),
+                "graphics_last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
+                "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
+                "gles_context_info": core.getDeclaredMethod("nativeGetGlesContextInfo", Integer.TYPE),
+                "scene_layer_add": core.getDeclaredMethod("nativeSceneLayerAdd", Integer.TYPE, Long.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Integer.TYPE),
+                "scene_layer_update": core.getDeclaredMethod("nativeSceneLayerUpdate", Integer.TYPE, Integer.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Integer.TYPE),
+                "scene_layer_set_order": core.getDeclaredMethod("nativeSceneLayerSetOrder", Integer.TYPE, Integer.TYPE, Integer.TYPE),
+                "scene_layer_remove": core.getDeclaredMethod("nativeSceneLayerRemove", Integer.TYPE, Integer.TYPE),
+                "scene_group_add": core.getDeclaredMethod("nativeSceneGroupAdd", Integer.TYPE, Integer.TYPE, Integer.TYPE, Double.TYPE, Integer.TYPE),
+                "scene_group_update": core.getDeclaredMethod("nativeSceneGroupUpdate", Integer.TYPE, Integer.TYPE, Integer.TYPE, Double.TYPE, Integer.TYPE),
+                "scene_group_set_parent": core.getDeclaredMethod("nativeSceneGroupSetParent", Integer.TYPE, Integer.TYPE, Integer.TYPE),
+                "scene_layer_set_group": core.getDeclaredMethod("nativeSceneLayerSetGroup", Integer.TYPE, Integer.TYPE, Integer.TYPE),
+                "scene_group_remove": core.getDeclaredMethod("nativeSceneGroupRemove", Integer.TYPE, Integer.TYPE),
+                "scene_group_count": core.getDeclaredMethod("nativeSceneGroupCount", Integer.TYPE),
+                "scene_layer_count": core.getDeclaredMethod("nativeSceneLayerCount", Integer.TYPE),
+                "scene_clear": core.getDeclaredMethod("nativeSceneClear", Integer.TYPE),
+                "scene_render": core.getDeclaredMethod("nativeSceneRender", Integer.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE),
                 "available": core.getDeclaredMethod("nativeGraphicsAvailable"),
                 "load_library": core.getDeclaredMethod("nativeGraphicsLoadFromPath", String),
                 "version": core.getDeclaredMethod("nativeGraphicsVersion"),
@@ -267,13 +837,8 @@ class ChatWallEnginePlugin(BasePlugin):
                     raise RuntimeError("System.load failed: " + str(native_api["last_error"].invoke(None)))
             version = str(native_api["version"].invoke(None))
             self._native_api = native_api
-            # TEMPORARY DEVICE VALIDATION OVERRIDE: test 64 MiB CPU asset cache.
-            # AssetCacheManager's production default remains 32 MiB.
-            test_budget_bytes = 64 * 1024 * 1024
-            asset_api["set_cpu_budget"].invoke(None, Long(test_budget_bytes))
-            self.log("ASSET_CACHE_TEST: temporary_cpu_budget_bytes=" + str(test_budget_bytes)
-                     + "; " + str(asset_api["stats"].invoke(None)))
             self._asset_api = asset_api
+            self.log("ASSET_CACHE_CONFIG: adaptive CPU budget; " + str(asset_api["stats"].invoke(None)))
             self._native_core_ready = True
             self._chatwall_core_ready = True
             self._native_core_version = version
@@ -288,17 +853,36 @@ class ChatWallEnginePlugin(BasePlugin):
             self._asset_api = {}
             self.log("Не удалось загрузить графическое ядро ChatWallEngine: " + str(e))
 
-    def get_runtime_api(self):
+    def get_runtime_api(self, consumer_id=None):
         if not self._native_core_ready:
             return None
+        if consumer_id is None:
+            # Backward-compatible v1 reflection surface; new Consumers should pass
+            # their stable plugin ID and use the lease-scoped typed facade below.
+            return {
+                "api_version": 1, "api_revision": 1, "deprecated": True,
+                "version": self._native_core_version,
+                "native_api": self._native_api, "asset_api": self._asset_api,
+                "video_api": self._chatwall_video_class,
+                "core_class": self._chatwall_core_class,
+                "class_loader": self._chatwall_core_loader,
+            }
+        owner = str(consumer_id).strip()
+        if not owner or len(owner) > 128:
+            raise ValueError("consumer_id must contain 1..128 characters")
+        facade = self._runtime_facades.get(owner)
+        if facade is None or facade._closed:
+            lease_id = int(self._native_api["acquire_lease"].invoke(None, String(owner)))
+            if lease_id <= 0:
+                raise RuntimeError("Unable to acquire Engine resource lease for " + owner)
+            facade = EngineRuntimeFacade(self, owner, lease_id)
+            self._runtime_facades[owner] = facade
+            self.log("RUNTIME_LEASE_ACQUIRED: owner=" + owner + "; lease=" + str(lease_id)
+                     + "; " + str(self._native_api["lease_stats"].invoke(None)))
         return {
-            "api_version": 1,
+            "api_version": 1, "api_revision": 2,
             "version": self._native_core_version,
-            "native_api": self._native_api,
-            "asset_api": self._asset_api,
-            "video_api": self._chatwall_video_class,
-            "core_class": self._chatwall_core_class,
-            "class_loader": self._chatwall_core_loader,
+            "capabilities": facade.capabilities, "runtime": facade,
         }
 
     def on_plugin_load(self):
@@ -451,6 +1035,12 @@ class ChatWallEnginePlugin(BasePlugin):
                      + " error=" + str(exception))
 
     def on_plugin_unload(self):
+        for facade in list(self._runtime_facades.values()):
+            try:
+                facade.close()
+            except Exception as exception:
+                self.log("RUNTIME_LEASE_RELEASE: " + str(exception))
+        self._runtime_facades.clear()
         self._unregister_memory_callbacks()
         self._unregister_activity_callbacks()
         api = self._asset_api
@@ -3386,6 +3976,109 @@ class ChatWallEngineDiagnostics(object):
                             pass
 
 
+    def _run_runtime_lease_lifecycle_test(self, renderer_id, generation, surface):
+        """Device soak: repeated Consumer lease -> renderer -> EGL/GPU -> lease release."""
+        owner = "chatwall_engine_diagnostic_runtime_lease"
+        future_class = Class.forName(String("java.util.concurrent.Future"))
+        is_done_method = self._core_class.getDeclaredMethod(String("nativeFutureIsDone"), future_class)
+        get_value_method = self._core_class.getDeclaredMethod(String("nativeFutureGet"), future_class)
+        is_done_method.setAccessible(True)
+        get_value_method.setAccessible(True)
+
+        def await_future(future, label):
+            if future is None:
+                raise RuntimeError(label + ": Engine returned a null Future")
+            deadline = time.monotonic() + 10.0
+            while time.monotonic() < deadline:
+                self._ensure_surface_test_active(generation, renderer_id)
+                if bool(is_done_method.invoke(None, future)):
+                    value = get_value_method.invoke(None, future)
+                    if value is None:
+                        raise RuntimeError(label + ": Future completed without a value")
+                    return value
+                time.sleep(0.01)
+            raise RuntimeError(label + ": timed out after 10 seconds")
+
+        self.log("RUNTIME_LEASE_LIFECYCLE: starting 8 renderer/EGL/GPU create-release cycles.")
+        # The base diagnostic renderer must relinquish this Surface before a leased
+        # renderer can attach it. It remains alive but detached until outer cleanup.
+        detached = self._surface_future(
+            generation, renderer_id, "nativeDetachSurface",
+            (Integer(renderer_id),), (INT_CLASS,))
+        if detached is None:
+            raise RuntimeError("RUNTIME_LEASE_LIFECYCLE: base renderer detach returned no session")
+        baseline_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
+        self.log("RUNTIME_LEASE_LIFECYCLE: baseline EGL sessions after base detach=" + str(baseline_sessions))
+
+        for cycle in range(1, 9):
+            self._ensure_surface_test_active(generation, renderer_id)
+            runtime = self._engine.get_runtime_api(owner)["runtime"]
+            leased_renderer = 0
+            try:
+                leased_renderer = int(runtime.create_renderer())
+                self.log("RUNTIME_LEASE_LIFECYCLE: cycle " + str(cycle) + "/8 lease acquired; renderer=" + str(leased_renderer))
+                session_id = int(await_future(runtime.attach_surface(leased_renderer, surface),
+                                              "cycle " + str(cycle) + " Surface attach"))
+                if session_id <= 0:
+                    raise RuntimeError("cycle " + str(cycle) + ": leased EGL attach failed")
+                texture_id = int(await_future(runtime.create_texture(leased_renderer),
+                                              "cycle " + str(cycle) + " texture allocation"))
+                target_id = int(await_future(runtime.create_render_target(leased_renderer, 128, 128),
+                                             "cycle " + str(cycle) + " render-target allocation"))
+                if texture_id <= 0 or target_id <= 0:
+                    raise RuntimeError("cycle " + str(cycle) + ": GPU resource allocation returned an invalid handle")
+                stats = runtime.resource_stats()
+                if "owner=" + owner not in stats or "renderers=1" not in stats:
+                    raise RuntimeError("cycle " + str(cycle) + ": renderer was not registered to its Consumer lease: " + stats)
+
+                if cycle == 1:
+                    foreign = self._engine.get_runtime_api(owner + "_foreign_probe")["runtime"]
+                    try:
+                        rejected = False
+                        try:
+                            foreign.attach_surface(leased_renderer, surface)
+                        except ValueError:
+                            rejected = True
+                        if not rejected:
+                            raise RuntimeError("foreign Consumer unexpectedly accepted another lease's renderer ID")
+                        self.log("RUNTIME_LEASE_LIFECYCLE: cross-Consumer renderer access rejected.")
+                    finally:
+                        foreign.close()
+
+                deleted = await_future(runtime.delete_texture(leased_renderer, texture_id),
+                                        "cycle " + str(cycle) + " texture deletion")
+                if not bool(deleted):
+                    raise RuntimeError("cycle " + str(cycle) + ": texture deletion returned false")
+                await_future(runtime.detach_surface(leased_renderer),
+                             "cycle " + str(cycle) + " Surface detach")
+                if not runtime.close():
+                    raise RuntimeError("cycle " + str(cycle) + ": Consumer lease release returned false")
+                runtime = None
+
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    active_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
+                    lease_stats = str(self._call("runtimeLeaseStats"))
+                    if active_sessions == baseline_sessions and ("owner=" + owner) not in lease_stats:
+                        break
+                    time.sleep(0.02)
+                else:
+                    raise RuntimeError("cycle " + str(cycle) + ": EGL session or Consumer lease survived release; sessions="
+                                       + str(self._call("nativeGraphicsActiveSessionCount"))
+                                       + "; leases=" + str(self._call("runtimeLeaseStats")))
+                self.log("RUNTIME_LEASE_LIFECYCLE: cycle " + str(cycle) + "/8 PASS; renderer resources and EGL session released.")
+            finally:
+                if runtime is not None:
+                    try:
+                        runtime.close()
+                    except Exception as cleanup_error:
+                        self.log("RUNTIME_LEASE_LIFECYCLE: lease cleanup warning: " + str(cleanup_error))
+
+        self._status = "Успех: Runtime API Consumer lease lifecycle — 8/8 циклов; renderer, GPU resources и EGL sessions освобождены."
+        self.log("RUNTIME_LEASE_LIFECYCLE PASS: cycles=8; foreign_renderer_rejected=True; baseline_sessions="
+                 + str(baseline_sessions) + "; " + str(self._call("runtimeLeaseStats")))
+
     def _run_video_texture_bridge_test(self, renderer_id, generation):
         """Device diagnostic for MediaPlayer -> Engine SurfaceTexture -> OES -> RGBA."""
         uri = self._selected_video_uri
@@ -4064,6 +4757,9 @@ class ChatWallEngineDiagnostics(object):
                     self._ensure_surface_test_active(generation, renderer_id)
                     self.log("Diagnostic stage: texture lifecycle stress starting.")
                     self._run_texture_lifecycle_stress_test(renderer_id, generation)
+                    self._ensure_surface_test_active(generation, renderer_id)
+                    self.log("Diagnostic stage: Consumer Runtime API lease lifecycle stress starting.")
+                    self._run_runtime_lease_lifecycle_test(renderer_id, generation, surface)
                     self.log("Diagnostic worker: all extended stages completed.")
                 else:
                     self._status = "Успех: быстрая EGL-проверка; JNI upload, Bitmap upload/update и compositor path подтверждены."

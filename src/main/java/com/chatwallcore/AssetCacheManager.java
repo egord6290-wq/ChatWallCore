@@ -28,6 +28,7 @@ final class AssetCacheManager {
     private static final int STATE_PREPARED = 3;
     private static final int STATE_FAILED = 4;
     private static final long DEFAULT_BUDGET = 32L * 1024L * 1024L;
+    private static final long MAX_BUDGET = 128L * 1024L * 1024L;
     private static final int MAX_STATE_ENTRIES = 256;
 
     private static final class Entry {
@@ -65,7 +66,7 @@ final class AssetCacheManager {
     private long activeLeaseSequence;
     private final AtomicLong sequence = new AtomicLong();
     private final ThreadPoolExecutor workers;
-    private long maxBudgetBytes = DEFAULT_BUDGET;
+    private long maxBudgetBytes = MAX_BUDGET;
     private long budgetBytes = DEFAULT_BUDGET;
     private boolean foreground;
     private boolean recoveryActive;
@@ -472,7 +473,7 @@ final class AssetCacheManager {
             }
             // Restore a useful working floor immediately (one typical large wallpaper),
             // then ramp the remaining headroom over time instead of jumping to full capacity.
-            long floor = maxBudgetBytes / 2L;
+            long floor = Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET);
             budgetBytes = Math.min(maxBudgetBytes, Math.max(budgetBytes, floor));
             recoveryStartBudgetBytes = budgetBytes;
             recoveryStartedNanos = nowNanos;

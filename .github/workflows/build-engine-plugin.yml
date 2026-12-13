@@ -2,10 +2,13 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
+      - 'src/test/java/**'
+      - 'native/RUNTIME_API_CONTRACT_V1.md'
+      - 'tools/test_engine_runtime_api.py'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/test_engine_video_texture_bridge.py'
@@ -16,7 +19,9 @@ on:
     paths:
       - 'native/**'
       - 'tools/test_engine_video_texture_bridge.py'
+      - 'tools/test_engine_runtime_api.py'
       - 'src/main/java/**'
+      - 'src/test/java/**'
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/package_chatwall_engine.py'
@@ -76,7 +81,7 @@ jobs:
       - name: Build ChatWallCore DEX
         run: |
           set -euo pipefail
-          gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke
+          gradle --no-daemon clean jar assetCacheSmoke nativeGraphicsChannelModeSmoke effectsApiSmoke customShaderApiSmoke runtimeLeaseSmoke
           grep -q 'attachSurfaceGles2Diagnostic' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'nativeAttachSurfaceGles2Diagnostic' src/main/java/com/chatwallcore/ChatWallCore.java
           grep -q 'getGlesContextInfo' src/main/java/com/chatwallcore/NativeGraphics.java
@@ -108,20 +113,21 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-          grep -q '0.28.6-video-timestamp-verification-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin'
-          grep -q '0.44.15-video-continuous-playback-build1' "$PLUGIN"
-          grep -q '20261213-engine-video-continuous-playback-006' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          grep -q '0.29.0-runtime-api-ownership-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin'
+          grep -q '0.45.0-runtime-api-ownership-build1' "$PLUGIN"
+          grep -q '20261213-engine-runtime-api-ownership-007' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
+          python3 tools/test_engine_runtime_api.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -141,18 +147,25 @@ jobs:
           grep -q 'MediaPlayer position stalled for more than 3 seconds during playback' "$PLUGIN"
           grep -q 'MediaPlayer stopped before the continuous playback window ended' "$PLUGIN"
           grep -q 'Video bridge pause/resume cycle ' "$PLUGIN"
+          grep -q 'class EngineRuntimeFacade' "$PLUGIN"
+          grep -q 'renderer.consumer_leases' "$PLUGIN"
+          grep -q 'api_revision": 2' "$PLUGIN"
+          grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
+          grep -q 'engine-runtime-api-ownership-007' "$PLUGIN"
+          grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
+          grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'PlaybackInfoListener' "$PLUGIN"
           grep -q 'PlaybackCompletionListener' "$PLUGIN"
           grep -q 'Проверка панели статусов (PASS/FAIL/Отмена)' "$PLUGIN"
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          (cd build/plugin && sha256sum ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin > ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin.sha256)
+          (cd build/plugin && sha256sum ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin > ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin.sha256)
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006
+          name: ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007
           path: |
-            build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin
-            build/plugin/ChatWallEngine-0.44.15-video-continuous-playback-build1-20261213-engine-video-continuous-playback-006.plugin.sha256
+            build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin
+            build/plugin/ChatWallEngine-0.45.0-runtime-api-ownership-build1-20261213-engine-runtime-api-ownership-007.plugin.sha256
           if-no-files-found: error
           retention-days: 30

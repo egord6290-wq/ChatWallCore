@@ -29,6 +29,28 @@ public final class AssetCacheManagerSmoke {
     }
 
     public static void main(String[] args) throws Exception {
+        AssetCacheManager adaptiveManager = new AssetCacheManager();
+        try {
+            long mib = 1024L * 1024L;
+            check(adaptiveManager.currentBudgetForTest() == 32L * mib,
+                    "default CPU cache budget must start at 32 MiB");
+            check(adaptiveManager.stats().contains("max_budget_bytes=" + (128L * mib)),
+                    "default CPU cache maximum must be 128 MiB: " + adaptiveManager.stats());
+            long adaptiveStart = 5_000_000_000L;
+            adaptiveManager.onForegroundAt(adaptiveStart);
+            check(adaptiveManager.currentBudgetForTest() == 32L * mib,
+                    "foreground recovery must retain the 32 MiB initial working budget");
+            adaptiveManager.updateRecoveryAt(adaptiveStart + 22_500_000_000L);
+            check(adaptiveManager.currentBudgetForTest() == 80L * mib,
+                    "adaptive budget must reach 80 MiB halfway through recovery");
+            adaptiveManager.updateRecoveryAt(adaptiveStart + 45_000_000_000L);
+            check(adaptiveManager.currentBudgetForTest() == 128L * mib
+                    && !adaptiveManager.recoveryActiveForTest(),
+                    "adaptive budget must reach 128 MiB after recovery");
+        } finally {
+            adaptiveManager.shutdown();
+        }
+
         AssetCacheManager manager = new AssetCacheManager();
         try {
             final AtomicInteger decodes = new AtomicInteger();

@@ -2,7 +2,7 @@ plugins {
     id 'java-library'
 }
 group = 'com.chatwallcore'
-version = '0.28.6-video-timestamp-verification-build1'
+version = '0.29.0-runtime-api-ownership-build1'
 java {
     sourceCompatibility = JavaVersion.VERSION_1_8
     targetCompatibility = JavaVersion.VERSION_1_8
@@ -38,4 +38,11 @@ tasks.register('customShaderApiSmoke', JavaExec) {
     dependsOn testClasses
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.chatwallcore.CustomShaderApiSmoke'
+}
+
+
+tasks.register('runtimeLeaseSmoke', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.chatwallcore.RuntimeLeaseSmoke'
 }
