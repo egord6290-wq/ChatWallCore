@@ -4484,6 +4484,10 @@ class ChatWallEngineDiagnostics(object):
             resumed_distinct_frames = 0
             for pause_cycle in range(1, 4):
                 self._ensure_surface_test_active(generation, renderer_id)
+                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
+                time.sleep(0.35)
+                with frame_lock:
+                    paused_count = frame_count[0]
                 paused_stats = self._surface_future(
                     generation, renderer_id, "nativeVideoSourceStats",
                     (Integer(renderer_id), Long(source_id)),
@@ -4492,10 +4496,6 @@ class ChatWallEngineDiagnostics(object):
                 paused_distinct_frames = (
                     int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
                 )
-                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
-                time.sleep(0.35)
-                with frame_lock:
-                    paused_count = frame_count[0]
                 resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
                 if not resumed:
                     raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
