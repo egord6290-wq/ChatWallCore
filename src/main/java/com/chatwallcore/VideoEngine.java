@@ -19,12 +19,12 @@ public final class VideoEngine {
     private long generation;
     // Diagnostic-only counters for callbacks delivered by Android's SurfaceTexture.
     private long frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive;
-    private long frameDroppedStaleGeneration, frameDroppedStaleSource, frameDroppedNoHandler;
+    private long frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler;
     private long frameDispatchAttempts, frameDispatchFailures;
 
     private synchronized void resetFrameListenerStats() {
         frameCallbacks = frameAccepted = frameDroppedNoPlayer = frameDroppedInactive = 0L;
-        frameDroppedStaleGeneration = frameDroppedStaleSource = frameDroppedNoHandler = 0L;
+        frameDroppedStaleGeneration = frameDroppedStaleSource = frameMissingHandler = 0L;
         frameDispatchAttempts = frameDispatchFailures = 0L;
     }
 
@@ -32,7 +32,7 @@ public final class VideoEngine {
     public synchronized long[] getFrameListenerStats() {
         return new long[] {
             frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
-            frameDroppedStaleGeneration, frameDroppedStaleSource, frameDroppedNoHandler,
+            frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
             frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L
         };
     }
@@ -112,10 +112,7 @@ public final class VideoEngine {
                                 frameDroppedStaleSource++;
                                 return null;
                             }
-                            if (frameHandler == null) {
-                                frameDroppedNoHandler++;
-                                return null;
-                            }
+                            if (frameHandler == null) frameMissingHandler++;
                             frameAccepted++;
                             frameDispatchAttempts++;
                         }
