@@ -24,8 +24,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.46.0-scene-command-buffer-build1"',
-        '__build_marker__ = "20261213-engine-scene-command-buffer-008"',
+        '__version__ = "0.46.1-egl-detach-idempotency-build1"',
+        '__build_marker__ = "20261213-engine-egl-detach-idempotency-009"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 2',
         '"renderer.consumer_leases": True',
@@ -51,7 +51,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.30.0-scene-command-buffer-build1"',
+        'VERSION = "0.30.1-egl-detach-idempotency-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
@@ -68,12 +68,16 @@ def main():
         'new Thread(task, "ChatWallNativeRender")',
         'Future<Boolean> renderScene(', 'NativeGraphics.nativeRenderScene(',
         'NativeGraphics.frameBegin(sessionId',
-        'NativeGraphics.frameEnd(sessionId)')
+        'NativeGraphics.frameEnd(sessionId)',
+        'if (sessionId == 0L) return Boolean.TRUE;',
+        'already detached; no native detach is issued')
 
     require(lease_test,
         'verifyRuntimeReflectionContract()', 'nativeSceneLayerAdd',
         'acquireRuntimeLease("chat_live_wallpapers_next")',
         'releaseRuntimeLease(first)',
+        'verifyAlreadyDetachedRendererIsIdempotent()',
+        'repeated detach must remain successful',
         'Runtime lease smoke passed')
 
     require(docs,
@@ -84,6 +88,11 @@ def main():
         '128 MiB maximum',
         'Future.get()',
         'ChatWallNativeRender')
+
+    cleanup = engine.split('def _destroy_renderer_async', 1)[1]
+    cleanup = cleanup.split('cleanup = threading.Thread(', 1)[0]
+    assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
+        "texture teardown verification must run independently of detach result"
 
     require(build,
         'runtimeLeaseSmoke',
