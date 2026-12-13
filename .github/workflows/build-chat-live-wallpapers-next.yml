@@ -1,5 +1,5 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261213-consumer-mp4-import-013
+# Artifact source marker: 20261213-consumer-video-session-client-014
 
 on:
   push:
@@ -40,15 +40,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013
+          name: ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin
-            build/plugin/ChatLiveWallpapersNext-0.7.0-mp4-import-build1-20261213-consumer-mp4-import-013.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin
+            build/plugin/ChatLiveWallpapersNext-0.7.1-video-session-client-build1-20261213-consumer-video-session-client-014.plugin.sha256
           if-no-files-found: error
           retention-days: 30
