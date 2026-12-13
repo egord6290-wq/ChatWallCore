@@ -1248,6 +1248,7 @@ class ChatWallpaperSurfaceHost(object):
         self._render_lock = threading.Lock()
         self.video_session = None
         self.video_asset_id = None
+        self.video_token = None
         self._video_frame_pending = False
         self._video_present_count = 0
 
@@ -1539,13 +1540,15 @@ class ChatWallpaperSurfaceHost(object):
             session = self.video_session
             self.video_session = None
             self.video_asset_id = None
+            self.video_token = None
             self._video_frame_pending = False
         if session is not None:
             session.close()
 
     def _present_video_locked(self, renderer, source, generation, asset_generation):
         source_id = str(source.get("source_id", ""))
-        if self.video_session is not None and self.video_asset_id == source_id:
+        token = (int(generation), int(asset_generation), source_id)
+        if self.video_session is not None and self.video_token == token:
             return
         self._close_video_session_locked()
         runtime = self.plugin.engine_runtime
@@ -1555,7 +1558,6 @@ class ChatWallpaperSurfaceHost(object):
         source_path = self.plugin._absolute_source_path(source["relative_path"])
         if not os.path.isfile(source_path):
             raise RuntimeError("Imported MP4 file is missing: " + source_id)
-        token = (int(generation), int(asset_generation), source_id)
         callbacks = (
             _ChatWallpaperVideoPreparedCallback(self, token),
             _ChatWallpaperVideoSizeCallback(self, token),
@@ -1574,6 +1576,7 @@ class ChatWallpaperSurfaceHost(object):
         with self._lock:
             self.video_session = session
             self.video_asset_id = source_id
+            self.video_token = token
             self._video_present_count = 0
             visible = self._visible
         if not visible:
