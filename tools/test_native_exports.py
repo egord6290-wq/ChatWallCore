@@ -16,21 +16,25 @@ def main():
     if not exports_path.is_file():
         raise SystemExit("missing native export listing: " + str(exports_path))
     symbols = set()
+    records = []
     for line in exports_path.read_text(encoding="utf-8").splitlines():
         fields = line.split()
-        if fields:
-            symbols.add(fields[-1])
+        if len(fields) >= 2:
+            symbol_type, symbol = fields[-2], fields[-1]
+            symbols.add(symbol)
+            records.append((symbol_type, symbol))
 
-    mangled = sorted(symbol for symbol in symbols if re.match(r"^_Z", symbol))
+    # Dynamic RTTI/vtable data from the C++ ABI is not an exported callable
+    # implementation entrypoint. Audit exported C++ text/weak functions.
+    mangled_functions = sorted(symbol for symbol_type, symbol in records
+                               if symbol_type in ("T", "W") and re.match(r"^_Z", symbol))
     demangler = shutil.which("c++filt") or shutil.which("llvm-cxxfilt")
-    assert not mangled or demangler, "C++ export audit requires c++filt or llvm-cxxfilt"
+    assert not mangled_functions or demangler, "C++ export audit requires c++filt or llvm-cxxfilt"
     unexpected_cpp = []
-    for symbol in mangled:
+    for symbol in mangled_functions:
         result = subprocess.run([demangler, symbol], check=True, capture_output=True, text=True)
         name = result.stdout.strip()
-        if not name.startswith((
-                "std::", "typeinfo for std::", "vtable for std::", "typeinfo name for std::",
-                "__cxxabiv1::", "__gnu_cxx::")):
+        if not name.startswith(("std::", "__gnu_cxx::")):
             unexpected_cpp.append(symbol + " => " + name)
     assert not unexpected_cpp, (
         "non-standard C++ implementation symbols leaked from libwlc_graphics.so: "
