@@ -1447,11 +1447,15 @@ public final class NativeGraphics {
             });
         }
 
+        /**
+         * Detaches the EGL session. Repeated calls succeed when this renderer is
+         * already detached; no native detach is issued for an empty session.
+         */
         public synchronized Future<Boolean> detachSurface() {
             return executor.submit(new Callable<Boolean>() {
                 @Override
                 public Boolean call() {
-                    if (sessionId == 0L) return Boolean.FALSE;
+                    if (sessionId == 0L) return Boolean.TRUE;
                     boolean detached = NativeGraphics.detachSurface(sessionId);
                     if (detached) sessionId = 0L;
                     return Boolean.valueOf(detached);

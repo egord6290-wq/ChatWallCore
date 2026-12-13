@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.0-scene-command-buffer-build1"
-__build_marker__ = "20261213-engine-scene-command-buffer-008"
+__version__ = "0.46.1-egl-detach-idempotency-build1"
+__build_marker__ = "20261213-engine-egl-detach-idempotency-009"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4006,8 +4006,8 @@ class ChatWallEngineDiagnostics(object):
         detached = self._surface_future(
             generation, renderer_id, "nativeDetachSurface",
             (Integer(renderer_id),), (INT_CLASS,))
-        if detached is None:
-            raise RuntimeError("RUNTIME_LEASE_LIFECYCLE: base renderer detach returned no session")
+        if detached is None or not bool(detached):
+            raise RuntimeError("RUNTIME_LEASE_LIFECYCLE: base renderer EGL detach failed")
         baseline_sessions = int(self._call("nativeGraphicsActiveSessionCount"))
         self.log("RUNTIME_LEASE_LIFECYCLE: baseline EGL sessions after base detach=" + str(baseline_sessions))
 
@@ -4864,25 +4864,32 @@ class ChatWallEngineDiagnostics(object):
                 )
                 detached = bool(future.get())
                 if detached:
-                    self.log("Renderer cleanup: EGL detach подтверждён native API.")
-                    expected_live = getattr(self, "_expected_live_texture_count_after_cleanup", None)
-                    if expected_live is not None:
-                        live_future = self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,))
-                        live_after = int(live_future.get())
-                        self.log("Native independent texture handles after session teardown: " + str(live_after))
-                        if live_after != int(expected_live):
-                            self.log("Renderer cleanup WARNING: expected " + str(expected_live) + " live handles after detach.")
-                        else:
-                            self.log("Renderer cleanup: all session-owned GPU texture handles released.")
-                        self._expected_live_texture_count_after_cleanup = None
+                    self.log("Renderer cleanup: EGL detach завершён (native detach или сессия уже отсутствовала).")
                 else:
                     native_error = str(self._call("nativeGraphicsLastError"))
                     self.log(
-                        "Renderer cleanup WARNING: EGL detach вернул false: "
+                        "Renderer cleanup WARNING: EGL detach не подтверждён: "
                         + native_error
                     )
             except Exception as exception:
                 self.log_exception("Surface detach failed", exception)
+
+            # This global counter remains readable after detach. Check it even when
+            # the renderer was already detached or native detach reported failure.
+            expected_live = getattr(self, "_expected_live_texture_count_after_cleanup", None)
+            if expected_live is not None:
+                try:
+                    live_future = self._call("nativeLiveTextureCount", (Integer(renderer_id),), (INT_CLASS,))
+                    live_after = int(live_future.get())
+                    self.log("Native independent texture handles after session teardown: " + str(live_after))
+                    if live_after != int(expected_live):
+                        self.log("Renderer cleanup WARNING: expected " + str(expected_live) + " live handles after detach.")
+                    else:
+                        self.log("Renderer cleanup: all session-owned GPU texture handles released.")
+                except Exception as exception:
+                    self.log_exception("Texture teardown verification failed", exception)
+                finally:
+                    self._expected_live_texture_count_after_cleanup = None
             try:
                 self._call(
                     "nativeDestroyRenderer",
