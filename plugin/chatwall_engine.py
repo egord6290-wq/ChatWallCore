@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.1-egl-detach-idempotency-build1"
-__build_marker__ = "20261213-engine-egl-detach-idempotency-009"
+__version__ = "0.46.2-video-resume-diagnostic-build1"
+__build_marker__ = "20261213-engine-video-resume-diagnostic-010"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4484,6 +4484,10 @@ class ChatWallEngineDiagnostics(object):
             resumed_distinct_frames = 0
             for pause_cycle in range(1, 4):
                 self._ensure_surface_test_active(generation, renderer_id)
+                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
+                time.sleep(0.35)
+                with frame_lock:
+                    paused_count = frame_count[0]
                 paused_stats = self._surface_future(
                     generation, renderer_id, "nativeVideoSourceStats",
                     (Integer(renderer_id), Long(source_id)),
@@ -4492,10 +4496,6 @@ class ChatWallEngineDiagnostics(object):
                 paused_distinct_frames = (
                     int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
                 )
-                self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
-                time.sleep(0.35)
-                with frame_lock:
-                    paused_count = frame_count[0]
                 resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
                 if not resumed:
                     raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
@@ -4510,11 +4510,6 @@ class ChatWallEngineDiagnostics(object):
                     frame_event.clear()
                 with frame_lock:
                     final_frames = frame_count[0]
-                if final_frames < paused_count + 5:
-                    raise RuntimeError(
-                        "VideoEngine resumed but no further RGBA frames were presented on cycle "
-                        + str(pause_cycle)
-                    )
                 resumed_stats = self._surface_future(
                     generation, renderer_id, "nativeVideoSourceStats",
                     (Integer(renderer_id), Long(source_id)),
@@ -4523,6 +4518,52 @@ class ChatWallEngineDiagnostics(object):
                 resumed_distinct_frames = (
                     int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
                 )
+                resume_player_is_playing = "unavailable"
+                resume_position_ms = "unavailable"
+                resume_duration_ms = "unavailable"
+                try:
+                    resumed_player = player_ref[0]
+                    if resumed_player is not None:
+                        resume_player_is_playing = str(bool(resumed_player.isPlaying()))
+                        resume_position_ms = str(int(resumed_player.getCurrentPosition()))
+                        resume_duration_ms = str(int(resumed_player.getDuration()))
+                except Exception as telemetry_error:
+                    self.log("Video bridge resume MediaPlayer telemetry unavailable: " + str(telemetry_error))
+                stats_available = resumed_stats is not None and len(resumed_stats) >= 10
+                paused_stats_available = paused_stats is not None and len(paused_stats) >= 10
+                if stats_available and paused_stats_available:
+                    resume_notifications_delta = int(resumed_stats[0]) - int(paused_stats[0])
+                    resume_updates_delta = int(resumed_stats[1]) - int(paused_stats[1])
+                    resume_update_failures_delta = int(resumed_stats[2]) - int(paused_stats[2])
+                    resume_coalesced_delta = int(resumed_stats[3]) - int(paused_stats[3])
+                    resume_distinct_timestamps_delta = int(resumed_stats[4]) - int(paused_stats[4])
+                else:
+                    resume_notifications_delta = resume_updates_delta = -1
+                    resume_update_failures_delta = resume_coalesced_delta = -1
+                    resume_distinct_timestamps_delta = -1
+                self.log(
+                    "Video bridge pause/resume telemetry: cycle=" + str(pause_cycle)
+                    + "; frames=" + str(paused_count) + "->" + str(final_frames)
+                    + "; resume_player_is_playing=" + resume_player_is_playing
+                    + "; resume_position_ms=" + resume_position_ms
+                    + "; resume_duration_ms=" + resume_duration_ms
+                    + "; resume_notifications_delta=" + str(resume_notifications_delta)
+                    + "; resume_updates_delta=" + str(resume_updates_delta)
+                    + "; resume_update_failures_delta=" + str(resume_update_failures_delta)
+                    + "; resume_coalesced_delta=" + str(resume_coalesced_delta)
+                    + "; resume_distinct_timestamps_delta=" + str(resume_distinct_timestamps_delta)
+                )
+                if final_frames < paused_count + 5:
+                    raise RuntimeError(
+                        "VideoEngine resumed but no further RGBA frames were presented on cycle "
+                        + str(pause_cycle)
+                        + "; isPlaying=" + resume_player_is_playing
+                        + "; position_ms=" + resume_position_ms
+                        + "; notifications_delta=" + str(resume_notifications_delta)
+                        + "; updates_delta=" + str(resume_updates_delta)
+                        + "; update_failures_delta=" + str(resume_update_failures_delta)
+                        + "; distinct_timestamps_delta=" + str(resume_distinct_timestamps_delta)
+                    )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(
                         "VideoEngine resumed presentations but distinct decoded timestamps did not advance: "

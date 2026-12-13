@@ -24,8 +24,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.46.1-egl-detach-idempotency-build1"',
-        '__build_marker__ = "20261213-engine-egl-detach-idempotency-009"',
+        '__version__ = "0.46.2-video-resume-diagnostic-build1"',
+        '__build_marker__ = "20261213-engine-video-resume-diagnostic-010"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 2',
         '"renderer.consumer_leases": True',
