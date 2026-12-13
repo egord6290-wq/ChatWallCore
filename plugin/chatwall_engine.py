@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.44.12-video-frame-serialization-build1"
-__build_marker__ = "20261213-engine-video-frame-serialization-003"
+__version__ = "0.44.13-video-timestamp-verification-build1"
+__build_marker__ = "20261213-engine-video-timestamp-verification-004"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -3632,24 +3632,52 @@ class ChatWallEngineDiagnostics(object):
                 frame_event.clear()
             with frame_lock:
                 first_pass_frames = frame_count[0]
+            stats = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            if stats is None or len(stats) < 10:
+                raise RuntimeError("Video bridge timestamp statistics are unavailable")
+            stats_text = (
+                "notifications=" + str(stats[0]) + ", updates=" + str(stats[1])
+                + ", update_failures=" + str(stats[2]) + ", coalesced=" + str(stats[3])
+                + ", distinct_timestamps=" + str(stats[4])
+                + ", duplicate_timestamps=" + str(stats[5])
+                + ", non_monotonic_timestamps=" + str(stats[6])
+                + ", timestamp_api=" + ("available" if stats[9] else "unavailable")
+            )
+            self.log("Video bridge frame pipeline stats: " + stats_text)
             if first_pass_frames < 12:
-                stats = self._surface_future(
-                    generation, renderer_id, "nativeVideoSourceStats",
-                    (Integer(renderer_id), Long(source_id)),
-                    (INT_CLASS, LONG_CLASS),
-                )
-                stats_text = "unavailable" if stats is None else (
-                    "notifications=" + str(stats[0]) + ", updates=" + str(stats[1])
-                    + ", update_failures=" + str(stats[2]) + ", coalesced=" + str(stats[3])
-                )
-                self.log("Video bridge frame pipeline stats: " + stats_text)
                 raise RuntimeError(
-                    "Insufficient decoded/presented frames: " + str(first_pass_frames)
-                    + "; " + stats_text
+                    "Insufficient presented frames: " + str(first_pass_frames) + "; " + stats_text
                 )
-            self.log("Video bridge playback: " + str(first_pass_frames) + " RGBA frames presented.")
+            if not stats[9] or stats[4] < 12:
+                raise RuntimeError(
+                    "Insufficient distinct decoded frame timestamps: " + str(stats[4])
+                    + " (minimum 12); " + stats_text
+                )
+            first_timestamp = int(stats[7])
+            last_timestamp = int(stats[8])
+            timestamp_span = max(0, last_timestamp - first_timestamp)
+            measured_fps = (
+                float(max(0, int(stats[4]) - 1)) * 1000000000.0 / float(timestamp_span)
+                if timestamp_span > 0 else 0.0
+            )
+            self.log(
+                "Video bridge visual motion metrics: presented=" + str(first_pass_frames)
+                + "; distinct_source_frames=" + str(stats[4])
+                + "; measured_source_fps=" + ("%.2f" % measured_fps)
+                + "; duplicate_timestamps=" + str(stats[5])
+            )
 
             self._ensure_surface_test_active(generation, renderer_id)
+            paused_stats = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            paused_distinct_frames = int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
             self._call("videoPause", (Integer(video_id),), (INT_CLASS,))
             time.sleep(0.35)
             with frame_lock:
@@ -3670,9 +3698,24 @@ class ChatWallEngineDiagnostics(object):
                 final_frames = frame_count[0]
             if final_frames < paused_count + 5:
                 raise RuntimeError("VideoEngine resumed but no further RGBA frames were presented")
+            resumed_stats = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            resumed_distinct_frames = (
+                int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
+            )
+            if resumed_distinct_frames < paused_distinct_frames + 5:
+                raise RuntimeError(
+                    "VideoEngine resumed presentations but distinct decoded timestamps did not advance: "
+                    + str(paused_distinct_frames) + "->" + str(resumed_distinct_frames)
+                )
             self.log(
                 "Video bridge pause/resume: PASS; frames before pause=" + str(paused_count)
                 + "; frames after resume=" + str(final_frames)
+                + "; distinct_source_frames=" + str(paused_distinct_frames)
+                + "->" + str(resumed_distinct_frames)
             )
 
             stop_frames[0] = True
@@ -3702,7 +3745,8 @@ class ChatWallEngineDiagnostics(object):
                 "Успех: Engine Video Texture Bridge — MediaPlayer, OES→RGBA, "
                 "scene draw, pause/resume and source cleanup."
             )
-            self.log("VIDEO_TEXTURE_BRIDGE PASS: decoded_frames=" + str(final_frames)
+            self.log("VIDEO_TEXTURE_BRIDGE PASS: presented_frames=" + str(final_frames)
+                     + "; distinct_source_frames=" + str(resumed_distinct_frames)
                      + "; pause_resume=PASS; source_cleanup=PASS.")
             self.log(self._status)
         finally:
