@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.2-video-resume-diagnostic-build1"
-__build_marker__ = "20261213-engine-video-resume-diagnostic-010"
+__version__ = "0.46.3-video-frame-callback-telemetry-build1"
+__build_marker__ = "20261214-engine-video-frame-callback-telemetry-011"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4355,6 +4355,7 @@ class ChatWallEngineDiagnostics(object):
             last_distinct_count = -1
             last_position_advance = playback_started
             last_position_ms = None
+            last_listener_stats = None
             while time.monotonic() < playback_deadline:
                 now = time.monotonic()
                 player = player_ref[0]
@@ -4381,6 +4382,25 @@ class ChatWallEngineDiagnostics(object):
                         )
                         if source_stats is None or len(source_stats) < 10:
                             raise RuntimeError("Video source statistics unavailable during continuous playback")
+                        listener_stats = self._call(
+                            "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                        )
+                        if listener_stats is not None and len(listener_stats) >= 12:
+                            last_listener_stats = listener_stats
+                            self.log(
+                                "Video bridge SurfaceTexture callback telemetry: callbacks="
+                                + str(listener_stats[0]) + "; accepted=" + str(listener_stats[1])
+                                + "; dropped_no_player=" + str(listener_stats[2])
+                                + "; dropped_inactive=" + str(listener_stats[3])
+                                + "; dropped_stale_generation=" + str(listener_stats[4])
+                                + "; dropped_stale_source=" + str(listener_stats[5])
+                                + "; dropped_no_handler=" + str(listener_stats[6])
+                                + "; dispatch_attempts=" + str(listener_stats[7])
+                                + "; dispatch_failures=" + str(listener_stats[8])
+                                + "; listener_generation=" + str(listener_stats[9])
+                                + "; state=" + str(listener_stats[10])
+                                + "; active=" + str(listener_stats[11])
+                            )
                         distinct_count = int(source_stats[4])
                         distinct_frame_samples.append((elapsed, distinct_count))
                         if distinct_count > last_distinct_count:
@@ -4391,6 +4411,7 @@ class ChatWallEngineDiagnostics(object):
                                 "Decoded source frames stalled for more than 3 seconds during playback; "
                                 + "MediaPlayer position=" + str(position_ms)
                                 + "ms; distinct_frames=" + str(distinct_count)
+                                + "; SurfaceTexture_callback_stats=" + repr(last_listener_stats)
                             )
                         self.log("MediaPlayer playback telemetry: elapsed=" + str(elapsed)
                                  + "s isPlaying=" + str(playing) + " position=" + str(position_ms)
@@ -4496,6 +4517,9 @@ class ChatWallEngineDiagnostics(object):
                 paused_distinct_frames = (
                     int(paused_stats[4]) if paused_stats is not None and len(paused_stats) >= 10 else 0
                 )
+                paused_listener_stats = self._call(
+                    "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                )
                 resumed = bool(self._call("videoResume", (Integer(video_id),), (INT_CLASS,)))
                 if not resumed:
                     raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
@@ -4517,6 +4541,25 @@ class ChatWallEngineDiagnostics(object):
                 )
                 resumed_distinct_frames = (
                     int(resumed_stats[4]) if resumed_stats is not None and len(resumed_stats) >= 10 else 0
+                )
+                resumed_listener_stats = self._call(
+                    "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                )
+                resume_listener_callbacks_delta = (
+                    int(resumed_listener_stats[0]) - int(paused_listener_stats[0])
+                    if resumed_listener_stats is not None and paused_listener_stats is not None else -1
+                )
+                resume_listener_accepted_delta = (
+                    int(resumed_listener_stats[1]) - int(paused_listener_stats[1])
+                    if resumed_listener_stats is not None and paused_listener_stats is not None else -1
+                )
+                resume_listener_inactive_delta = (
+                    int(resumed_listener_stats[3]) - int(paused_listener_stats[3])
+                    if resumed_listener_stats is not None and paused_listener_stats is not None else -1
+                )
+                resume_listener_dispatch_failures_delta = (
+                    int(resumed_listener_stats[8]) - int(paused_listener_stats[8])
+                    if resumed_listener_stats is not None and paused_listener_stats is not None else -1
                 )
                 resume_player_is_playing = "unavailable"
                 resume_position_ms = "unavailable"
@@ -4552,6 +4595,11 @@ class ChatWallEngineDiagnostics(object):
                     + "; resume_update_failures_delta=" + str(resume_update_failures_delta)
                     + "; resume_coalesced_delta=" + str(resume_coalesced_delta)
                     + "; resume_distinct_timestamps_delta=" + str(resume_distinct_timestamps_delta)
+                    + "; listener_callbacks_delta=" + str(resume_listener_callbacks_delta)
+                    + "; listener_accepted_delta=" + str(resume_listener_accepted_delta)
+                    + "; listener_dropped_inactive_delta=" + str(resume_listener_inactive_delta)
+                    + "; listener_dispatch_failures_delta=" + str(resume_listener_dispatch_failures_delta)
+                    + "; listener_snapshot=" + repr(resumed_listener_stats)
                 )
                 if final_frames < paused_count + 5:
                     raise RuntimeError(
@@ -4563,6 +4611,9 @@ class ChatWallEngineDiagnostics(object):
                         + "; updates_delta=" + str(resume_updates_delta)
                         + "; update_failures_delta=" + str(resume_update_failures_delta)
                         + "; distinct_timestamps_delta=" + str(resume_distinct_timestamps_delta)
+                        + "; listener_callbacks_delta=" + str(resume_listener_callbacks_delta)
+                        + "; listener_accepted_delta=" + str(resume_listener_accepted_delta)
+                        + "; listener_snapshot=" + repr(resumed_listener_stats)
                     )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(
