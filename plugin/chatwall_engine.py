@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.3-video-frame-callback-telemetry-build1"
-__build_marker__ = "20261214-engine-video-frame-callback-telemetry-011"
+__version__ = "0.46.4-video-resume-rebind-diagnostic-build1"
+__build_marker__ = "20261214-engine-video-resume-rebind-diagnostic-012"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4646,6 +4646,12 @@ class ChatWallEngineDiagnostics(object):
                     + "; listener_dropped_inactive_delta=" + str(resume_listener_inactive_delta)
                     + "; listener_dispatch_failures_delta=" + str(resume_listener_dispatch_failures_delta)
                     + "; listener_snapshot=" + repr(resumed_listener_stats)
+                    + "; listener_identities_before_resume=" + repr(
+                        tuple(int(paused_listener_stats[i]) for i in range(12, 17))
+                        if paused_listener_stats is not None and len(paused_listener_stats) >= 17 else None)
+                    + "; listener_identities_after_resume=" + repr(
+                        tuple(int(resumed_listener_stats[i]) for i in range(12, 17))
+                        if resumed_listener_stats is not None and len(resumed_listener_stats) >= 17 else None)
                 )
                 if final_frames < paused_count + 5:
                     rebind_before_listener = resumed_listener_stats
@@ -4657,7 +4663,8 @@ class ChatWallEngineDiagnostics(object):
                     self.log(
                         "Video bridge listener rebind experiment: cycle=" + str(pause_cycle)
                         + "; attempted=True; same_listener_and_handler=True; reinstall_ok=" + str(rebind_ok)
-                        + "; identities_before=" + repr(rebind_before_listener[12:17]
+                        + "; identities_before=" + repr(
+                            tuple(int(rebind_before_listener[i]) for i in range(12, 17))
                             if rebind_before_listener is not None and len(rebind_before_listener) >= 17 else None)
                     )
                     rebind_deadline = time.monotonic() + 3.0
@@ -4727,7 +4734,8 @@ class ChatWallEngineDiagnostics(object):
                         + "; callback_delta=" + str(rebind_callbacks_delta)
                         + "; update_delta=" + str(rebind_updates_delta)
                         + "; presented_delta=" + str(rebind_after_frames - rebind_before_frames)
-                        + "; identities_after=" + repr(rebind_after_listener[12:17]
+                        + "; identities_after=" + repr(
+                            tuple(int(rebind_after_listener[i]) for i in range(12, 17))
                             if rebind_after_listener is not None and len(rebind_after_listener) >= 17 else None)
                         + "; reinstall_attempts=" + str(rebind_after_listener[19]
                             if rebind_after_listener is not None and len(rebind_after_listener) >= 21 else "unavailable")
