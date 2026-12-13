@@ -23,6 +23,19 @@ MAX_DECODE_DIMENSION = 4096
 SOURCE_PICKER_REQUEST = 0xC7A1
 
 
+def _coerce_java_int(value, name):
+    """Normalize Python integers and Java boxed integral values at the Consumer boundary."""
+    if isinstance(value, bool):
+        raise TypeError(name + " must be an integer")
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        try:
+            return int(str(value).strip())
+        except (TypeError, ValueError, OverflowError):
+            raise TypeError(name + " must be an integer")
+
+
 def is_duplicate_picker_result(signature, now, previous_signature, previous_time, window_seconds=2.0):
     """Return True only for the same SAF result repeated inside the short callback window."""
     if signature != previous_signature or previous_time is None:
@@ -71,8 +84,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.6.16-typed-runtime-scene-build1"
-__build_marker__ = "20261213-consumer-typed-runtime-scene-010"
+__version__ = "0.6.17-java-long-bridge-build1"
+__build_marker__ = "20261213-consumer-java-long-bridge-011"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -494,7 +507,7 @@ class EngineAssetCacheClient(object):
             lease = int(self._invoke(
                 "activate",
                 self._String(binding["chat_key"]),
-                self._Long(binding["generation"]),
+                int(binding["generation"]),
             ))
             if lease <= 0:
                 raise RuntimeError("Engine Asset Cache failed to acquire active lease")
@@ -515,7 +528,7 @@ class EngineAssetCacheClient(object):
                 "preload",
                 self._String(binding["chat_key"]),
                 self._String(binding["cache_key"]),
-                self._Long(binding["generation"]),
+                int(binding["generation"]),
                 self._Integer(priority),
                 decoder,
             ))
@@ -569,8 +582,8 @@ class EngineAssetCacheClient(object):
         released = bool(self._invoke(
             "deactivate",
             self._String(binding["chat_key"]),
-            self._Long(binding["generation"]),
-            self._Long(lease),
+            int(binding["generation"]),
+            int(lease),
         ))
         binding["lease"] = None
         if not released:
@@ -1708,11 +1721,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 pass
             return
         previous_assignment = None
+        assignment_dialog_id = None
+        if assignment_target is not None and assignment_target != "global":
+            assignment_dialog_id = _coerce_java_int(assignment_target, "assignment_target")
         try:
             if assignment_target == "global":
                 previous_assignment = self.assignment_store.load()["global"]
             elif assignment_target is not None:
-                previous_assignment = self.assignment_store.get_chat_override(int(assignment_target))
+                previous_assignment = self.assignment_store.get_chat_override(assignment_dialog_id)
             else:
                 raise RuntimeError("Media picker requires an explicit global or chat target")
             self.source_catalog.add(record)
@@ -1722,9 +1738,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self.set_global_assignment(record["source_id"])
                 self.log("Imported image assigned globally: source=%s" % str(record["source_id"]))
             else:
-                self.set_chat_assignment(int(assignment_target), record["source_id"])
+                self.set_chat_assignment(assignment_dialog_id, record["source_id"])
                 self.log("Imported image assigned to chat: dialog=%d source=%s" % (
-                    int(assignment_target), str(record["source_id"])
+                    assignment_dialog_id, str(record["source_id"])
                 ))
             self._cleanup_unreferenced_media_sources()
             self.log("Media source imported and selected: id=%s name=%s mime=%s size=%d dimensions=%dx%d" % (
@@ -1738,9 +1754,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                     self.assignment_store.set_global(previous_assignment)
                 elif assignment_target is not None:
                     if previous_assignment is None:
-                        self.assignment_store.clear_chat(int(assignment_target))
+                        self.assignment_store.clear_chat(assignment_dialog_id)
                     else:
-                        self.assignment_store.set_chat(int(assignment_target), previous_assignment)
+                        self.assignment_store.set_chat(assignment_dialog_id, previous_assignment)
                 self.source_catalog.remove(record["source_id"])
             except Exception as rollback_error:
                 self.log_exception("media replacement rollback failed", rollback_error)
