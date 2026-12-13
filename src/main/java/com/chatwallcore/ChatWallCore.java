@@ -386,6 +386,23 @@ public final class ChatWallCore {
         return owned == null ? 0 : owned.size();
     }
 
+    /** Bounded diagnostic snapshot of Consumer lease ownership. */
+    public static synchronized String runtimeLeaseStats() {
+        StringBuilder result = new StringBuilder();
+        result.append("leases=").append(RUNTIME_LEASE_RENDERERS.size());
+        int rendererCount = 0;
+        for (Map.Entry<Integer, ArrayList<Integer>> entry : RUNTIME_LEASE_RENDERERS.entrySet()) {
+            String owner = RUNTIME_LEASE_OWNERS.get(entry.getKey());
+            int count = entry.getValue().size();
+            rendererCount += count;
+            result.append(" [owner=").append(owner == null ? "unknown" : owner)
+                    .append(",lease=").append(entry.getKey())
+                    .append(",renderers=").append(count).append(']');
+        }
+        result.append(" owned_renderers=").append(rendererCount);
+        return result.toString();
+    }
+
     /** Returns zero when the optional native library is unavailable. */
     public static synchronized int createNativeRenderer() {
         if (!initialized) initialize();
