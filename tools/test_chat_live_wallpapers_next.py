@@ -600,7 +600,8 @@ def test_surface_host_contract(source):
         raise AssertionError("typed Renderer facade is not connected")
     if "_native_types" in source:
         raise AssertionError("obsolete raw Reflection renderer type helper remains")
-        raise AssertionError("TextureView host must delegate rendering to Engine Runtime API")
+    if "self._native_types()" in source:
+        raise AssertionError("Surface attach worker still depends on removed Reflection types")
     if "onSurfaceTextureDestroyed" not in source or "return True" not in source:
         raise AssertionError("TextureView destruction callback must explicitly release TextureView ownership")
     visibility_method = next(
