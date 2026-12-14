@@ -102,6 +102,10 @@ def main() -> None:
     assert "renderer.stopVideoFramePump" in pause_method, "pause must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in error_method, "error must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
+    pump_method = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
+        "public synchronized void stopVideoFramePump", 1)[0]
+    assert "scheduleWithFixedDelay" in pump_method and "catch (Throwable failure)" in pump_method, (
+        "a transient SurfaceTexture update failure must not cancel the continuous pump")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
     assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
