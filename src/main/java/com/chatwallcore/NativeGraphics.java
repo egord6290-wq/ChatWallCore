@@ -510,7 +510,10 @@ public final class NativeGraphics {
                 } else if (timestamp == previous) {
                     duplicateFrameTimestamps.incrementAndGet();
                 } else {
+                    // MediaPlayer looping may reset source timestamps; a changed
+                    // timestamp is still a new frame and must reach the Consumer.
                     nonMonotonicFrameTimestamps.incrementAndGet();
+                    return true;
                 }
             } catch (Throwable ignored) {}
             return false;
