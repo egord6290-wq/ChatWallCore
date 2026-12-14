@@ -150,7 +150,7 @@ def _build_compact_diagnostic_log(lines, engine_version, build_marker, max_chars
     def render():
         omitted = max(0, len(raw) - len(selected))
         footer = "Строк в буфере: " + str(len(raw)) + "; включено: " + str(len(selected)) + "; пропущено/объединено: " + str(omitted)
-        return "\\n".join(header + selected + [footer])
+        return "\n".join(header + selected + [footer])
 
     while len(render()) > max_chars and len(selected) > 1:
         removable = next(
@@ -161,7 +161,7 @@ def _build_compact_diagnostic_log(lines, engine_version, build_marker, max_chars
         selected.pop(removable)
     result = render()
     if len(result) > max_chars:
-        result = result[:max_chars - 24] + "\\n…[отчёт ограничен]"
+        result = result[:max_chars - 24] + "\n…[отчёт ограничен]"
     return result
 
 
