@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.6-video-chat-loop-diagnostics-build1"
-__build_marker__ = "20261214-engine-video-chat-loop-diagnostics-024"
+__version__ = "0.47.7-video-chat-loop-diagnostics-build2"
+__build_marker__ = "20261214-engine-video-chat-loop-diagnostics-025"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -909,6 +909,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "release": core.getDeclaredMethod("videoRelease", Integer.TYPE),
                 "pause": core.getDeclaredMethod("videoPause", Integer.TYPE),
                 "resume": core.getDeclaredMethod("videoResume", Integer.TYPE),
+                "videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE),
                 "destroy": core.getDeclaredMethod("videoDestroy", Integer.TYPE),
             }
             for method in video_api.values():
@@ -930,6 +931,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 "graphics_last_error": core.getDeclaredMethod("nativeGraphicsLastError"),
                 "session_state": core.getDeclaredMethod("nativeGetSessionState", Integer.TYPE),
                 "gles_context_info": core.getDeclaredMethod("nativeGetGlesContextInfo", Integer.TYPE),
+                "video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE),
                 "scene_layer_add": core.getDeclaredMethod("nativeSceneLayerAdd", Integer.TYPE, Long.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Integer.TYPE),
                 "scene_layer_update": core.getDeclaredMethod("nativeSceneLayerUpdate", Integer.TYPE, Integer.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Double.TYPE, Integer.TYPE),
                 "scene_layer_set_order": core.getDeclaredMethod("nativeSceneLayerSetOrder", Integer.TYPE, Integer.TYPE, Integer.TYPE),
