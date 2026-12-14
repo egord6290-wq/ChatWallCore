@@ -1,4 +1,5 @@
 name: Build ChatWallCore DEX
+# Keep the artifact label synchronized with ChatWallCore.VERSION.
 on:
   push:
     branches: [ main ]
