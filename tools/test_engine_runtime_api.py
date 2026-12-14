@@ -89,6 +89,9 @@ def main():
         'verifyRuntimeReflectionContract()', 'nativeSceneLayerAdd',
         'acquireRuntimeLease("chat_live_wallpapers_next")',
         'releaseRuntimeLease(first)',
+        "VideoEngine videoEngine = new VideoEngine()",
+        "videoStats.length == 29",
+        "videoStats[26] == -1L && videoStats[27] == -1L && videoStats[28] == -1L",
         'verifyAlreadyDetachedRendererIsIdempotent()',
         'repeated detach must remain successful',
         'Runtime lease smoke passed')
