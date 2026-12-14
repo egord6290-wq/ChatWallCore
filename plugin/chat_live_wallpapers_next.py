@@ -844,10 +844,12 @@ class EngineRuntime(object):
 
     @property
     def video_diagnostics_available(self):
-        return bool(self.capabilities.get("video.texture_bridge.diagnostics")) and all(
+        return (bool(self.capabilities.get("video.texture_bridge.diagnostics"))
+                and bool(self.capabilities.get("video.texture_bridge.playback_position_diagnostics"))
+                and all(
             callable(getattr(self.api, name, None))
             for name in ("video_source_stats", "video_frame_listener_stats")
-        )
+        ))
 
     def close(self):
         if self.api is None:
