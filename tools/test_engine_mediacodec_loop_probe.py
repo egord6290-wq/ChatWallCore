@@ -62,7 +62,7 @@ def main() -> None:
         "diagnostic-only", "MediaExtractor", "MediaCodec",
         "without queueing EOS", "MediaCodec.flush()",
         "monotonic presentation timeline", "Audio is not decoded",
-        "real-device validation"
+        "Real-device validation"
     )
 
     print("Engine MediaCodec loop probe static guards: PASS")
