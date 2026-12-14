@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.47.2-continuous-video-frame-pump-build1"',
-        '__build_marker__ = "20261214-engine-continuous-video-frame-pump-020"',
+        '__version__ = "0.47.3-video-frame-conversion-dedupe-build1"',
+        '__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.3-video-continuous-frame-pump-build1"',
+        'VERSION = "0.30.4-video-frame-conversion-dedupe-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -68,8 +68,8 @@ def main() -> None:
     require(graphics,
         "class VideoSourceState", "createVideoSource", "updateVideoSource",
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
-        "nativeUpdateVideoSource", "nativeDeleteVideoSource",
-        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet",
+        "nativeUpdateVideoSource", "nativeUpdateVideoSourceIfChanged", "nativeDeleteVideoSource",
+        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet", "frameConversions", "nativeUpdateVideoSourceIfChanged",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
@@ -124,13 +124,13 @@ def main() -> None:
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete")
     require(native_core,
-        'constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";',
+        'constexpr char kVersion[] = "0.37.1-video-frame-conversion-dedupe-build1";',
         "kMaxSessionVideoSources = 2", "videoSources",
         "wlc_graphics_video_source_create", "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete", "copyExternalTextureToRenderTarget")
     require(jni,
-        "nativeCreateVideoSource", "nativeUpdateVideoSource", "nativeDeleteVideoSource",
-        "updateTexImage", "getTransformMatrix", "updateSurfaceTextureFrame")
+        "nativeCreateVideoSource", "nativeUpdateVideoSource", "nativeUpdateVideoSourceIfChanged", "nativeDeleteVideoSource",
+        "updateTexImage", "getTimestamp", "getTransformMatrix", "updateSurfaceTextureFrameIfChanged")
     require(adapter,
         "GL_TEXTURE_EXTERNAL_OES", "GL_OES_EGL_image_external",
         "GL_OES_EGL_image_external_essl3", "baseExternalAvailable", "useEs3Shader", "samplerExternalOES",
@@ -157,10 +157,10 @@ def main() -> None:
         "video updates must not draw a fullscreen overlay outside the scene")
 
     require(engine_workflow,
-        "0.37.0-scene-command-buffer-build1",
-        "0.47.2-continuous-video-frame-pump-build1",
+        "0.37.1-video-frame-conversion-dedupe-build1",
+        "0.47.3-video-frame-conversion-dedupe-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
-        "engine/video-continuous-frame-pump-v1",
+        "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
@@ -173,13 +173,32 @@ def main() -> None:
         "source-backed playback path does not draw directly to the Surface", "Continuous Engine frame pump", "16 ms", "does not depend on SurfaceTexture callback delivery")
 
     require(native_workflow,
-        "ChatWallNative-0.37.0-scene-command-buffer-build1",
+        "ChatWallNative-0.37.1-video-frame-conversion-dedupe-build1",
         "Java_com_chatwallcore_NativeGraphics_nativeCreateVideoSource",
-        "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource",
+        "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource", "Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSourceIfChanged",
         "Java_com_chatwallcore_NativeGraphics_nativeDeleteVideoSource",
         "wlc_graphics_video_source_create",
         "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete")
+
+
+    timestamp_state = read("native/src/main/cpp/wlc_video_frame_timestamp.h")
+    timestamp_smoke = read("native/src/test/video_frame_timestamp_dedupe_smoke.cpp")
+    require(timestamp_state, "should_convert", "record_converted",
+            "timestamp_ns <= 0", "timestamp_ns != last_timestamp_ns")
+    require(timestamp_smoke, "state.should_convert(100)", "state.should_convert(101)",
+            "state.should_convert(1)", "state.should_convert(0)")
+    dedupe_callback = jni.split("bool updateSurfaceTextureFrameIfChanged", 1)[1].split(
+        "bool copyJavaString", 1)[0]
+    assert dedupe_callback.index('"updateTexImage"') < dedupe_callback.index('"getTimestamp"') < dedupe_callback.index(
+        'timestamp == previousTimestampNs') < dedupe_callback.index('"getTransformMatrix"'), (
+        "timestamp equality must be checked after latching and before transform readback")
+    dedupe_native = native_core.split("wlc_graphics_internal_video_source_update_if_changed", 1)[1].split(
+        "wlc_graphics_video_source_delete", 1)[0]
+    assert dedupe_native.index("should_convert(frameTimestamp)") < dedupe_native.index(
+        "copyExternalTextureToRenderTarget"), "duplicate timestamps must skip the OES-to-RGBA blit"
+    assert "wlc_graphics_internal_video_source_update_if_changed" not in public_api, (
+        "timestamp-aware JNI bridge must not expand the public C API")
 
     print("Engine video texture bridge static guards: PASS")
 
