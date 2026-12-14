@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.46.9-video-surface-queue-poll-diagnostic-build1"',
-        '__build_marker__ = "20261214-engine-video-surface-queue-poll-diagnostic-017"',
+        '__version__ = "0.47.0-video-single-poll-wakeup-diagnostic-build1"',
+        '__build_marker__ = "20261214-engine-video-single-poll-wakeup-diagnostic-018"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -51,9 +51,14 @@ def main() -> None:
         "MediaPlayer_decoder_metrics=", "Video bridge resume sample:", "resume_decoder_metrics_samples", "read_decoder_metrics_snapshot", "decoder_metrics=", "Video bridge listener rebind experiment:",
         "Video bridge rebind sample:", "Video bridge listener rebind result:",
         "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "run_dedicated_handler_experiment", "Video bridge dedicated HandlerThread experiment:", "Video bridge dedicated HandlerThread sample:", "Video bridge dedicated HandlerThread result:",
-        "nativeVideoSourceUpdate", "Video bridge SurfaceTexture polling sample:",
-        "Video bridge SurfaceTexture polling result:", "surface_texture_poll_experiment=",
-        "surface_texture_poll_timestamp_delta=", "consumer_dispatch_handler_identity=", "continuous-playback-stall", "pause-resume-stall-cycle-", "resume_samples", "rebind_samples", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
+        "nativeVideoSourceUpdate", "Video bridge SurfaceTexture single-poll trigger:",
+        "Video bridge SurfaceTexture passive sample:", "Video bridge SurfaceTexture single-poll result:",
+        "single_manual_update_ok=", "passive_listener_callbacks_delta=", "passive_presented_delta=", "consumer_dispatch_handler_identity=", "continuous-playback-stall", "pause-resume-stall-cycle-", "resume_samples", "rebind_samples", "VideoEngine resumed presentations but distinct decoded timestamps did not advance", "resume_player_is_playing=", "resume_position_ms=", "resume_notifications_delta=", "resume_updates_delta=", "resume_update_failures_delta=", "resume_distinct_timestamps_delta", "for pause_cycle in range(1, 4)", "Video bridge pause/resume cycle ")
+    single_poll_block = engine.split("# One-shot wake-up probe", 1)[1].split("rebind_callbacks_delta =", 1)[0]
+    assert single_poll_block.count('"nativeVideoSourceUpdate"') == 1, "single-poll probe must issue exactly one manual update"
+    passive_block = single_poll_block.split("# Passive observation window", 1)[1]
+    assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
+
     require(core,
         'VERSION = "0.30.2-video-resume-handlerthread-diagnostic-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
@@ -84,7 +89,7 @@ def main() -> None:
         "if resumed_distinct_frames", 1)[0]
     require(resume_failure_path, "videoDiagnosticReinstallFrameListener", "run_dedicated_handler_experiment",
             "Video bridge listener rebind experiment:", "Video bridge listener rebind result:",
-            "Video bridge SurfaceTexture polling sample:", "Video bridge SurfaceTexture polling result:")
+            "Video bridge SurfaceTexture passive sample:", "Video bridge SurfaceTexture single-poll result:")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
     assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
@@ -129,8 +134,8 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
-        "0.46.9-video-surface-queue-poll-diagnostic-build1",
-        "engine/video-surface-queue-poll-diagnostic-v1",
+        "0.47.0-video-single-poll-wakeup-diagnostic-build1",
+        "engine/video-single-poll-wakeup-diagnostic-v1",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
