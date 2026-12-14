@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.3-chat-loop-diagnostics-build1"
-__build_marker__ = "20261214-consumer-chat-loop-diagnostics-016"
+__version__ = "0.7.4-video-position-diagnostics-build1"
+__build_marker__ = "20261214-consumer-video-position-diagnostics-017"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1252,6 +1252,43 @@ class _ChatWallpaperLayoutCallback(dynamic_proxy(_ViewLayoutChangeListenerIface)
         self.host.fit()
 
 
+def _video_position_observation(diag, duration_ms, position_ms, playing, sample_ns):
+    duration_ms = int(duration_ms)
+    position_ms = int(position_ms)
+    playing = int(playing)
+    sample_ns = int(sample_ns)
+    previous_position_ms = int(diag.get("last_player_position_ms", -1))
+    previous_sample_ns = int(diag.get("last_player_position_sample_ns", 0))
+    sample_gap_ms = (
+        max(0, sample_ns - previous_sample_ns) / 1000000.0
+        if previous_sample_ns > 0 else -1.0
+    )
+    position_regressed = (
+        previous_position_ms >= 0 and position_ms >= 0
+        and position_ms + 500 < previous_position_ms
+    )
+    tolerance_ms = max(500, min(1500, duration_ms // 10)) if duration_ms > 0 else 0
+    loop_boundary_candidate = (
+        position_regressed and duration_ms > 0
+        and previous_position_ms >= duration_ms - tolerance_ms
+        and position_ms <= tolerance_ms
+    )
+    if position_ms >= 0:
+        diag["last_player_position_ms"] = position_ms
+        diag["last_player_position_sample_ns"] = sample_ns
+    remaining_ms = duration_ms - position_ms if duration_ms > 0 and position_ms >= 0 else -1
+    return {
+        "duration_ms": duration_ms,
+        "position_ms": position_ms,
+        "remaining_ms": remaining_ms,
+        "playing": playing,
+        "previous_position_ms": previous_position_ms,
+        "sample_gap_ms": sample_gap_ms,
+        "position_regressed": position_regressed,
+        "loop_boundary_candidate": loop_boundary_candidate,
+    }
+
+
 def _new_video_diagnostic_state():
     return {
         "callbacks": 0, "coalesced": 0, "last_callback_ns": 0,
@@ -1261,6 +1298,8 @@ def _new_video_diagnostic_state():
         "total_render_lock_wait_ns": 0, "max_render_lock_wait_ns": 0,
         "total_present_call_ns": 0, "max_present_call_ns": 0,
         "stats_pending": False, "stats_samples": 0, "timestamp_regressions": 0,
+        "catalog_duration_ms": -1, "last_player_position_ms": -1,
+        "last_player_position_sample_ns": 0, "player_position_regressions": 0,
     }
 
 
@@ -1619,6 +1658,7 @@ class ChatWallpaperSurfaceHost(object):
             self.video_token = token
             self._video_present_count = 0
             self._video_diag = _new_video_diagnostic_state()
+            self._video_diag["catalog_duration_ms"] = int(source.get("duration_ms", -1))
             visible = self._visible
         if not visible:
             session.pause()
@@ -1801,6 +1841,7 @@ class ChatWallpaperSurfaceHost(object):
                 )
                 return
             regressions = source_stats[6]
+            sample_time_ns = time.monotonic_ns()
             with self._lock:
                 diag = self._video_diag
                 previous_regressions = diag["timestamp_regressions"]
@@ -1810,6 +1851,38 @@ class ChatWallpaperSurfaceHost(object):
                 presentations = self._video_present_count
                 coalesced = diag["coalesced"]
                 callbacks = diag["callbacks"]
+                catalog_duration_ms = int(diag.get("catalog_duration_ms", -1))
+                position = _video_position_observation(
+                    diag, listener_stats[26], listener_stats[27], listener_stats[28], sample_time_ns
+                )
+                if position["position_regressed"]:
+                    diag["player_position_regressions"] += 1
+                position_regressions = diag["player_position_regressions"]
+            if position["loop_boundary_candidate"]:
+                self.plugin.log(
+                    "MP4 MediaPlayer loop boundary candidate: dialog=%d source=%s "
+                    "catalog_duration_ms=%d player_duration_ms=%d previous_position_ms=%d "
+                    "position_ms=%d remaining_before_ms=%d remaining_after_ms=%d "
+                    "sample_gap_ms=%.3f player_playing=%d timestamp_regressions=%d" % (
+                        self.dialog_id, token[2], catalog_duration_ms,
+                        position["duration_ms"], position["previous_position_ms"],
+                        position["position_ms"],
+                        max(-1, position["duration_ms"] - position["previous_position_ms"]),
+                        position["remaining_ms"], position["sample_gap_ms"],
+                        position["playing"], regressions,
+                    )
+                )
+            elif position["position_regressed"]:
+                self.plugin.log(
+                    "MP4 MediaPlayer position regression: dialog=%d source=%s "
+                    "catalog_duration_ms=%d player_duration_ms=%d previous_position_ms=%d "
+                    "position_ms=%d sample_gap_ms=%.3f player_playing=%d count=%d" % (
+                        self.dialog_id, token[2], catalog_duration_ms,
+                        position["duration_ms"], position["previous_position_ms"],
+                        position["position_ms"], position["sample_gap_ms"],
+                        position["playing"], position_regressions,
+                    )
+                )
             if regressions > previous_regressions:
                 self.plugin.log(
                     "MP4 Engine timestamp regression: dialog=%d source=%s count=%d "
@@ -1817,13 +1890,16 @@ class ChatWallpaperSurfaceHost(object):
                     "max_regression_gap_ms=%.3f engine_notifications=%d engine_updates=%d "
                     "engine_conversions=%d consumer_callbacks=%d consumer_coalesced=%d "
                     "consumer_presentations=%d callback_seq=%d listener_callbacks=%d "
-                    "listener_dispatch_failures=%d" % (
+                    "listener_dispatch_failures=%d player_duration_ms=%d position_ms=%d "
+                    "remaining_ms=%d catalog_duration_ms=%d" % (
                         self.dialog_id, token[2], regressions,
                         source_stats[15] / 1000000.0, source_stats[16] / 1000000.0,
                         source_stats[12] / 1000000.0, source_stats[13] / 1000000.0,
                         source_stats[0], source_stats[1], source_stats[10],
                         callbacks, coalesced, presentations, callback_seq,
                         listener_stats[0], listener_stats[8],
+                        position["duration_ms"], position["position_ms"],
+                        position["remaining_ms"], catalog_duration_ms,
                     )
                 )
             elif sample_number == 1 or sample_number % 4 == 0:
@@ -1831,11 +1907,15 @@ class ChatWallpaperSurfaceHost(object):
                     "MP4 Engine pipeline sample: dialog=%d source=%s samples=%d "
                     "notifications=%d updates=%d update_failures=%d coalesced=%d "
                     "distinct_timestamps=%d duplicate_timestamps=%d timestamp_regressions=%d "
-                    "last_frame_interval_ms=%.3f listener_callbacks=%d listener_dispatch_failures=%d" % (
+                    "last_frame_interval_ms=%.3f listener_callbacks=%d listener_dispatch_failures=%d "
+                    "catalog_duration_ms=%d player_duration_ms=%d position_ms=%d remaining_ms=%d "
+                    "player_playing=%d position_regressions=%d" % (
                         self.dialog_id, token[2], sample_number,
                         source_stats[0], source_stats[1], source_stats[2], source_stats[3],
                         source_stats[4], source_stats[5], source_stats[6],
                         source_stats[11] / 1000000.0, listener_stats[0], listener_stats[8],
+                        catalog_duration_ms, position["duration_ms"], position["position_ms"],
+                        position["remaining_ms"], position["playing"], position_regressions,
                     )
                 )
         except Exception as error:
