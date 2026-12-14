@@ -83,7 +83,7 @@ def main() -> None:
         "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
         "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
         "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
-        "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
+        "renderer.deleteVideoSource(oldSource)", "MediaPlayer", "setLooping", "Boolean.TRUE")
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
     resume_failure_path = engine.split("if final_frames < paused_count + 5:", 1)[1].split(
         "if resumed_distinct_frames", 1)[0]
