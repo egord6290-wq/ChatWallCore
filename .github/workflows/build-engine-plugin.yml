@@ -178,6 +178,8 @@ jobs:
           grep -q 'stopVideoFramePump' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'scheduleWithFixedDelay' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'VIDEO_FRAME_PUMP_INTERVAL_MS' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'renderer.startVideoFramePump' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'renderer.stopVideoFramePump' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'Video bridge dedicated HandlerThread experiment:' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread result:' "$PLUGIN"
           grep -q 'Video bridge SurfaceTexture single-poll trigger:' "$PLUGIN"
