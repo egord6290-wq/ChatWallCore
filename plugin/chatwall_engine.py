@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.3-video-frame-conversion-dedupe-build1"
-__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"
+__version__ = "0.47.6-video-chat-loop-diagnostics-build1"
+__build_marker__ = "20261214-engine-video-chat-loop-diagnostics-024"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -234,7 +234,7 @@ class EngineRuntimeFacade(object):
     """Typed, lease-scoped API. Reflection objects remain private to ChatWallEngine."""
 
     API_VERSION = 1
-    API_REVISION = 2
+    API_REVISION = 3
     CAPABILITIES = {
         "api.typed_facade": True,
         "api.capability_flags": True,
@@ -249,6 +249,7 @@ class EngineRuntimeFacade(object):
         "shader.custom": True,
         "mask.channel_sampling": True,
         "video.texture_bridge": True,
+        "video.texture_bridge.diagnostics": True,
         "asset_cache.adaptive_cpu_budget": True,
     }
 
@@ -258,6 +259,8 @@ class EngineRuntimeFacade(object):
         self._lease_id = int(lease_id)
         self._renderers = set()
         self._video_engines = set()
+        self._video_engine_renderers = {}
+        self._video_sources = {}
         self._closed = False
 
     @property
@@ -627,6 +630,7 @@ class EngineRuntimeFacade(object):
         if video_id <= 0:
             raise RuntimeError("Unable to create a VideoEngine for this renderer lease")
         self._video_engines.add(video_id)
+        self._video_engine_renderers[video_id] = self._renderer(renderer_id)
         return video_id
 
     def create_video_source(self, renderer_id, width, height):
@@ -642,9 +646,14 @@ class EngineRuntimeFacade(object):
                             Long(self._id(source_id, "source_id")))
 
     def delete_video_source(self, renderer_id, source_id):
-        return self._method("_chatwall_video_class", "deleteSource",
-                            Integer(self._renderer(renderer_id)),
-                            Long(self._id(source_id, "source_id")))
+        renderer_id = self._renderer(renderer_id)
+        source_id = self._id(source_id, "source_id")
+        result = self._method("_chatwall_video_class", "deleteSource",
+                              Integer(renderer_id), Long(source_id))
+        for video_id, bound_source in list(self._video_sources.items()):
+            if bound_source == source_id and self._video_engine_renderers.get(video_id) == renderer_id:
+                self._video_sources.pop(video_id, None)
+        return result
 
     def create_video_session_from_source(self, video_engine_id, path, source_id,
                                          prepared=None, size_changed=None, error=None,
@@ -657,10 +666,13 @@ class EngineRuntimeFacade(object):
         video_engine_id = self._id(video_engine_id, "video_engine_id")
         if video_engine_id not in self._video_engines:
             raise ValueError("video_engine_id is not owned by this Consumer lease")
-        return self._method("_chatwall_video_class", "createSessionFromSource",
-                            Integer(video_engine_id), String(path),
-                            Long(self._id(source_id, "source_id")), prepared, size_changed,
-                            error, frame_available, Double(volume))
+        source_id = self._id(source_id, "source_id")
+        created = self._method("_chatwall_video_class", "createSessionFromSource",
+                               Integer(video_engine_id), String(path), Long(source_id),
+                               prepared, size_changed, error, frame_available, Double(volume))
+        if bool(created):
+            self._video_sources[video_engine_id] = source_id
+        return created
 
     def video_on_prepared(self, video_engine_id, width, height):
         video_engine_id = self._id(video_engine_id, "video_engine_id")
@@ -676,6 +688,26 @@ class EngineRuntimeFacade(object):
             raise ValueError("video_engine_id is not owned by this Consumer lease")
         return self._method("_chatwall_video_class", "markError", Integer(video_engine_id))
 
+    def video_source_stats(self, video_engine_id):
+        """Read-only video pipeline counters; Future.get() belongs on a worker thread."""
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        source_id = self._video_sources.get(video_engine_id)
+        renderer_id = self._video_engine_renderers.get(video_engine_id)
+        if source_id is None or renderer_id is None:
+            raise RuntimeError("video source diagnostics are unavailable before session binding")
+        return self._method("_native_api", "nativeVideoSourceStats",
+                            Integer(self._renderer(renderer_id)), Long(source_id))
+
+    def video_frame_listener_stats(self, video_engine_id):
+        """Read-only MediaPlayer/SurfaceTexture callback counters for this leased session."""
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "videoFrameListenerStats",
+                            Integer(video_engine_id))
+
     def bitmap_upload_stats(self):
         return str(self._method("_native_api", "bitmap_upload_stats"))
 
@@ -690,6 +722,8 @@ class EngineRuntimeFacade(object):
         result = self._method("_chatwall_video_class", methods[action], Integer(video_engine_id))
         if action == "destroy":
             self._video_engines.discard(video_engine_id)
+            self._video_engine_renderers.pop(video_engine_id, None)
+            self._video_sources.pop(video_engine_id, None)
         return result
 
     def asset_assign(self, chat_id, cache_key):
@@ -764,6 +798,8 @@ class EngineRuntimeFacade(object):
         finally:
             self._renderers.clear()
             self._video_engines.clear()
+            self._video_engine_renderers.clear()
+            self._video_sources.clear()
             if self._engine._runtime_facades.get(self.consumer_id) is self:
                 self._engine._runtime_facades.pop(self.consumer_id, None)
 
@@ -1012,7 +1048,7 @@ class ChatWallEnginePlugin(BasePlugin):
             self.log("RUNTIME_LEASE_ACQUIRED: owner=" + owner + "; lease=" + str(lease_id)
                      + "; " + str(self._native_api["lease_stats"].invoke(None)))
         return {
-            "api_version": 1, "api_revision": 2,
+            "api_version": 1, "api_revision": 3,
             "version": self._native_core_version,
             "capabilities": facade.capabilities, "runtime": facade,
         }
