@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.4-video-position-diagnostics-build1"',
-    '__build_marker__ = "20261214-consumer-video-position-diagnostics-017"',
+    '__version__ = "0.7.5-video-loop-correlation-build1"',
+    '__build_marker__ = "20261215-consumer-video-loop-correlation-018"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
