@@ -9,6 +9,7 @@ on:
       - 'src/test/java/**'
       - 'native/RUNTIME_API_CONTRACT_V1.md'
       - 'tools/test_engine_runtime_api.py'
+      - '.github/workflows/build-dex.yml'
       - 'tools/test_engine_scene_command_buffer.py'
       - 'tools/test_native_exports.py'
       - 'plugin/chatwall_engine.py'
