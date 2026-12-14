@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1, engine/video-resume-diagnostic-telemetry-v1, engine/video-frame-callback-telemetry-v1, engine/video-resume-rebind-diagnostic-v1, engine/video-decoder-metrics-diagnostic-v1, engine/video-resume-handlerthread-diagnostic-v1, engine/video-post-resume-decoder-telemetry-v1, engine/video-single-poll-wakeup-diagnostic-v1, engine/compact-diagnostic-logs-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1, engine/video-resume-diagnostic-telemetry-v1, engine/video-frame-callback-telemetry-v1, engine/video-resume-rebind-diagnostic-v1, engine/video-decoder-metrics-diagnostic-v1, engine/video-resume-handlerthread-diagnostic-v1, engine/video-post-resume-decoder-telemetry-v1, engine/video-single-poll-wakeup-diagnostic-v1, engine/compact-diagnostic-logs-v1, engine/video-continuous-frame-pump-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -120,12 +120,12 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-          grep -q '0.30.2-video-resume-handlerthread-diagnostic-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin'
-          grep -q '0.47.1-compact-diagnostic-logs-build1' "$PLUGIN"
-          grep -q '20261214-engine-compact-diagnostic-logs-019' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+          grep -q '0.30.3-video-continuous-frame-pump-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin'
+          grep -q '0.47.2-continuous-video-frame-pump-build1' "$PLUGIN"
+          grep -q '20261214-engine-continuous-video-frame-pump-020' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_compact_logs.py
@@ -133,10 +133,10 @@ jobs:
           python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
           grep -q 'Скопировать краткие диагностические логи' "$PLUGIN"
           grep -q '_build_compact_diagnostic_log' "$PLUGIN"
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
@@ -174,6 +174,10 @@ jobs:
           grep -q 'Video bridge listener rebind result:' "$PLUGIN"
           grep -q 'videoDiagnosticReinstallFrameListener' "$PLUGIN"
           grep -q 'videoDiagnosticReinstallFrameListenerOnDedicatedThread' "$PLUGIN"
+          grep -q 'startVideoFramePump' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'stopVideoFramePump' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'scheduleWithFixedDelay' src/main/java/com/chatwallcore/NativeGraphics.java
+          grep -q 'VIDEO_FRAME_PUMP_INTERVAL_MS' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'Video bridge dedicated HandlerThread experiment:' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread result:' "$PLUGIN"
           grep -q 'Video bridge SurfaceTexture single-poll trigger:' "$PLUGIN"
@@ -196,7 +200,7 @@ jobs:
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 2' "$PLUGIN"
           grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
-          grep -q '20261214-engine-compact-diagnostic-logs-019' "$PLUGIN"
+          grep -q '20261214-engine-continuous-video-frame-pump-020' "$PLUGIN"
           grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
           grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'SCENE_COMMAND_BUFFER PASS:' "$PLUGIN"
@@ -206,14 +210,14 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
-          test -s build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin.sha256
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
+          test -s build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin.sha256
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019
+          name: ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020
           path: |
-            build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
-            build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin.sha256
+            build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin
+            build/plugin/ChatWallEngine-0.47.2-continuous-video-frame-pump-build1-20261214-engine-continuous-video-frame-pump-020.plugin.sha256
           if-no-files-found: error
           retention-days: 30
