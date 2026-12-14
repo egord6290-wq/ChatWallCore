@@ -20,10 +20,10 @@ Feed decoded Android video frames into the existing ChatWallEngine compositor as
 
 1. The Engine render session allocates a GL_TEXTURE_EXTERNAL_OES texture while its EGL context is current.
 2. Engine creates the matching SurfaceTexture on the renderer's serialized render thread and binds a MediaPlayer Surface to it.
-3. MediaPlayer decodes into that Surface. Frame-available notifications are coalesced and submitted to the same renderer executor; decoder callbacks never issue GLES calls.
+3. MediaPlayer decodes into that Surface. Frame-available notifications remain low-latency hints, while a continuous Engine frame pump independently samples the SurfaceTexture on the same renderer executor; playback therefore does not depend on Android delivering every callback. Decoder callbacks never issue GLES calls.
 4. A single render-thread transaction makes the owning EGL context current, calls SurfaceTexture.updateTexImage(), reads its 4x4 transform matrix, and blits the external image into an Engine-owned RGBA8 texture.
 5. The RGBA8 texture is registered as a normal Engine render-target texture and returned to the Consumer as an ordinary output texture handle. It can be passed to the existing `native_api` texture-draw operations and composed with other Consumer-submitted scene layers.
-6. The Engine coalesces decoder notifications, updates the RGBA target and posts the optional frame `Runnable` to the main looper. The Consumer responds by submitting its complete scene through Runtime API; Engine still owns all EGL/GLES execution.
+6. Each successful update that advances the SurfaceTexture timestamp updates the RGBA target and posts the optional frame `Runnable` to the main looper. The Consumer responds by submitting its complete scene through Runtime API; Engine still owns all EGL/GLES execution.
 
 
 ## Runtime API v1 additions
@@ -53,6 +53,12 @@ The Engine plugin exposes a separate **Engine Video Texture Bridge** diagnostic.
 
 The diagnostic requires a device-supported MP4 video codec. Its successful log result is `VIDEO_TEXTURE_BRIDGE PASS`; a real-device run is still required and is not inferred from CI or the static contract test. The diagnostic's direct texture draw is test-only; production Consumer integration must submit the output handle as one layer of its complete scene through Runtime API.
 
+## Continuous Engine frame pump
+
+The primary source-backed playback path no longer relies exclusively on `SurfaceTexture.OnFrameAvailableListener`. While MediaPlayer is playing, `NativeGraphics.Renderer` runs a single fixed-delay sampling task every 16 ms on its existing serialized render executor. The task calls the existing native SurfaceTexture update/conversion path, records the latched timestamp, and posts the Consumer frame callback only when a new timestamp is observed. Android frame callbacks remain enabled as low-latency hints and use the same renderer executor; duplicate timestamps do not trigger duplicate Consumer presentations.
+
+The pump starts after successful MediaPlayer start and is stopped on pause, error, release, source deletion, and renderer close. MediaPlayer remains configured with `setLooping(true)`, so the same decoder/session/source continues across clip boundaries; no player, SurfaceTexture, EGL session, or output texture is recreated at loop boundaries. This is continuous frame acquisition, not an automatic recovery/recreation mechanism.
+
 ## Playback-stall telemetry
 
 The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.
@@ -66,6 +72,8 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 ## Synchronization and backpressure
 
 - All EGL/GLES and SurfaceTexture.updateTexImage() operations are serialized on the owning NativeGraphics.Renderer executor.
+- A continuous Engine frame pump runs with a 16 ms fixed delay while the MediaPlayer is active. It samples the newest SurfaceTexture buffer and dispatches a Consumer frame notification only when the latched timestamp advances.
+- The pump is started after MediaPlayer starts and is cancelled on pause, error, session release, source deletion, and renderer shutdown. It does not create another decoder, SurfaceTexture, EGL session, or GPU texture.
 - Frame-available callbacks are notifications, not a frame queue. Multiple pending notifications may be coalesced; the newest decoded frame is sampled.
 - Diagnostic presentation uses one renderer-executor transaction for frame begin, output-texture draw, and frame end; decoder updates cannot be interleaved inside those boundaries.
 - Track frame notifications, successful SurfaceTexture updates, failed updates, and coalesced callbacks so a stalled pipeline reports its failing stage.
