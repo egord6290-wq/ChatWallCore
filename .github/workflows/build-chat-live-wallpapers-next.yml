@@ -1,5 +1,5 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261214-consumer-chat-loop-diagnostics-016
+# Artifact source marker: 20261214-consumer-video-position-diagnostics-017
 
 on:
   push:
@@ -40,15 +40,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016
+          name: ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin
-            build/plugin/ChatLiveWallpapersNext-0.7.3-chat-loop-diagnostics-build1-20261214-consumer-chat-loop-diagnostics-016.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin
+            build/plugin/ChatLiveWallpapersNext-0.7.4-video-position-diagnostics-build1-20261214-consumer-video-position-diagnostics-017.plugin.sha256
           if-no-files-found: error
           retention-days: 30
