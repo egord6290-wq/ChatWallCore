@@ -518,6 +518,7 @@ public final class NativeGraphics {
     }
 
     public static final class Renderer implements AutoCloseable {
+        private static final long VIDEO_FRAME_PUMP_INTERVAL_MS = 16L;
         private final ScheduledExecutorService executor;
         private long sessionId;
         private volatile boolean closed;
@@ -1190,7 +1191,7 @@ public final class NativeGraphics {
                             } catch (Throwable ignored) {}
                         }
                     }
-                }, 0L, 16L, TimeUnit.MILLISECONDS);
+                }, 0L, VIDEO_FRAME_PUMP_INTERVAL_MS, TimeUnit.MILLISECONDS);
                 return true;
             } catch (RuntimeException rejected) {
                 state.framePumpFuture = null;
