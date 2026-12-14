@@ -39,6 +39,7 @@ def main():
         'def video_source_stats(self, video_engine_id):', 'def video_frame_listener_stats(self, video_engine_id):',
         'video.texture_bridge.diagnostics', 'nativeVideoSourceStats', 'videoFrameListenerStats',
         '"video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE)',
+        'return self._method("_native_api", "video_source_stats",',
         '"videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE)',
         'self._video_engine_renderers', 'self._video_sources',
         'def close(self):', 'release_lease',
