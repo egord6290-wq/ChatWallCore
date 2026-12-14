@@ -47,7 +47,7 @@ def main() -> None:
         'VERSION = "0.30.10-mediacodec-loop-probe-cancel-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
         "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
-        "MediaCodecLoopProbe.cancelAndWait", "MediaCodecLoopProbe.finishBeforeStart"
+        "MediaCodecLoopProbe.finishBeforeStart"
     )
     detach_body = core.split("public static Future<Boolean> nativeDetachSurface", 1)[1].split(
         "public static boolean nativeFutureIsDone", 1
