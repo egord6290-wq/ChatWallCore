@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.47.3-video-frame-conversion-dedupe-build1"',
-        '__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"',
+        '__version__ = "0.47.5-video-loop-first-frame-bridge-build1"',
+        '__build_marker__ = "20261214-engine-video-loop-first-frame-bridge-023"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.4-video-frame-conversion-dedupe-build1"',
+        'VERSION = "0.30.6-video-loop-first-frame-bridge-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -73,9 +73,28 @@ def main() -> None:
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
+    require(graphics,
+        "loopCacheTextureId", "loopCacheReady", "loopCacheCaptures", "loopCacheRestores",
+        "loopCacheFailures", "mediaPlayerLoopBoundaries", "timestampLoopBoundaries",
+        "frameSequence", "captureLoopCacheIfNeeded", "notifyVideoLoopBoundary",
+        "copyVideoTextureToRenderTarget", "resetVideoLoopCache", "nativeExecuteEffects")
+    loop_copy = graphics.split("private boolean copyVideoTextureToRenderTarget", 1)[1].split(
+        "private void captureLoopCacheIfNeeded", 1)[0]
+    assert "nativeExecuteEffects" in loop_copy and "new int[] {0}" in loop_copy, (
+        "loop cache copy must use the existing offscreen normal Effects pass")
+    assert "frameBegin(" not in loop_copy and "frameEnd(" not in loop_copy, (
+        "loop cache copies must not swap or flash the display surface")
+
+    delete_video = graphics.split("public synchronized Future<Boolean> deleteVideoSource", 1)[1].split(
+        "public synchronized Future<Long> createTexture", 1)[0]
+    assert "nativeDeleteTexture(sessionId, state.loopCacheTextureId)" in delete_video, (
+        "the optional loop cache render target must be released with its video source")
+
     require(video,
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
         "setOnFrameAvailableListener", "surfaceTextureHandler = handler", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)", "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
+        "LOOP_MONITOR_INTERVAL_NS", "LOOP_POSITION_WRAP_TOLERANCE_MS",
+        "checkForLoopBoundary", "playbackDurationMs", "notifyVideoLoopBoundary",
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
         "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
@@ -99,12 +118,13 @@ def main() -> None:
     release_method = video.split("private void releaseObjects(boolean keepSource)", 1)[1].split(
         "public synchronized boolean isPrepared()", 1)[0]
     assert "renderer.startVideoFramePump" in start_method, "MediaPlayer start must activate the continuous frame pump"
+    assert "checkForLoopBoundary" in start_method, "the frame pump must monitor MediaPlayer loop boundaries"
     assert "renderer.stopVideoFramePump" in pause_method, "pause must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in error_method, "error must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
     timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
         "public static final class Renderer", 1)[0]
-    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    return true;" in timestamp_method, (
+    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    timestampLoopBoundaries.incrementAndGet();\n                    return true;" in timestamp_method, (
         "a loop-boundary timestamp reset must still notify the Consumer of a new frame")
     callback_method = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
         "public synchronized boolean startVideoFramePump", 1)[0]
@@ -112,7 +132,7 @@ def main() -> None:
         "SurfaceTexture callbacks must not queue duplicate GPU updates while the continuous pump is active")
     pump_method = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
         "public synchronized void stopVideoFramePump", 1)[0]
-    assert "scheduleWithFixedDelay" in pump_method and "catch (Throwable failure)" in pump_method, (
+    assert "loopBoundaryMonitor.run()" in pump_method and "scheduleWithFixedDelay" in pump_method and "catch (Throwable failure)" in pump_method, (
         "a transient SurfaceTexture update failure must not cancel the continuous pump")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
@@ -158,7 +178,7 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.1-video-frame-conversion-dedupe-build1",
-        "0.47.3-video-frame-conversion-dedupe-build1",
+        "0.47.5-video-loop-first-frame-bridge-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
         "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",
