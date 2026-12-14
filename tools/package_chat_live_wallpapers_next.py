@@ -24,6 +24,7 @@ REQUIRED = (
     "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def video_diagnostics_available(self):",
+    "video.texture_bridge.playback_position_diagnostics",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
     "def _video_position_observation(",
