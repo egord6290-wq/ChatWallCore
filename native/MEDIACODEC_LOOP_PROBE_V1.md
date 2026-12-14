@@ -23,6 +23,8 @@ The decoder therefore receives a continuing sequence of compressed access units,
 - MediaExtractor and MediaCodec are created, driven, stopped, and released by the probe.
 - The output Surface wraps the Engine's existing SurfaceTexture; it is released before the video source is deleted.
 - A dedicated HandlerThread receives frame-pump notifications for callback-gap measurement.
+- Teardown stops the frame pump, requests `quitSafely()`, and fully joins the callback thread before releasing its output Surface; a timed join is intentionally not accepted.
+- Engine diagnostic lines are appended and fsynced to the app-private `chatwall_engine_diagnostics.log` (bounded to 512 KiB) and restored into the log viewer after a process restart.
 - OES latching and RGBA conversion remain serialized on the existing renderer executor.
 - Probe cancellation is registered before renderer lookup. Surface detach marks the renderer as closing, cancels the probe, and waits for codec, callback-thread, and output-Surface cleanup before taking the renderer registry lock and detaching EGL.
 - Consumer does not see MediaExtractor, MediaCodec, Surface, or decoder buffers.
