@@ -1402,6 +1402,8 @@ class ChatWallEngineDiagnostics(object):
         self._dialog = None
         self._unloading = False
         self._log_lines = []
+        self._log_persist_lock = threading.RLock()
+        self._log_file_path = None
         self._log_view = None
         self._log_scroll = None
         self._logs_dialog = None
@@ -1417,6 +1419,7 @@ class ChatWallEngineDiagnostics(object):
         self._close_listener = None
         self._dismiss_listener = None
         self._layout_report_listener = None
+        self._restore_persisted_diagnostic_logs()
 
     def log(self, message):
         text = str(message)
@@ -1433,7 +1436,61 @@ class ChatWallEngineDiagnostics(object):
                 self._log_lines.append(text)
                 if len(self._log_lines) > 160:
                     self._log_lines = self._log_lines[-160:]
+            self._persist_diagnostic_log_line(text)
             self._refresh_log_view()
+        except Exception:
+            pass
+
+    def _diagnostic_log_path(self):
+        if self._log_file_path:
+            return self._log_file_path
+        try:
+            context = ApplicationLoader.applicationContext
+            if context is None:
+                return None
+            self._log_file_path = os.path.join(
+                str(context.getFilesDir().getAbsolutePath()),
+                "chatwall_engine_diagnostics.log",
+            )
+            return self._log_file_path
+        except Exception:
+            return None
+
+    def _persist_diagnostic_log_line(self, text):
+        """Persist each line before returning so logs survive an app-process crash."""
+        path = self._diagnostic_log_path()
+        if not path:
+            return
+        try:
+            with self._log_persist_lock:
+                with open(path, "a", encoding="utf-8") as stream:
+                    stream.write(str(text) + "\\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                if os.path.getsize(path) > 512 * 1024:
+                    with open(path, "rb") as stream:
+                        stream.seek(-384 * 1024, os.SEEK_END)
+                        tail = stream.read()
+                    with open(path, "wb") as stream:
+                        stream.write(tail)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+        except Exception:
+            # Logging must never interfere with renderer or decoder teardown.
+            pass
+
+    def _restore_persisted_diagnostic_logs(self):
+        path = self._diagnostic_log_path()
+        if not path:
+            return
+        try:
+            with self._log_persist_lock:
+                if not os.path.isfile(path):
+                    return
+                with open(path, "r", encoding="utf-8", errors="replace") as stream:
+                    lines = stream.readlines()[-160:]
+            with self._lock:
+                self._log_lines = [line.rstrip("\\r\\n") for line in lines]
         except Exception:
             pass
 
