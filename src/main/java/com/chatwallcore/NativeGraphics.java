@@ -5,7 +5,9 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Constructor;
 import java.io.InputStream;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
@@ -479,6 +481,9 @@ public final class NativeGraphics {
         final AtomicLong nonMonotonicFrameTimestamps = new AtomicLong();
         final AtomicLong firstFrameTimestampNs = new AtomicLong();
         final AtomicLong lastFrameTimestampNs = new AtomicLong();
+        volatile ScheduledFuture<?> framePumpFuture;
+        volatile Runnable framePumpListener;
+        volatile Object framePumpHandler;
         VideoSourceState(Object texture, long output) {
             surfaceTexture = texture;
             outputTextureId = output;
@@ -487,36 +492,39 @@ public final class NativeGraphics {
             catch (Throwable ignored) {}
             timestampMethod = getter;
         }
-        void recordFrameTimestamp() {
-            if (timestampMethod == null) return;
+        boolean recordFrameTimestamp() {
+            if (timestampMethod == null) return true;
             try {
                 Object value = timestampMethod.invoke(surfaceTexture);
-                if (!(value instanceof Long)) return;
+                if (!(value instanceof Long)) return false;
                 long timestamp = ((Long) value).longValue();
-                if (timestamp <= 0L) return;
+                if (timestamp <= 0L) return false;
                 long previous = lastFrameTimestampNs.getAndSet(timestamp);
                 if (previous == 0L) {
                     firstFrameTimestampNs.compareAndSet(0L, timestamp);
                     distinctFrameTimestamps.incrementAndGet();
+                    return true;
                 } else if (timestamp > previous) {
                     distinctFrameTimestamps.incrementAndGet();
+                    return true;
                 } else if (timestamp == previous) {
                     duplicateFrameTimestamps.incrementAndGet();
                 } else {
                     nonMonotonicFrameTimestamps.incrementAndGet();
                 }
             } catch (Throwable ignored) {}
+            return false;
         }
     }
 
     public static final class Renderer implements AutoCloseable {
-        private final ExecutorService executor;
+        private final ScheduledExecutorService executor;
         private long sessionId;
         private volatile boolean closed;
         private final Map<Long, VideoSourceState> videoSurfaceTextures = new HashMap<Long, VideoSourceState>();
 
         private Renderer() {
-            executor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+            executor = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
                 @Override
                 public Thread newThread(Runnable task) {
                     Thread thread = new Thread(task, "ChatWallNativeRender");
@@ -1128,11 +1136,11 @@ public final class NativeGraphics {
                             return;
                         }
                         state.frameUpdates.incrementAndGet();
-                        state.recordFrameTimestamp();
+                        boolean newFrame = state.recordFrameTimestamp();
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
-                        if (frameListener != null && frameHandler != null) {
+                        if (newFrame && frameListener != null && frameHandler != null) {
                             try {
                                 frameHandler.getClass().getMethod("post", Runnable.class)
                                         .invoke(frameHandler, frameListener);
@@ -1143,6 +1151,67 @@ public final class NativeGraphics {
                     }
                 }
             });
+        }
+
+        /**
+         * Starts the primary continuous frame pump. SurfaceTexture callbacks remain
+         * useful low-latency hints, but playback no longer depends on their delivery.
+         * All updateTexImage/GLES work stays serialized on this renderer executor.
+         */
+        public synchronized boolean startVideoFramePump(final long sourceId,
+                final Runnable frameListener, final Object frameHandler) {
+            if (sourceId == 0L || closed || sessionId == 0L) return false;
+            final VideoSourceState state;
+            synchronized (videoSurfaceTextures) {
+                state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+            }
+            if (state == null) return false;
+            state.framePumpListener = frameListener;
+            state.framePumpHandler = frameHandler;
+            ScheduledFuture<?> existing = state.framePumpFuture;
+            if (existing != null && !existing.isCancelled() && !existing.isDone()) return true;
+            try {
+                state.framePumpFuture = executor.scheduleWithFixedDelay(new Runnable() {
+                    @Override public void run() {
+                        if (closed || sessionId == 0L) return;
+                        if (!NativeGraphics.nativeUpdateVideoSource(
+                                sessionId, sourceId, state.surfaceTexture)) {
+                            state.frameUpdateFailures.incrementAndGet();
+                            return;
+                        }
+                        state.frameUpdates.incrementAndGet();
+                        if (!state.recordFrameTimestamp()) return;
+                        Runnable listener = state.framePumpListener;
+                        Object handler = state.framePumpHandler;
+                        if (listener != null && handler != null) {
+                            try {
+                                handler.getClass().getMethod("post", Runnable.class)
+                                        .invoke(handler, listener);
+                            } catch (Throwable ignored) {}
+                        }
+                    }
+                }, 0L, 16L, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (RuntimeException rejected) {
+                state.framePumpFuture = null;
+                state.framePumpListener = null;
+                state.framePumpHandler = null;
+                return false;
+            }
+        }
+
+        /** Stops periodic sampling before a video source or renderer is released. */
+        public synchronized void stopVideoFramePump(long sourceId) {
+            VideoSourceState state;
+            synchronized (videoSurfaceTextures) {
+                state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+            }
+            if (state == null) return;
+            ScheduledFuture<?> future = state.framePumpFuture;
+            state.framePumpFuture = null;
+            state.framePumpListener = null;
+            state.framePumpHandler = null;
+            if (future != null) future.cancel(false);
         }
 
         /** Deletes the private OES source and its Engine-owned RGBA conversion target. */
@@ -1156,6 +1225,11 @@ public final class NativeGraphics {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
                     if (state == null) return Boolean.FALSE;
+                    ScheduledFuture<?> pump = state.framePumpFuture;
+                    state.framePumpFuture = null;
+                    state.framePumpListener = null;
+                    state.framePumpHandler = null;
+                    if (pump != null) pump.cancel(false);
                     try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
                     catch (Throwable ignored) {}
                     if (!NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId)) return Boolean.FALSE;
@@ -1472,6 +1546,15 @@ public final class NativeGraphics {
         public synchronized void close() {
             if (closed) return;
             closed = true;
+            synchronized (videoSurfaceTextures) {
+                for (VideoSourceState state : videoSurfaceTextures.values()) {
+                    ScheduledFuture<?> pump = state.framePumpFuture;
+                    state.framePumpFuture = null;
+                    state.framePumpListener = null;
+                    state.framePumpHandler = null;
+                    if (pump != null) pump.cancel(false);
+                }
+            }
             executor.execute(new Runnable() {
                 @Override
                 public void run() {
