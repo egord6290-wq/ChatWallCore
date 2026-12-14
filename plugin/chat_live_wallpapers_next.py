@@ -1291,14 +1291,47 @@ def _video_position_observation(diag, duration_ms, position_ms, playing, sample_
     }
 
 
+
+def _video_engine_regression_observation(diag, source_stats, sample_ns):
+    """Return the latest Engine PTS discontinuity and whether it is newly observed."""
+    if source_stats is None or len(source_stats) < 18:
+        return None
+    count = int(source_stats[6])
+    regression_realtime_ns = int(source_stats[14])
+    if count <= 0 or regression_realtime_ns <= 0:
+        return None
+    last_logged_ns = int(diag.get("last_logged_engine_regression_realtime_ns", 0))
+    is_new = regression_realtime_ns > last_logged_ns
+    if is_new:
+        diag["last_logged_engine_regression_realtime_ns"] = regression_realtime_ns
+    last_frame_arrival_ns = int(source_stats[17])
+    sample_ns = int(sample_ns)
+    return {
+        "count": count,
+        "is_new": is_new,
+        "previous_pts_ms": int(source_stats[15]) / 1000000.0,
+        "next_pts_ms": int(source_stats[16]) / 1000000.0,
+        "frame_gap_ms": int(source_stats[12]) / 1000000.0,
+        "max_regression_gap_ms": int(source_stats[13]) / 1000000.0,
+        "regression_age_ms": max(0, sample_ns - regression_realtime_ns) / 1000000.0,
+        "last_frame_arrival_age_ms": (
+            max(0, sample_ns - last_frame_arrival_ns) / 1000000.0
+            if last_frame_arrival_ns > 0 else -1.0
+        ),
+    }
+
 def _new_video_diagnostic_state():
     return {
         "callbacks": 0, "coalesced": 0, "last_callback_ns": 0,
-        "max_callback_gap_ns": 0, "last_present_ns": 0, "max_present_gap_ns": 0,
-        "total_callback_to_present_ns": 0, "max_callback_to_present_ns": 0,
+        "last_callback_gap_ns": 0, "max_callback_gap_ns": 0,
+        "last_present_ns": 0, "last_present_gap_ns": 0, "max_present_gap_ns": 0,
+        "last_callback_to_present_ns": 0, "total_callback_to_present_ns": 0,
+        "max_callback_to_present_ns": 0, "last_worker_start_delay_ns": 0,
         "total_worker_start_delay_ns": 0, "max_worker_start_delay_ns": 0,
-        "total_render_lock_wait_ns": 0, "max_render_lock_wait_ns": 0,
+        "last_render_lock_wait_ns": 0, "total_render_lock_wait_ns": 0,
+        "max_render_lock_wait_ns": 0, "last_present_call_ns": 0,
         "total_present_call_ns": 0, "max_present_call_ns": 0,
+        "last_logged_engine_regression_realtime_ns": 0,
         "stats_pending": False, "stats_samples": 0, "timestamp_regressions": 0,
         "catalog_duration_ms": -1, "last_player_position_ms": -1,
         "last_player_position_sample_ns": 0, "player_position_regressions": 0,
@@ -1718,8 +1751,10 @@ class ChatWallpaperSurfaceHost(object):
             diag = self._video_diag
             diag["callbacks"] += 1
             if diag["last_callback_ns"]:
+                callback_gap_ns = max(0, callback_ns - diag["last_callback_ns"])
+                diag["last_callback_gap_ns"] = callback_gap_ns
                 diag["max_callback_gap_ns"] = max(
-                    diag["max_callback_gap_ns"], callback_ns - diag["last_callback_ns"]
+                    diag["max_callback_gap_ns"], callback_gap_ns
                 )
             diag["last_callback_ns"] = callback_ns
             if self._video_frame_pending:
@@ -1754,10 +1789,16 @@ class ChatWallpaperSurfaceHost(object):
                     render_lock_wait_ns = max(0, lock_acquired_ns - worker_start_ns)
                     present_call_ns = max(0, present_end_ns - present_start_ns)
                     if diag["last_present_ns"]:
+                        present_gap_ns = max(0, present_end_ns - diag["last_present_ns"])
+                        diag["last_present_gap_ns"] = present_gap_ns
                         diag["max_present_gap_ns"] = max(
-                            diag["max_present_gap_ns"], present_end_ns - diag["last_present_ns"]
+                            diag["max_present_gap_ns"], present_gap_ns
                         )
                     diag["last_present_ns"] = present_end_ns
+                    diag["last_callback_to_present_ns"] = callback_to_present_ns
+                    diag["last_worker_start_delay_ns"] = worker_start_delay_ns
+                    diag["last_render_lock_wait_ns"] = render_lock_wait_ns
+                    diag["last_present_call_ns"] = present_call_ns
                     diag["total_callback_to_present_ns"] += callback_to_present_ns
                     diag["max_callback_to_present_ns"] = max(
                         diag["max_callback_to_present_ns"], callback_to_present_ns
@@ -1846,13 +1887,21 @@ class ChatWallpaperSurfaceHost(object):
             sample_time_ns = time.monotonic_ns()
             with self._lock:
                 diag = self._video_diag
-                previous_regressions = diag["timestamp_regressions"]
+                regression = _video_engine_regression_observation(
+                    diag, source_stats, sample_time_ns
+                )
                 diag["timestamp_regressions"] = regressions
                 diag["stats_samples"] += 1
                 sample_number = diag["stats_samples"]
                 presentations = self._video_present_count
                 coalesced = diag["coalesced"]
                 callbacks = diag["callbacks"]
+                callback_gap_ms = diag["last_callback_gap_ns"] / 1000000.0
+                present_gap_ms = diag["last_present_gap_ns"] / 1000000.0
+                callback_to_present_ms = diag["last_callback_to_present_ns"] / 1000000.0
+                worker_start_delay_ms = diag["last_worker_start_delay_ns"] / 1000000.0
+                render_lock_wait_ms = diag["last_render_lock_wait_ns"] / 1000000.0
+                present_call_ms = diag["last_present_call_ns"] / 1000000.0
                 catalog_duration_ms = int(diag.get("catalog_duration_ms", -1))
                 position = _video_position_observation(
                     diag, listener_stats[26], listener_stats[27], listener_stats[28], sample_time_ns
@@ -1865,13 +1914,24 @@ class ChatWallpaperSurfaceHost(object):
                     "MP4 MediaPlayer loop boundary candidate: dialog=%d source=%s "
                     "catalog_duration_ms=%d player_duration_ms=%d previous_position_ms=%d "
                     "position_ms=%d remaining_before_ms=%d remaining_after_ms=%d "
-                    "sample_gap_ms=%.3f player_playing=%d timestamp_regressions=%d" % (
+                    "sample_gap_ms=%.3f player_playing=%d timestamp_regressions=%d "
+                    "previous_pts_ms=%.3f next_pts_ms=%.3f frame_gap_ms=%.3f "
+                    "regression_age_ms=%.3f last_frame_arrival_age_ms=%.3f "
+                    "callback_gap_ms=%.3f present_gap_ms=%.3f callback_to_present_ms=%.3f "
+                    "worker_start_ms=%.3f render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
                         self.dialog_id, token[2], catalog_duration_ms,
                         position["duration_ms"], position["previous_position_ms"],
                         position["position_ms"],
                         max(-1, position["duration_ms"] - position["previous_position_ms"]),
                         position["remaining_ms"], position["sample_gap_ms"],
                         position["playing"], regressions,
+                        regression["previous_pts_ms"] if regression else -1.0,
+                        regression["next_pts_ms"] if regression else -1.0,
+                        regression["frame_gap_ms"] if regression else -1.0,
+                        regression["regression_age_ms"] if regression else -1.0,
+                        regression["last_frame_arrival_age_ms"] if regression else -1.0,
+                        callback_gap_ms, present_gap_ms, callback_to_present_ms,
+                        worker_start_delay_ms, render_lock_wait_ms, present_call_ms,
                     )
                 )
             elif position["position_regressed"]:
@@ -1885,23 +1945,29 @@ class ChatWallpaperSurfaceHost(object):
                         position["playing"], position_regressions,
                     )
                 )
-            if regressions > previous_regressions:
+            if regression is not None and regression["is_new"]:
                 self.plugin.log(
                     "MP4 Engine timestamp regression: dialog=%d source=%s count=%d "
                     "previous_pts_ms=%.3f next_pts_ms=%.3f frame_gap_ms=%.3f "
-                    "max_regression_gap_ms=%.3f engine_notifications=%d engine_updates=%d "
+                    "max_regression_gap_ms=%.3f regression_age_ms=%.3f "
+                    "last_frame_arrival_age_ms=%.3f engine_notifications=%d engine_updates=%d "
                     "engine_conversions=%d consumer_callbacks=%d consumer_coalesced=%d "
                     "consumer_presentations=%d callback_seq=%d listener_callbacks=%d "
                     "listener_dispatch_failures=%d player_duration_ms=%d position_ms=%d "
-                    "remaining_ms=%d catalog_duration_ms=%d" % (
-                        self.dialog_id, token[2], regressions,
-                        source_stats[15] / 1000000.0, source_stats[16] / 1000000.0,
-                        source_stats[12] / 1000000.0, source_stats[13] / 1000000.0,
+                    "remaining_ms=%d catalog_duration_ms=%d callback_gap_ms=%.3f "
+                    "present_gap_ms=%.3f callback_to_present_ms=%.3f worker_start_ms=%.3f "
+                    "render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
+                        self.dialog_id, token[2], regression["count"],
+                        regression["previous_pts_ms"], regression["next_pts_ms"],
+                        regression["frame_gap_ms"], regression["max_regression_gap_ms"],
+                        regression["regression_age_ms"], regression["last_frame_arrival_age_ms"],
                         source_stats[0], source_stats[1], source_stats[10],
                         callbacks, coalesced, presentations, callback_seq,
                         listener_stats[0], listener_stats[8],
                         position["duration_ms"], position["position_ms"],
                         position["remaining_ms"], catalog_duration_ms,
+                        callback_gap_ms, present_gap_ms, callback_to_present_ms,
+                        worker_start_delay_ms, render_lock_wait_ms, present_call_ms,
                     )
                 )
             elif sample_number == 1 or sample_number % 4 == 0:
