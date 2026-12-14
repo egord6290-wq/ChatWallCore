@@ -31,7 +31,8 @@ def main() -> None:
         "presentationTimeUs", "startVideoFramePump", "stopVideoFramePump",
         "HandlerThread", "getTimestamp", "maxLoopGapNs",
         "callbackStats[3]", "trackDurationUs", "ConcurrentHashMap<Integer, ProbeSession>",
-        "cancelAndWait", "finishBeforeStart", "session.cancelled.get()",
+        "cancelAndWait", "beginTeardown", "CLOSING.containsKey(key)",
+        "finishBeforeStart", "session.cancelled.get()",
         "session.finished.countDown()"
     )
     run_body = probe.split("public static long[] run", 1)[1].split(
@@ -43,7 +44,7 @@ def main() -> None:
     assert "MediaPlayer" not in probe, "prototype must use the single MediaCodec backend only"
 
     require(core,
-        'VERSION = "0.30.9-mediacodec-loop-probe-build1"',
+        'VERSION = "0.30.10-mediacodec-loop-probe-cancel-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
         "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
         "MediaCodecLoopProbe.cancelAndWait", "MediaCodecLoopProbe.finishBeforeStart"
@@ -54,8 +55,8 @@ def main() -> None:
     assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
         "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
-        '__version__ = "0.48.0-mediacodec-loop-probe-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-loop-probe-028"',
+        '__version__ = "0.48.1-mediacodec-loop-probe-cancel-build1"',
+        '__build_marker__ = "20261215-engine-mediacodec-loop-probe-cancel-029"',
         "MediaCodec loop probe (один декодер, без EOS/flush)",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
         "source_timestamp_regressions", "MEDIACODEC_LOOP_PROBE PASS:",
