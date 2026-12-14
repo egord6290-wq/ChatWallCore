@@ -4855,9 +4855,6 @@ class ChatWallEngineDiagnostics(object):
                     )
                     dedicated_result = run_dedicated_handler_experiment("pause-resume-stall-cycle-" + str(pause_cycle))
 
-                    # Diagnostic-only fallback: manually sample SurfaceTexture on the owning
-                    # render executor after listener delivery has stalled. A timestamp advance
-                    # proves queued buffers are available even without OnFrameAvailable callbacks.
                     # One-shot wake-up probe: perform exactly one manual update, then
                     # observe callback-driven delivery without any further manual updates.
                     single_poll_before_source = self._surface_future(generation, renderer_id, "nativeVideoSourceStats", (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS))
@@ -4926,7 +4923,7 @@ class ChatWallEngineDiagnostics(object):
                     with frame_lock:
                         single_poll_after_presented = frame_count[0]
                     single_poll_callbacks_delta = single_poll_after_callbacks - single_poll_after_update_callbacks if single_poll_after_callbacks >= 0 and single_poll_after_update_callbacks >= 0 else -1
-                    single_poll_updates_delta = single_poll_after_updates - int(single_poll_after_update_source[1]) if single_poll_after_updates >= 0 and single_poll_after_update_source is not None else -1
+                    single_poll_updates_delta = single_poll_after_updates - int(single_poll_after_update_source[1]) if single_poll_after_updates >= 0 and single_poll_after_update_source is not None and len(single_poll_after_update_source) >= 2 else -1
                     single_poll_distinct_delta = single_poll_after_distinct - single_poll_after_update_distinct if single_poll_after_distinct >= 0 and single_poll_after_update_distinct >= 0 else -1
                     single_poll_timestamp_delta = single_poll_after_timestamp - single_poll_after_update_timestamp if single_poll_after_timestamp > 0 and single_poll_after_update_timestamp > 0 else -1
                     single_poll_presented_delta = single_poll_after_presented - single_poll_after_update_presented
