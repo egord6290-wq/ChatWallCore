@@ -2,7 +2,7 @@ name: Build ChatWallEngine standalone
 
 on:
   push:
-    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1, engine/video-resume-diagnostic-telemetry-v1, engine/video-frame-callback-telemetry-v1, engine/video-resume-rebind-diagnostic-v1, engine/video-decoder-metrics-diagnostic-v1, engine/video-resume-handlerthread-diagnostic-v1, engine/video-post-resume-decoder-telemetry-v1 ]
+    branches: [ engine/resource-pool-diagnostics-v1, engine/resource-pool-soak-v1, engine/resource-pool-soak-visual-status-v1, engine/forced-gles2-diagnostic-v1, engine/video-texture-bridge-v1, engine/runtime-api-ownership-v1, engine/scene-command-buffer-v1, engine/egl-detach-idempotency-v1, engine/video-resume-diagnostic-telemetry-v1, engine/video-frame-callback-telemetry-v1, engine/video-resume-rebind-diagnostic-v1, engine/video-decoder-metrics-diagnostic-v1, engine/video-resume-handlerthread-diagnostic-v1, engine/video-post-resume-decoder-telemetry-v1, engine/video-surface-queue-poll-diagnostic-v1 ]
     paths:
       - 'native/**'
       - 'src/main/java/**'
@@ -118,7 +118,7 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.8-video-post-resume-decoder-telemetry-build1-20261214-engine-video-post-resume-decoder-telemetry-016.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.9-video-surface-queue-poll-diagnostic-build1-20261214-engine-video-surface-queue-poll-diagnostic-017.plugin
           python3 -m py_compile build/plugin/ChatWallEngine-0.46.8-video-post-resume-decoder-telemetry-build1-20261214-engine-video-post-resume-decoder-telemetry-016.plugin
           grep -q '0.30.2-video-resume-handlerthread-diagnostic-build1' src/main/java/com/chatwallcore/ChatWallCore.java
           PLUGIN='build/plugin/ChatWallEngine-0.46.8-video-post-resume-decoder-telemetry-build1-20261214-engine-video-post-resume-decoder-telemetry-016.plugin'
@@ -171,6 +171,9 @@ jobs:
           grep -q 'videoDiagnosticReinstallFrameListenerOnDedicatedThread' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread experiment:' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread result:' "$PLUGIN"
+          grep -q 'Video bridge SurfaceTexture polling sample:' "$PLUGIN"
+          grep -q 'Video bridge SurfaceTexture polling result:' "$PLUGIN"
+          grep -q 'surface_texture_poll_timestamp_delta=' "$PLUGIN"
           grep -q 'frameCallbacks' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDroppedInactive' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDispatchFailures' src/main/java/com/chatwallcore/VideoEngine.java
