@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.3-video-frame-conversion-dedupe-build1"
-__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"
+__version__ = "0.47.4-video-loop-boundary-telemetry-build1"
+__build_marker__ = "20261214-engine-video-loop-boundary-telemetry-022"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4751,6 +4751,45 @@ class ChatWallEngineDiagnostics(object):
                     raise RuntimeError("MediaPlayer was not playing at the end of the continuous playback window")
             else:
                 raise RuntimeError("No MediaPlayer playback telemetry samples were collected")
+
+            loop_timing = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceLoopTimingStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            if loop_timing is not None and len(loop_timing) >= 18:
+                completed_frames = int(loop_timing[4])
+                completed_duration_ns = int(loop_timing[3])
+                completed_fps = (
+                    float(max(0, completed_frames - 1)) * 1000000000.0 / float(completed_duration_ns)
+                    if completed_duration_ns > 0 else 0.0
+                )
+                converted_ms = float(loop_timing[12]) / 1000000.0
+                duplicate_ms = float(loop_timing[14]) / 1000000.0
+                self.log(
+                    "Video bridge loop-boundary timing: timestamp_loop_boundaries=" + str(loop_timing[0])
+                    + "; last_boundary_gap_ms=" + ("%.2f" % (float(loop_timing[1]) / 1000000.0))
+                    + "; max_distinct_frame_gap_ms=" + ("%.2f" % (float(loop_timing[2]) / 1000000.0))
+                    + "; completed_loop_frames=" + str(completed_frames)
+                    + "; completed_loop_duration_ms=" + ("%.2f" % (float(completed_duration_ns) / 1000000.0))
+                    + "; completed_loop_fps=" + ("%.2f" % completed_fps)
+                    + "; completed_loop_max_frame_gap_ms=" + ("%.2f" % (float(loop_timing[5]) / 1000000.0))
+                    + "; current_loop_frames=" + str(loop_timing[6])
+                    + "; current_loop_elapsed_ms=" + ("%.2f" % (float(loop_timing[7]) / 1000000.0))
+                    + "; pump_polls=" + str(loop_timing[8])
+                    + "; max_pump_interval_ms=" + ("%.2f" % (float(loop_timing[9]) / 1000000.0))
+                    + "; avg_native_update_ms=" + ("%.3f" % (float(loop_timing[10]) / 1000000.0))
+                    + "; max_native_update_ms=" + ("%.3f" % (float(loop_timing[11]) / 1000000.0))
+                    + "; avg_converted_poll_ms=" + ("%.3f" % converted_ms)
+                    + "; max_converted_poll_ms=" + ("%.3f" % (float(loop_timing[13]) / 1000000.0))
+                    + "; avg_duplicate_poll_ms=" + ("%.3f" % duplicate_ms)
+                    + "; max_duplicate_poll_ms=" + ("%.3f" % (float(loop_timing[15]) / 1000000.0))
+                    + "; conversion_path_increment_estimate_ms=" + ("%.3f" % (converted_ms - duplicate_ms))
+                    + "; converted_polls=" + str(loop_timing[16])
+                    + "; duplicate_polls=" + str(loop_timing[17])
+                )
+            else:
+                self.log("Video bridge loop-boundary timing unavailable: " + repr(loop_timing))
 
             stats = self._surface_future(
                 generation, renderer_id, "nativeVideoSourceStats",
