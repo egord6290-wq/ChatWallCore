@@ -1,0 +1,248 @@
+package com.chatwallcore;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+
+/**
+ * Diagnostic-only single-decoder MP4 loop probe.
+ *
+ * The extractor is rewound to a sync sample without queuing EOS or flushing
+ * MediaCodec. Presentation timestamps are offset by the track duration so the
+ * decoder sees a continuous presentation timeline. Audio is intentionally not
+ * decoded by this probe.
+ */
+public final class MediaCodecLoopProbe {
+    private static final int SEEK_TO_PREVIOUS_SYNC = 0;
+    private static final int SAMPLE_FLAG_SYNC = 1;
+    private static final long DEQUEUE_TIMEOUT_US = 10000L;
+
+    private MediaCodecLoopProbe() {}
+
+    public static long[] run(NativeGraphics.Renderer renderer, long sourceId,
+            String path, int durationSeconds) throws Exception {
+        if (renderer == null || sourceId == 0L || path == null || path.length() == 0) {
+            throw new IllegalArgumentException("Invalid MediaCodec loop probe arguments");
+        }
+        if (durationSeconds < 3 || durationSeconds > 90) {
+            throw new IllegalArgumentException("Probe duration must be between 3 and 90 seconds");
+        }
+
+        Object extractor = null;
+        Object codec = null;
+        Object surface = null;
+        boolean pumpStarted = false;
+
+        long trackDurationUs = 0L;
+        long firstSampleTimeUs = -1L;
+        long cycleBaseUs = 0L;
+        long loops = 0L;
+        long inputSamples = 0L;
+        long outputFrames = 0L;
+        long outputPtsRegressions = 0L;
+        long maxOutputGapNs = 0L;
+        long maxLoopGapNs = 0L;
+        long lastOutputPtsUs = -1L;
+        long lastOutputRealtimeNs = 0L;
+        long probeStartNs = 0L;
+        long boundaryPresentationUs = -1L;
+
+        try {
+            Object texture = renderer.getVideoSourceSurfaceTexture(sourceId);
+            if (texture == null) throw new IllegalStateException("Engine SurfaceTexture is unavailable");
+
+            Class<?> surfaceTextureClass = Class.forName("android.graphics.SurfaceTexture");
+            Class<?> surfaceClass = Class.forName("android.view.Surface");
+            surface = surfaceClass.getConstructor(surfaceTextureClass).newInstance(texture);
+
+            Class<?> extractorClass = Class.forName("android.media.MediaExtractor");
+            extractor = extractorClass.getConstructor().newInstance();
+            call(extractor, "setDataSource", new Class<?>[] { String.class }, new Object[] { path });
+
+            int videoTrack = -1;
+            Object format = null;
+            int trackCount = ((Number) call(extractor, "getTrackCount",
+                    new Class<?>[0], new Object[0])).intValue();
+            Class<?> formatClass = Class.forName("android.media.MediaFormat");
+            for (int i = 0; i < trackCount; i++) {
+                Object candidate = call(extractor, "getTrackFormat",
+                        new Class<?>[] { int.class }, new Object[] { Integer.valueOf(i) });
+                String mime = String.valueOf(call(candidate, "getString",
+                        new Class<?>[] { String.class }, new Object[] { "mime" }));
+                if (mime.startsWith("video/")) {
+                    videoTrack = i;
+                    format = candidate;
+                    break;
+                }
+            }
+            if (videoTrack < 0 || format == null) {
+                throw new IllegalArgumentException("MP4 contains no supported video track");
+            }
+            boolean hasDuration = Boolean.TRUE.equals(call(format, "containsKey",
+                    new Class<?>[] { String.class }, new Object[] { "durationUs" }));
+            if (hasDuration) {
+                trackDurationUs = ((Number) call(format, "getLong",
+                        new Class<?>[] { String.class }, new Object[] { "durationUs" })).longValue();
+            }
+            if (trackDurationUs <= 0L) {
+                throw new IllegalArgumentException("Video track has no valid durationUs metadata");
+            }
+
+            call(extractor, "selectTrack", new Class<?>[] { int.class },
+                    new Object[] { Integer.valueOf(videoTrack) });
+            firstSampleTimeUs = ((Number) call(extractor, "getSampleTime",
+                    new Class<?>[0], new Object[0])).longValue();
+            if (firstSampleTimeUs < 0L) {
+                throw new IllegalArgumentException("Video track has no first sample");
+            }
+            int firstFlags = ((Number) call(extractor, "getSampleFlags",
+                    new Class<?>[0], new Object[0])).intValue();
+            if ((firstFlags & SAMPLE_FLAG_SYNC) == 0) {
+                throw new IllegalStateException("Extractor did not begin at a sync sample");
+            }
+
+            String mime = String.valueOf(call(format, "getString",
+                    new Class<?>[] { String.class }, new Object[] { "mime" }));
+            Class<?> codecClass = Class.forName("android.media.MediaCodec");
+            codec = callStatic(codecClass, "createDecoderByType",
+                    new Class<?>[] { String.class }, new Object[] { mime });
+            Class<?> mediaCryptoClass = Class.forName("android.media.MediaCrypto");
+            call(codec, "configure",
+                    new Class<?>[] { formatClass, surfaceClass, mediaCryptoClass, int.class },
+                    new Object[] { format, surface, null, Integer.valueOf(0) });
+            call(codec, "start", new Class<?>[0], new Object[0]);
+
+            if (!renderer.startVideoFramePump(sourceId, null, null)) {
+                throw new IllegalStateException("Engine continuous video frame pump could not start");
+            }
+            pumpStarted = true;
+
+            Class<?> infoClass = Class.forName("android.media.MediaCodec$BufferInfo");
+            Object info = infoClass.getConstructor().newInstance();
+            Field sizeField = infoClass.getField("size");
+            Field ptsField = infoClass.getField("presentationTimeUs");
+            Field flagsField = infoClass.getField("flags");
+            Class<?> byteBufferClass = Class.forName("java.nio.ByteBuffer");
+            long deadlineNs = System.nanoTime() + durationSeconds * 1000000000L;
+            probeStartNs = System.nanoTime();
+            boolean loopBoundaryPending = false;
+
+            while (System.nanoTime() < deadlineNs) {
+                int inputIndex = ((Number) call(codec, "dequeueInputBuffer",
+                        new Class<?>[] { long.class },
+                        new Object[] { Long.valueOf(DEQUEUE_TIMEOUT_US) })).intValue();
+                if (inputIndex >= 0) {
+                    long sampleTimeUs = ((Number) call(extractor, "getSampleTime",
+                            new Class<?>[0], new Object[0])).longValue();
+                    int sampleTrack = ((Number) call(extractor, "getSampleTrackIndex",
+                            new Class<?>[0], new Object[0])).intValue();
+                    if (sampleTrack < 0 || sampleTimeUs < 0L) {
+                        call(extractor, "seekTo",
+                                new Class<?>[] { long.class, int.class },
+                                new Object[] { Long.valueOf(0L), Integer.valueOf(SEEK_TO_PREVIOUS_SYNC) });
+                        int syncFlags = ((Number) call(extractor, "getSampleFlags",
+                                new Class<?>[0], new Object[0])).intValue();
+                        long syncTrack = ((Number) call(extractor, "getSampleTrackIndex",
+                                new Class<?>[0], new Object[0])).longValue();
+                        if (syncTrack != videoTrack || (syncFlags & SAMPLE_FLAG_SYNC) == 0) {
+                            throw new IllegalStateException("Loop seek did not land on a video sync sample");
+                        }
+                        cycleBaseUs += trackDurationUs;
+                        loops++;
+                        boundaryPresentationUs = cycleBaseUs;
+                        loopBoundaryPending = true;
+                    } else {
+                        ByteBuffer input = (ByteBuffer) call(codec, "getInputBuffer",
+                                new Class<?>[] { int.class }, new Object[] { Integer.valueOf(inputIndex) });
+                        if (input == null) throw new IllegalStateException("MediaCodec returned a null input buffer");
+                        input.clear();
+                        int sampleSize = ((Number) call(extractor, "readSampleData",
+                                new Class<?>[] { byteBufferClass, int.class },
+                                new Object[] { input, Integer.valueOf(0) })).intValue();
+                        if (sampleSize < 0) {
+                            throw new IllegalStateException("Extractor sample disappeared before loop boundary");
+                        }
+                        long presentationUs = cycleBaseUs + sampleTimeUs - firstSampleTimeUs;
+                        call(codec, "queueInputBuffer",
+                                new Class<?>[] { int.class, int.class, int.class, long.class, int.class },
+                                new Object[] { Integer.valueOf(inputIndex), Integer.valueOf(0),
+                                        Integer.valueOf(sampleSize), Long.valueOf(presentationUs),
+                                        Integer.valueOf(((Number) call(extractor, "getSampleFlags",
+                                                new Class<?>[0], new Object[0])).intValue()) });
+                        inputSamples++;
+                        call(extractor, "advance", new Class<?>[0], new Object[0]);
+                    }
+                }
+
+                int outputIndex = ((Number) call(codec, "dequeueOutputBuffer",
+                        new Class<?>[] { infoClass, long.class },
+                        new Object[] { info, Long.valueOf(DEQUEUE_TIMEOUT_US) })).intValue();
+                if (outputIndex >= 0) {
+                    int outputSize = sizeField.getInt(info);
+                    long outputPtsUs = ptsField.getLong(info);
+                    int outputFlags = flagsField.getInt(info);
+                    if (outputSize > 0 && (outputFlags & 2) == 0) {
+                        long nowNs = System.nanoTime();
+                        long renderTimeNs = probeStartNs
+                                + Math.max(0L, outputPtsUs) * 1000L;
+                        call(codec, "releaseOutputBuffer",
+                                new Class<?>[] { int.class, long.class },
+                                new Object[] { Integer.valueOf(outputIndex), Long.valueOf(renderTimeNs) });
+                        outputFrames++;
+                        if (lastOutputPtsUs >= 0L && outputPtsUs < lastOutputPtsUs) {
+                            outputPtsRegressions++;
+                        }
+                        if (lastOutputRealtimeNs > 0L) {
+                            long gap = Math.max(0L, nowNs - lastOutputRealtimeNs);
+                            maxOutputGapNs = Math.max(maxOutputGapNs, gap);
+                            if (loopBoundaryPending && outputPtsUs >= boundaryPresentationUs) {
+                                maxLoopGapNs = Math.max(maxLoopGapNs, gap);
+                                loopBoundaryPending = false;
+                            }
+                        }
+                        lastOutputRealtimeNs = nowNs;
+                        lastOutputPtsUs = outputPtsUs;
+                    } else {
+                        call(codec, "releaseOutputBuffer",
+                                new Class<?>[] { int.class, boolean.class },
+                                new Object[] { Integer.valueOf(outputIndex), Boolean.FALSE });
+                    }
+                } else if (inputIndex < 0) {
+                    Thread.sleep(1L);
+                }
+            }
+        } finally {
+            if (pumpStarted) {
+                try { renderer.stopVideoFramePump(sourceId); } catch (Throwable ignored) {}
+            }
+            if (codec != null) {
+                try { call(codec, "stop", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
+                try { call(codec, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
+            }
+            if (extractor != null) {
+                try { call(extractor, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
+            }
+            if (surface != null) {
+                try { call(surface, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
+            }
+        }
+
+        return new long[] {
+            trackDurationUs, loops, inputSamples, outputFrames, outputPtsRegressions,
+            maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs, firstSampleTimeUs,
+            0L, 0L
+        };
+    }
+
+    private static Object call(Object target, String name, Class<?>[] types, Object[] args)
+            throws Exception {
+        Method method = target.getClass().getMethod(name, types);
+        return method.invoke(target, args);
+    }
+
+    private static Object callStatic(Class<?> target, String name, Class<?>[] types, Object[] args)
+            throws Exception {
+        Method method = target.getMethod(name, types);
+        return method.invoke(null, args);
+    }
+}
