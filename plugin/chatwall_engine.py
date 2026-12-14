@@ -33,6 +33,138 @@ DOUBLE_CLASS = Double.TYPE
 LONG_CLASS = Long.TYPE
 BYTEBUFFER_CLASS = Class.forName(String("java.nio.ByteBuffer"))
 
+def _build_compact_diagnostic_log(lines, engine_version, build_marker, max_chars=9000):
+    """Build a bounded, shareable Engine diagnostic summary from the in-memory log ring."""
+    raw = [str(line) for line in lines]
+    if not raw:
+        return "ChatWallEngine: диагностические логи пусты."
+
+    noise_prefixes = (
+        "video bridge resume sample:",
+        "video bridge rebind sample:",
+        "video bridge dedicated handlerthread sample:",
+        "video bridge surfacetexture passive sample:",
+        "video bridge mediaplayer decoder metrics:",
+        "mediaplayer playback telemetry:",
+        "video bridge rgba frame presented:",
+        "video bridge surfacetexture callback telemetry:",
+    )
+    important_markers = (
+        "diagnostics engine plugin version",
+        "diagnostics native runtime version",
+        "diagnostics bound",
+        "diagnostic stage:",
+        "diagnostic worker:",
+        "video picker:",
+        "video bridge stage:",
+        "video bridge source copied:",
+        "video bridge metadata:",
+        "mediaplayer prepared:",
+        "mediaplayer playback summary:",
+        "video bridge frame pipeline stats:",
+        "video bridge visual motion metrics:",
+        "video bridge pause/resume telemetry:",
+        "video bridge listener rebind experiment:",
+        "video bridge listener rebind result:",
+        "video bridge dedicated handlerthread experiment:",
+        "video bridge dedicated handlerthread result:",
+        "video bridge surfacetexture single-poll trigger:",
+        "video bridge surfacetexture single-poll result:",
+        "video bridge surfacetexture polling result:",
+        "video_texture_bridge",
+        "surface attach/render failed",
+        "renderer cleanup",
+        "native diagnostics:",
+        "cleanup verified",
+        "egl attach",
+        "egl detach",
+        "egl-сессий",
+        "surface:",
+        "ui:",
+        "traceback",
+        "runtimeerror:",
+        "exception:",
+        "error",
+        "fail",
+        "pass",
+        "успех:",
+        "ошибка",
+        "не удалось",
+        "быстрая проверка egl",
+        "расширенная gpu-регрессия",
+        "runtime_lease_lifecycle",
+        "scene_command_buffer",
+        "render target pool",
+        "resourceManager".lower(),
+    )
+    noisy_fields = (
+        "decoder_metrics", "metrics", "listener_snapshot",
+        "resume_decoder_metrics_samples", "samples", "rebind_samples",
+        "resume_samples", "distinct_frame_samples",
+        "listener_identities_before_resume", "listener_identities_after_resume",
+    )
+    selected = []
+    seen = set()
+    for line in raw:
+        stripped = line.strip()
+        lower = stripped.lower()
+        if not stripped or any(lower.startswith(prefix) for prefix in noise_prefixes):
+            continue
+        if lower.startswith("  file ") or (stripped.startswith("    ") and not lower.startswith("runtimeerror")):
+            continue
+        if not any(marker in lower for marker in important_markers):
+            continue
+        parts = stripped.split("; ")
+        compact_parts = [parts[0]]
+        for part in parts[1:]:
+            key = part.split("=", 1)[0].strip().lower()
+            if key in noisy_fields:
+                continue
+            compact_parts.append(part)
+        compact = "; ".join(compact_parts)
+        if "content://" in compact:
+            compact = compact.split("content://", 1)[0] + "<source-uri-redacted>"
+        if len(compact) > 1400:
+            compact = compact[:1360] + " …[строка сокращена]"
+        if compact not in seen:
+            selected.append(compact)
+            seen.add(compact)
+
+    if not selected:
+        selected = [line.strip()[:500] for line in raw[-12:] if line.strip()]
+
+    header = [
+        "ChatWallEngine — краткая диагностика",
+        "Engine: " + str(engine_version),
+        "Build: " + str(build_marker),
+    ]
+    max_chars = max(1200, int(max_chars))
+    critical_markers = (
+        "fail", "error", "runtimeerror", "traceback", " pass",
+        "single-poll result", "pause/resume telemetry",
+        "frame pipeline stats", "playback summary",
+        "renderer cleanup", "cleanup verified",
+        "diagnostics engine plugin version", "diagnostics native runtime version",
+    )
+
+    def render():
+        omitted = max(0, len(raw) - len(selected))
+        footer = "Строк в буфере: " + str(len(raw)) + "; включено: " + str(len(selected)) + "; пропущено/объединено: " + str(omitted)
+        return "\\n".join(header + selected + [footer])
+
+    while len(render()) > max_chars and len(selected) > 1:
+        removable = next(
+            (index for index, line in enumerate(selected)
+             if not any(marker in line.lower() for marker in critical_markers)),
+            0,
+        )
+        selected.pop(removable)
+    result = render()
+    if len(result) > max_chars:
+        result = result[:max_chars - 24] + "\\n…[отчёт ограничен]"
+    return result
+
+
 
 from base_plugin import BasePlugin
 from java import jclass
@@ -44,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.0-video-single-poll-wakeup-diagnostic-build1"
-__build_marker__ = "20261214-engine-video-single-poll-wakeup-diagnostic-018"
+__version__ = "0.47.1-compact-diagnostic-logs-build1"
+__build_marker__ = "20261214-engine-compact-diagnostic-logs-019"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1474,6 +1606,11 @@ class ChatWallEngineDiagnostics(object):
                 icon="msg_copy",
                 on_click=lambda _: self._copy_logs(ApplicationLoader.applicationContext),
             ),
+            Text(
+                text="Скопировать краткие диагностические логи",
+                icon="msg_copy",
+                on_click=lambda _: self._copy_compact_logs(ApplicationLoader.applicationContext),
+            ),
         ]
 
     def _open_logs_from_settings(self):
@@ -1808,6 +1945,36 @@ class ChatWallEngineDiagnostics(object):
                 pass
         except Exception as exception:
             self.log_exception("Не удалось скопировать логи", exception)
+
+    def _copy_compact_logs(self, context):
+        try:
+            with self._lock:
+                lines = list(self._log_lines)
+            content = _build_compact_diagnostic_log(
+                lines, __version__, __build_marker__, max_chars=9000
+            )
+            if context is None:
+                raise RuntimeError("Android application context is unavailable")
+            clipboard = context.getSystemService(String("clipboard"))
+            if clipboard is None:
+                raise RuntimeError("Android clipboard service is unavailable")
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText(
+                    String("ChatWallEngine Compact Diagnostics"),
+                    String(content),
+                )
+            )
+            self.log(
+                "Краткие диагностические логи скопированы ("
+                + str(len(content)) + " символов)."
+            )
+            try:
+                from ui.bulletin import BulletinHelper
+                BulletinHelper.show_success("Краткие логи скопированы")
+            except Exception:
+                pass
+        except Exception as exception:
+            self.log_exception("Не удалось скопировать краткие диагностические логи", exception)
 
     def _run_pixel_format_test(self, renderer_id, generation):
         self.log("Pixel formats: R8, RG8, RGB8 and RGBA8; packed upload, visual sampling, update reuse and format-switch reallocation.")
