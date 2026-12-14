@@ -1305,6 +1305,7 @@ public final class NativeGraphics {
                 state.framePumpFuture = null;
                 state.framePumpListener = null;
                 state.framePumpHandler = null;
+                state.loopBoundaryMonitor = null;
                 return false;
             }
         }
