@@ -4836,8 +4836,8 @@ class ChatWallEngineDiagnostics(object):
                                 + "; position_ms=" + sample_position
                                 + "; decoder_metrics=" + sample_decoder_metrics
                                 + "; listener_callbacks=" + str(sample[4])
-                                + "; updates=" + str(sample[4])
-                                + "; distinct_timestamps=" + str(sample[5])
+                                + "; updates=" + str(sample[5])
+                                + "; distinct_timestamps=" + str(sample[6])
                                 + "; presented=" + str(current_presented)
                                 + "; listener_snapshot=" + repr(sample_listener)
                             )
