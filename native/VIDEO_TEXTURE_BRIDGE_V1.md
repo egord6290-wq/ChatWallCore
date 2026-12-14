@@ -59,6 +59,14 @@ The primary source-backed playback path no longer relies exclusively on `Surface
 
 The pump starts after successful MediaPlayer start and is stopped on pause, error, release, source deletion, and renderer close. MediaPlayer remains configured with `setLooping(true)`, so the same decoder/session/source continues across clip boundaries; no player, SurfaceTexture, EGL session, or output texture is recreated at loop boundaries. This is continuous frame acquisition, not an automatic recovery/recreation mechanism.
 
+### Duplicate-frame conversion suppression
+
+Each pump tick must still call `SurfaceTexture.updateTexImage()` to latch the newest queued buffer. Immediately afterward, the JNI callback reads `SurfaceTexture.getTimestamp()` before requesting the transform matrix. If the positive timestamp exactly matches the last successfully converted timestamp for that source, Native Core returns a successful no-conversion result: it skips transform-matrix allocation/readback and the OES-to-RGBA GPU blit. A changed timestamp is converted and recorded only after the blit succeeds.
+
+Timestamp comparison is equality-only, not monotonicity-based. A lower timestamp at a MediaPlayer loop boundary is therefore treated as a new frame. If timestamps are unavailable or non-positive, the bridge retains the safe prior behavior and converts rather than suppressing a frame. The public C video-source update API and its callback ABI remain unchanged; the timestamp-aware path is a private JNI/Engine bridge.
+
+Diagnostics distinguish successful SurfaceTexture polls from actual RGBA conversions. Repeated polls remain expected at a 16 ms sampling cadence, while conversions should track distinct source frames much more closely.
+
 ## Playback-stall telemetry
 
 The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.
