@@ -136,6 +136,8 @@ jobs:
           grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
           grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
           grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.47.1-compact-diagnostic-logs-build1-20261214-engine-compact-diagnostic-logs-019.plugin
+          grep -q 'Скопировать краткие диагностические логи' "$PLUGIN"
+          grep -q '_build_compact_diagnostic_log' "$PLUGIN"
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
