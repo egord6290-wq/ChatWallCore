@@ -117,3 +117,10 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 - Consumer UI and media-picker changes.
 - Glass panels or new effects.
 - Replacing the existing static asset pipeline.
+
+
+## Post-resume decoder diagnostics (Engine 0.46.8)
+
+The Video Texture Bridge diagnostic samples `MediaPlayer.getMetrics()` once per second during each Pause → Resume observation window, and continues sampling after the same-Handler and dedicated-HandlerThread listener experiments. The complete `PersistableBundle` is logged so device-provided frame, playback-time, dropped-frame and codec counters can be compared before and after the pause. Metric availability and semantics remain device/codec-dependent; these values are observational and do not gate playback behavior.
+
+This diagnostic uses one Engine-owned video source on a fresh diagnostic renderer. The native runtime allows at most two live video sources per renderer session. The test does not use the Consumer Asset Cache path, and it does not allocate a growing set of independent texture handles. Therefore a post-resume decoder-metric increase with flat SurfaceTexture callbacks points beyond MediaPlayer's reported decode progress, while flat decoder frames with advancing playback position points earlier in the MediaPlayer/output pipeline. The diagnostic does not claim that MediaPlayer metrics prove successful BufferQueue queueing.

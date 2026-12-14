@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.7-video-resume-handlerthread-diagnostic-build1"
-__build_marker__ = "20261214-engine-video-resume-handlerthread-diagnostic-015"
+__version__ = "0.46.8-video-post-resume-decoder-telemetry-build1"
+__build_marker__ = "20261214-engine-video-post-resume-decoder-telemetry-016"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4358,6 +4358,14 @@ class ChatWallEngineDiagnostics(object):
             last_listener_stats = None
             last_player_metrics = "unavailable"
 
+            def read_decoder_metrics_snapshot(player_obj):
+                if player_obj is None:
+                    return "unavailable:no_player"
+                try:
+                    return str(player_obj.getMetrics())
+                except Exception as metrics_error:
+                    return "unavailable:" + str(metrics_error)
+
             def run_dedicated_handler_experiment(reason):
                 before_listener = self._call(
                     "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
@@ -4406,6 +4414,7 @@ class ChatWallEngineDiagnostics(object):
                             sample_position = str(int(sample_player.getCurrentPosition())) if sample_player is not None else "unavailable"
                         except Exception:
                             sample_playing = sample_position = "unavailable"
+                        sample_decoder_metrics = read_decoder_metrics_snapshot(sample_player)
                         with frame_lock:
                             presented_now = frame_count[0]
                         callback_count = int(sample_listener[0]) if sample_listener is not None and len(sample_listener) >= 12 else -1
@@ -4415,7 +4424,7 @@ class ChatWallEngineDiagnostics(object):
                         )
                         samples.append((round(now - (deadline - 3.0), 2), sample_playing,
                                         sample_position, callback_count, update_count,
-                                        presented_now, callback_thread))
+                                        presented_now, callback_thread, sample_decoder_metrics))
                         self.log(
                             "Video bridge dedicated HandlerThread sample: reason=" + reason
                             + "; elapsed=" + str(samples[-1][0]) + "s; isPlaying=" + sample_playing
@@ -4424,6 +4433,7 @@ class ChatWallEngineDiagnostics(object):
                             + "; updates=" + str(update_count)
                             + "; presented=" + str(presented_now)
                             + "; callback_thread=" + str(callback_thread)
+                            + "; decoder_metrics=" + sample_decoder_metrics
                             + "; listener_snapshot=" + repr(sample_listener)
                         )
                         next_sample = now + 1.0
@@ -4640,6 +4650,7 @@ class ChatWallEngineDiagnostics(object):
                     raise RuntimeError("VideoEngine resume failed on cycle " + str(pause_cycle))
                 resume_deadline = time.monotonic() + 5.0
                 resume_samples = []
+                resume_decoder_metrics_samples = []
                 next_resume_sample = 0.0
                 while time.monotonic() < resume_deadline:
                     now = time.monotonic()
@@ -4659,6 +4670,9 @@ class ChatWallEngineDiagnostics(object):
                                 sample_duration = str(int(sample_player.getDuration()))
                         except Exception as telemetry_error:
                             self.log("Video bridge resume sample MediaPlayer telemetry unavailable: " + str(telemetry_error))
+                        sample_decoder_metrics = read_decoder_metrics_snapshot(sample_player)
+                        resume_decoder_metrics_samples.append((round(now - (resume_deadline - 5.0), 2),
+                                                               sample_decoder_metrics))
                         sample_listener = self._call(
                             "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
                         )
@@ -4674,7 +4688,7 @@ class ChatWallEngineDiagnostics(object):
                         sample = (round(now - (resume_deadline - 5.0), 2), sample_playing,
                                   sample_position, sample_duration, sample_callbacks,
                                   sample_accepted, sample_notifications, sample_updates,
-                                  sample_distinct, current_presented)
+                                  sample_distinct, current_presented, sample_decoder_metrics)
                         resume_samples.append(sample)
                         self.log(
                             "Video bridge resume sample: cycle=" + str(pause_cycle)
@@ -4686,6 +4700,7 @@ class ChatWallEngineDiagnostics(object):
                             + "; updates=" + str(sample_updates)
                             + "; distinct_timestamps=" + str(sample_distinct)
                             + "; presented=" + str(current_presented)
+                            + "; decoder_metrics=" + sample_decoder_metrics
                             + "; listener_snapshot=" + repr(sample_listener)
                         )
                         next_resume_sample = now + 1.0
@@ -4761,6 +4776,7 @@ class ChatWallEngineDiagnostics(object):
                     + "; listener_dropped_inactive_delta=" + str(resume_listener_inactive_delta)
                     + "; listener_dispatch_failures_delta=" + str(resume_listener_dispatch_failures_delta)
                     + "; listener_snapshot=" + repr(resumed_listener_stats)
+                    + "; resume_decoder_metrics_samples=" + repr(resume_decoder_metrics_samples)
                     + "; listener_identities_before_resume=" + repr(
                         tuple(int(paused_listener_stats[i]) for i in range(12, 17))
                         if paused_listener_stats is not None and len(paused_listener_stats) >= 17 else None)
@@ -4799,6 +4815,7 @@ class ChatWallEngineDiagnostics(object):
                                     sample_position = str(int(sample_player.getCurrentPosition()))
                             except Exception as telemetry_error:
                                 self.log("Video bridge rebind sample MediaPlayer telemetry unavailable: " + str(telemetry_error))
+                            sample_decoder_metrics = read_decoder_metrics_snapshot(sample_player)
                             sample_listener = self._call(
                                 "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
                             )
@@ -4807,7 +4824,7 @@ class ChatWallEngineDiagnostics(object):
                                 (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
                             )
                             sample = (round(now - (rebind_deadline - 3.0), 2), sample_playing,
-                                      sample_position,
+                                      sample_position, sample_decoder_metrics,
                                       int(sample_listener[0]) if sample_listener is not None and len(sample_listener) >= 12 else -1,
                                       int(sample_source[1]) if sample_source is not None and len(sample_source) >= 10 else -1,
                                       int(sample_source[4]) if sample_source is not None and len(sample_source) >= 10 else -1,
@@ -4817,9 +4834,10 @@ class ChatWallEngineDiagnostics(object):
                                 "Video bridge rebind sample: cycle=" + str(pause_cycle)
                                 + "; elapsed=" + str(sample[0]) + "s; isPlaying=" + sample_playing
                                 + "; position_ms=" + sample_position
-                                + "; listener_callbacks=" + str(sample[3])
-                                + "; updates=" + str(sample[4])
-                                + "; distinct_timestamps=" + str(sample[5])
+                                + "; decoder_metrics=" + sample_decoder_metrics
+                                + "; listener_callbacks=" + str(sample[4])
+                                + "; updates=" + str(sample[5])
+                                + "; distinct_timestamps=" + str(sample[6])
                                 + "; presented=" + str(current_presented)
                                 + "; listener_snapshot=" + repr(sample_listener)
                             )
@@ -4872,6 +4890,7 @@ class ChatWallEngineDiagnostics(object):
                         + "; listener_callbacks_delta=" + str(resume_listener_callbacks_delta)
                         + "; listener_accepted_delta=" + str(resume_listener_accepted_delta)
                         + "; listener_snapshot=" + repr(resumed_listener_stats)
+                        + "; resume_decoder_metrics_samples=" + repr(resume_decoder_metrics_samples)
                         + "; rebind_ok=" + str(rebind_ok)
                         + "; rebind_callbacks_delta=" + str(rebind_callbacks_delta)
                         + "; rebind_updates_delta=" + str(rebind_updates_delta)
