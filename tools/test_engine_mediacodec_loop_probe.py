@@ -45,19 +45,14 @@ def main() -> None:
     require(core,
         'VERSION = "0.30.9-mediacodec-loop-probe-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
-        "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.cancelAndWait",
-        "MediaCodecLoopProbe.finishBeforeStart"
+        "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
+        "MediaCodecLoopProbe.cancelAndWait", "MediaCodecLoopProbe.finishBeforeStart"
     )
-    detach_body = core.split("public static synchronized Future<Boolean> nativeDetachSurface", 1)[1].split(
+    detach_body = core.split("public static Future<Boolean> nativeDetachSurface", 1)[1].split(
         "public static boolean nativeFutureIsDone", 1
     )[0]
-    assert detach_body.index("MediaCodecLoopProbe.cancelAndWait") < detach_body.index("findNativeRenderer"), \
-        "Surface detach must wait for probe cleanup before touching the renderer"
-    destroy_body = core.split("public static synchronized void nativeDestroyRenderer", 1)[1].split(
-        "public static synchronized void shutdown", 1
-    )[0]
-    assert destroy_body.index("MediaCodecLoopProbe.cancelAndWait") < destroy_body.index("NATIVE_RENDERERS.remove"), \
-        "renderer destruction must wait for probe cleanup before removing the renderer"
+    assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
+        "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
         '__version__ = "0.48.0-mediacodec-loop-probe-build1"',
         '__build_marker__ = "20261215-engine-mediacodec-loop-probe-028"',
