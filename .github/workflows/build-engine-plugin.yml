@@ -185,6 +185,7 @@ jobs:
           grep -q 'loopBoundaryCount' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'Video bridge loop-boundary timing:' "$PLUGIN"
           grep -q 'timestamp_loop_boundaries=' "$PLUGIN"
+          grep -q 'completed_loop_fps=' "$PLUGIN"
           grep -q 'conversion_path_increment_estimate_ms=' "$PLUGIN"
           grep -q 'renderer.startVideoFramePump' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'renderer.stopVideoFramePump' src/main/java/com/chatwallcore/VideoEngine.java
