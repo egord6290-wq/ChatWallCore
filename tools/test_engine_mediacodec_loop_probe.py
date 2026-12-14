@@ -37,12 +37,12 @@ def main() -> None:
         'call(callbackThread, "join", new Class<?>[0], new Object[0])',
         "callback thread did not terminate before Surface release"
     )
-    assert 'Long.valueOf(1000L)' not in run_body, (
-        "callback thread must be fully joined before releasing the output Surface"
-    )
     run_body = probe.split("public static long[] run", 1)[1].split(
         "private static Object call", 1
     )[0]
+    assert ".join();" in run_body and "Long.valueOf(1000L)" not in run_body, (
+        "callback thread must be fully joined before releasing the output Surface"
+    )
     assert ".flush(" not in run_body, "probe must not flush MediaCodec at the loop boundary"
     assert "BUFFER_FLAG_END_OF_STREAM" not in run_body, "probe must not queue decoder EOS"
     assert "queueInputBuffer" in run_body, "probe must continuously feed extractor samples"
