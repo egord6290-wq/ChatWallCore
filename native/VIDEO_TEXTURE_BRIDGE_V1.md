@@ -67,6 +67,14 @@ Timestamp comparison is equality-only, not monotonicity-based. A lower timestamp
 
 Diagnostics distinguish successful SurfaceTexture polls from actual RGBA conversions. Repeated polls remain expected at a 16 ms sampling cadence, while conversions should track distinct source frames much more closely.
 
+## Single-frame loop bridge
+
+Each Engine video source opportunistically allocates one same-size RGBA8 render target as a private first-frame cache. After the first decoded frame has been converted, the Engine copies that output into the cache using the existing normal Effects pass. This is an offscreen render-target operation: it does not begin or present a display frame.
+
+While the source is playing, the existing serialized 16 ms frame pump samples MediaPlayer position at a throttled interval. A confirmed position wrap queues a boundary check on the same renderer executor. The check compares the converted-frame sequence captured at the boundary with the current sequence: if a new frame has already arrived, the cache is not used; otherwise the cached first frame is copied into the ordinary output target and the Consumer is notified to submit its complete scene. The next decoded frame naturally replaces the cached image.
+
+This path uses no second MediaPlayer, decoder, SurfaceTexture, public Runtime API method, or Consumer-side texture switch. The extra render target is optional and consumes one source-sized GPU texture; if allocation or copying fails, ordinary MediaPlayer playback continues unchanged. Cache state is reset when a new MediaPlayer is bound to an existing video source and the cache texture is released with that source.
+
 ## Playback-stall telemetry
 
 The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.
