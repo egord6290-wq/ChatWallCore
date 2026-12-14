@@ -62,14 +62,14 @@ def main() -> None:
     require(core,
         'VERSION = "0.30.4-video-frame-conversion-dedupe-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
-        "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
+        "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete", "nativeVideoSourceLoopTimingStats",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
         "isBoundToRenderer", "entry.getValue().release()")
     require(graphics,
         "class VideoSourceState", "createVideoSource", "updateVideoSource",
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
         "nativeUpdateVideoSource", "nativeUpdateVideoSourceIfChanged", "nativeDeleteVideoSource",
-        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet", "frameConversions", "nativeUpdateVideoSourceIfChanged",
+        "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet", "frameConversions", "nativeUpdateVideoSourceIfChanged", "loopBoundaryCount", "lastLoopBoundaryGapNs", "lastCompletedLoopDurationNs", "maxDistinctFrameGapNs", "maxFramePumpIntervalNs", "convertedUpdateTotalNs", "duplicateUpdateTotalNs", "getVideoSourceLoopTimingStats",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
@@ -163,7 +163,7 @@ def main() -> None:
         "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
-        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
+        "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "nativeVideoSourceLoopTimingStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "Video bridge loop-boundary timing:", "timestamp_loop_boundaries=", "completed_loop_fps=", "conversion_path_increment_estimate_ms=", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
         "Быстрая проверка EGL (автозакрытие)",
         "Расширенная GPU-регрессия (долгая)")
     require(video_docs,
@@ -181,6 +181,23 @@ def main() -> None:
         "wlc_graphics_video_source_update",
         "wlc_graphics_video_source_delete")
 
+
+    loop_timing_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
+        "public static final class Renderer", 1)[0]
+    assert "timestamp < previous" in loop_timing_method and "loopBoundaryCount.incrementAndGet()" in loop_timing_method, (
+        "a positive SurfaceTexture timestamp regression must be counted as an observed loop boundary")
+    pump_timing_method = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
+        "public synchronized void stopVideoFramePump", 1)[0]
+    for token in ("pollStartNs", "nativeUpdateTotalNs", "convertedUpdateTotalNs",
+                  "duplicateUpdateTotalNs", "maxFramePumpIntervalNs"):
+        assert token in pump_timing_method, "missing frame-pump timing counter: " + token
+    loop_stats_method = graphics.split("getVideoSourceLoopTimingStats", 1)[1].split(
+        "Creates an Engine-owned SurfaceTexture source", 1)[0]
+    assert "new long[] {" in loop_stats_method and "lastCompletedLoopFrameCount" in loop_stats_method, (
+        "loop timing snapshot must expose completed-loop and current-loop metrics")
+    require(core, "nativeVideoSourceLoopTimingStats", "getVideoSourceLoopTimingStats")
+    require(engine, "nativeVideoSourceLoopTimingStats", "Video bridge loop-boundary timing:",
+            "timestamp_loop_boundaries=", "completed_loop_fps=", "conversion_path_increment_estimate_ms=")
 
     timestamp_state = read("native/src/main/cpp/wlc_video_frame_timestamp.h")
     timestamp_smoke = read("native/src/test/video_frame_timestamp_dedupe_smoke.cpp")
