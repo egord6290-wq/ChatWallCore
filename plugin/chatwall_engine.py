@@ -4467,6 +4467,10 @@ class ChatWallEngineDiagnostics(object):
                     raise RuntimeError("Probe did not complete at least two loops with sufficient decoded and presented output")
                 if pts_regressions != 0 or eos_queued != 0 or flush_calls != 0:
                     raise RuntimeError("Probe violated monotonic output PTS or no-EOS/no-flush contract")
+                if source_timestamp_regressions != 0:
+                    raise RuntimeError("Engine SurfaceTexture timestamps regressed during the MediaCodec loop probe")
+                if max_loop_surface_callback_gap_ms <= 0.0:
+                    raise RuntimeError("Probe did not capture a SurfaceTexture callback after an extractor loop boundary")
                 self._status = (
                     "Успех: MediaExtractor + один MediaCodec; "
                     + str(loops) + " повторов без EOS/flush. Реальное качество стыка требует проверки на устройстве."
