@@ -250,6 +250,7 @@ class EngineRuntimeFacade(object):
         "mask.channel_sampling": True,
         "video.texture_bridge": True,
         "video.texture_bridge.diagnostics": True,
+        "video.texture_bridge.playback_position_diagnostics": True,
         "asset_cache.adaptive_cpu_budget": True,
     }
 
