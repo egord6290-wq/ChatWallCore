@@ -93,8 +93,9 @@ bool updateSurfaceTextureFrameIfChanged(
         env->DeleteLocalRef(textureClass);
         return false;
     }
-    *frameTimestampNs = static_cast<int64_t>(timestamp);
-    if (timestamp > 0 && static_cast<int64_t>(timestamp) == previousTimestampNs) {
+    const int64_t frameTimestamp = static_cast<int64_t>(timestamp);
+    *frameTimestampNs = frameTimestamp;
+    if (frameTimestamp > 0 && frameTimestamp == previousTimestampNs) {
         // updateTexImage has latched the current buffer, but it is the same frame.
         // No transform read, Java array allocation, or OES-to-RGBA draw is needed.
         env->DeleteLocalRef(textureClass);
