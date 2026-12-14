@@ -1019,10 +1019,13 @@ public final class ChatWallCore {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.getTextureResourceStats(textureId);
     }
-    public static synchronized Future<Boolean> nativeDetachSurface(int id) {
-        MediaCodecLoopProbe.cancelAndWait(id);
-        NativeGraphics.Renderer renderer = findNativeRenderer(id);
-        return renderer == null ? null : renderer.detachSurface();
+    public static Future<Boolean> nativeDetachSurface(int id) {
+        // Do not hold ChatWallCore.class while waiting: probe startup resolves the renderer under that monitor.
+        MediaCodecLoopProbe.beginTeardown(id);
+        synchronized (ChatWallCore.class) {
+            NativeGraphics.Renderer renderer = findNativeRenderer(id);
+            return renderer == null ? null : renderer.detachSurface();
+        }
     }
 
     public static boolean nativeFutureIsDone(Future<?> future) {
@@ -1046,7 +1049,6 @@ public final class ChatWallCore {
     }
 
     public static synchronized void nativeDestroyRenderer(int id) {
-        MediaCodecLoopProbe.cancelAndWait(id);
         NATIVE_RENDERER_OWNERS.remove(Integer.valueOf(id));
         for (ArrayList<Integer> owned : RUNTIME_LEASE_RENDERERS.values()) owned.remove(Integer.valueOf(id));
         NativeGraphics.Renderer renderer =
