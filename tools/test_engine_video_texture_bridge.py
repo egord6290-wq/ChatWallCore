@@ -64,14 +64,14 @@ def main() -> None:
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
-        "lastTimestampRegressionGapNs", "maxTimestampRegressionGapNs",
-        "timestamp_before_regression", "timestamp_after_regression",
         "isBoundToRenderer", "entry.getValue().release()")
     require(graphics,
         "class VideoSourceState", "createVideoSource", "updateVideoSource",
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
         "nativeUpdateVideoSource", "nativeUpdateVideoSourceIfChanged", "nativeDeleteVideoSource",
         "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet", "frameConversions", "nativeUpdateVideoSourceIfChanged",
+        "lastFrameIntervalNs", "lastTimestampRegressionGapNs", "maxTimestampRegressionGapNs",
+        "lastTimestampBeforeRegressionNs", "lastTimestampAfterRegressionNs", "System.nanoTime()",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
