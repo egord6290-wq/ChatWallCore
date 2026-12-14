@@ -48,7 +48,7 @@ def main():
         "render_scene",
         "SCENE_COMMAND_BUFFER PASS:")
     require(native_core,
-        'constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";')
+        'constexpr char kVersion[] = "0.37.1-video-frame-conversion-dedupe-build1";')
     require(runtime_test,
         "NativeGraphics.nativeRenderScene(")
 

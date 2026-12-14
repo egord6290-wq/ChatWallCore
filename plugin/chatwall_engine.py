@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.2-continuous-video-frame-pump-build1"
-__build_marker__ = "20261214-engine-continuous-video-frame-pump-020"
+__version__ = "0.47.3-video-frame-conversion-dedupe-build1"
+__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4765,6 +4765,7 @@ class ChatWallEngineDiagnostics(object):
                 + ", distinct_timestamps=" + str(stats[4])
                 + ", duplicate_timestamps=" + str(stats[5])
                 + ", non_monotonic_timestamps=" + str(stats[6])
+                + ", conversions=" + str(stats[10] if len(stats) > 10 else -1)
                 + ", timestamp_api=" + ("available" if stats[9] else "unavailable")
             )
             self.log("Video bridge frame pipeline stats: " + stats_text)
@@ -4790,6 +4791,7 @@ class ChatWallEngineDiagnostics(object):
                 "Video bridge visual motion metrics: presented=" + str(first_pass_frames)
                 + "; distinct_source_frames=" + str(stats[4])
                 + "; measured_source_fps=" + ("%.2f" % measured_fps)
+                + "; conversions=" + str(stats[10] if len(stats) > 10 else -1)
                 + "; duplicate_timestamps=" + str(stats[5])
             )
 

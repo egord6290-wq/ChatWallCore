@@ -1,4 +1,5 @@
 #include "wlc_graphics_internal.h"
+#include "wlc_video_frame_timestamp.h"
 #include "wlc_renderer_backend.h"
 #include "wlc_resource_manager.h"
 #include "wlc_compositor_policy.h"
@@ -28,7 +29,7 @@
 
 namespace {
 
-constexpr char kVersion[] = "0.37.0-scene-command-buffer-build1";
+constexpr char kVersion[] = "0.37.1-video-frame-conversion-dedupe-build1";
 constexpr size_t kMaxSessionTextures = 16;
 constexpr uint64_t kMaxTextureBytes = 64ULL * 1024ULL * 1024ULL;
 constexpr uint64_t kMaxSessionTextureBytes = 128ULL * 1024ULL * 1024ULL;
@@ -39,6 +40,7 @@ struct VideoSourceResource {
     WlcTextureId outputTexture = 0;
     uint32_t width = 0;
     uint32_t height = 0;
+    WlcVideoFrameTimestampState frame_timestamp;
 };
 
 
@@ -793,7 +795,7 @@ extern "C" WLC_GRAPHICS_API WlcVideoSourceId wlc_graphics_video_source_create(
                 sourceId = session->nextVideoSourceId++;
                 try {
                     const auto inserted = session->videoSources.emplace(
-                            sourceId, VideoSourceResource{external, output, width, height});
+                            sourceId, VideoSourceResource{external, output, width, height, WlcVideoFrameTimestampState{}});
                     registered = inserted.second;
                 } catch (const std::bad_alloc&) {
                     setLastError("Unable to register video source");
@@ -869,6 +871,70 @@ extern "C" WLC_GRAPHICS_API bool wlc_graphics_video_source_update(
         return false;
     }
     ++texture->second.updates;
+    return true;
+}
+
+bool wlc_graphics_internal_video_source_update_if_changed(
+        WlcSessionId id, WlcVideoSourceId sourceId,
+        WlcVideoFrameUpdateTimestampCallback updateCallback,
+        void* userData, bool* frameConverted) {
+    clearLastError();
+    if (frameConverted == nullptr || sourceId == 0 || updateCallback == nullptr) {
+        setLastError("Invalid timestamp-aware video source update arguments");
+        return false;
+    }
+    *frameConverted = false;
+    std::lock_guard<std::mutex> lock(gSessionsMutex);
+    RenderSession* session = findSessionLocked(id);
+    if (!session || session->ownerThread != std::this_thread::get_id()) {
+        setLastError("Invalid session or thread for timestamp-aware video update");
+        return false;
+    }
+    if (session->frameActive || !session->renderTargetStack.empty()) {
+        setLastError("Video frame conversion cannot overlap an active compositor render pass");
+        return false;
+    }
+    const auto source = session->videoSources.find(sourceId);
+    if (source == session->videoSources.end() || source->second.externalTexture == 0) {
+        setLastError("Unknown or stale video source handle");
+        return false;
+    }
+    const auto texture = session->resources.textures.find(source->second.outputTexture);
+    const auto framebuffer = session->resources.renderTargets.find(source->second.outputTexture);
+    if (texture == session->resources.textures.end()
+            || framebuffer == session->resources.renderTargets.end()) {
+        setLastError("Video source output render target is no longer registered");
+        return false;
+    }
+    if (!platformMakeCurrent(session)) {
+        setPlatformError(session, "Platform make-current during video frame update failed");
+        return false;
+    }
+    float transform[16] = {
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f
+    };
+    const int64_t previousTimestamp = source->second.frame_timestamp.has_timestamp
+            ? source->second.frame_timestamp.last_timestamp_ns : 0;
+    int64_t frameTimestamp = 0;
+    if (!updateCallback(userData, previousTimestamp, transform, &frameTimestamp)) {
+        setLastError("SurfaceTexture timestamp-aware frame update callback failed");
+        return false;
+    }
+    if (!source->second.frame_timestamp.should_convert(frameTimestamp)) {
+        return true;
+    }
+    if (!session->renderer->copyExternalTextureToRenderTarget(
+            source->second.externalTexture, framebuffer->second,
+            source->second.width, source->second.height,
+            platformWidth(session), platformHeight(session), transform)) {
+        return false;
+    }
+    source->second.frame_timestamp.record_converted(frameTimestamp);
+    ++texture->second.updates;
+    *frameConverted = true;
     return true;
 }
 

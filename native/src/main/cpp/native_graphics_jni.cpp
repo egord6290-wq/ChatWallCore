@@ -63,6 +63,70 @@ bool updateSurfaceTextureFrame(void* userData, float transform[16]) {
     return ok;
 }
 
+bool updateSurfaceTextureFrameIfChanged(
+        void* userData, int64_t previousTimestampNs,
+        float transform[16], int64_t* frameTimestampNs) {
+    auto* context = static_cast<SurfaceTextureUpdateContext*>(userData);
+    if (context == nullptr || context->env == nullptr
+            || context->surfaceTexture == nullptr || transform == nullptr
+            || frameTimestampNs == nullptr) return false;
+    JNIEnv* env = context->env;
+    jclass textureClass = env->GetObjectClass(context->surfaceTexture);
+    if (textureClass == nullptr) return false;
+    const jmethodID updateMethod = env->GetMethodID(textureClass, "updateTexImage", "()V");
+    const jmethodID timestampMethod = env->GetMethodID(textureClass, "getTimestamp", "()J");
+    if (updateMethod == nullptr || timestampMethod == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+
+    env->CallVoidMethod(context->surfaceTexture, updateMethod);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    const jlong timestamp = env->CallLongMethod(context->surfaceTexture, timestampMethod);
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    const int64_t frameTimestamp = static_cast<int64_t>(timestamp);
+    *frameTimestampNs = frameTimestamp;
+    if (frameTimestamp > 0 && frameTimestamp == previousTimestampNs) {
+        // updateTexImage has latched the current buffer, but it is the same frame.
+        // No transform read, Java array allocation, or OES-to-RGBA draw is needed.
+        env->DeleteLocalRef(textureClass);
+        return true;
+    }
+
+    const jmethodID matrixMethod = env->GetMethodID(textureClass, "getTransformMatrix", "([F)V");
+    if (matrixMethod == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    jfloatArray matrix = env->NewFloatArray(16);
+    if (matrix == nullptr || env->ExceptionCheck()) {
+        if (env->ExceptionCheck()) env->ExceptionClear();
+        if (matrix != nullptr) env->DeleteLocalRef(matrix);
+        env->DeleteLocalRef(textureClass);
+        return false;
+    }
+    env->CallVoidMethod(context->surfaceTexture, matrixMethod, matrix);
+    bool ok = !env->ExceptionCheck();
+    if (ok) {
+        env->GetFloatArrayRegion(matrix, 0, 16, transform);
+        ok = !env->ExceptionCheck();
+    }
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(matrix);
+    env->DeleteLocalRef(textureClass);
+    return ok;
+}
+
 bool copyJavaString(JNIEnv* env, jstring input, size_t maximumBytes,
                     std::string* output) {
     if (env == nullptr || input == nullptr || output == nullptr) return false;
@@ -169,6 +233,21 @@ Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSource(
             static_cast<WlcSessionId>(sessionId),
             static_cast<WlcVideoSourceId>(sourceId),
             updateSurfaceTextureFrame, &context) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_chatwallcore_NativeGraphics_nativeUpdateVideoSourceIfChanged(
+        JNIEnv* env, jclass /* clazz */, jlong sessionId,
+        jlong sourceId, jobject surfaceTexture) {
+    if (surfaceTexture == nullptr) return 0;
+    SurfaceTextureUpdateContext context{env, surfaceTexture};
+    bool frameConverted = false;
+    if (!wlc_graphics_internal_video_source_update_if_changed(
+            static_cast<WlcSessionId>(sessionId),
+            static_cast<WlcVideoSourceId>(sourceId),
+            updateSurfaceTextureFrameIfChanged, &context, &frameConverted)) return 0;
+    // 0=error, 1=latched duplicate (no blit), 2=new frame converted to RGBA.
+    return frameConverted ? 2 : 1;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
