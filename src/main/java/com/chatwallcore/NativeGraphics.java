@@ -1174,21 +1174,26 @@ public final class NativeGraphics {
             try {
                 state.framePumpFuture = executor.scheduleWithFixedDelay(new Runnable() {
                     @Override public void run() {
-                        if (closed || sessionId == 0L) return;
-                        if (!NativeGraphics.nativeUpdateVideoSource(
-                                sessionId, sourceId, state.surfaceTexture)) {
+                        try {
+                            if (closed || sessionId == 0L) return;
+                            if (!NativeGraphics.nativeUpdateVideoSource(
+                                    sessionId, sourceId, state.surfaceTexture)) {
+                                state.frameUpdateFailures.incrementAndGet();
+                                return;
+                            }
+                            state.frameUpdates.incrementAndGet();
+                            if (!state.recordFrameTimestamp()) return;
+                            Runnable listener = state.framePumpListener;
+                            Object handler = state.framePumpHandler;
+                            if (listener != null && handler != null) {
+                                try {
+                                    handler.getClass().getMethod("post", Runnable.class)
+                                            .invoke(handler, listener);
+                                } catch (Throwable ignored) {}
+                            }
+                        } catch (Throwable failure) {
+                            // A single transient update failure must not cancel the periodic task.
                             state.frameUpdateFailures.incrementAndGet();
-                            return;
-                        }
-                        state.frameUpdates.incrementAndGet();
-                        if (!state.recordFrameTimestamp()) return;
-                        Runnable listener = state.framePumpListener;
-                        Object handler = state.framePumpHandler;
-                        if (listener != null && handler != null) {
-                            try {
-                                handler.getClass().getMethod("post", Runnable.class)
-                                        .invoke(handler, listener);
-                            } catch (Throwable ignored) {}
                         }
                     }
                 }, 0L, VIDEO_FRAME_PUMP_INTERVAL_MS, TimeUnit.MILLISECONDS);
