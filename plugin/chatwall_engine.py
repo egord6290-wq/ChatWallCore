@@ -44,8 +44,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.46.8-video-post-resume-decoder-telemetry-build1"
-__build_marker__ = "20261214-engine-video-post-resume-decoder-telemetry-016"
+__version__ = "0.46.9-video-surface-queue-poll-diagnostic-build1"
+__build_marker__ = "20261214-engine-video-surface-queue-poll-diagnostic-017"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4854,6 +4854,121 @@ class ChatWallEngineDiagnostics(object):
                         (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
                     )
                     dedicated_result = run_dedicated_handler_experiment("pause-resume-stall-cycle-" + str(pause_cycle))
+
+                    # Diagnostic-only fallback: manually sample SurfaceTexture on the owning
+                    # render executor after listener delivery has stalled. A timestamp advance
+                    # proves queued buffers are available even without OnFrameAvailable callbacks.
+                    poll_before_source = self._surface_future(
+                        generation, renderer_id, "nativeVideoSourceStats",
+                        (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                    )
+                    poll_before_listener = self._call(
+                        "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                    )
+                    poll_before_distinct = (
+                        int(poll_before_source[4])
+                        if poll_before_source is not None and len(poll_before_source) >= 10 else -1
+                    )
+                    poll_before_timestamp = (
+                        int(poll_before_source[8])
+                        if poll_before_source is not None and len(poll_before_source) >= 10 else -1
+                    )
+                    poll_started = time.monotonic()
+                    poll_samples = []
+                    poll_update_successes = 0
+                    for poll_index in range(1, 9):
+                        time.sleep(0.25)
+                        poll_update_ok = bool(self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceUpdate",
+                            (Integer(renderer_id), Long(source_id)),
+                            (INT_CLASS, LONG_CLASS),
+                        ))
+                        if poll_update_ok:
+                            poll_update_successes += 1
+                        poll_source = self._surface_future(
+                            generation, renderer_id, "nativeVideoSourceStats",
+                            (Integer(renderer_id), Long(source_id)),
+                            (INT_CLASS, LONG_CLASS),
+                        )
+                        poll_listener = self._call(
+                            "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                        )
+                        poll_player = player_ref[0]
+                        poll_decoder_metrics = read_decoder_metrics_snapshot(poll_player)
+                        poll_distinct = (
+                            int(poll_source[4])
+                            if poll_source is not None and len(poll_source) >= 10 else -1
+                        )
+                        poll_timestamp = (
+                            int(poll_source[8])
+                            if poll_source is not None and len(poll_source) >= 10 else -1
+                        )
+                        poll_callbacks = (
+                            int(poll_listener[0])
+                            if poll_listener is not None and len(poll_listener) >= 12 else -1
+                        )
+                        with frame_lock:
+                            poll_presented = frame_count[0]
+                        poll_elapsed = round(time.monotonic() - poll_started, 2)
+                        poll_samples.append((
+                            poll_elapsed, poll_update_ok, poll_callbacks,
+                            poll_distinct, poll_timestamp, poll_presented,
+                        ))
+                        self.log(
+                            "Video bridge SurfaceTexture polling sample: cycle=" + str(pause_cycle)
+                            + "; sample=" + str(poll_index)
+                            + "; elapsed=" + str(poll_elapsed) + "s"
+                            + "; manual_update_ok=" + str(poll_update_ok)
+                            + "; listener_callbacks=" + str(poll_callbacks)
+                            + "; distinct_timestamps=" + str(poll_distinct)
+                            + "; last_timestamp_ns=" + str(poll_timestamp)
+                            + "; presented=" + str(poll_presented)
+                            + "; decoder_metrics=" + poll_decoder_metrics
+                        )
+                    poll_after_source = self._surface_future(
+                        generation, renderer_id, "nativeVideoSourceStats",
+                        (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                    )
+                    poll_after_listener = self._call(
+                        "videoFrameListenerStats", (Integer(video_id),), (INT_CLASS,)
+                    )
+                    poll_after_distinct = (
+                        int(poll_after_source[4])
+                        if poll_after_source is not None and len(poll_after_source) >= 10 else -1
+                    )
+                    poll_after_timestamp = (
+                        int(poll_after_source[8])
+                        if poll_after_source is not None and len(poll_after_source) >= 10 else -1
+                    )
+                    poll_timestamp_delta = (
+                        poll_after_timestamp - poll_before_timestamp
+                        if poll_before_timestamp > 0 and poll_after_timestamp > 0 else -1
+                    )
+                    poll_distinct_delta = (
+                        poll_after_distinct - poll_before_distinct
+                        if poll_before_distinct >= 0 and poll_after_distinct >= 0 else -1
+                    )
+                    poll_callbacks_delta = (
+                        int(poll_after_listener[0]) - int(poll_before_listener[0])
+                        if poll_after_listener is not None and poll_before_listener is not None else -1
+                    )
+                    if poll_distinct_delta > 0:
+                        poll_result = "queued_frames_observed_by_manual_update"
+                    elif poll_update_successes == len(poll_samples):
+                        poll_result = "manual_updates_succeeded_without_timestamp_advance"
+                    else:
+                        poll_result = "manual_update_failures_or_no_timestamp_advance"
+                    self.log(
+                        "Video bridge SurfaceTexture polling result: cycle=" + str(pause_cycle)
+                        + "; result=" + poll_result
+                        + "; manual_update_successes=" + str(poll_update_successes)
+                        + "; manual_update_attempts=" + str(len(poll_samples))
+                        + "; distinct_timestamp_delta=" + str(poll_distinct_delta)
+                        + "; last_timestamp_delta_ns=" + str(poll_timestamp_delta)
+                        + "; listener_callbacks_delta=" + str(poll_callbacks_delta)
+                        + "; samples=" + repr(poll_samples)
+                    )
+
                     rebind_callbacks_delta = (
                         int(rebind_after_listener[0]) - int(rebind_before_listener[0])
                         if rebind_after_listener is not None and rebind_before_listener is not None else -1
@@ -4896,6 +5011,11 @@ class ChatWallEngineDiagnostics(object):
                         + "; rebind_updates_delta=" + str(rebind_updates_delta)
                         + "; rebind_presented_delta=" + str(rebind_after_frames - rebind_before_frames)
                         + "; dedicated_handler_experiment=" + dedicated_result
+                        + "; surface_texture_poll_experiment=" + poll_result
+                        + "; surface_texture_poll_update_successes=" + str(poll_update_successes)
+                        + "; surface_texture_poll_timestamp_delta=" + str(poll_timestamp_delta)
+                        + "; surface_texture_poll_distinct_delta=" + str(poll_distinct_delta)
+                        + "; surface_texture_poll_callbacks_delta=" + str(poll_callbacks_delta)
                     )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(
