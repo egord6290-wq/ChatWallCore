@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.5-video-loop-correlation-build1"',
-    '__build_marker__ = "20261215-consumer-video-loop-correlation-018"',
+    '__version__ = "0.7.6-video-transition-probe-build1"',
+    '__build_marker__ = "20261215-consumer-video-transition-probe-019"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -27,6 +27,11 @@ REQUIRED_SOURCE = (
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
     "def _video_position_observation(",
+    "def _video_probe_cadence(",
+    "def _video_internal_transition_probe(",
+    "VIDEO_INTERNAL_TRANSITION_MS = (2000, 4000)",
+    "MP4 source-internal transition probe:",
+    "MP4 media-loop edge probe:",
     "def _video_engine_regression_observation(",
     "last_logged_engine_regression_realtime_ns",
     "regression_age_ms=", "last_frame_arrival_age_ms=",
@@ -163,6 +168,36 @@ def load_video_position_observation(source):
     namespace = {}
     exec(compile(ast.fix_missing_locations(module), "<video_position_observation>", "exec"), namespace)
     return namespace["_video_position_observation"]
+
+
+def load_video_probe_helpers(source):
+    tree = ast.parse(source)
+    nodes = [
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef)
+        and item.name in ("_video_probe_cadence", "_video_internal_transition_probe")
+    ]
+    namespace = {
+        "VIDEO_INTERNAL_TRANSITION_MS": (2000, 4000),
+        "VIDEO_INTERNAL_TRANSITION_WINDOW_MS": 250,
+        "VIDEO_PROBE_ARM_WINDOW_MS": 800,
+    }
+    module = ast.Module(body=nodes, type_ignores=[])
+    exec(compile(ast.fix_missing_locations(module), "<video_probe_helpers>", "exec"), namespace)
+    return namespace["_video_probe_cadence"], namespace["_video_internal_transition_probe"]
+
+
+def test_video_transition_probe(cadence, transition):
+    assert cadence(1000, 5991) == 12
+    assert cadence(1500, 5991) == 2
+    assert cadence(3200, 5991) == 2
+    assert cadence(5200, 5991) == 2
+    assert cadence(3000, 5991) == 12
+    assert transition(1750) == ("internal_cycle_1", -250)
+    assert transition(2000) == ("internal_cycle_1", 0)
+    assert transition(4250) == ("internal_cycle_2", 250)
+    assert transition(1700) is None
+    assert transition(-1) is None
 
 
 def test_video_position_observation(observe):
@@ -1197,6 +1232,8 @@ def main() -> None:
     print("PASS: MP4 ISO-BMFF header validation and rotation-aware 2048px output sizing.")
     print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
+    test_video_transition_probe(*load_video_probe_helpers(source))
+    print("PASS: high-frequency diagnostic windows bracket both source-internal transitions and the MediaPlayer loop edge.")
     test_video_position_observation(load_video_position_observation(source))
     test_video_engine_regression_observation(
         load_video_engine_regression_observation(source)
