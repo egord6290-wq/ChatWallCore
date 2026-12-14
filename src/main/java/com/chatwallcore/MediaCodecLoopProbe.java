@@ -338,8 +338,39 @@ public final class MediaCodecLoopProbe {
                     try { call(callbackThread, "quit", new Class<?>[0], new Object[0]); }
                     catch (Throwable ignoredAgain) {}
                 }
-                try { call(callbackThread, "join", new Class<?>[] { long.class },
-                        new Object[] { Long.valueOf(1000L) }); } catch (Throwable ignored) {}
+                // quitSafely drains callbacks already posted by the frame pump.
+                // Do not release the output Surface until the callback thread has
+                // actually terminated: a timed join can return with queued callbacks
+                // still touching the SurfaceTexture during EGL teardown.
+                boolean interrupted = false;
+                for (;;) {
+                    try {
+                        call(callbackThread, "join", new Class<?>[0], new Object[0]);
+                        break;
+                    } catch (Throwable joinFailure) {
+                        Throwable cause = joinFailure;
+                        try {
+                            Method getCause = joinFailure.getClass().getMethod("getCause");
+                            Object value = getCause.invoke(joinFailure);
+                            if (value instanceof Throwable) cause = (Throwable) value;
+                        } catch (Throwable ignored) {}
+                        if (cause instanceof InterruptedException) {
+                            interrupted = true;
+                            continue;
+                        }
+                        try { call(callbackThread, "interrupt", new Class<?>[0], new Object[0]); }
+                        catch (Throwable ignored) {}
+                        break;
+                    }
+                }
+                try {
+                    boolean alive = ((Boolean) call(callbackThread, "isAlive",
+                            new Class<?>[0], new Object[0])).booleanValue();
+                    if (alive) {
+                        throw new IllegalStateException("MediaCodec probe callback thread did not terminate before Surface release");
+                    }
+                } catch (Throwable ignored) {}
+                if (interrupted) Thread.currentThread().interrupt();
             }
             if (surface != null) {
                 try { call(surface, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
