@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.30.4-video-frame-conversion-dedupe-build1";
+    public static final String VERSION = "0.30.5-video-loop-boundary-telemetry-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -487,6 +487,11 @@ public final class ChatWallCore {
     public static synchronized Future<long[]> nativeVideoSourceStats(int id, long sourceId) {
         NativeGraphics.Renderer renderer = findNativeRenderer(id);
         return renderer == null ? null : renderer.getVideoSourceStats(sourceId);
+    }
+    /** Diagnostic-only loop-boundary and frame-pump timing snapshot. */
+    public static synchronized Future<long[]> nativeVideoSourceLoopTimingStats(int id, long sourceId) {
+        NativeGraphics.Renderer renderer = findNativeRenderer(id);
+        return renderer == null ? null : renderer.getVideoSourceLoopTimingStats(sourceId);
     }
 
     public static synchronized Future<Long> nativeAttachSurface(int id, Object surface) {
