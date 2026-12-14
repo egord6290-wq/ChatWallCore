@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.3-video-frame-conversion-dedupe-build1"
-__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"
+__version__ = "0.47.4-video-loop-boundary-telemetry-build1"
+__build_marker__ = "20261214-engine-video-loop-boundary-telemetry-022"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -4510,9 +4510,10 @@ class ChatWallEngineDiagnostics(object):
             initial_duration_ms = int(player.getDuration())
             if initial_duration_ms <= 0:
                 raise RuntimeError("MediaPlayer returned an invalid duration: " + str(initial_duration_ms))
-            # Keep playback alive for at least one full clip when practical.
-            # Very long user-selected files are bounded to 30 seconds per diagnostic run.
-            playback_window_seconds = min(30.0, max(8.0, initial_duration_ms / 1000.0 + 1.0))
+            # Cover two complete loops when practical so the first and second
+            # loop transitions can be compared. Very long files remain bounded.
+            playback_window_seconds = min(30.0, max(8.0, 2.0 * initial_duration_ms / 1000.0 + 1.0))
+            two_loop_window = 2.0 * initial_duration_ms / 1000.0 + 1.0 <= 30.0
             playback_started = time.monotonic()
             playback_deadline = playback_started + playback_window_seconds
             playback_samples = []
@@ -4522,6 +4523,7 @@ class ChatWallEngineDiagnostics(object):
             last_distinct_count = -1
             last_position_advance = playback_started
             last_position_ms = None
+            position_wrap_count = [0]
             last_listener_stats = None
             last_player_metrics = "unavailable"
 
@@ -4647,6 +4649,8 @@ class ChatWallEngineDiagnostics(object):
                         elapsed = round(now - playback_started, 1)
                         sample = (elapsed, playing, position_ms, duration_ms)
                         playback_samples.append(sample)
+                        if last_position_ms is not None and position_ms + max(250, duration_ms // 4) < last_position_ms:
+                            position_wrap_count[0] += 1
                         if last_position_ms is None or position_ms != last_position_ms:
                             last_position_ms = position_ms
                             last_position_advance = now
@@ -4735,6 +4739,8 @@ class ChatWallEngineDiagnostics(object):
                 self.log("MediaPlayer playback summary: samples=" + str(len(playback_samples))
                          + "; continuous_window_seconds=" + ("%.1f" % playback_window_seconds)
                          + "; full_clip_window=" + str(initial_duration_ms / 1000.0 + 1.0 <= 30.0)
+                         + "; two_loop_window=" + str(two_loop_window)
+                         + "; position_wraps=" + str(position_wrap_count[0])
                          + "; position_advanced=" + str(position_advanced)
                          + "; first_position_ms=" + str(positions[0]) + "; last_position_ms=" + str(positions[-1])
                          + "; final_isPlaying=" + str(playback_samples[-1][1])
@@ -4751,6 +4757,45 @@ class ChatWallEngineDiagnostics(object):
                     raise RuntimeError("MediaPlayer was not playing at the end of the continuous playback window")
             else:
                 raise RuntimeError("No MediaPlayer playback telemetry samples were collected")
+
+            loop_timing = self._surface_future(
+                generation, renderer_id, "nativeVideoSourceLoopTimingStats",
+                (Integer(renderer_id), Long(source_id)),
+                (INT_CLASS, LONG_CLASS),
+            )
+            if loop_timing is not None and len(loop_timing) >= 18:
+                completed_frames = int(loop_timing[4])
+                completed_duration_ns = int(loop_timing[3])
+                completed_fps = (
+                    float(max(0, completed_frames - 1)) * 1000000000.0 / float(completed_duration_ns)
+                    if completed_duration_ns > 0 else 0.0
+                )
+                converted_ms = float(loop_timing[12]) / 1000000.0
+                duplicate_ms = float(loop_timing[14]) / 1000000.0
+                self.log(
+                    "Video bridge loop-boundary timing: timestamp_loop_boundaries=" + str(loop_timing[0])
+                    + "; last_boundary_gap_ms=" + ("%.2f" % (float(loop_timing[1]) / 1000000.0))
+                    + "; max_distinct_frame_gap_ms=" + ("%.2f" % (float(loop_timing[2]) / 1000000.0))
+                    + "; completed_loop_frames=" + str(completed_frames)
+                    + "; completed_loop_duration_ms=" + ("%.2f" % (float(completed_duration_ns) / 1000000.0))
+                    + "; completed_loop_fps=" + ("%.2f" % completed_fps)
+                    + "; completed_loop_max_frame_gap_ms=" + ("%.2f" % (float(loop_timing[5]) / 1000000.0))
+                    + "; current_loop_frames=" + str(loop_timing[6])
+                    + "; current_loop_elapsed_ms=" + ("%.2f" % (float(loop_timing[7]) / 1000000.0))
+                    + "; pump_polls=" + str(loop_timing[8])
+                    + "; max_pump_interval_ms=" + ("%.2f" % (float(loop_timing[9]) / 1000000.0))
+                    + "; avg_native_update_ms=" + ("%.3f" % (float(loop_timing[10]) / 1000000.0))
+                    + "; max_native_update_ms=" + ("%.3f" % (float(loop_timing[11]) / 1000000.0))
+                    + "; avg_converted_poll_ms=" + ("%.3f" % converted_ms)
+                    + "; max_converted_poll_ms=" + ("%.3f" % (float(loop_timing[13]) / 1000000.0))
+                    + "; avg_duplicate_poll_ms=" + ("%.3f" % duplicate_ms)
+                    + "; max_duplicate_poll_ms=" + ("%.3f" % (float(loop_timing[15]) / 1000000.0))
+                    + "; conversion_path_increment_estimate_ms=" + ("%.3f" % (converted_ms - duplicate_ms))
+                    + "; converted_polls=" + str(loop_timing[16])
+                    + "; duplicate_polls=" + str(loop_timing[17])
+                )
+            else:
+                self.log("Video bridge loop-boundary timing unavailable: " + repr(loop_timing))
 
             stats = self._surface_future(
                 generation, renderer_id, "nativeVideoSourceStats",

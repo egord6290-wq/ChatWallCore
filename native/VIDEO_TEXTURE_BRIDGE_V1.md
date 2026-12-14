@@ -154,6 +154,14 @@ After the ordinary post-resume observation, same-listener rebind, dedicated-Hand
 No additional manual update is issued during the observation window. The probe remains diagnostic-only, runs only after a detected stall, does not alter MediaPlayer state or listener registration, and does not change normal playback behavior. No Java, JNI, native ABI, DEX, or Consumer implementation is changed by this diagnostic.
 
 
+## Loop-boundary timing telemetry (Engine 0.47.4)
+
+The standalone Video Texture Bridge diagnostic now records observable loop transitions from a positive SurfaceTexture timestamp regression. It reports the gap between the last distinct frame before the boundary and the first distinct frame after it, completed-loop frame count/duration/FPS, maximum distinct-frame interval, and current-loop progress. The MediaPlayer position sampler also counts observed position wraps as a separate cross-check. If the timestamp does not regress at the loop boundary, the diagnostic reports zero timestamp-detected boundaries rather than inferring a loop from the diagnostic window length. Clips too long for two loops are explicitly marked with `two_loop_window=false`.
+
+The Engine frame pump also records scheduled poll intervals and wall-clock duration of each native update call. Timings are split by converted polls and duplicate polls. The difference between their average native-call durations is an incremental conversion-path estimate; it includes JNI/transform work and is not a GPU-only timer. These measurements help distinguish a delayed frame arrival from an expensive update/conversion path without changing playback scheduling or MediaPlayer looping behavior.
+
+The telemetry is diagnostic-only and is exposed through a renderer-thread snapshot. It does not change the frame pump cadence, MediaPlayer lifecycle, SurfaceTexture listener, native C API/ABI, Consumer integration, or compositor behavior. A real-device run is required to determine whether a measured boundary gap corresponds to the visible hitch in a production chat.
+ 
 ## Compact Engine diagnostic log export
 
 The Engine settings expose a separate **Скопировать краткие диагностические логи** action. It copies a bounded text summary (maximum 9,000 characters) from the Engine diagnostic log buffer to the Android clipboard. The summary keeps build identity, diagnostic stages, PASS/FAIL and exception information, key video playback/resume/poll results, and EGL cleanup status. Repetitive per-second samples, frame counters, large decoder bundles, listener snapshots, and verbose sample arrays are omitted or collapsed. The existing full-log viewer and full-log copy action remain unchanged; use them when a deeper trace is required.
