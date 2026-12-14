@@ -1833,7 +1833,7 @@ class ChatWallpaperSurfaceHost(object):
             if snapshot is None:
                 return
             source_stats, listener_stats = snapshot
-            if len(source_stats) < 18 or len(listener_stats) < 26:
+            if len(source_stats) < 18 or len(listener_stats) < 29:
                 self.plugin.log(
                     "MP4 Engine diagnostics unavailable: dialog=%d source_stats=%d listener_stats=%d" % (
                         self.dialog_id, len(source_stats), len(listener_stats)
