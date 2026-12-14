@@ -176,8 +176,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.47.9-video-playback-position-diagnostics-build1"
-__build_marker__ = "20261214-engine-video-playback-position-diagnostics-027"
+__version__ = "0.48.1-mediacodec-loop-probe-cancel-build1"
+__build_marker__ = "20261215-engine-mediacodec-loop-probe-cancel-029"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -1409,6 +1409,7 @@ class ChatWallEngineDiagnostics(object):
         self._selected_image_uri = None
         self._selected_video_uri = None
         self._video_bridge_diagnostics = False
+        self._mediacodec_probe_diagnostics = False
         self._diagnostic_running = False
         self._extended_diagnostics = False
         self._pool_soak_diagnostics = False
@@ -1616,6 +1617,11 @@ class ChatWallEngineDiagnostics(object):
                 on_click=lambda _: self._open_surface_test(False, video_bridge=True),
             ),
             Text(
+                text="MediaCodec loop probe (один декодер, без EOS/flush)",
+                icon="msg_settings",
+                on_click=lambda _: self._open_surface_test(False, video_bridge=True, mediacodec_probe=True),
+            ),
+            Text(
                 text="Быстрая проверка EGL (автозакрытие)",
                 icon="msg_settings",
                 on_click=lambda _: self._open_surface_test(False),
@@ -1803,7 +1809,7 @@ class ChatWallEngineDiagnostics(object):
         from android_utils import run_on_ui_thread
         run_on_ui_thread(show_dialog)
 
-    def _open_surface_test(self, extended=False, pool_soak=False, video_bridge=False):
+    def _open_surface_test(self, extended=False, pool_soak=False, video_bridge=False, mediacodec_probe=False):
         self._extended_diagnostics = bool(extended)
         self._pool_soak_diagnostics = bool(pool_soak)
         with self._lock:
@@ -1816,12 +1822,15 @@ class ChatWallEngineDiagnostics(object):
             except Exception:
                 pass
         self._video_bridge_diagnostics = bool(video_bridge)
+        self._mediacodec_probe_diagnostics = bool(mediacodec_probe)
         if self._video_bridge_diagnostics and self._selected_video_uri is None:
             self.log("VIDEO_TEXTURE_BRIDGE: сначала выбери MP4 в настройках Engine.")
             self._status = "Сначала выбери MP4 для проверки Video Texture Bridge."
             self._refresh_status()
             return
-        if self._video_bridge_diagnostics:
+        if self._mediacodec_probe_diagnostics:
+            launch_label = "MediaCodec/MediaExtractor loop probe."
+        elif self._video_bridge_diagnostics:
             launch_label = "Engine Video Texture Bridge."
         elif self._pool_soak_diagnostics:
             launch_label = "длительного Render Target Pool soak-теста."
@@ -4404,6 +4413,76 @@ class ChatWallEngineDiagnostics(object):
                 + " output_rgba_texture=" + str(output_texture)
             )
 
+            if self._mediacodec_probe_diagnostics:
+                self.log("MediaCodec loop probe: starting one H.264 decoder; no EOS or flush will be queued.")
+                probe_stats = self._call(
+                    "nativeMediaCodecLoopProbe",
+                    (Integer(renderer_id), Long(source_id), String(cache_path), Integer(22)),
+                    (INT_CLASS, LONG_CLASS, STRING_CLASS, INT_CLASS),
+                )
+                if probe_stats is None or len(probe_stats) < 16:
+                    raise RuntimeError("MediaCodec loop probe returned an incomplete statistics snapshot")
+                self._ensure_surface_test_active(generation, renderer_id)
+                source_stats = self._surface_future(
+                    generation, renderer_id, "nativeVideoSourceStats",
+                    (Integer(renderer_id), Long(source_id)), (INT_CLASS, LONG_CLASS),
+                )
+                duration_us = int(probe_stats[0])
+                loops = int(probe_stats[1])
+                input_samples = int(probe_stats[2])
+                output_frames = int(probe_stats[3])
+                pts_regressions = int(probe_stats[4])
+                max_output_release_gap_ms = round(float(probe_stats[5]) / 1000000.0, 3)
+                max_loop_output_release_gap_ms = round(float(probe_stats[6]) / 1000000.0, 3)
+                eos_queued = int(probe_stats[9])
+                flush_calls = int(probe_stats[10])
+                surface_callbacks = int(probe_stats[11])
+                max_surface_callback_gap_ms = round(float(probe_stats[12]) / 1000000.0, 3)
+                max_loop_surface_callback_gap_ms = round(float(probe_stats[14]) / 1000000.0, 3)
+                source_distinct_frames = int(source_stats[4]) if source_stats is not None and len(source_stats) >= 18 else -1
+                source_conversions = int(source_stats[10]) if source_stats is not None and len(source_stats) >= 18 else -1
+                source_last_frame_interval_ms = (
+                    round(float(source_stats[11]) / 1000000.0, 3)
+                    if source_stats is not None and len(source_stats) >= 18 else -1
+                )
+                source_timestamp_regressions = int(source_stats[6]) if source_stats is not None and len(source_stats) >= 18 else -1
+                self.log(
+                    "MediaCodec loop probe summary: duration_us=" + str(duration_us)
+                    + "; loops=" + str(loops) + "; input_samples=" + str(input_samples)
+                    + "; output_frames=" + str(output_frames)
+                    + "; output_pts_regressions=" + str(pts_regressions)
+                    + "; max_output_release_gap_ms=" + str(max_output_release_gap_ms)
+                    + "; max_loop_output_release_gap_ms=" + str(max_loop_output_release_gap_ms)
+                    + "; surface_callbacks=" + str(surface_callbacks)
+                    + "; max_surface_callback_gap_ms=" + str(max_surface_callback_gap_ms)
+                    + "; max_loop_surface_callback_gap_ms=" + str(max_loop_surface_callback_gap_ms)
+                    + "; source_distinct_frames=" + str(source_distinct_frames)
+                    + "; source_conversions=" + str(source_conversions)
+                    + "; source_last_frame_interval_ms=" + str(source_last_frame_interval_ms)
+                    + "; source_timestamp_regressions=" + str(source_timestamp_regressions)
+                    + "; eos_queued=" + str(eos_queued) + "; flush_calls=" + str(flush_calls)
+                )
+                self.log("MediaCodec loop probe Engine SurfaceTexture/RGBA raw stats: " + repr(source_stats))
+                if loops < 2 or output_frames < 30 or surface_callbacks < 30 or source_conversions < 30:
+                    raise RuntimeError("Probe did not complete at least two loops with sufficient decoded and presented output")
+                if pts_regressions != 0 or eos_queued != 0 or flush_calls != 0:
+                    raise RuntimeError("Probe violated monotonic output PTS or no-EOS/no-flush contract")
+                if source_timestamp_regressions != 0:
+                    raise RuntimeError("Engine SurfaceTexture timestamps regressed during the MediaCodec loop probe")
+                if max_loop_surface_callback_gap_ms <= 0.0:
+                    raise RuntimeError("Probe did not capture a SurfaceTexture callback after an extractor loop boundary")
+                self._status = (
+                    "Успех: MediaExtractor + один MediaCodec; "
+                    + str(loops) + " повторов без EOS/flush. Реальное качество стыка требует проверки на устройстве."
+                )
+                self.log(
+                    "MEDIACODEC_LOOP_PROBE PASS: loops=" + str(loops)
+                    + "; output_frames=" + str(output_frames)
+                    + "; output_pts_regressions=0; eos_queued=0; flush_calls=0."
+                )
+                self.log(self._status)
+                return
+
             video_id = int(self._call(
                 "createVideoEngineForRenderer",
                 (Integer(renderer_id),),
@@ -5473,7 +5552,10 @@ class ChatWallEngineDiagnostics(object):
                     )
                 else:
                     self._status = "EGL test failed: " + str(exception)
-                    if self._video_bridge_diagnostics:
+                    if self._mediacodec_probe_diagnostics:
+                        self._status = "MEDIACODEC_LOOP_PROBE FAIL: " + str(exception)
+                        self.log(self._status)
+                    elif self._video_bridge_diagnostics:
                         self._status = "VIDEO_TEXTURE_BRIDGE FAIL: " + str(exception)
                         self.log(self._status)
                     if self._pool_soak_diagnostics:
