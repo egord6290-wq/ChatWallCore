@@ -27,6 +27,7 @@ REQUIRED_SOURCE = (
     "def _new_video_diagnostic_state():",
     "def _video_position_observation(",
     "listener_stats[26]", "listener_stats[27]", "listener_stats[28]",
+    "len(listener_stats) < 29",
     "MP4 MediaPlayer loop boundary candidate:",
     "catalog_duration_ms=", "player_duration_ms=", "remaining_ms=",
     "def _video_stats_worker(self, token, callback_seq):",
