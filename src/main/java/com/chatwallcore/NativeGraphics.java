@@ -482,6 +482,28 @@ public final class NativeGraphics {
         final AtomicLong nonMonotonicFrameTimestamps = new AtomicLong();
         final AtomicLong firstFrameTimestampNs = new AtomicLong();
         final AtomicLong lastFrameTimestampNs = new AtomicLong();
+        // Diagnostic-only loop-boundary and frame-pump timing telemetry.
+        final AtomicLong lastDistinctFrameWallNs = new AtomicLong();
+        final AtomicLong loopStartWallNs = new AtomicLong();
+        final AtomicLong loopBoundaryCount = new AtomicLong();
+        final AtomicLong lastLoopBoundaryGapNs = new AtomicLong();
+        final AtomicLong maxDistinctFrameGapNs = new AtomicLong();
+        final AtomicLong lastCompletedLoopDurationNs = new AtomicLong();
+        final AtomicLong lastCompletedLoopFrameCount = new AtomicLong();
+        final AtomicLong lastCompletedLoopMaxFrameGapNs = new AtomicLong();
+        final AtomicLong currentLoopFrameCount = new AtomicLong();
+        final AtomicLong currentLoopMaxFrameGapNs = new AtomicLong();
+        final AtomicLong framePumpPolls = new AtomicLong();
+        final AtomicLong lastFramePumpStartNs = new AtomicLong();
+        final AtomicLong maxFramePumpIntervalNs = new AtomicLong();
+        final AtomicLong nativeUpdateTotalNs = new AtomicLong();
+        final AtomicLong nativeUpdateMaxNs = new AtomicLong();
+        final AtomicLong convertedUpdateCount = new AtomicLong();
+        final AtomicLong convertedUpdateTotalNs = new AtomicLong();
+        final AtomicLong convertedUpdateMaxNs = new AtomicLong();
+        final AtomicLong duplicateUpdateCount = new AtomicLong();
+        final AtomicLong duplicateUpdateTotalNs = new AtomicLong();
+        final AtomicLong duplicateUpdateMaxNs = new AtomicLong();
         volatile ScheduledFuture<?> framePumpFuture;
         volatile Runnable framePumpListener;
         volatile Object framePumpHandler;
@@ -501,23 +523,50 @@ public final class NativeGraphics {
                 long timestamp = ((Long) value).longValue();
                 if (timestamp <= 0L) return false;
                 long previous = lastFrameTimestampNs.getAndSet(timestamp);
+                if (timestamp == previous) {
+                    duplicateFrameTimestamps.incrementAndGet();
+                    return false;
+                }
+                long now = System.nanoTime();
+                long previousWall = lastDistinctFrameWallNs.getAndSet(now);
+                long frameGap = previousWall > 0L ? Math.max(0L, now - previousWall) : 0L;
+                if (frameGap > 0L) {
+                    updateMaximum(maxDistinctFrameGapNs, frameGap);
+                    updateMaximum(currentLoopMaxFrameGapNs, frameGap);
+                }
                 if (previous == 0L) {
                     firstFrameTimestampNs.compareAndSet(0L, timestamp);
+                    loopStartWallNs.set(now);
+                    currentLoopFrameCount.set(1L);
                     distinctFrameTimestamps.incrementAndGet();
                     return true;
                 } else if (timestamp > previous) {
+                    currentLoopFrameCount.incrementAndGet();
                     distinctFrameTimestamps.incrementAndGet();
                     return true;
-                } else if (timestamp == previous) {
-                    duplicateFrameTimestamps.incrementAndGet();
                 } else {
-                    // MediaPlayer looping may reset source timestamps; a changed
-                    // timestamp is still a new frame and must reach the Consumer.
+                    // A lower positive timestamp is the observable MediaPlayer loop boundary.
                     nonMonotonicFrameTimestamps.incrementAndGet();
+                    loopBoundaryCount.incrementAndGet();
+                    lastLoopBoundaryGapNs.set(frameGap);
+                    long loopStart = loopStartWallNs.getAndSet(now);
+                    lastCompletedLoopDurationNs.set(loopStart > 0L ? Math.max(0L, now - loopStart) : 0L);
+                    lastCompletedLoopFrameCount.set(currentLoopFrameCount.get());
+                    lastCompletedLoopMaxFrameGapNs.set(currentLoopMaxFrameGapNs.getAndSet(0L));
+                    currentLoopFrameCount.set(1L);
+                    distinctFrameTimestamps.incrementAndGet();
                     return true;
                 }
             } catch (Throwable ignored) {}
             return false;
+        }
+
+        private static void updateMaximum(AtomicLong target, long value) {
+            long previous;
+            do {
+                previous = target.get();
+                if (value <= previous) return;
+            } while (!target.compareAndSet(previous, value));
         }
     }
 
@@ -1043,6 +1092,44 @@ public final class NativeGraphics {
             });
         }
 
+        /** Diagnostic snapshot of timestamp loop boundaries and frame-pump timing. */
+        public synchronized Future<long[]> getVideoSourceLoopTimingStats(final long sourceId) {
+            return executor.submit(new Callable<long[]>() {
+                @Override public long[] call() {
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null) return new long[18];
+                    long polls = state.framePumpPolls.get();
+                    long converted = state.convertedUpdateCount.get();
+                    long duplicates = state.duplicateUpdateCount.get();
+                    long loopStart = state.loopStartWallNs.get();
+                    long now = System.nanoTime();
+                    return new long[] {
+                        state.loopBoundaryCount.get(),
+                        state.lastLoopBoundaryGapNs.get(),
+                        state.maxDistinctFrameGapNs.get(),
+                        state.lastCompletedLoopDurationNs.get(),
+                        state.lastCompletedLoopFrameCount.get(),
+                        state.lastCompletedLoopMaxFrameGapNs.get(),
+                        state.currentLoopFrameCount.get(),
+                        loopStart > 0L ? Math.max(0L, now - loopStart) : 0L,
+                        polls,
+                        state.maxFramePumpIntervalNs.get(),
+                        polls > 0L ? state.nativeUpdateTotalNs.get() / polls : 0L,
+                        state.nativeUpdateMaxNs.get(),
+                        converted > 0L ? state.convertedUpdateTotalNs.get() / converted : 0L,
+                        state.convertedUpdateMaxNs.get(),
+                        duplicates > 0L ? state.duplicateUpdateTotalNs.get() / duplicates : 0L,
+                        state.duplicateUpdateMaxNs.get(),
+                        converted,
+                        duplicates
+                    };
+                }
+            });
+        }
+
         /**
          * Creates an Engine-owned SurfaceTexture source and its ordinary RGBA
          * conversion target. Result: [sourceId, outputTextureId]. SurfaceTexture
@@ -1194,15 +1281,34 @@ public final class NativeGraphics {
                     @Override public void run() {
                         try {
                             if (closed || sessionId == 0L) return;
+                            long pollStartNs = System.nanoTime();
+                            long previousPollStartNs = state.lastFramePumpStartNs.getAndSet(pollStartNs);
+                            if (previousPollStartNs > 0L) {
+                                updateMaximum(state.maxFramePumpIntervalNs,
+                                        Math.max(0L, pollStartNs - previousPollStartNs));
+                            }
                             int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
                                     sessionId, sourceId, state.surfaceTexture);
+                            long updateElapsedNs = Math.max(0L, System.nanoTime() - pollStartNs);
+                            state.framePumpPolls.incrementAndGet();
+                            state.nativeUpdateTotalNs.addAndGet(updateElapsedNs);
+                            updateMaximum(state.nativeUpdateMaxNs, updateElapsedNs);
                             if (updateStatus <= 0) {
                                 state.frameUpdateFailures.incrementAndGet();
                                 return;
                             }
                             state.frameUpdates.incrementAndGet();
                             boolean converted = updateStatus == 2;
-                            if (converted) state.frameConversions.incrementAndGet();
+                            if (converted) {
+                                state.frameConversions.incrementAndGet();
+                                state.convertedUpdateCount.incrementAndGet();
+                                state.convertedUpdateTotalNs.addAndGet(updateElapsedNs);
+                                updateMaximum(state.convertedUpdateMaxNs, updateElapsedNs);
+                            } else {
+                                state.duplicateUpdateCount.incrementAndGet();
+                                state.duplicateUpdateTotalNs.addAndGet(updateElapsedNs);
+                                updateMaximum(state.duplicateUpdateMaxNs, updateElapsedNs);
+                            }
                             boolean newFrame = state.recordFrameTimestamp();
                             if (!converted || !newFrame) return;
                             Runnable listener = state.framePumpListener;
