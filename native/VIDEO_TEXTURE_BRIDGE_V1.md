@@ -124,3 +124,14 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 The Video Texture Bridge diagnostic samples `MediaPlayer.getMetrics()` once per second during each Pause → Resume observation window, and continues sampling after the same-Handler and dedicated-HandlerThread listener experiments. The complete `PersistableBundle` is logged so device-provided frame, playback-time, dropped-frame and codec counters can be compared before and after the pause. Metric availability and semantics remain device/codec-dependent; these values are observational and do not gate playback behavior.
 
 This diagnostic uses one Engine-owned video source on a fresh diagnostic renderer. The native runtime allows at most two live video sources per renderer session. The test does not use the Consumer Asset Cache path, and it does not allocate a growing set of independent texture handles. Therefore a post-resume decoder-metric increase with flat SurfaceTexture callbacks points beyond MediaPlayer's reported decode progress, while flat decoder frames with advancing playback position points earlier in the MediaPlayer/output pipeline. The diagnostic does not claim that MediaPlayer metrics prove successful BufferQueue queueing.
+
+
+## SurfaceTexture queue polling diagnostic (Engine 0.46.9)
+
+If the ordinary post-resume observation, same-listener rebind, and dedicated-HandlerThread experiment all fail to produce frames, the diagnostic performs eight bounded manual samples through the existing nativeVideoSourceUpdate operation. Each sample is serialized on the owning renderer executor and therefore calls SurfaceTexture.updateTexImage() through the same Engine-owned JNI path used by callback-driven updates. The diagnostic records whether the update call succeeded and compares the SurfaceTexture frame timestamp before and after the samples.
+
+- If timestamps advance while listener callbacks remain flat, a queued SurfaceTexture buffer was available even though OnFrameAvailable delivery was absent or delayed.
+- If update calls succeed but timestamps remain unchanged, the diagnostic did not observe a newer buffer at the SurfaceTexture consumer. This does not by itself identify whether MediaPlayer failed to queue output or the platform/BufferQueue path stopped delivering it.
+- If manual update calls fail, the result is reported separately and must not be interpreted as evidence that the queue is empty.
+
+This probe runs only after a detected diagnostic stall. It may consume the newest queued frame and refresh the diagnostic RGBA target, but it does not present that target, change MediaPlayer state, alter listener registration, or change normal playback behavior. No Java, JNI, native ABI, DEX, or Consumer implementation is changed by this diagnostic.
