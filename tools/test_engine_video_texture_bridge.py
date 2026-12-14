@@ -102,6 +102,10 @@ def main() -> None:
     assert "renderer.stopVideoFramePump" in pause_method, "pause must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in error_method, "error must stop periodic frame sampling"
     assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
+    callback_method = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized boolean startVideoFramePump", 1)[0]
+    assert "state.framePumpFuture" in callback_method and "state.coalescedNotifications.incrementAndGet()" in callback_method, (
+        "SurfaceTexture callbacks must not queue duplicate GPU updates while the continuous pump is active")
     pump_method = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
         "public synchronized void stopVideoFramePump", 1)[0]
     assert "scheduleWithFixedDelay" in pump_method and "catch (Throwable failure)" in pump_method, (
