@@ -4420,7 +4420,7 @@ class ChatWallEngineDiagnostics(object):
                     (Integer(renderer_id), Long(source_id), String(cache_path), Integer(22)),
                     (INT_CLASS, LONG_CLASS, STRING_CLASS, INT_CLASS),
                 )
-                if probe_stats is None or len(probe_stats) < 11:
+                if probe_stats is None or len(probe_stats) < 16:
                     raise RuntimeError("MediaCodec loop probe returned an incomplete statistics snapshot")
                 self._ensure_surface_test_active(generation, renderer_id)
                 source_stats = self._surface_future(
@@ -4432,22 +4432,39 @@ class ChatWallEngineDiagnostics(object):
                 input_samples = int(probe_stats[2])
                 output_frames = int(probe_stats[3])
                 pts_regressions = int(probe_stats[4])
-                max_output_gap_ms = round(float(probe_stats[5]) / 1000000.0, 3)
-                max_loop_gap_ms = round(float(probe_stats[6]) / 1000000.0, 3)
+                max_output_release_gap_ms = round(float(probe_stats[5]) / 1000000.0, 3)
+                max_loop_output_release_gap_ms = round(float(probe_stats[6]) / 1000000.0, 3)
                 eos_queued = int(probe_stats[9])
                 flush_calls = int(probe_stats[10])
+                surface_callbacks = int(probe_stats[11])
+                max_surface_callback_gap_ms = round(float(probe_stats[12]) / 1000000.0, 3)
+                max_loop_surface_callback_gap_ms = round(float(probe_stats[14]) / 1000000.0, 3)
+                source_distinct_frames = int(source_stats[4]) if source_stats is not None and len(source_stats) >= 18 else -1
+                source_conversions = int(source_stats[10]) if source_stats is not None and len(source_stats) >= 18 else -1
+                source_last_frame_interval_ms = (
+                    round(float(source_stats[11]) / 1000000.0, 3)
+                    if source_stats is not None and len(source_stats) >= 18 else -1
+                )
+                source_timestamp_regressions = int(source_stats[6]) if source_stats is not None and len(source_stats) >= 18 else -1
                 self.log(
                     "MediaCodec loop probe summary: duration_us=" + str(duration_us)
                     + "; loops=" + str(loops) + "; input_samples=" + str(input_samples)
                     + "; output_frames=" + str(output_frames)
                     + "; output_pts_regressions=" + str(pts_regressions)
-                    + "; max_output_gap_ms=" + str(max_output_gap_ms)
-                    + "; max_loop_output_gap_ms=" + str(max_loop_gap_ms)
+                    + "; max_output_release_gap_ms=" + str(max_output_release_gap_ms)
+                    + "; max_loop_output_release_gap_ms=" + str(max_loop_output_release_gap_ms)
+                    + "; surface_callbacks=" + str(surface_callbacks)
+                    + "; max_surface_callback_gap_ms=" + str(max_surface_callback_gap_ms)
+                    + "; max_loop_surface_callback_gap_ms=" + str(max_loop_surface_callback_gap_ms)
+                    + "; source_distinct_frames=" + str(source_distinct_frames)
+                    + "; source_conversions=" + str(source_conversions)
+                    + "; source_last_frame_interval_ms=" + str(source_last_frame_interval_ms)
+                    + "; source_timestamp_regressions=" + str(source_timestamp_regressions)
                     + "; eos_queued=" + str(eos_queued) + "; flush_calls=" + str(flush_calls)
                 )
-                self.log("MediaCodec loop probe Engine SurfaceTexture/RGBA stats: " + repr(source_stats))
-                if loops < 2 or output_frames < 30:
-                    raise RuntimeError("Probe did not complete at least two loops with sufficient decoded output")
+                self.log("MediaCodec loop probe Engine SurfaceTexture/RGBA raw stats: " + repr(source_stats))
+                if loops < 2 or output_frames < 30 or surface_callbacks < 30 or source_conversions < 30:
+                    raise RuntimeError("Probe did not complete at least two loops with sufficient decoded and presented output")
                 if pts_regressions != 0 or eos_queued != 0 or flush_calls != 0:
                     raise RuntimeError("Probe violated monotonic output PTS or no-EOS/no-flush contract")
                 self._status = (
