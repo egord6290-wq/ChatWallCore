@@ -13,7 +13,7 @@ The probe uses one `MediaExtractor`, one `MediaCodec` decoder, the existing Engi
 3. When the extractor reaches the end, seek to the previous sync sample at the beginning of the track.
 4. Verify that the seek landed on a video sync sample.
 5. Increase the next pass's PTS base by the video track duration and continue feeding the same decoder.
-6. Do not queue decoder EOS and do not call `MediaCodec.flush()` at the loop boundary.
+6. Rewind at the loop boundary without queueing EOS and without calling `MediaCodec.flush()`.
 
 The decoder therefore receives a continuing sequence of compressed access units, with presentation timestamps shifted onto a monotonic timeline. The test measures decoder output and actual Engine frame-pump callbacks separately.
 
