@@ -482,6 +482,13 @@ public final class NativeGraphics {
         final AtomicLong nonMonotonicFrameTimestamps = new AtomicLong();
         final AtomicLong firstFrameTimestampNs = new AtomicLong();
         final AtomicLong lastFrameTimestampNs = new AtomicLong();
+        final AtomicLong lastFrameArrivalRealtimeNs = new AtomicLong();
+        final AtomicLong lastFrameIntervalNs = new AtomicLong();
+        final AtomicLong lastTimestampRegressionGapNs = new AtomicLong();
+        final AtomicLong maxTimestampRegressionGapNs = new AtomicLong();
+        final AtomicLong lastTimestampRegressionRealtimeNs = new AtomicLong();
+        final AtomicLong lastTimestampBeforeRegressionNs = new AtomicLong();
+        final AtomicLong lastTimestampAfterRegressionNs = new AtomicLong();
         volatile ScheduledFuture<?> framePumpFuture;
         volatile Runnable framePumpListener;
         volatile Object framePumpHandler;
@@ -501,18 +508,35 @@ public final class NativeGraphics {
                 long timestamp = ((Long) value).longValue();
                 if (timestamp <= 0L) return false;
                 long previous = lastFrameTimestampNs.getAndSet(timestamp);
+                long nowRealtimeNs = System.nanoTime();
+                long previousArrivalNs = lastFrameArrivalRealtimeNs.get();
                 if (previous == 0L) {
                     firstFrameTimestampNs.compareAndSet(0L, timestamp);
+                    lastFrameArrivalRealtimeNs.set(nowRealtimeNs);
                     distinctFrameTimestamps.incrementAndGet();
                     return true;
                 } else if (timestamp > previous) {
+                    if (previousArrivalNs > 0L) {
+                        lastFrameIntervalNs.set(nowRealtimeNs - previousArrivalNs);
+                    }
+                    lastFrameArrivalRealtimeNs.set(nowRealtimeNs);
                     distinctFrameTimestamps.incrementAndGet();
                     return true;
                 } else if (timestamp == previous) {
                     duplicateFrameTimestamps.incrementAndGet();
                 } else {
-                    // MediaPlayer looping may reset source timestamps; a changed
-                    // timestamp is still a new frame and must reach the Consumer.
+                    // SurfaceTexture timestamp regression: record the wall-clock
+                    // interval across the discontinuity without changing playback.
+                    long boundaryGapNs = previousArrivalNs > 0L
+                            ? Math.max(0L, nowRealtimeNs - previousArrivalNs) : 0L;
+                    lastFrameIntervalNs.set(boundaryGapNs);
+                    lastTimestampRegressionGapNs.set(boundaryGapNs);
+                    maxTimestampRegressionGapNs.set(Math.max(
+                            maxTimestampRegressionGapNs.get(), boundaryGapNs));
+                    lastTimestampRegressionRealtimeNs.set(nowRealtimeNs);
+                    lastTimestampBeforeRegressionNs.set(previous);
+                    lastTimestampAfterRegressionNs.set(timestamp);
+                    lastFrameArrivalRealtimeNs.set(nowRealtimeNs);
                     nonMonotonicFrameTimestamps.incrementAndGet();
                     return true;
                 }
@@ -1030,14 +1054,22 @@ public final class NativeGraphics {
                     synchronized (videoSurfaceTextures) {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
-                    if (state == null) return new long[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L};
+                    if (state == null) return new long[] {
+                        0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L,
+                        0L, 0L, 0L, 0L, 0L, 0L, 0L
+                    };
                     return new long[] {
                         state.frameNotifications.get(), state.frameUpdates.get(),
                         state.frameUpdateFailures.get(), state.coalescedNotifications.get(),
                         state.distinctFrameTimestamps.get(), state.duplicateFrameTimestamps.get(),
                         state.nonMonotonicFrameTimestamps.get(), state.firstFrameTimestampNs.get(),
                         state.lastFrameTimestampNs.get(), state.timestampMethod == null ? 0L : 1L,
-                        state.frameConversions.get()
+                        state.frameConversions.get(), state.lastFrameIntervalNs.get(),
+                        state.lastTimestampRegressionGapNs.get(), state.maxTimestampRegressionGapNs.get(),
+                        state.lastTimestampRegressionRealtimeNs.get(),
+                        state.lastTimestampBeforeRegressionNs.get(),
+                        state.lastTimestampAfterRegressionNs.get(),
+                        state.lastFrameArrivalRealtimeNs.get()
                     };
                 }
             });
