@@ -34,8 +34,7 @@ def main() -> None:
         "cancelAndWait", "beginTeardown", "CLOSING.containsKey(key)",
         "finishBeforeStart", "session.cancelled.get()",
         "session.finished.countDown()",
-        'call(callbackThread, "join", new Class<?>[0], new Object[0])',
-        "callback thread did not terminate before Surface release"
+        "((Thread) callbackThread).join()"
     )
     run_body = probe.split("public static long[] run", 1)[1].split(
         "private static Object call", 1
@@ -78,7 +77,8 @@ def main() -> None:
         "diagnostic-only", "MediaExtractor", "MediaCodec",
         "without queueing EOS", "MediaCodec.flush()",
         "monotonic presentation timeline", "Audio is not decoded",
-        "Real-device validation"
+        "Real-device validation",
+        "fully joins the callback thread before releasing its output Surface"
     )
 
     print("Engine MediaCodec loop probe static guards: PASS")
