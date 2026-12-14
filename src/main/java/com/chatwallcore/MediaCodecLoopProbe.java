@@ -22,6 +22,8 @@ public final class MediaCodecLoopProbe {
     private static final long DEQUEUE_TIMEOUT_US = 10000L;
     private static final ConcurrentHashMap<Integer, ProbeSession> ACTIVE =
             new ConcurrentHashMap<Integer, ProbeSession>();
+    private static final ConcurrentHashMap<Integer, Boolean> CLOSING =
+            new ConcurrentHashMap<Integer, Boolean>();
 
     private static final class ProbeSession {
         final AtomicBoolean cancelled = new AtomicBoolean(false);
@@ -34,8 +36,23 @@ public final class MediaCodecLoopProbe {
     /** Registers cancellation before renderer lookup so Surface teardown cannot race probe startup. */
     public static void prepare(int rendererId) {
         if (rendererId <= 0) throw new IllegalArgumentException("Invalid renderer ID");
-        ProbeSession previous = ACTIVE.putIfAbsent(Integer.valueOf(rendererId), new ProbeSession());
+        Integer key = Integer.valueOf(rendererId);
+        if (CLOSING.containsKey(key)) throw new IllegalStateException("Renderer teardown has already started");
+        ProbeSession session = new ProbeSession();
+        ProbeSession previous = ACTIVE.putIfAbsent(key, session);
         if (previous != null) throw new IllegalStateException("A MediaCodec probe is already registered for this renderer");
+        // Close the race where teardown starts between the first check and registration.
+        if (CLOSING.containsKey(key)) {
+            session.cancelled.set(true);
+            finishBeforeStart(rendererId);
+            throw new IllegalStateException("Renderer teardown started while preparing the MediaCodec probe");
+        }
+    }
+
+    /** Marks the renderer unavailable for new probes, then drains any active probe. */
+    public static void beginTeardown(int rendererId) {
+        CLOSING.put(Integer.valueOf(rendererId), Boolean.TRUE);
+        cancelAndWait(rendererId);
     }
 
     /** Cancels an active probe and waits until its codec, callback thread and Surface are released. */
