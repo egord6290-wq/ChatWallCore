@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.47.3-video-frame-conversion-dedupe-build1"',
-        '__build_marker__ = "20261214-engine-video-frame-conversion-dedupe-021"',
+        '__version__ = "0.47.9-video-playback-position-diagnostics-build1"',
+        '__build_marker__ = "20261214-engine-video-playback-position-diagnostics-027"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.4-video-frame-conversion-dedupe-build1"',
+        'VERSION = "0.30.8-video-playback-position-diagnostics-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -70,6 +70,8 @@ def main() -> None:
         "deleteVideoSource", "scheduleVideoFrame", "nativeCreateVideoSource",
         "nativeUpdateVideoSource", "nativeUpdateVideoSourceIfChanged", "nativeDeleteVideoSource",
         "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet", "frameConversions", "nativeUpdateVideoSourceIfChanged",
+        "lastFrameIntervalNs", "lastTimestampRegressionGapNs", "maxTimestampRegressionGapNs",
+        "lastTimestampBeforeRegressionNs", "lastTimestampAfterRegressionNs", "System.nanoTime()",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
@@ -158,7 +160,7 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.1-video-frame-conversion-dedupe-build1",
-        "0.47.3-video-frame-conversion-dedupe-build1",
+        "0.47.9-video-playback-position-diagnostics-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
         "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",

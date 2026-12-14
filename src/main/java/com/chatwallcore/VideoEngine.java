@@ -41,18 +41,59 @@ public final class VideoEngine {
     }
 
     /** Snapshot of Android callback delivery and Engine-side filtering; diagnostic only. */
-    public synchronized long[] getFrameListenerStats() {
-        return new long[] {
-            frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
-            frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
-            frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L,
-            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(surfaceTextureHandler),
-            identityHash(player), identityHash(surface), frameListenerInstallAttempts,
-            frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures,
-            identityHash(frameHandlerThread), frameCallbackThreadId,
-            frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures,
-            identityHash(frameHandler)
-        };
+    /**
+     * Snapshot callback counters under the VideoEngine lock, then query MediaPlayer
+     * outside that lock so diagnostic reads cannot hold up SurfaceTexture callbacks.
+     * Appended fields: duration_ms, current_position_ms, is_playing (1/0; -1 unavailable).
+     */
+    public long[] getFrameListenerStats() {
+        long[] counters;
+        Object currentPlayer;
+        boolean playerPrepared;
+        synchronized (this) {
+            counters = new long[] {
+                frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
+                frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
+                frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L,
+                identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(surfaceTextureHandler),
+                identityHash(player), identityHash(surface), frameListenerInstallAttempts,
+                frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures,
+                identityHash(frameHandlerThread), frameCallbackThreadId,
+                frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures,
+                identityHash(frameHandler)
+            };
+            currentPlayer = player;
+            playerPrepared = prepared;
+        }
+        long durationMs = readPlayerLong(currentPlayer, "getDuration", playerPrepared);
+        long positionMs = readPlayerLong(currentPlayer, "getCurrentPosition", playerPrepared);
+        long playing = readPlayerPlaying(currentPlayer, playerPrepared);
+        long[] result = new long[counters.length + 3];
+        System.arraycopy(counters, 0, result, 0, counters.length);
+        result[counters.length] = durationMs;
+        result[counters.length + 1] = positionMs;
+        result[counters.length + 2] = playing;
+        return result;
+    }
+
+    private static long readPlayerLong(Object target, String method, boolean ready) {
+        if (target == null || !ready) return -1L;
+        try {
+            Object value = invoke(target, method, new Class<?>[0], new Object[0]);
+            return value instanceof Number ? ((Number) value).longValue() : -1L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+    }
+
+    private static long readPlayerPlaying(Object target, boolean ready) {
+        if (target == null || !ready) return -1L;
+        try {
+            Object value = invoke(target, "isPlaying", new Class<?>[0], new Object[0]);
+            return Boolean.TRUE.equals(value) ? 1L : 0L;
+        } catch (Throwable ignored) {
+            return -1L;
+        }
     }
 
     private static long identityHash(Object value) {

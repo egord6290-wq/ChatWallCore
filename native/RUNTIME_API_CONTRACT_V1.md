@@ -2,7 +2,7 @@
 
 ## API identity and compatibility
 
-The Runtime API keeps `api_version = 1` as its major compatibility line. The additive typed facade is published as `api_revision = 2` and is discovered through capability flags rather than by guessing which DEX methods exist.
+The Runtime API keeps `api_version = 1` as its major compatibility line. The additive typed facade is published as `api_revision = 3` and is discovered through capability flags rather than by guessing which DEX methods exist.
 
 A Consumer should request the API with its stable plugin ID:
 
@@ -13,7 +13,7 @@ assert api["runtime"].supports("renderer.consumer_leases")
 runtime = api["runtime"]
 ```
 
-The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic and persistent scene composition, channel masks, GPU effects, custom shaders, video sources/sessions and prepared-asset cache operations. Array-based scene/effect/shader calls accept Java primitive arrays matching their declared element types. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
+The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic and persistent scene composition, channel masks, GPU effects, custom shaders, video sources/sessions and prepared-asset cache operations. Revision 3 adds read-only `video_source_stats(video_engine_id)` and `video_frame_listener_stats(video_engine_id)` methods for diagnosing the leased video session; they do not change playback state or perform frame updates. Array-based scene/effect/shader calls accept Java primitive arrays matching their declared element types. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
 
 The no-argument `get_runtime_api()` result is a deprecated v1 compatibility surface. It retains `native_api`, `asset_api`, `video_api`, `core_class` and `class_loader` for existing Consumers during migration. These implementation details are not part of the stable typed contract and must not be used by new Consumers. Existing v1 method names and signatures are not removed by this revision.
 
@@ -34,6 +34,7 @@ The typed facade currently advertises:
 - `shader.custom`
 - `mask.channel_sampling`
 - `video.texture_bridge`
+- `video.texture_bridge.diagnostics`
 - `asset_cache.adaptive_cpu_budget`
 
 Consumers must check a capability before depending on an optional feature. Unknown capabilities are false. API version identifies the major contract; API revision describes additive surface growth.
@@ -75,3 +76,11 @@ This is separate from the Engine's GPU budget, per-texture allocation limits, re
 - Asset cache smoke test covers the 32 MiB initial budget, 128 MiB maximum and gradual recovery.
 - Engine static contract test checks the typed facade, capabilities, owner tracking, legacy compatibility and thread contract.
 - The 8-cycle Consumer lease lifecycle regression has passed on a physical Android device. The native scene command-buffer path is a new change and must be rechecked on-device; CI and host/static tests do not establish device rendering correctness.
+
+
+## Video pipeline diagnostics (revision 3)
+
+When `video.texture_bridge.diagnostics` is true, a Consumer may read `video_source_stats(video_engine_id)` and `video_frame_listener_stats(video_engine_id)` for a VideoEngine it owns. The source-stat method returns a Java `Future<long[]>`; call `get()` only from a worker thread. The source snapshot preserves the existing first eleven fields and appends: `last_frame_interval_ns`, `last_timestamp_regression_gap_ns`, `max_timestamp_regression_gap_ns`, `last_timestamp_regression_realtime_ns`, `timestamp_before_regression_ns`, `timestamp_after_regression_ns`, and `last_frame_arrival_realtime_ns`. A timestamp regression is observed from `SurfaceTexture.getTimestamp()`; the gap is the wall-clock interval between the last distinct timestamp before the regression and the first distinct timestamp after it. It is diagnostic evidence, not proof by itself that MediaPlayer reached a file-loop boundary. The methods are read-only and do not call `updateTexImage()`, flush a decoder, seek, or alter playback.
+
+
+The `video.texture_bridge.playback_position_diagnostics` capability identifies Engines that append MediaPlayer timing values to the listener snapshot. Consumers should check this flag before reading the appended fields. The revision-3 `video_frame_listener_stats(video_engine_id)` snapshot preserves its original 26 fields and appends three read-only MediaPlayer values: `duration_ms`, `current_position_ms`, and `is_playing` (1/0). Values are `-1` when the player is not prepared or the Android query is unavailable. The Java implementation copies callback counters while holding the VideoEngine monitor, then queries MediaPlayer outside that monitor so diagnostic sampling does not hold up SurfaceTexture callback delivery. These fields are observational only; they do not seek, pause, resume, or otherwise control playback.

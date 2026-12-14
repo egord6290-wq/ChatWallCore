@@ -24,6 +24,13 @@ public final class RuntimeLeaseSmoke {
         requireMethod("nativeGraphicsLastError");
         requireMethod("nativeGetSessionState", int.class);
         requireMethod("nativeGetGlesContextInfo", int.class);
+        requireMethod("nativeVideoSourceStats", int.class, long.class);
+        requireMethod("videoFrameListenerStats", int.class);
+        VideoEngine videoEngine = new VideoEngine();
+        long[] videoStats = videoEngine.getFrameListenerStats();
+        check(videoStats.length == 29, "VideoEngine listener stats must append three playback fields");
+        check(videoStats[26] == -1L && videoStats[27] == -1L && videoStats[28] == -1L,
+                "Unprepared MediaPlayer timing fields must use the unavailable sentinel");
         requireMethod("nativeSceneLayerAdd", int.class, long.class, double.class, double.class,
                 double.class, double.class, double.class, double.class, int.class);
         requireMethod("nativeSceneLayerUpdate", int.class, int.class, double.class, double.class,
