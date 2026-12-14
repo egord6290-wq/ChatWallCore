@@ -208,6 +208,7 @@ jobs:
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 3' "$PLUGIN"
           grep -q 'video.texture_bridge.diagnostics' "$PLUGIN"
+          grep -q 'video.texture_bridge.playback_position_diagnostics' "$PLUGIN"
           grep -q '"video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE)' "$PLUGIN"
           grep -q '"videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE)' "$PLUGIN"
           grep -q 'def video_source_stats(self, video_engine_id):' "$PLUGIN"
