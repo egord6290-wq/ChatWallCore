@@ -110,7 +110,7 @@ def main():
     assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
         "texture teardown verification must run independently of detach result"
 
-    require(dex_build, 'ChatWallCore-dex-0.30.7-video-chat-loop-diagnostics-build1')
+    require(dex_build, 'ChatWallCore-dex-0.30.8-video-playback-position-diagnostics-build1')
     require(build,
         'runtimeLeaseSmoke',
         'tools/test_engine_runtime_api.py',
