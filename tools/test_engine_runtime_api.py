@@ -19,6 +19,7 @@ def main():
     core = read("src/main/java/com/chatwallcore/ChatWallCore.java")
     cache = read("src/main/java/com/chatwallcore/AssetCacheManager.java")
     graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
+    video_engine = read("src/main/java/com/chatwallcore/VideoEngine.java")
     build = read(".github/workflows/build-engine-plugin.yml")
     dex_build = read(".github/workflows/build-dex.yml")
     docs = read("native/RUNTIME_API_CONTRACT_V1.md")
@@ -38,8 +39,6 @@ def main():
         'def render_scene(', 'def _run_runtime_lease_lifecycle_test(', 'RUNTIME_LEASE_LIFECYCLE PASS:', 'cycles=8', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(', 'def scene_layer_add(', 'def scene_group_add(', 'def register_custom_shader(', 'def execute_effects(', 'def draw_texture_channels(', 'def video_on_prepared(', 'def asset_remove_assignment(',
         'def video_source_stats(self, video_engine_id):', 'def video_frame_listener_stats(self, video_engine_id):',
         'video.texture_bridge.diagnostics', 'nativeVideoSourceStats', 'videoFrameListenerStats',
-        'getDuration', 'getCurrentPosition', 'readPlayerLong', 'readPlayerPlaying',
-        'duration_ms', 'current_position_ms', 'is_playing',
         '"video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE)',
         'return self._method("_native_api", "video_source_stats",',
         '"videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE)',
@@ -51,6 +50,10 @@ def main():
     typed = engine.split('"api_revision": 3', 1)[1].split('def on_plugin_load', 1)[0]
     assert '"core_class"' not in typed and '"class_loader"' not in typed
     assert '"native_api": self._native_api' in engine, "legacy v1 bridge must remain during migration"
+
+    require(video_engine,
+        "getDuration", "getCurrentPosition", "isPlaying",
+        "readPlayerLong", "readPlayerPlaying", "current_position_ms", "duration_ms", "is_playing")
 
     require(cache,
         'DEFAULT_BUDGET = 32L * 1024L * 1024L',
