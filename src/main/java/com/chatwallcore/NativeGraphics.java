@@ -544,7 +544,7 @@ public final class NativeGraphics {
                     currentLoopFrameCount.incrementAndGet();
                     distinctFrameTimestamps.incrementAndGet();
                     return true;
-                } else {
+                } else if (timestamp < previous) {
                     // A lower positive timestamp is the observable MediaPlayer loop boundary.
                     nonMonotonicFrameTimestamps.incrementAndGet();
                     loopBoundaryCount.incrementAndGet();
