@@ -3,6 +3,9 @@ package com.chatwallcore;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -17,16 +20,63 @@ public final class MediaCodecLoopProbe {
     private static final int SEEK_TO_PREVIOUS_SYNC = 0;
     private static final int SAMPLE_FLAG_SYNC = 1;
     private static final long DEQUEUE_TIMEOUT_US = 10000L;
+    private static final ConcurrentHashMap<Integer, ProbeSession> ACTIVE =
+            new ConcurrentHashMap<Integer, ProbeSession>();
+
+    private static final class ProbeSession {
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AtomicBoolean started = new AtomicBoolean(false);
+        final CountDownLatch finished = new CountDownLatch(1);
+    }
 
     private MediaCodecLoopProbe() {}
 
-    public static long[] run(NativeGraphics.Renderer renderer, long sourceId,
+    /** Registers cancellation before renderer lookup so Surface teardown cannot race probe startup. */
+    public static void prepare(int rendererId) {
+        if (rendererId <= 0) throw new IllegalArgumentException("Invalid renderer ID");
+        ProbeSession previous = ACTIVE.putIfAbsent(Integer.valueOf(rendererId), new ProbeSession());
+        if (previous != null) throw new IllegalStateException("A MediaCodec probe is already registered for this renderer");
+    }
+
+    /** Cancels an active probe and waits until its codec, callback thread and Surface are released. */
+    public static void cancelAndWait(int rendererId) {
+        ProbeSession session = ACTIVE.get(Integer.valueOf(rendererId));
+        if (session == null) return;
+        session.cancelled.set(true);
+        boolean interrupted = false;
+        for (;;) {
+            try {
+                session.finished.await();
+                break;
+            } catch (InterruptedException ignored) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    /** Completes a prepared session if renderer lookup failed before run() took ownership. */
+    public static void finishBeforeStart(int rendererId) {
+        Integer key = Integer.valueOf(rendererId);
+        ProbeSession session = ACTIVE.get(key);
+        if (session != null && session.started.compareAndSet(false, true)) {
+            ACTIVE.remove(key, session);
+            session.finished.countDown();
+        }
+    }
+
+    public static long[] run(int rendererId, NativeGraphics.Renderer renderer, long sourceId,
             String path, int durationSeconds) throws Exception {
         if (renderer == null || sourceId == 0L || path == null || path.length() == 0) {
             throw new IllegalArgumentException("Invalid MediaCodec loop probe arguments");
         }
         if (durationSeconds < 3 || durationSeconds > 90) {
             throw new IllegalArgumentException("Probe duration must be between 3 and 90 seconds");
+        }
+        Integer sessionKey = Integer.valueOf(rendererId);
+        ProbeSession session = ACTIVE.get(sessionKey);
+        if (session == null || !session.started.compareAndSet(false, true)) {
+            throw new IllegalStateException("MediaCodec probe session was not prepared or was already started");
         }
 
         Object extractor = null;
@@ -51,6 +101,7 @@ public final class MediaCodecLoopProbe {
         final AtomicLong boundaryTimestampNs = new AtomicLong();
 
         try {
+            if (session.cancelled.get()) throw new InterruptedException("MediaCodec probe cancelled before decoder setup");
             Object texture = renderer.getVideoSourceSurfaceTexture(sourceId);
             if (texture == null) throw new IllegalStateException("Engine SurfaceTexture is unavailable");
 
@@ -163,6 +214,9 @@ public final class MediaCodecLoopProbe {
             boolean loopBoundaryPending = false;
 
             while (System.nanoTime() < deadlineNs) {
+                if (session.cancelled.get()) {
+                    throw new InterruptedException("MediaCodec loop probe cancelled by Surface teardown");
+                }
                 int inputIndex = -1;
                 long sampleTimeUs = ((Number) call(extractor, "getSampleTime",
                         new Class<?>[0], new Object[0])).longValue();
@@ -273,6 +327,8 @@ public final class MediaCodecLoopProbe {
             if (surface != null) {
                 try { call(surface, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
             }
+            ACTIVE.remove(sessionKey, session);
+            session.finished.countDown();
         }
 
         return new long[] {
