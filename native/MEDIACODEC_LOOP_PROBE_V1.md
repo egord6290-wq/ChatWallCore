@@ -28,7 +28,7 @@ The decoder therefore receives a continuing sequence of compressed access units,
 
 ## Scope limits
 
-- The probe decodes video only. Audio is deliberately not decoded and this experiment makes no claim about seamless AAC looping.
+- The probe decodes video only. Audio is not decoded, and this experiment makes no claim about seamless AAC looping.
 - It requires a valid video-track `durationUs` and a sync sample at the seek target.
 - It tests the first video track and relies on the device's MediaCodec implementation to accept a new sync-delimited pass without EOS/flush.
 - A successful host build is not evidence that a device decoder supports this continuous-input pattern. Real-device validation remains mandatory.
