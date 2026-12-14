@@ -25,8 +25,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.47.8-video-chat-loop-diagnostics-build3"',
-        '__build_marker__ = "20261214-engine-video-chat-loop-diagnostics-026"',
+        '__version__ = "0.47.9-video-playback-position-diagnostics-build1"',
+        '__build_marker__ = "20261214-engine-video-playback-position-diagnostics-027"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 3',
         '"renderer.consumer_leases": True',
@@ -38,6 +38,8 @@ def main():
         'def render_scene(', 'def _run_runtime_lease_lifecycle_test(', 'RUNTIME_LEASE_LIFECYCLE PASS:', 'cycles=8', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(', 'def scene_layer_add(', 'def scene_group_add(', 'def register_custom_shader(', 'def execute_effects(', 'def draw_texture_channels(', 'def video_on_prepared(', 'def asset_remove_assignment(',
         'def video_source_stats(self, video_engine_id):', 'def video_frame_listener_stats(self, video_engine_id):',
         'video.texture_bridge.diagnostics', 'nativeVideoSourceStats', 'videoFrameListenerStats',
+        'getDuration', 'getCurrentPosition', 'readPlayerLong', 'readPlayerPlaying',
+        'duration_ms', 'current_position_ms', 'is_playing',
         '"video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE)',
         'return self._method("_native_api", "video_source_stats",',
         '"videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE)',
@@ -58,7 +60,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.30.7-video-chat-loop-diagnostics-build1"',
+        'VERSION = "0.30.8-video-playback-position-diagnostics-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
