@@ -4995,11 +4995,13 @@ class ChatWallEngineDiagnostics(object):
                         + "; rebind_updates_delta=" + str(rebind_updates_delta)
                         + "; rebind_presented_delta=" + str(rebind_after_frames - rebind_before_frames)
                         + "; dedicated_handler_experiment=" + dedicated_result
-                        + "; surface_texture_poll_experiment=" + poll_result
-                        + "; surface_texture_poll_update_successes=" + str(poll_update_successes)
-                        + "; surface_texture_poll_timestamp_delta=" + str(poll_timestamp_delta)
-                        + "; surface_texture_poll_distinct_delta=" + str(poll_distinct_delta)
-                        + "; surface_texture_poll_callbacks_delta=" + str(poll_callbacks_delta)
+                        + "; surface_texture_single_poll_experiment=" + single_poll_result
+                        + "; surface_texture_single_poll_update_ok=" + str(single_poll_update_ok)
+                        + "; surface_texture_single_poll_passive_timestamp_delta=" + str(single_poll_timestamp_delta)
+                        + "; surface_texture_single_poll_passive_distinct_delta=" + str(single_poll_distinct_delta)
+                        + "; surface_texture_single_poll_passive_callbacks_delta=" + str(single_poll_callbacks_delta)
+                        + "; surface_texture_single_poll_passive_updates_delta=" + str(single_poll_updates_delta)
+                        + "; surface_texture_single_poll_passive_presented_delta=" + str(single_poll_presented_delta)
                     )
                 if resumed_distinct_frames < paused_distinct_frames + 5:
                     raise RuntimeError(
