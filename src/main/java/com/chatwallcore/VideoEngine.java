@@ -295,13 +295,20 @@ public final class VideoEngine {
     }
     public synchronized boolean start(){
         if(player==null||!prepared||!active)return false;
-        try { Object p=invoke(player,"isPlaying",new Class<?>[0],new Object[0]);
+        try {
+            Object p=invoke(player,"isPlaying",new Class<?>[0],new Object[0]);
             if(!Boolean.TRUE.equals(p))invoke(player,"start",new Class<?>[0],new Object[0]);
+            if(renderer!=null && sourceId!=0L
+                    && !renderer.startVideoFramePump(sourceId, frameListener, frameHandler)) {
+                try { invoke(player,"pause",new Class<?>[0],new Object[0]); } catch(Throwable ignored) {}
+                rendering=false;state=ERROR;return false;
+            }
             rendering=true;state=PLAYING;return true;
         } catch(Throwable e){rendering=false;state=ERROR;return false;}
     }
     public synchronized void pause(){
         active=false;
+        if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
         if(player!=null&&prepared)try{
             if(Boolean.TRUE.equals(invoke(player,"isPlaying",new Class<?>[0],new Object[0])))
                 invoke(player,"pause",new Class<?>[0],new Object[0]);
@@ -309,11 +316,15 @@ public final class VideoEngine {
         rendering=false;if(state!=RELEASED)state=PAUSED;
     }
     public synchronized boolean resume(){active=true;return start();}
-    public synchronized void markError(){rendering=false;prepared=false;state=ERROR;}
+    public synchronized void markError(){
+        if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
+        rendering=false;prepared=false;state=ERROR;
+    }
     public synchronized void release(){
         generation++;releaseObjects(false);prepared=false;rendering=false;active=false;state=RELEASED;
     }
     private void releaseObjects(boolean keepSource){
+        if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
         Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
         player=null;surface=null;
         if(!keepSource)surfaceTexture=null;

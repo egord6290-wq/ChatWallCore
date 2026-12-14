@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.47.1-compact-diagnostic-logs-build1"',
-        '__build_marker__ = "20261214-engine-compact-diagnostic-logs-019"',
+        '__version__ = "0.47.2-continuous-video-frame-pump-build1"',
+        '__build_marker__ = "20261214-engine-continuous-video-frame-pump-020"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.2-video-resume-handlerthread-diagnostic-build1"',
+        'VERSION = "0.30.3-video-continuous-frame-pump-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -72,10 +72,10 @@ def main() -> None:
         "presentVideoSource", "getVideoSourceStats", "recordFrameTimestamp", "distinctFrameTimestamps", "duplicateFrameTimestamps", "nonMonotonicFrameTimestamps", "firstFrameTimestampNs", "lastFrameTimestampNs", "frameUpdateFailures.incrementAndGet",
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
-        "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()")
+        "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
     require(video,
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
-        "setOnFrameAvailableListener", "surfaceTextureHandler = handler", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)",
+        "setOnFrameAvailableListener", "surfaceTextureHandler = handler", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)", "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
         "frameCallbacks", "frameAccepted", "frameDroppedNoPlayer", "frameDroppedInactive",
         "frameDroppedStaleGeneration", "frameDroppedStaleSource", "frameMissingHandler",
         "frameDispatchAttempts", "frameDispatchFailures", "getFrameListenerStats",
@@ -83,13 +83,37 @@ def main() -> None:
         "frameListenerReinstallAttempts", "frameListenerReinstallFailures",
         "diagnosticReinstallFrameListener", "identityHash(surfaceTexture)",
         "frameListenerInstallAttempts", "frameListenerReinstallAttempts",
-        "renderer.deleteVideoSource(oldSource)", "MediaPlayer")
+        "renderer.deleteVideoSource(oldSource)", "MediaPlayer", "setLooping", "Boolean.TRUE")
     require(video, "private boolean prepareAsync()", "return prepareAsync()")
     resume_failure_path = engine.split("if final_frames < paused_count + 5:", 1)[1].split(
         "if resumed_distinct_frames", 1)[0]
     require(resume_failure_path, "videoDiagnosticReinstallFrameListener", "run_dedicated_handler_experiment",
             "Video bridge listener rebind experiment:", "Video bridge listener rebind result:",
             "Video bridge SurfaceTexture passive sample:", "Video bridge SurfaceTexture single-poll result:")
+    start_method = video.split("public synchronized boolean start()", 1)[1].split(
+        "public synchronized void pause()", 1)[0]
+    pause_method = video.split("public synchronized void pause()", 1)[1].split(
+        "public synchronized boolean resume()", 1)[0]
+    error_method = video.split("public synchronized void markError()", 1)[1].split(
+        "public synchronized void release()", 1)[0]
+    release_method = video.split("private void releaseObjects(boolean keepSource)", 1)[1].split(
+        "public synchronized boolean isPrepared()", 1)[0]
+    assert "renderer.startVideoFramePump" in start_method, "MediaPlayer start must activate the continuous frame pump"
+    assert "renderer.stopVideoFramePump" in pause_method, "pause must stop periodic frame sampling"
+    assert "renderer.stopVideoFramePump" in error_method, "error must stop periodic frame sampling"
+    assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
+    timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
+        "public static final class Renderer", 1)[0]
+    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    return true;" in timestamp_method, (
+        "a loop-boundary timestamp reset must still notify the Consumer of a new frame")
+    callback_method = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized boolean startVideoFramePump", 1)[0]
+    assert "state.framePumpFuture" in callback_method and "state.coalescedNotifications.incrementAndGet()" in callback_method, (
+        "SurfaceTexture callbacks must not queue duplicate GPU updates while the continuous pump is active")
+    pump_method = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
+        "public synchronized void stopVideoFramePump", 1)[0]
+    assert "scheduleWithFixedDelay" in pump_method and "catch (Throwable failure)" in pump_method, (
+        "a transient SurfaceTexture update failure must not cancel the continuous pump")
     source_session = video.split("createSessionFromSource", 1)[1].split(
         "private boolean installFrameAvailableListener", 1)[0]
     assert source_session.index("installFrameAvailableListener()") < source_session.index("return prepareAsync()"), (
@@ -134,8 +158,9 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
-        "0.47.1-compact-diagnostic-logs-build1",
+        "0.47.2-continuous-video-frame-pump-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
+        "engine/video-continuous-frame-pump-v1",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
@@ -145,7 +170,7 @@ def main() -> None:
         "Each renderer session permits at most two live video sources",
         "4096 px per dimension and 64 MiB",
         "Engine's shared GPU budget",
-        "source-backed playback path does not draw directly to the Surface")
+        "source-backed playback path does not draw directly to the Surface", "Continuous Engine frame pump", "16 ms", "does not depend on SurfaceTexture callback delivery")
 
     require(native_workflow,
         "ChatWallNative-0.37.0-scene-command-buffer-build1",
