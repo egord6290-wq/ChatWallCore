@@ -1464,7 +1464,7 @@ class ChatWallEngineDiagnostics(object):
         try:
             with self._log_persist_lock:
                 with open(path, "a", encoding="utf-8") as stream:
-                    stream.write(str(text) + "\\n")
+                    stream.write(str(text) + "\n")
                     stream.flush()
                     os.fsync(stream.fileno())
                 if os.path.getsize(path) > 512 * 1024:
@@ -1490,7 +1490,7 @@ class ChatWallEngineDiagnostics(object):
                 with open(path, "r", encoding="utf-8", errors="replace") as stream:
                     lines = stream.readlines()[-160:]
             with self._lock:
-                self._log_lines = [line.rstrip("\\r\\n") for line in lines]
+                self._log_lines = [line.rstrip("\r\n") for line in lines]
         except Exception:
             pass
 
