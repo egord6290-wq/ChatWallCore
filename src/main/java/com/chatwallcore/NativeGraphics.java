@@ -531,8 +531,8 @@ public final class NativeGraphics {
                 long previousWall = lastDistinctFrameWallNs.getAndSet(now);
                 long frameGap = previousWall > 0L ? Math.max(0L, now - previousWall) : 0L;
                 if (frameGap > 0L) {
-                    updateMaximum(maxDistinctFrameGapNs, frameGap);
-                    updateMaximum(currentLoopMaxFrameGapNs, frameGap);
+                    VideoSourceState.updateMaximum(maxDistinctFrameGapNs, frameGap);
+                    VideoSourceState.updateMaximum(currentLoopMaxFrameGapNs, frameGap);
                 }
                 if (previous == 0L) {
                     firstFrameTimestampNs.compareAndSet(0L, timestamp);
@@ -1284,7 +1284,7 @@ public final class NativeGraphics {
                             long pollStartNs = System.nanoTime();
                             long previousPollStartNs = state.lastFramePumpStartNs.getAndSet(pollStartNs);
                             if (previousPollStartNs > 0L) {
-                                updateMaximum(state.maxFramePumpIntervalNs,
+                                VideoSourceState.updateMaximum(state.maxFramePumpIntervalNs,
                                         Math.max(0L, pollStartNs - previousPollStartNs));
                             }
                             int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
@@ -1292,7 +1292,7 @@ public final class NativeGraphics {
                             long updateElapsedNs = Math.max(0L, System.nanoTime() - pollStartNs);
                             state.framePumpPolls.incrementAndGet();
                             state.nativeUpdateTotalNs.addAndGet(updateElapsedNs);
-                            updateMaximum(state.nativeUpdateMaxNs, updateElapsedNs);
+                            VideoSourceState.updateMaximum(state.nativeUpdateMaxNs, updateElapsedNs);
                             if (updateStatus <= 0) {
                                 state.frameUpdateFailures.incrementAndGet();
                                 return;
@@ -1303,11 +1303,11 @@ public final class NativeGraphics {
                                 state.frameConversions.incrementAndGet();
                                 state.convertedUpdateCount.incrementAndGet();
                                 state.convertedUpdateTotalNs.addAndGet(updateElapsedNs);
-                                updateMaximum(state.convertedUpdateMaxNs, updateElapsedNs);
+                                VideoSourceState.updateMaximum(state.convertedUpdateMaxNs, updateElapsedNs);
                             } else {
                                 state.duplicateUpdateCount.incrementAndGet();
                                 state.duplicateUpdateTotalNs.addAndGet(updateElapsedNs);
-                                updateMaximum(state.duplicateUpdateMaxNs, updateElapsedNs);
+                                VideoSourceState.updateMaximum(state.duplicateUpdateMaxNs, updateElapsedNs);
                             }
                             boolean newFrame = state.recordFrameTimestamp();
                             if (!converted || !newFrame) return;
