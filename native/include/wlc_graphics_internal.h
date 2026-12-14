@@ -72,6 +72,19 @@ bool wlc_graphics_internal_execute_effects(WlcSessionId session_id,
 }
 #include "wlc_custom_shader_registry.h"
 
+// Private JNI-only frame update bridge. A positive timestamp is compared after
+// updateTexImage(); an unchanged timestamp skips the OES-to-RGBA conversion.
+typedef bool (*WlcVideoFrameUpdateTimestampCallback)(
+        void* user_data, int64_t previous_timestamp_ns,
+        float transform_matrix[16], int64_t* frame_timestamp_ns);
+#if defined(__GNUC__)
+__attribute__((visibility("hidden")))
+#endif
+bool wlc_graphics_internal_video_source_update_if_changed(
+        WlcSessionId session_id, WlcVideoSourceId source_id,
+        WlcVideoFrameUpdateTimestampCallback update_callback,
+        void* user_data, bool* frame_converted);
+
 // C++-only trusted-consumer bridge. Inputs are copied into the session-owned
 // descriptor registry or a render-thread-local immutable parameter snapshot.
 bool wlc_graphics_internal_register_custom_shader(
