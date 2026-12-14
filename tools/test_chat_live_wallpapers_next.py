@@ -27,6 +27,10 @@ REQUIRED_SOURCE = (
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
     "def _video_position_observation(",
+    "def _video_engine_regression_observation(",
+    "last_logged_engine_regression_realtime_ns",
+    "regression_age_ms=", "last_frame_arrival_age_ms=",
+    "last_callback_gap_ns", "last_present_gap_ns",
     "listener_stats[26]", "listener_stats[27]", "listener_stats[28]",
     "len(listener_stats) < 29",
     "MP4 MediaPlayer loop boundary candidate:",
@@ -183,6 +187,49 @@ def test_video_position_observation(observe):
     assert unavailable["position_regressed"] is False
     assert unavailable["remaining_ms"] == -1
     assert state["last_player_position_ms"] == 225
+
+
+def load_video_engine_regression_observation(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef)
+        and item.name == "_video_engine_regression_observation"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<video_engine_regression_observation>", "exec"), namespace)
+    return namespace["_video_engine_regression_observation"]
+
+
+def test_video_engine_regression_observation(observe):
+    state = {"last_logged_engine_regression_realtime_ns": 0}
+    stats = [0] * 18
+    stats[6] = 1
+    stats[12] = 750000000
+    stats[13] = 750000000
+    stats[14] = 1000000000
+    stats[15] = 5900000000
+    stats[16] = 100000000
+    stats[17] = 1100000000
+    first = observe(state, stats, 1200000000)
+    assert first["is_new"] is True
+    assert first["previous_pts_ms"] == 5900.0
+    assert first["next_pts_ms"] == 100.0
+    assert first["frame_gap_ms"] == 750.0
+    assert first["regression_age_ms"] == 200.0
+    assert first["last_frame_arrival_age_ms"] == 100.0
+    repeated = observe(state, stats, 1300000000)
+    assert repeated["is_new"] is False
+    assert repeated["regression_age_ms"] == 300.0
+
+    stats[14] = 1400000000
+    stats[15] = 100000000
+    stats[16] = 200000000
+    second = observe(state, stats, 1500000000)
+    assert second["is_new"] is True
+    assert second["previous_pts_ms"] == 100.0
+    assert second["next_pts_ms"] == 200.0
 
 
 def load_registry(source: str):
@@ -1151,7 +1198,11 @@ def main() -> None:
     print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
     test_video_position_observation(load_video_position_observation(source))
+    test_video_engine_regression_observation(
+        load_video_engine_regression_observation(source)
+    )
     print("PASS: MediaPlayer duration/position telemetry detects loop-boundary candidates without changing playback.")
+    print("PASS: Engine PTS regression snapshots are logged once even when first observed in the initial sample.")
     test_video_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
