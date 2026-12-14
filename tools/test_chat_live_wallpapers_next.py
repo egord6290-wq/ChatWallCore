@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.2-mp4-playback-build1"',
-    '__build_marker__ = "20261213-consumer-mp4-playback-015"',
+    '__version__ = "0.7.3-chat-loop-diagnostics-build1"',
+    '__build_marker__ = "20261214-consumer-chat-loop-diagnostics-016"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -22,6 +22,14 @@ REQUIRED_SOURCE = (
     "def _present_video_locked",
     "def _present_video_frame_worker",
     "def require_video_bridge(self):",
+    "def video_diagnostics_available(self):",
+    "def diagnostic_snapshot(self):",
+    "def _new_video_diagnostic_state():",
+    "def _video_stats_worker(self, token, callback_seq):",
+    "MP4 Engine timestamp regression:",
+    "MP4 consumer frame timing:",
+    "time.monotonic_ns()",
+    "source_stats[12]", "source_stats[15]", "source_stats[16]",
     "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
     "class _ChatWallpaperTextureCallback(dynamic_proxy(_SurfaceTextureListenerIface)):",
@@ -665,10 +673,18 @@ def test_engine_video_capability(runtime_class):
         def video_mark_error(self): pass
         def video_control(self): pass
         def delete_video_source(self): pass
+        def video_source_stats(self): pass
+        def video_frame_listener_stats(self): pass
     runtime = runtime_class.__new__(runtime_class)
-    runtime.capabilities = {"video.texture_bridge": True}
+    runtime.capabilities = {
+        "video.texture_bridge": True,
+        "video.texture_bridge.diagnostics": True,
+    }
     runtime.api = Api()
     assert runtime.require_video_bridge() is True
+    assert runtime.video_diagnostics_available is True
+    runtime.capabilities = {"video.texture_bridge": True}
+    assert runtime.video_diagnostics_available is False
     runtime.capabilities = {"video.texture_bridge": False}
     try:
         runtime.require_video_bridge()
