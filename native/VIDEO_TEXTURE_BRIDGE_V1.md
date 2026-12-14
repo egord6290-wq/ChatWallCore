@@ -136,3 +136,8 @@ After the ordinary post-resume observation, same-listener rebind, dedicated-Hand
 - If the one manual update fails, its failure is reported separately.
 
 No additional manual update is issued during the observation window. The probe remains diagnostic-only, runs only after a detected stall, does not alter MediaPlayer state or listener registration, and does not change normal playback behavior. No Java, JNI, native ABI, DEX, or Consumer implementation is changed by this diagnostic.
+
+
+## Compact Engine diagnostic log export
+
+The Engine settings expose a separate **Скопировать краткие диагностические логи** action. It copies a bounded text summary (maximum 9,000 characters) from the Engine diagnostic log buffer to the Android clipboard. The summary keeps build identity, diagnostic stages, PASS/FAIL and exception information, key video playback/resume/poll results, and EGL cleanup status. Repetitive per-second samples, frame counters, large decoder bundles, listener snapshots, and verbose sample arrays are omitted or collapsed. The existing full-log viewer and full-log copy action remain unchanged; use them when a deeper trace is required.
