@@ -135,7 +135,7 @@ def main() -> None:
     require(engine_workflow,
         "0.37.0-scene-command-buffer-build1",
         "0.47.0-video-single-poll-wakeup-diagnostic-build1",
-        "engine/video-surface-queue-poll-diagnostic-v1",
+        "engine/video-single-poll-wakeup-diagnostic-v1",
         "Проверить Engine Video Texture Bridge",
         "Выбрать MP4 для Video Bridge теста",
         "VIDEO_TEXTURE_BRIDGE PASS:", "nativeVideoSourcePresent", "nativeVideoSourceStats", "distinct_source_frames", "measured_source_fps", "timestamp_api", "VideoEngine resumed presentations but distinct decoded timestamps did not advance",
