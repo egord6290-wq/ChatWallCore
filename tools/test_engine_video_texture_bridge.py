@@ -85,6 +85,11 @@ def main() -> None:
     assert "frameBegin(" not in loop_copy and "frameEnd(" not in loop_copy, (
         "loop cache copies must not swap or flash the display surface")
 
+    boundary_check = graphics.split("public synchronized void notifyVideoLoopBoundary", 1)[1].split(
+        "public synchronized Future<Boolean> deleteVideoSource", 1)[0]
+    assert boundary_check.index("frameSequence.get() > frameSequenceAtBoundary") < boundary_check.index(
+        "copyVideoTextureToRenderTarget"), "a newly converted loop frame must win over the cached frame"
+
     delete_video = graphics.split("public synchronized Future<Boolean> deleteVideoSource", 1)[1].split(
         "public synchronized Future<Long> createTexture", 1)[0]
     assert "nativeDeleteTexture(sessionId, state.loopCacheTextureId)" in delete_video, (
