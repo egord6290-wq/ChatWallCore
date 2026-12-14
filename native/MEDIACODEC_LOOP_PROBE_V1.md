@@ -24,7 +24,7 @@ The decoder therefore receives a continuing sequence of compressed access units,
 - The output Surface wraps the Engine's existing SurfaceTexture; it is released before the video source is deleted.
 - A dedicated HandlerThread receives frame-pump notifications for callback-gap measurement.
 - OES latching and RGBA conversion remain serialized on the existing renderer executor.
-- Probe cancellation is registered before renderer lookup. Surface detach and renderer destruction cancel the probe and wait for codec, callback-thread, and output-Surface cleanup before EGL teardown.
+- Probe cancellation is registered before renderer lookup. Surface detach marks the renderer as closing, cancels the probe, and waits for codec, callback-thread, and output-Surface cleanup before taking the renderer registry lock and detaching EGL.
 - Consumer does not see MediaExtractor, MediaCodec, Surface, or decoder buffers.
 
 ## Scope limits
