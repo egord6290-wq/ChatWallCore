@@ -191,7 +191,7 @@ def main() -> None:
     dedupe_callback = jni.split("bool updateSurfaceTextureFrameIfChanged", 1)[1].split(
         "bool copyJavaString", 1)[0]
     assert dedupe_callback.index('"updateTexImage"') < dedupe_callback.index('"getTimestamp"') < dedupe_callback.index(
-        'timestamp == previousTimestampNs') < dedupe_callback.index('"getTransformMatrix"'), (
+        'frameTimestamp == previousTimestampNs') < dedupe_callback.index('"getTransformMatrix"'), (
         "timestamp equality must be checked after latching and before transform readback")
     dedupe_native = native_core.split("wlc_graphics_internal_video_source_update_if_changed", 1)[1].split(
         "wlc_graphics_video_source_delete", 1)[0]
