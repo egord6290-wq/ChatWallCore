@@ -475,6 +475,7 @@ public final class NativeGraphics {
         final AtomicLong frameNotifications = new AtomicLong();
         final AtomicLong frameUpdates = new AtomicLong();
         final AtomicLong frameUpdateFailures = new AtomicLong();
+        final AtomicLong frameConversions = new AtomicLong();
         final AtomicLong coalescedNotifications = new AtomicLong();
         final AtomicLong distinctFrameTimestamps = new AtomicLong();
         final AtomicLong duplicateFrameTimestamps = new AtomicLong();
@@ -1029,13 +1030,14 @@ public final class NativeGraphics {
                     synchronized (videoSurfaceTextures) {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
-                    if (state == null) return new long[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L};
+                    if (state == null) return new long[] {0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L};
                     return new long[] {
                         state.frameNotifications.get(), state.frameUpdates.get(),
                         state.frameUpdateFailures.get(), state.coalescedNotifications.get(),
                         state.distinctFrameTimestamps.get(), state.duplicateFrameTimestamps.get(),
                         state.nonMonotonicFrameTimestamps.get(), state.firstFrameTimestampNs.get(),
-                        state.lastFrameTimestampNs.get(), state.timestampMethod == null ? 0L : 1L
+                        state.lastFrameTimestampNs.get(), state.timestampMethod == null ? 0L : 1L,
+                        state.frameConversions.get()
                     };
                 }
             });
@@ -1093,8 +1095,12 @@ public final class NativeGraphics {
                     synchronized (videoSurfaceTextures) {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
-                    if (state == null || !NativeGraphics.nativeUpdateVideoSource(
-                            sessionId, sourceId, state.surfaceTexture)) return Boolean.FALSE;
+                    if (state == null) return Boolean.FALSE;
+                    int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
+                            sessionId, sourceId, state.surfaceTexture);
+                    if (updateStatus <= 0) return Boolean.FALSE;
+                    state.frameUpdates.incrementAndGet();
+                    if (updateStatus == 2) state.frameConversions.incrementAndGet();
                     state.recordFrameTimestamp();
                     return Boolean.TRUE;
                 }
@@ -1140,17 +1146,20 @@ public final class NativeGraphics {
                 @Override public void run() {
                     try {
                         if (closed || sessionId == 0L) return;
-                        if (!NativeGraphics.nativeUpdateVideoSource(
-                                sessionId, sourceId, state.surfaceTexture)) {
+                        int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
+                                sessionId, sourceId, state.surfaceTexture);
+                        if (updateStatus <= 0) {
                             state.frameUpdateFailures.incrementAndGet();
                             return;
                         }
                         state.frameUpdates.incrementAndGet();
+                        boolean converted = updateStatus == 2;
+                        if (converted) state.frameConversions.incrementAndGet();
                         boolean newFrame = state.recordFrameTimestamp();
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
-                        if (newFrame && frameListener != null && frameHandler != null) {
+                        if (converted && newFrame && frameListener != null && frameHandler != null) {
                             try {
                                 frameHandler.getClass().getMethod("post", Runnable.class)
                                         .invoke(frameHandler, frameListener);
@@ -1185,13 +1194,17 @@ public final class NativeGraphics {
                     @Override public void run() {
                         try {
                             if (closed || sessionId == 0L) return;
-                            if (!NativeGraphics.nativeUpdateVideoSource(
-                                    sessionId, sourceId, state.surfaceTexture)) {
+                            int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
+                                    sessionId, sourceId, state.surfaceTexture);
+                            if (updateStatus <= 0) {
                                 state.frameUpdateFailures.incrementAndGet();
                                 return;
                             }
                             state.frameUpdates.incrementAndGet();
-                            if (!state.recordFrameTimestamp()) return;
+                            boolean converted = updateStatus == 2;
+                            if (converted) state.frameConversions.incrementAndGet();
+                            boolean newFrame = state.recordFrameTimestamp();
+                            if (!converted || !newFrame) return;
                             Runnable listener = state.framePumpListener;
                             Object handler = state.framePumpHandler;
                             if (listener != null && handler != null) {
@@ -1717,6 +1730,7 @@ public final class NativeGraphics {
     private static native String nativeGetTextureStats(long sessionId);
     private static native long[] nativeCreateVideoSource(long sessionId, int width, int height);
     private static native boolean nativeUpdateVideoSource(long sessionId, long sourceId, Object surfaceTexture);
+    private static native int nativeUpdateVideoSourceIfChanged(long sessionId, long sourceId, Object surfaceTexture);
     private static native boolean nativeDeleteVideoSource(long sessionId, long sourceId);
     private static native long nativeCreateTexture(long sessionId);
     private static native long[] nativeCreateTextures(long sessionId, int count);
