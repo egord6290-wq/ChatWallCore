@@ -23,6 +23,7 @@ REQUIRED_SOURCE = (
     "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def video_diagnostics_available(self):",
+    "video.texture_bridge.playback_position_diagnostics",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
     "def _video_position_observation(",
@@ -720,10 +721,13 @@ def test_engine_video_capability(runtime_class):
     runtime.capabilities = {
         "video.texture_bridge": True,
         "video.texture_bridge.diagnostics": True,
+        "video.texture_bridge.playback_position_diagnostics": True,
     }
     runtime.api = Api()
     assert runtime.require_video_bridge() is True
     assert runtime.video_diagnostics_available is True
+    runtime.capabilities = {"video.texture_bridge": True, "video.texture_bridge.diagnostics": True}
+    assert runtime.video_diagnostics_available is False
     runtime.capabilities = {"video.texture_bridge": True}
     assert runtime.video_diagnostics_available is False
     runtime.capabilities = {"video.texture_bridge": False}
