@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.3-chat-loop-diagnostics-build1"',
-    '__build_marker__ = "20261214-consumer-chat-loop-diagnostics-016"',
+    '__version__ = "0.7.4-video-position-diagnostics-build1"',
+    '__build_marker__ = "20261214-consumer-video-position-diagnostics-017"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -26,6 +26,9 @@ REQUIRED = (
     "def video_diagnostics_available(self):",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
+    "def _video_position_observation(",
+    "MP4 MediaPlayer loop boundary candidate:",
+    "listener_stats[26]", "listener_stats[27]", "listener_stats[28]",
     "def _video_stats_worker(self, token, callback_seq):",
     "video_source_stats",
     "video_frame_listener_stats",
