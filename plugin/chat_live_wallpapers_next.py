@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.5-video-loop-correlation-build1"
-__build_marker__ = "20261215-consumer-video-loop-correlation-018"
+__version__ = "0.7.6-video-transition-probe-build1"
+__build_marker__ = "20261215-consumer-video-transition-probe-019"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -1320,6 +1320,37 @@ def _video_engine_regression_observation(diag, source_stats, sample_ns):
         ),
     }
 
+VIDEO_INTERNAL_TRANSITION_MS = (2000, 4000)
+VIDEO_INTERNAL_TRANSITION_WINDOW_MS = 250
+VIDEO_PROBE_ARM_WINDOW_MS = 800
+
+
+def _video_probe_cadence(position_ms, duration_ms):
+    position_ms = int(position_ms)
+    duration_ms = int(duration_ms)
+    if position_ms < 0:
+        return 12
+    if position_ms <= VIDEO_PROBE_ARM_WINDOW_MS:
+        return 2
+    if duration_ms > 0 and position_ms >= duration_ms - VIDEO_PROBE_ARM_WINDOW_MS:
+        return 2
+    if any(abs(position_ms - target) <= VIDEO_PROBE_ARM_WINDOW_MS
+           for target in VIDEO_INTERNAL_TRANSITION_MS):
+        return 2
+    return 12
+
+
+def _video_internal_transition_probe(position_ms):
+    position_ms = int(position_ms)
+    if position_ms < 0:
+        return None
+    for index, target in enumerate(VIDEO_INTERNAL_TRANSITION_MS, 1):
+        delta_ms = position_ms - target
+        if abs(delta_ms) <= VIDEO_INTERNAL_TRANSITION_WINDOW_MS:
+            return ("internal_cycle_%d" % index, delta_ms)
+    return None
+
+
 def _new_video_diagnostic_state():
     return {
         "callbacks": 0, "coalesced": 0, "last_callback_ns": 0,
@@ -1815,8 +1846,12 @@ class ChatWallpaperSurfaceHost(object):
                     diag["max_present_call_ns"] = max(
                         diag["max_present_call_ns"], present_call_ns
                     )
+                    probe_cadence = _video_probe_cadence(
+                        diag.get("last_player_position_ms", -1),
+                        diag.get("catalog_duration_ms", -1),
+                    )
                     sample_stats = (
-                        count % 12 == 0 and session.diagnostics_enabled
+                        count % probe_cadence == 0 and session.diagnostics_enabled
                         and not diag["stats_pending"]
                     )
                     if sample_stats:
@@ -1909,6 +1944,47 @@ class ChatWallpaperSurfaceHost(object):
                 if position["position_regressed"]:
                     diag["player_position_regressions"] += 1
                 position_regressions = diag["player_position_regressions"]
+            internal_probe = _video_internal_transition_probe(position["position_ms"])
+            if internal_probe is not None:
+                self.plugin.log(
+                    "MP4 source-internal transition probe: dialog=%d source=%s phase=%s "
+                    "sample_monotonic_ns=%d player_position_ms=%d target_delta_ms=%d "
+                    "player_duration_ms=%d surface_pts_ms=%.3f surface_frame_interval_ms=%.3f "
+                    "engine_notifications=%d engine_updates=%d engine_conversions=%d "
+                    "listener_callbacks=%d callback_gap_ms=%.3f present_gap_ms=%.3f "
+                    "callback_to_present_ms=%.3f worker_start_ms=%.3f "
+                    "render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
+                        self.dialog_id, token[2], internal_probe[0], sample_time_ns,
+                        position["position_ms"], internal_probe[1], position["duration_ms"],
+                        source_stats[8] / 1000000.0, source_stats[11] / 1000000.0,
+                        source_stats[0], source_stats[1], source_stats[10],
+                        listener_stats[0], callback_gap_ms, present_gap_ms,
+                        callback_to_present_ms, worker_start_delay_ms,
+                        render_lock_wait_ms, present_call_ms,
+                    )
+                )
+            if (position["duration_ms"] > 0
+                    and (position["position_ms"] <= 250
+                         or position["position_ms"] >= position["duration_ms"] - 250)):
+                loop_phase = ("after_wrap" if position["position_ms"] <= 250
+                              else "before_wrap")
+                self.plugin.log(
+                    "MP4 media-loop edge probe: dialog=%d source=%s phase=%s "
+                    "sample_monotonic_ns=%d player_position_ms=%d player_duration_ms=%d "
+                    "surface_pts_ms=%.3f surface_frame_interval_ms=%.3f "
+                    "engine_notifications=%d engine_updates=%d engine_conversions=%d "
+                    "listener_callbacks=%d callback_gap_ms=%.3f present_gap_ms=%.3f "
+                    "callback_to_present_ms=%.3f worker_start_ms=%.3f "
+                    "render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
+                        self.dialog_id, token[2], loop_phase, sample_time_ns,
+                        position["position_ms"], position["duration_ms"],
+                        source_stats[8] / 1000000.0, source_stats[11] / 1000000.0,
+                        source_stats[0], source_stats[1], source_stats[10],
+                        listener_stats[0], callback_gap_ms, present_gap_ms,
+                        callback_to_present_ms, worker_start_delay_ms,
+                        render_lock_wait_ms, present_call_ms,
+                    )
+                )
             if position["loop_boundary_candidate"]:
                 self.plugin.log(
                     "MP4 MediaPlayer loop boundary candidate: dialog=%d source=%s "
