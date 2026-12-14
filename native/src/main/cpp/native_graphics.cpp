@@ -795,7 +795,7 @@ extern "C" WLC_GRAPHICS_API WlcVideoSourceId wlc_graphics_video_source_create(
                 sourceId = session->nextVideoSourceId++;
                 try {
                     const auto inserted = session->videoSources.emplace(
-                            sourceId, VideoSourceResource{external, output, width, height});
+                            sourceId, VideoSourceResource{external, output, width, height, WlcVideoFrameTimestampState{}});
                     registered = inserted.second;
                 } catch (const std::bad_alloc&) {
                     setLastError("Unable to register video source");
