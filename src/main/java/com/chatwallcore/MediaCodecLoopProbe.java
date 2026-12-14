@@ -33,7 +33,7 @@ public final class MediaCodecLoopProbe {
         Object surface = null;
         Object callbackThread = null;
         boolean pumpStarted = false;
-        final long[] callbackStats = new long[] { 0L, 0L, 0L };
+        final long[] callbackStats = new long[] { 0L, 0L, 0L, 0L, 0L };
 
         long trackDurationUs = 0L;
         long firstSampleTimeUs = -1L;
@@ -46,8 +46,9 @@ public final class MediaCodecLoopProbe {
         long maxLoopGapNs = 0L;
         long lastOutputPtsUs = -1L;
         long lastOutputRealtimeNs = 0L;
-        long probeStartNs = 0L;
         long boundaryPresentationUs = -1L;
+        final long probeStartNs = System.nanoTime();
+        final long[] boundaryTimestampNs = new long[] { 0L };
 
         try {
             Object texture = renderer.getVideoSourceSurfaceTexture(sourceId);
@@ -132,6 +133,16 @@ public final class MediaCodecLoopProbe {
                     if (previous > 0L) {
                         long gap = Math.max(0L, now - previous);
                         callbackStats[2] = Math.max(callbackStats[2], gap);
+                        try {
+                            long surfaceTimestamp = ((Number) texture.getClass()
+                                    .getMethod("getTimestamp").invoke(texture)).longValue();
+                            if (boundaryTimestampNs[0] > 0L
+                                    && surfaceTimestamp >= boundaryTimestampNs[0]) {
+                                callbackStats[3] = Math.max(callbackStats[3], gap);
+                                boundaryTimestampNs[0] = 0L;
+                            }
+                            callbackStats[4] = surfaceTimestamp;
+                        } catch (Throwable ignored) {}
                     }
                     callbackStats[1] = now;
                 }
@@ -148,7 +159,6 @@ public final class MediaCodecLoopProbe {
             Field flagsField = infoClass.getField("flags");
             Class<?> byteBufferClass = Class.forName("java.nio.ByteBuffer");
             long deadlineNs = System.nanoTime() + durationSeconds * 1000000000L;
-            probeStartNs = System.nanoTime();
             boolean loopBoundaryPending = false;
 
             while (System.nanoTime() < deadlineNs) {
@@ -173,6 +183,7 @@ public final class MediaCodecLoopProbe {
                     cycleBaseUs += trackDurationUs;
                     loops++;
                     boundaryPresentationUs = cycleBaseUs;
+                    boundaryTimestampNs[0] = probeStartNs + cycleBaseUs * 1000L;
                     loopBoundaryPending = true;
                 } else {
                     inputIndex = ((Number) call(codec, "dequeueInputBuffer",
@@ -266,7 +277,8 @@ public final class MediaCodecLoopProbe {
         return new long[] {
             trackDurationUs, loops, inputSamples, outputFrames, outputPtsRegressions,
             maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs, firstSampleTimeUs,
-            0L, 0L, callbackStats[0], callbackStats[2], callbackStats[1]
+            0L, 0L, callbackStats[0], callbackStats[2], callbackStats[1],
+            callbackStats[3], callbackStats[4]
         };
     }
 
