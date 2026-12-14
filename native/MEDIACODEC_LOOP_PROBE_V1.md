@@ -15,7 +15,7 @@ The probe uses one `MediaExtractor`, one `MediaCodec` decoder, the existing Engi
 5. Increase the next pass's PTS base by the video track duration and continue feeding the same decoder.
 6. Rewind at the loop boundary without queueing EOS and without calling `MediaCodec.flush()`.
 
-The decoder therefore receives a continuing sequence of compressed access units, with presentation timestamps shifted onto a monotonic timeline. The test measures decoder output and actual Engine frame-pump callbacks separately.
+The decoder therefore receives a continuing sequence of compressed access units, with presentation timestamps shifted onto a monotonic presentation timeline. The test measures decoder output and actual Engine frame-pump callbacks separately.
 
 ## Ownership and threading
 
