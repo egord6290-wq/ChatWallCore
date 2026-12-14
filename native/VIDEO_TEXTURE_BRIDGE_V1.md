@@ -20,7 +20,7 @@ Feed decoded Android video frames into the existing ChatWallEngine compositor as
 
 1. The Engine render session allocates a GL_TEXTURE_EXTERNAL_OES texture while its EGL context is current.
 2. Engine creates the matching SurfaceTexture on the renderer's serialized render thread and binds a MediaPlayer Surface to it.
-3. MediaPlayer decodes into that Surface. Frame-available notifications remain low-latency hints, while a continuous Engine frame pump independently samples the SurfaceTexture on the same renderer executor; playback therefore does not depend on Android delivering every callback. Decoder callbacks never issue GLES calls.
+3. MediaPlayer decodes into that Surface. Frame-available notifications remain low-latency hints, while a continuous Engine frame pump independently samples the SurfaceTexture on the same renderer executor; playback does not depend on SurfaceTexture callback delivery. Decoder callbacks never issue GLES calls.
 4. A single render-thread transaction makes the owning EGL context current, calls SurfaceTexture.updateTexImage(), reads its 4x4 transform matrix, and blits the external image into an Engine-owned RGBA8 texture.
 5. The RGBA8 texture is registered as a normal Engine render-target texture and returned to the Consumer as an ordinary output texture handle. It can be passed to the existing `native_api` texture-draw operations and composed with other Consumer-submitted scene layers.
 6. Each successful update that advances the SurfaceTexture timestamp updates the RGBA target and posts the optional frame `Runnable` to the main looper. The Consumer responds by submitting its complete scene through Runtime API; Engine still owns all EGL/GLES execution.
