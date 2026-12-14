@@ -1,16 +1,16 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261213-consumer-mp4-playback-015
+# Artifact source marker: 20261215-consumer-video-loop-correlation-018
 
 on:
   push:
-    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1 ]
+    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'
       - 'tools/package_chat_live_wallpapers_next.py'
       - '.github/workflows/build-chat-live-wallpapers-next.yml'
   pull_request:
-    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1 ]
+    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'
@@ -40,15 +40,15 @@ jobs:
           mkdir -p build/plugin
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin.sha256
+            --output build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin
+          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin
+          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin \
+            > build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015
+          name: ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin
-            build/plugin/ChatLiveWallpapersNext-0.7.2-mp4-playback-build1-20261213-consumer-mp4-playback-015.plugin.sha256
+            build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin
+            build/plugin/ChatLiveWallpapersNext-0.7.5-video-loop-correlation-build1-20261215-consumer-video-loop-correlation-018.plugin.sha256
           if-no-files-found: error
           retention-days: 30

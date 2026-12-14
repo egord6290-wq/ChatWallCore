@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.2-mp4-playback-build1"
-__build_marker__ = "20261213-consumer-mp4-playback-015"
+__version__ = "0.7.5-video-loop-correlation-build1"
+__build_marker__ = "20261215-consumer-video-loop-correlation-018"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -842,6 +842,15 @@ class EngineRuntime(object):
             raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
         return True
 
+    @property
+    def video_diagnostics_available(self):
+        return (bool(self.capabilities.get("video.texture_bridge.diagnostics"))
+                and bool(self.capabilities.get("video.texture_bridge.playback_position_diagnostics"))
+                and all(
+            callable(getattr(self.api, name, None))
+            for name in ("video_source_stats", "video_frame_listener_stats")
+        ))
+
     def close(self):
         if self.api is None:
             return False
@@ -1036,7 +1045,8 @@ class EngineVideoSessionClient(object):
     MAX_OUTPUT_DIMENSION = MAX_VIDEO_OUTPUT_DIMENSION
 
     def __init__(self, runtime_api, renderer_id, path, width, height,
-                 prepared, size_changed, error, frame_available, logger=None):
+                 prepared, size_changed, error, frame_available, logger=None,
+                 diagnostics_enabled=False):
         self._api = runtime_api
         self._renderer_id = int(renderer_id)
         self._log = logger or (lambda message: None)
@@ -1044,6 +1054,7 @@ class EngineVideoSessionClient(object):
         self._source_id = 0
         self.texture_id = 0
         self._closed = False
+        self._diagnostics_enabled = bool(diagnostics_enabled)
         self._callbacks = (prepared, size_changed, error, frame_available)
         width, height = int(width), int(height)
         if self._renderer_id <= 0 or not path:
@@ -1096,6 +1107,23 @@ class EngineVideoSessionClient(object):
     @property
     def source_id(self):
         return self._source_id
+
+    @property
+    def diagnostics_enabled(self):
+        return not self._closed and self._diagnostics_enabled
+
+    def diagnostic_snapshot(self):
+        if not self.diagnostics_enabled:
+            return None
+        source_stats = self._await(
+            self._api.video_source_stats(self._video_engine_id),
+            "video_source_stats",
+        )
+        listener_stats = self._api.video_frame_listener_stats(self._video_engine_id)
+        if source_stats is None or listener_stats is None:
+            return None
+        return ([int(value) for value in source_stats],
+                [int(value) for value in listener_stats])
 
     def on_prepared(self, width, height):
         if self._closed or self._video_engine_id <= 0:
@@ -1226,6 +1254,90 @@ class _ChatWallpaperLayoutCallback(dynamic_proxy(_ViewLayoutChangeListenerIface)
         self.host.fit()
 
 
+def _video_position_observation(diag, duration_ms, position_ms, playing, sample_ns):
+    duration_ms = int(duration_ms)
+    position_ms = int(position_ms)
+    playing = int(playing)
+    sample_ns = int(sample_ns)
+    previous_position_ms = int(diag.get("last_player_position_ms", -1))
+    previous_sample_ns = int(diag.get("last_player_position_sample_ns", 0))
+    sample_gap_ms = (
+        max(0, sample_ns - previous_sample_ns) / 1000000.0
+        if previous_sample_ns > 0 else -1.0
+    )
+    position_regressed = (
+        previous_position_ms >= 0 and position_ms >= 0
+        and position_ms + 500 < previous_position_ms
+    )
+    tolerance_ms = max(500, min(1500, duration_ms // 10)) if duration_ms > 0 else 0
+    loop_boundary_candidate = (
+        position_regressed and duration_ms > 0
+        and previous_position_ms >= duration_ms - tolerance_ms
+        and position_ms <= tolerance_ms
+    )
+    if position_ms >= 0:
+        diag["last_player_position_ms"] = position_ms
+        diag["last_player_position_sample_ns"] = sample_ns
+    remaining_ms = duration_ms - position_ms if duration_ms > 0 and position_ms >= 0 else -1
+    return {
+        "duration_ms": duration_ms,
+        "position_ms": position_ms,
+        "remaining_ms": remaining_ms,
+        "playing": playing,
+        "previous_position_ms": previous_position_ms,
+        "sample_gap_ms": sample_gap_ms,
+        "position_regressed": position_regressed,
+        "loop_boundary_candidate": loop_boundary_candidate,
+    }
+
+
+
+def _video_engine_regression_observation(diag, source_stats, sample_ns):
+    """Return the latest Engine PTS discontinuity and whether it is newly observed."""
+    if source_stats is None or len(source_stats) < 18:
+        return None
+    count = int(source_stats[6])
+    regression_realtime_ns = int(source_stats[14])
+    if count <= 0 or regression_realtime_ns <= 0:
+        return None
+    last_logged_ns = int(diag.get("last_logged_engine_regression_realtime_ns", 0))
+    is_new = regression_realtime_ns > last_logged_ns
+    if is_new:
+        diag["last_logged_engine_regression_realtime_ns"] = regression_realtime_ns
+    last_frame_arrival_ns = int(source_stats[17])
+    sample_ns = int(sample_ns)
+    return {
+        "count": count,
+        "is_new": is_new,
+        "previous_pts_ms": int(source_stats[15]) / 1000000.0,
+        "next_pts_ms": int(source_stats[16]) / 1000000.0,
+        "frame_gap_ms": int(source_stats[12]) / 1000000.0,
+        "max_regression_gap_ms": int(source_stats[13]) / 1000000.0,
+        "regression_age_ms": max(0, sample_ns - regression_realtime_ns) / 1000000.0,
+        "last_frame_arrival_age_ms": (
+            max(0, sample_ns - last_frame_arrival_ns) / 1000000.0
+            if last_frame_arrival_ns > 0 else -1.0
+        ),
+    }
+
+def _new_video_diagnostic_state():
+    return {
+        "callbacks": 0, "coalesced": 0, "last_callback_ns": 0,
+        "last_callback_gap_ns": 0, "max_callback_gap_ns": 0,
+        "last_present_ns": 0, "last_present_gap_ns": 0, "max_present_gap_ns": 0,
+        "last_callback_to_present_ns": 0, "total_callback_to_present_ns": 0,
+        "max_callback_to_present_ns": 0, "last_worker_start_delay_ns": 0,
+        "total_worker_start_delay_ns": 0, "max_worker_start_delay_ns": 0,
+        "last_render_lock_wait_ns": 0, "total_render_lock_wait_ns": 0,
+        "max_render_lock_wait_ns": 0, "last_present_call_ns": 0,
+        "total_present_call_ns": 0, "max_present_call_ns": 0,
+        "last_logged_engine_regression_realtime_ns": 0,
+        "stats_pending": False, "stats_samples": 0, "timestamp_regressions": 0,
+        "catalog_duration_ms": -1, "last_player_position_ms": -1,
+        "last_player_position_sample_ns": 0, "player_position_regressions": 0,
+    }
+
+
 class ChatWallpaperSurfaceHost(object):
     """TextureView host only; renderer, EGL/GLES and GPU resources remain Engine-owned."""
 
@@ -1251,6 +1363,7 @@ class ChatWallpaperSurfaceHost(object):
         self.video_token = None
         self._video_frame_pending = False
         self._video_present_count = 0
+        self._video_diag = _new_video_diagnostic_state()
 
     def attach(self):
         if self.closed or self.box is not None:
@@ -1569,6 +1682,7 @@ class ChatWallpaperSurfaceHost(object):
             int(source["output_width"]), int(source["output_height"]),
             callbacks[0], callbacks[1], callbacks[2], callbacks[3],
             logger=self.plugin.log,
+            diagnostics_enabled=runtime.video_diagnostics_available,
         )
         if not self._is_current(generation, asset_generation):
             session.close()
@@ -1578,6 +1692,8 @@ class ChatWallpaperSurfaceHost(object):
             self.video_asset_id = source_id
             self.video_token = token
             self._video_present_count = 0
+            self._video_diag = _new_video_diagnostic_state()
+            self._video_diag["catalog_duration_ms"] = int(source.get("duration_ms", -1))
             visible = self._visible
         if not visible:
             session.pause()
@@ -1630,15 +1746,30 @@ class ChatWallpaperSurfaceHost(object):
     def _on_video_frame(self, token):
         if not self._video_callback_is_current(token):
             return
+        callback_ns = time.monotonic_ns()
         with self._lock:
+            diag = self._video_diag
+            diag["callbacks"] += 1
+            if diag["last_callback_ns"]:
+                callback_gap_ns = max(0, callback_ns - diag["last_callback_ns"])
+                diag["last_callback_gap_ns"] = callback_gap_ns
+                diag["max_callback_gap_ns"] = max(
+                    diag["max_callback_gap_ns"], callback_gap_ns
+                )
+            diag["last_callback_ns"] = callback_ns
             if self._video_frame_pending:
+                diag["coalesced"] += 1
                 return
             self._video_frame_pending = True
-        self._spawn("ChatWallpaperVideoPresent", self._present_video_frame_worker, token)
+            callback_seq = diag["callbacks"]
+        self._spawn("ChatWallpaperVideoPresent", self._present_video_frame_worker,
+                    token, callback_ns, callback_seq)
 
-    def _present_video_frame_worker(self, token):
-        with self._render_lock:
-            try:
+    def _present_video_frame_worker(self, token, callback_ns, callback_seq):
+        worker_start_ns = time.monotonic_ns()
+        try:
+            with self._render_lock:
+                lock_acquired_ns = time.monotonic_ns()
                 if not self._video_callback_is_current(token):
                     return
                 with self._lock:
@@ -1646,14 +1777,76 @@ class ChatWallpaperSurfaceHost(object):
                     session = self.video_session
                 if renderer is None or session is None:
                     return
+                present_start_ns = time.monotonic_ns()
                 renderer.present_texture(session.texture_id)
+                present_end_ns = time.monotonic_ns()
                 with self._lock:
                     self._video_present_count += 1
                     count = self._video_present_count
+                    diag = self._video_diag
+                    callback_to_present_ns = max(0, present_end_ns - callback_ns)
+                    worker_start_delay_ns = max(0, worker_start_ns - callback_ns)
+                    render_lock_wait_ns = max(0, lock_acquired_ns - worker_start_ns)
+                    present_call_ns = max(0, present_end_ns - present_start_ns)
+                    if diag["last_present_ns"]:
+                        present_gap_ns = max(0, present_end_ns - diag["last_present_ns"])
+                        diag["last_present_gap_ns"] = present_gap_ns
+                        diag["max_present_gap_ns"] = max(
+                            diag["max_present_gap_ns"], present_gap_ns
+                        )
+                    diag["last_present_ns"] = present_end_ns
+                    diag["last_callback_to_present_ns"] = callback_to_present_ns
+                    diag["last_worker_start_delay_ns"] = worker_start_delay_ns
+                    diag["last_render_lock_wait_ns"] = render_lock_wait_ns
+                    diag["last_present_call_ns"] = present_call_ns
+                    diag["total_callback_to_present_ns"] += callback_to_present_ns
+                    diag["max_callback_to_present_ns"] = max(
+                        diag["max_callback_to_present_ns"], callback_to_present_ns
+                    )
+                    diag["total_worker_start_delay_ns"] += worker_start_delay_ns
+                    diag["max_worker_start_delay_ns"] = max(
+                        diag["max_worker_start_delay_ns"], worker_start_delay_ns
+                    )
+                    diag["total_render_lock_wait_ns"] += render_lock_wait_ns
+                    diag["max_render_lock_wait_ns"] = max(
+                        diag["max_render_lock_wait_ns"], render_lock_wait_ns
+                    )
+                    diag["total_present_call_ns"] += present_call_ns
+                    diag["max_present_call_ns"] = max(
+                        diag["max_present_call_ns"], present_call_ns
+                    )
+                    sample_stats = (
+                        count % 12 == 0 and session.diagnostics_enabled
+                        and not diag["stats_pending"]
+                    )
+                    if sample_stats:
+                        diag["stats_pending"] = True
+                    avg_callback_to_present_ms = (
+                        diag["total_callback_to_present_ns"] / max(1, count) / 1000000.0
+                    )
+                    max_callback_gap_ms = diag["max_callback_gap_ns"] / 1000000.0
+                    max_present_gap_ms = diag["max_present_gap_ns"] / 1000000.0
+                    max_worker_start_ms = diag["max_worker_start_delay_ns"] / 1000000.0
+                    max_render_lock_wait_ms = diag["max_render_lock_wait_ns"] / 1000000.0
+                    max_present_call_ms = diag["max_present_call_ns"] / 1000000.0
+                    max_callback_to_present_ms = diag["max_callback_to_present_ns"] / 1000000.0
+                    coalesced = diag["coalesced"]
+                    callbacks = diag["callbacks"]
                 if count == 1 or count % 120 == 0:
-                    self.plugin.log("MP4 wallpaper RGBA frame presented: dialog=%d source=%s frames=%d" % (
-                        self.dialog_id, token[2], count
-                    ))
+                    self.plugin.log(
+                        "MP4 consumer frame timing: dialog=%d source=%s presentations=%d callbacks=%d "
+                        "coalesced=%d callback_gap_max_ms=%.2f present_gap_max_ms=%.2f "
+                        "callback_to_present_avg_ms=%.2f callback_to_present_max_ms=%.2f "
+                        "worker_start_max_ms=%.2f render_lock_wait_max_ms=%.2f present_call_max_ms=%.2f" % (
+                            self.dialog_id, token[2], count, callbacks, coalesced,
+                            max_callback_gap_ms, max_present_gap_ms, avg_callback_to_present_ms,
+                            max_callback_to_present_ms, max_worker_start_ms,
+                            max_render_lock_wait_ms, max_present_call_ms,
+                        )
+                    )
+                if sample_stats:
+                    self._spawn("ChatWallpaperVideoStats", self._video_stats_worker,
+                                token, callback_seq)
                 box = self.box
                 if box is not None and count == 1:
                     def reveal_video_frame():
@@ -1665,11 +1858,140 @@ class ChatWallpaperSurfaceHost(object):
                         if current_box is box:
                             box.setAlpha(1.0 if current_visible else 0.0)
                     run_on_ui_thread(reveal_video_frame)
-            except Exception as error:
-                self.plugin.log_exception("MP4 wallpaper frame presentation failed", error)
-            finally:
-                with self._lock:
-                    self._video_frame_pending = False
+        except Exception as error:
+            self.plugin.log_exception("MP4 wallpaper frame presentation failed", error)
+        finally:
+            with self._lock:
+                self._video_frame_pending = False
+
+    def _video_stats_worker(self, token, callback_seq):
+        try:
+            if not self._video_callback_is_current(token):
+                return
+            with self._lock:
+                session = self.video_session
+            if session is None or not session.diagnostics_enabled:
+                return
+            snapshot = session.diagnostic_snapshot()
+            if snapshot is None:
+                return
+            source_stats, listener_stats = snapshot
+            if len(source_stats) < 18 or len(listener_stats) < 29:
+                self.plugin.log(
+                    "MP4 Engine diagnostics unavailable: dialog=%d source_stats=%d listener_stats=%d" % (
+                        self.dialog_id, len(source_stats), len(listener_stats)
+                    )
+                )
+                return
+            regressions = source_stats[6]
+            sample_time_ns = time.monotonic_ns()
+            with self._lock:
+                diag = self._video_diag
+                regression = _video_engine_regression_observation(
+                    diag, source_stats, sample_time_ns
+                )
+                diag["timestamp_regressions"] = regressions
+                diag["stats_samples"] += 1
+                sample_number = diag["stats_samples"]
+                presentations = self._video_present_count
+                coalesced = diag["coalesced"]
+                callbacks = diag["callbacks"]
+                callback_gap_ms = diag["last_callback_gap_ns"] / 1000000.0
+                present_gap_ms = diag["last_present_gap_ns"] / 1000000.0
+                callback_to_present_ms = diag["last_callback_to_present_ns"] / 1000000.0
+                worker_start_delay_ms = diag["last_worker_start_delay_ns"] / 1000000.0
+                render_lock_wait_ms = diag["last_render_lock_wait_ns"] / 1000000.0
+                present_call_ms = diag["last_present_call_ns"] / 1000000.0
+                catalog_duration_ms = int(diag.get("catalog_duration_ms", -1))
+                position = _video_position_observation(
+                    diag, listener_stats[26], listener_stats[27], listener_stats[28], sample_time_ns
+                )
+                if position["position_regressed"]:
+                    diag["player_position_regressions"] += 1
+                position_regressions = diag["player_position_regressions"]
+            if position["loop_boundary_candidate"]:
+                self.plugin.log(
+                    "MP4 MediaPlayer loop boundary candidate: dialog=%d source=%s "
+                    "catalog_duration_ms=%d player_duration_ms=%d previous_position_ms=%d "
+                    "position_ms=%d remaining_before_ms=%d remaining_after_ms=%d "
+                    "sample_gap_ms=%.3f player_playing=%d timestamp_regressions=%d "
+                    "previous_pts_ms=%.3f next_pts_ms=%.3f frame_gap_ms=%.3f "
+                    "regression_age_ms=%.3f last_frame_arrival_age_ms=%.3f "
+                    "callback_gap_ms=%.3f present_gap_ms=%.3f callback_to_present_ms=%.3f "
+                    "worker_start_ms=%.3f render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
+                        self.dialog_id, token[2], catalog_duration_ms,
+                        position["duration_ms"], position["previous_position_ms"],
+                        position["position_ms"],
+                        max(-1, position["duration_ms"] - position["previous_position_ms"]),
+                        position["remaining_ms"], position["sample_gap_ms"],
+                        position["playing"], regressions,
+                        regression["previous_pts_ms"] if regression else -1.0,
+                        regression["next_pts_ms"] if regression else -1.0,
+                        regression["frame_gap_ms"] if regression else -1.0,
+                        regression["regression_age_ms"] if regression else -1.0,
+                        regression["last_frame_arrival_age_ms"] if regression else -1.0,
+                        callback_gap_ms, present_gap_ms, callback_to_present_ms,
+                        worker_start_delay_ms, render_lock_wait_ms, present_call_ms,
+                    )
+                )
+            elif position["position_regressed"]:
+                self.plugin.log(
+                    "MP4 MediaPlayer position regression: dialog=%d source=%s "
+                    "catalog_duration_ms=%d player_duration_ms=%d previous_position_ms=%d "
+                    "position_ms=%d sample_gap_ms=%.3f player_playing=%d count=%d" % (
+                        self.dialog_id, token[2], catalog_duration_ms,
+                        position["duration_ms"], position["previous_position_ms"],
+                        position["position_ms"], position["sample_gap_ms"],
+                        position["playing"], position_regressions,
+                    )
+                )
+            if regression is not None and regression["is_new"]:
+                self.plugin.log(
+                    "MP4 Engine timestamp regression: dialog=%d source=%s count=%d "
+                    "previous_pts_ms=%.3f next_pts_ms=%.3f frame_gap_ms=%.3f "
+                    "max_regression_gap_ms=%.3f regression_age_ms=%.3f "
+                    "last_frame_arrival_age_ms=%.3f engine_notifications=%d engine_updates=%d "
+                    "engine_conversions=%d consumer_callbacks=%d consumer_coalesced=%d "
+                    "consumer_presentations=%d callback_seq=%d listener_callbacks=%d "
+                    "listener_dispatch_failures=%d player_duration_ms=%d position_ms=%d "
+                    "remaining_ms=%d catalog_duration_ms=%d callback_gap_ms=%.3f "
+                    "present_gap_ms=%.3f callback_to_present_ms=%.3f worker_start_ms=%.3f "
+                    "render_lock_wait_ms=%.3f present_call_ms=%.3f" % (
+                        self.dialog_id, token[2], regression["count"],
+                        regression["previous_pts_ms"], regression["next_pts_ms"],
+                        regression["frame_gap_ms"], regression["max_regression_gap_ms"],
+                        regression["regression_age_ms"], regression["last_frame_arrival_age_ms"],
+                        source_stats[0], source_stats[1], source_stats[10],
+                        callbacks, coalesced, presentations, callback_seq,
+                        listener_stats[0], listener_stats[8],
+                        position["duration_ms"], position["position_ms"],
+                        position["remaining_ms"], catalog_duration_ms,
+                        callback_gap_ms, present_gap_ms, callback_to_present_ms,
+                        worker_start_delay_ms, render_lock_wait_ms, present_call_ms,
+                    )
+                )
+            elif sample_number == 1 or sample_number % 4 == 0:
+                self.plugin.log(
+                    "MP4 Engine pipeline sample: dialog=%d source=%s samples=%d "
+                    "notifications=%d updates=%d update_failures=%d coalesced=%d "
+                    "distinct_timestamps=%d duplicate_timestamps=%d timestamp_regressions=%d "
+                    "last_frame_interval_ms=%.3f listener_callbacks=%d listener_dispatch_failures=%d "
+                    "catalog_duration_ms=%d player_duration_ms=%d position_ms=%d remaining_ms=%d "
+                    "player_playing=%d position_regressions=%d" % (
+                        self.dialog_id, token[2], sample_number,
+                        source_stats[0], source_stats[1], source_stats[2], source_stats[3],
+                        source_stats[4], source_stats[5], source_stats[6],
+                        source_stats[11] / 1000000.0, listener_stats[0], listener_stats[8],
+                        catalog_duration_ms, position["duration_ms"], position["position_ms"],
+                        position["remaining_ms"], position["playing"], position_regressions,
+                    )
+                )
+        except Exception as error:
+            self.plugin.log_exception("MP4 video diagnostics sampling failed", error)
+        finally:
+            with self._lock:
+                if self.video_token == token:
+                    self._video_diag["stats_pending"] = False
 
     def _cleanup_worker(self, renderer_generation, surface, force):
         with self._render_lock:
