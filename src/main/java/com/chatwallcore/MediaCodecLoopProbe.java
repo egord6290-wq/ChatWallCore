@@ -3,6 +3,7 @@ package com.chatwallcore;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Diagnostic-only single-decoder MP4 loop probe.
@@ -47,7 +48,7 @@ public final class MediaCodecLoopProbe {
         long lastOutputPtsUs = -1L;
         long lastOutputRealtimeNs = 0L;
         long boundaryPresentationUs = -1L;
-        final long[] boundaryTimestampNs = new long[] { 0L };
+        final AtomicLong boundaryTimestampNs = new AtomicLong();
 
         try {
             Object texture = renderer.getVideoSourceSurfaceTexture(sourceId);
@@ -136,10 +137,10 @@ public final class MediaCodecLoopProbe {
                         try {
                             long surfaceTimestamp = ((Number) texture.getClass()
                                     .getMethod("getTimestamp").invoke(texture)).longValue();
-                            if (boundaryTimestampNs[0] > 0L
-                                    && surfaceTimestamp >= boundaryTimestampNs[0]) {
+                            if (boundaryTimestampNs.get() > 0L
+                                    && surfaceTimestamp >= boundaryTimestampNs.get()) {
                                 callbackStats[3] = Math.max(callbackStats[3], gap);
-                                boundaryTimestampNs[0] = 0L;
+                                boundaryTimestampNs.set(0L);
                             }
                             callbackStats[4] = surfaceTimestamp;
                         } catch (Throwable ignored) {}
@@ -183,7 +184,7 @@ public final class MediaCodecLoopProbe {
                     cycleBaseUs += trackDurationUs;
                     loops++;
                     boundaryPresentationUs = cycleBaseUs;
-                    boundaryTimestampNs[0] = probeStartNs + cycleBaseUs * 1000L;
+                    boundaryTimestampNs.set(probeStartNs + cycleBaseUs * 1000L);
                     loopBoundaryPending = true;
                 } else {
                     inputIndex = ((Number) call(codec, "dequeueInputBuffer",
