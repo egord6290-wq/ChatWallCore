@@ -24,6 +24,8 @@ public final class RuntimeLeaseSmoke {
         requireMethod("nativeGraphicsLastError");
         requireMethod("nativeGetSessionState", int.class);
         requireMethod("nativeGetGlesContextInfo", int.class);
+        requireMethod("nativeVideoSourceStats", int.class, long.class);
+        requireMethod("videoFrameListenerStats", int.class);
         requireMethod("nativeSceneLayerAdd", int.class, long.class, double.class, double.class,
                 double.class, double.class, double.class, double.class, int.class);
         requireMethod("nativeSceneLayerUpdate", int.class, int.class, double.class, double.class,
