@@ -697,7 +697,7 @@ class EngineRuntimeFacade(object):
         renderer_id = self._video_engine_renderers.get(video_engine_id)
         if source_id is None or renderer_id is None:
             raise RuntimeError("video source diagnostics are unavailable before session binding")
-        return self._method("_native_api", "nativeVideoSourceStats",
+        return self._method("_native_api", "video_source_stats",
                             Integer(self._renderer(renderer_id)), Long(source_id))
 
     def video_frame_listener_stats(self, video_engine_id):
