@@ -104,8 +104,10 @@ def main() -> None:
     assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
     timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
         "public static final class Renderer", 1)[0]
-    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    return true;" in timestamp_method, (
-        "a loop-boundary timestamp reset must still notify the Consumer of a new frame")
+    assert "nonMonotonicFrameTimestamps.incrementAndGet();" in timestamp_method and (
+        "loopBoundaryCount.incrementAndGet();" in timestamp_method
+        and timestamp_method.index("loopBoundaryCount.incrementAndGet();") < timestamp_method.index("return true;")), (
+        "a loop-boundary timestamp reset must be counted and still notify the Consumer")
     callback_method = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
         "public synchronized boolean startVideoFramePump", 1)[0]
     assert "state.framePumpFuture" in callback_method and "state.coalescedNotifications.incrementAndGet()" in callback_method, (
