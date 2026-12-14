@@ -24,6 +24,7 @@ The decoder therefore receives a continuing sequence of compressed access units,
 - The output Surface wraps the Engine's existing SurfaceTexture; it is released before the video source is deleted.
 - A dedicated HandlerThread receives frame-pump notifications for callback-gap measurement.
 - OES latching and RGBA conversion remain serialized on the existing renderer executor.
+- Probe cancellation is registered before renderer lookup. Surface detach and renderer destruction cancel the probe and wait for codec, callback-thread, and output-Surface cleanup before EGL teardown.
 - Consumer does not see MediaExtractor, MediaCodec, Surface, or decoder buffers.
 
 ## Scope limits
@@ -32,6 +33,7 @@ The decoder therefore receives a continuing sequence of compressed access units,
 - It requires a valid video-track `durationUs` and a sync sample at the seek target.
 - It tests the first video track and relies on the device's MediaCodec implementation to accept a new sync-delimited pass without EOS/flush.
 - A successful host build is not evidence that a device decoder supports this continuous-input pattern. Real-device validation remains mandatory.
+- Closing the diagnostic window during a run cancels the probe; renderer teardown is serialized after decoder cleanup.
 - A successful diagnostic run is not yet a production backend approval. Pause/resume, Surface/EGL recovery, format changes, audio, thermal behavior, long-duration stability, and device compatibility remain separate work.
 
 ## Required validation
