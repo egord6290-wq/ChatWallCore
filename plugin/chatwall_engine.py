@@ -110,7 +110,7 @@ def _build_compact_diagnostic_log(lines, engine_version, build_marker, max_chars
         lower = stripped.lower()
         if not stripped or any(lower.startswith(prefix) for prefix in noise_prefixes):
             continue
-        if lower.startswith("  file ") or (stripped.startswith("    ") and not lower.startswith("runtimeerror")):
+        if lower.startswith("file ") or (line.startswith("    ") and not lower.startswith("runtimeerror")):
             continue
         if not any(marker in lower for marker in important_markers):
             continue
