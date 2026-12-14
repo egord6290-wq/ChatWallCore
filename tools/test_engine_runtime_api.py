@@ -20,12 +20,13 @@ def main():
     cache = read("src/main/java/com/chatwallcore/AssetCacheManager.java")
     graphics = read("src/main/java/com/chatwallcore/NativeGraphics.java")
     build = read(".github/workflows/build-engine-plugin.yml")
+    dex_build = read(".github/workflows/build-dex.yml")
     docs = read("native/RUNTIME_API_CONTRACT_V1.md")
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.46.6-video-decoder-metrics-diagnostic-build1"',
-        '__build_marker__ = "20261214-engine-video-decoder-metrics-diagnostic-014"',
+        '__version__ = "0.46.7-video-resume-handlerthread-diagnostic-build1"',
+        '__build_marker__ = "20261214-engine-video-resume-handlerthread-diagnostic-015"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 2',
         '"renderer.consumer_leases": True',
@@ -51,7 +52,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.30.1-egl-detach-idempotency-build1"',
+        'VERSION = "0.30.2-video-resume-handlerthread-diagnostic-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
@@ -94,6 +95,7 @@ def main():
     assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
         "texture teardown verification must run independently of detach result"
 
+    require(dex_build, 'ChatWallCore-dex-0.30.2-video-resume-handlerthread-diagnostic-build1')
     require(build,
         'runtimeLeaseSmoke',
         'tools/test_engine_runtime_api.py',

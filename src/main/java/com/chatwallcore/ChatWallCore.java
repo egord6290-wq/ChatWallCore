@@ -13,7 +13,7 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.30.1-egl-detach-idempotency-build1";
+    public static final String VERSION = "0.30.2-video-resume-handlerthread-diagnostic-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
     private static int nextVideoId = 1;
@@ -322,12 +322,22 @@ public final class ChatWallCore {
     /** Diagnostic snapshot of SurfaceTexture callbacks before NativeGraphics scheduling. */
     public static synchronized long[] videoFrameListenerStats(int id) {
         VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
-        return engine == null ? new long[21] : engine.getFrameListenerStats();
+        return engine == null ? new long[26] : engine.getFrameListenerStats();
     }
     /** Diagnostic-only re-registration of the same SurfaceTexture listener and Handler. */
     public static synchronized boolean videoDiagnosticReinstallFrameListener(int id) {
         VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
         return engine != null && engine.diagnosticReinstallFrameListener();
+    }
+    /** Diagnostic-only: rebinds the existing listener to an isolated HandlerThread. */
+    public static synchronized boolean videoDiagnosticReinstallFrameListenerOnDedicatedThread(int id) {
+        VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
+        return engine != null && engine.diagnosticReinstallFrameListenerOnDedicatedThread();
+    }
+    /** Returns the thread name that most recently received a SurfaceTexture callback. */
+    public static synchronized String videoFrameCallbackThreadName(int id) {
+        VideoEngine engine = VIDEO_ENGINES.get(Integer.valueOf(id));
+        return engine == null ? "unavailable" : engine.getFrameCallbackThreadName();
     }
     public static synchronized void videoDestroy(int id) {
         VideoEngine engine = VIDEO_ENGINES.remove(Integer.valueOf(id));

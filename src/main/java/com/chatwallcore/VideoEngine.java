@@ -11,7 +11,12 @@ public final class VideoEngine {
     private Object player, surface;
     private Object surfaceTexture, frameListenerProxy;
     private volatile Object frameHandler;
+    private volatile Object surfaceTextureHandler;
+    private volatile Object frameHandlerThread;
     private volatile Runnable frameListener;
+    private volatile long frameCallbackThreadId;
+    private volatile String frameCallbackThreadName = "unavailable";
+    private long frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures;
     private NativeGraphics.Renderer renderer;
     private long sourceId;
     private boolean active=true, prepared, rendering;
@@ -30,6 +35,9 @@ public final class VideoEngine {
         frameDispatchAttempts = frameDispatchFailures = 0L;
         frameListenerInstallAttempts = frameListenerInstallFailures = 0L;
         frameListenerReinstallAttempts = frameListenerReinstallFailures = 0L;
+        frameDedicatedHandlerInstallAttempts = frameDedicatedHandlerInstallFailures = 0L;
+        frameCallbackThreadId = 0L;
+        frameCallbackThreadName = "unavailable";
     }
 
     /** Snapshot of Android callback delivery and Engine-side filtering; diagnostic only. */
@@ -38,9 +46,12 @@ public final class VideoEngine {
             frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive,
             frameDroppedStaleGeneration, frameDroppedStaleSource, frameMissingHandler,
             frameDispatchAttempts, frameDispatchFailures, generation, state, active ? 1L : 0L,
-            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(frameHandler),
+            identityHash(surfaceTexture), identityHash(frameListenerProxy), identityHash(surfaceTextureHandler),
             identityHash(player), identityHash(surface), frameListenerInstallAttempts,
-            frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures
+            frameListenerInstallFailures, frameListenerReinstallAttempts, frameListenerReinstallFailures,
+            identityHash(frameHandlerThread), frameCallbackThreadId,
+            frameDedicatedHandlerInstallAttempts, frameDedicatedHandlerInstallFailures,
+            identityHash(frameHandler)
         };
     }
 
@@ -48,10 +59,12 @@ public final class VideoEngine {
         return value == null ? 0L : (long) System.identityHashCode(value);
     }
 
+    public synchronized String getFrameCallbackThreadName() { return frameCallbackThreadName; }
+
     /** Re-registers the exact existing listener and Handler; diagnostic experiment only. */
     public synchronized boolean diagnosticReinstallFrameListener() {
         frameListenerReinstallAttempts++;
-        if (surfaceTexture == null || frameListenerProxy == null || frameHandler == null) {
+        if (surfaceTexture == null || frameListenerProxy == null || surfaceTextureHandler == null) {
             frameListenerReinstallFailures++;
             return false;
         }
@@ -61,11 +74,58 @@ public final class VideoEngine {
             Class<?> handlerClass = Class.forName("android.os.Handler");
             surfaceTexture.getClass().getMethod(
                     "setOnFrameAvailableListener", listenerClass, handlerClass)
-                    .invoke(surfaceTexture, frameListenerProxy, frameHandler);
+                    .invoke(surfaceTexture, frameListenerProxy, surfaceTextureHandler);
             return true;
         } catch (Throwable failure) {
             frameListenerReinstallFailures++;
             return false;
+        }
+    }
+
+    /** Moves the same listener to an isolated HandlerThread; diagnostic experiment only. */
+    public synchronized boolean diagnosticReinstallFrameListenerOnDedicatedThread() {
+        frameDedicatedHandlerInstallAttempts++;
+        if (surfaceTexture == null || frameListenerProxy == null) {
+            frameDedicatedHandlerInstallFailures++;
+            return false;
+        }
+        Object newThread = null;
+        Object oldHandler = surfaceTextureHandler;
+        Object oldThread = frameHandlerThread;
+        try {
+            Class<?> threadClass = Class.forName("android.os.HandlerThread");
+            Class<?> looperClass = Class.forName("android.os.Looper");
+            Class<?> handlerClass = Class.forName("android.os.Handler");
+            Class<?> listenerClass = Class.forName(
+                    "android.graphics.SurfaceTexture$OnFrameAvailableListener");
+            newThread = threadClass.getConstructor(String.class)
+                    .newInstance("ChatWallVideoFrameCallbacks");
+            threadClass.getMethod("start").invoke(newThread);
+            Object looper = threadClass.getMethod("getLooper").invoke(newThread);
+            Object newHandler = handlerClass.getConstructor(looperClass).newInstance(looper);
+            frameHandlerThread = newThread;
+            surfaceTextureHandler = newHandler;
+            surfaceTexture.getClass().getMethod(
+                    "setOnFrameAvailableListener", listenerClass, handlerClass)
+                    .invoke(surfaceTexture, frameListenerProxy, newHandler);
+            if (oldThread != null) quitHandlerThread(oldThread);
+            return true;
+        } catch (Throwable failure) {
+            surfaceTextureHandler = oldHandler;
+            frameHandlerThread = oldThread;
+            frameDedicatedHandlerInstallFailures++;
+            if (newThread != null) quitHandlerThread(newThread);
+            return false;
+        }
+    }
+
+    private static void quitHandlerThread(Object thread) {
+        if (thread == null) return;
+        try {
+            thread.getClass().getMethod("quitSafely").invoke(thread);
+        } catch (Throwable unavailable) {
+            try { thread.getClass().getMethod("quit").invoke(thread); }
+            catch (Throwable ignored) {}
         }
     }
 
@@ -128,6 +188,8 @@ public final class VideoEngine {
                     if ("onFrameAvailable".equals(method.getName())) {
                         synchronized (VideoEngine.this) {
                             frameCallbacks++;
+                            frameCallbackThreadId = Thread.currentThread().getId();
+                            frameCallbackThreadName = Thread.currentThread().getName();
                             if (player == null) {
                                 frameDroppedNoPlayer++;
                                 return null;
@@ -168,6 +230,7 @@ public final class VideoEngine {
             setListener.invoke(surfaceTexture, proxy, handler);
             frameListenerProxy = proxy;
             frameHandler = handler;
+            surfaceTextureHandler = handler;
             return true;
         } catch (Throwable failure) {
             frameListenerInstallFailures++;
@@ -254,15 +317,18 @@ public final class VideoEngine {
         Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
         player=null;surface=null;
         if(!keepSource)surfaceTexture=null;
+        Object oldHandler = surfaceTextureHandler;
+        Object oldHandlerThread = frameHandlerThread;
         if(oldTexture!=null){
             try{
                 Class<?> listenerClass=Class.forName("android.graphics.SurfaceTexture$OnFrameAvailableListener");
                 Class<?> handlerClass=Class.forName("android.os.Handler");
                 oldTexture.getClass().getMethod("setOnFrameAvailableListener",
-                        listenerClass, handlerClass).invoke(oldTexture, new Object[]{null, frameHandler});
+                        listenerClass, handlerClass).invoke(oldTexture, new Object[]{null, oldHandler});
             }catch(Throwable ignored){}
         }
-        frameListenerProxy=null;frameHandler=null;frameListener=null;
+        frameListenerProxy=null;frameHandler=null;surfaceTextureHandler=null;frameHandlerThread=null;frameListener=null;
+        quitHandlerThread(oldHandlerThread);
         if(old!=null){
             try{setListener(old,"setOnPreparedListener","android.media.MediaPlayer$OnPreparedListener",null);}catch(Throwable ignored){}
             try{setListener(old,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",null);}catch(Throwable ignored){}

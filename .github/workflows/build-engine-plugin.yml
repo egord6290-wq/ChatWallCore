@@ -118,22 +118,22 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-          grep -q '0.30.1-egl-detach-idempotency-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin'
-          grep -q '0.46.6-video-decoder-metrics-diagnostic-build1' "$PLUGIN"
-          grep -q '20261214-engine-video-decoder-metrics-diagnostic-014' "$PLUGIN"
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+          grep -q '0.30.2-video-resume-handlerthread-diagnostic-build1' src/main/java/com/chatwallcore/ChatWallCore.java
+          PLUGIN='build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin'
+          grep -q '0.46.7-video-resume-handlerthread-diagnostic-build1' "$PLUGIN"
+          grep -q '20261214-engine-video-resume-handlerthread-diagnostic-015' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_runtime_api.py
           python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
           grep -q 'Выбрать MP4 для Video Bridge теста' "$PLUGIN"
           grep -q 'Проверить Engine Video Texture Bridge' "$PLUGIN"
@@ -165,18 +165,26 @@ jobs:
           grep -q 'Video bridge rebind sample:' "$PLUGIN"
           grep -q 'Video bridge listener rebind result:' "$PLUGIN"
           grep -q 'videoDiagnosticReinstallFrameListener' "$PLUGIN"
+          grep -q 'videoDiagnosticReinstallFrameListenerOnDedicatedThread' "$PLUGIN"
+          grep -q 'Video bridge dedicated HandlerThread experiment:' "$PLUGIN"
+          grep -q 'Video bridge dedicated HandlerThread result:' "$PLUGIN"
           grep -q 'frameCallbacks' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDroppedInactive' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'frameDispatchFailures' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'surfaceTextureHandler' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'diagnosticReinstallFrameListenerOnDedicatedThread' src/main/java/com/chatwallcore/VideoEngine.java
+          grep -q 'frameDedicatedHandlerInstallFailures' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'videoFrameListenerStats' src/main/java/com/chatwallcore/ChatWallCore.java
           grep -q 'videoDiagnosticReinstallFrameListener' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q 'videoDiagnosticReinstallFrameListenerOnDedicatedThread' src/main/java/com/chatwallcore/ChatWallCore.java
+          grep -q 'videoFrameCallbackThreadName' src/main/java/com/chatwallcore/ChatWallCore.java
           grep -q 'frameListenerReinstallAttempts' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'identityHash(surfaceTexture)' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'class EngineRuntimeFacade' "$PLUGIN"
           grep -q 'renderer.consumer_leases' "$PLUGIN"
           grep -q 'api_revision": 2' "$PLUGIN"
           grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
-          grep -q '20261214-engine-video-decoder-metrics-diagnostic-014' "$PLUGIN"
+          grep -q '20261214-engine-video-resume-handlerthread-diagnostic-015' "$PLUGIN"
           grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
           grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'SCENE_COMMAND_BUFFER PASS:' "$PLUGIN"
@@ -186,14 +194,14 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
-          test -s build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin.sha256
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
+          test -s build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin.sha256
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014
+          name: ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015
           path: |
-            build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin
-            build/plugin/ChatWallEngine-0.46.6-video-decoder-metrics-diagnostic-build1-20261214-engine-video-decoder-metrics-diagnostic-014.plugin.sha256
+            build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin
+            build/plugin/ChatWallEngine-0.46.7-video-resume-handlerthread-diagnostic-build1-20261214-engine-video-resume-handlerthread-diagnostic-015.plugin.sha256
           if-no-files-found: error
           retention-days: 30
