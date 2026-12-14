@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.3-chat-loop-diagnostics-build1"',
-    '__build_marker__ = "20261214-consumer-chat-loop-diagnostics-016"',
+    '__version__ = "0.7.4-video-position-diagnostics-build1"',
+    '__build_marker__ = "20261214-consumer-video-position-diagnostics-017"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -25,6 +25,10 @@ REQUIRED_SOURCE = (
     "def video_diagnostics_available(self):",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
+    "def _video_position_observation(",
+    "listener_stats[26]", "listener_stats[27]", "listener_stats[28]",
+    "MP4 MediaPlayer loop boundary candidate:",
+    "catalog_duration_ms=", "player_duration_ms=", "remaining_ms=",
     "def _video_stats_worker(self, token, callback_seq):",
     "MP4 Engine timestamp regression:",
     "MP4 consumer frame timing:",
@@ -141,6 +145,42 @@ def test_java_int_coercer(coercer):
         raise AssertionError("bool must not be accepted as an integer identity")
     except TypeError:
         pass
+
+
+def load_video_position_observation(source):
+    tree = ast.parse(source)
+    node = next(
+        item for item in tree.body
+        if isinstance(item, ast.FunctionDef) and item.name == "_video_position_observation"
+    )
+    module = ast.Module(body=[node], type_ignores=[])
+    namespace = {}
+    exec(compile(ast.fix_missing_locations(module), "<video_position_observation>", "exec"), namespace)
+    return namespace["_video_position_observation"]
+
+
+def test_video_position_observation(observe):
+    state = {
+        "last_player_position_ms": 9900,
+        "last_player_position_sample_ns": 1,
+    }
+    wrapped = observe(state, 10000, 25, 1, 200000001)
+    assert wrapped["position_regressed"] is True
+    assert wrapped["loop_boundary_candidate"] is True
+    assert wrapped["remaining_ms"] == 9975
+    assert wrapped["previous_position_ms"] == 9900
+    assert wrapped["sample_gap_ms"] == 200.0
+    assert state["last_player_position_ms"] == 25
+
+    forward = observe(state, 10000, 225, 1, 400000001)
+    assert forward["position_regressed"] is False
+    assert forward["loop_boundary_candidate"] is False
+    assert forward["remaining_ms"] == 9775
+
+    unavailable = observe(state, -1, -1, -1, 600000001)
+    assert unavailable["position_regressed"] is False
+    assert unavailable["remaining_ms"] == -1
+    assert state["last_player_position_ms"] == 225
 
 
 def load_registry(source: str):
@@ -1105,6 +1145,8 @@ def main() -> None:
     print("PASS: MP4 ISO-BMFF header validation and rotation-aware 2048px output sizing.")
     print("PASS: SAF provider MIME is advisory; detected media content controls validation and extension.")
     test_surface_host_contract(source)
+    test_video_position_observation(load_video_position_observation(source))
+    print("PASS: MediaPlayer duration/position telemetry detects loop-boundary candidates without changing playback.")
     test_video_surface_host_contract(source)
     print("PASS: TextureView host delegates GPU work to Engine Runtime API and covers Surface lifecycle.")
     test_photo_viewer_fullscreen_contract(source)
