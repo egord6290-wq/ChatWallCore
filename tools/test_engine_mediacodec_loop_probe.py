@@ -33,7 +33,12 @@ def main() -> None:
         "callbackStats[3]", "trackDurationUs", "ConcurrentHashMap<Integer, ProbeSession>",
         "cancelAndWait", "beginTeardown", "CLOSING.containsKey(key)",
         "finishBeforeStart", "session.cancelled.get()",
-        "session.finished.countDown()"
+        "session.finished.countDown()",
+        'call(callbackThread, "join", new Class<?>[0], new Object[0])',
+        "callback thread did not terminate before Surface release"
+    )
+    assert 'Long.valueOf(1000L)' not in run_body, (
+        "callback thread must be fully joined before releasing the output Surface"
     )
     run_body = probe.split("public static long[] run", 1)[1].split(
         "private static Object call", 1
@@ -44,7 +49,7 @@ def main() -> None:
     assert "MediaPlayer" not in probe, "prototype must use the single MediaCodec backend only"
 
     require(core,
-        'VERSION = "0.30.10-mediacodec-loop-probe-cancel-build1"',
+        'VERSION = "0.30.11-mediacodec-probe-teardown-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
         "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
         "MediaCodecLoopProbe.finishBeforeStart"
@@ -55,11 +60,12 @@ def main() -> None:
     assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
         "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
-        '__version__ = "0.48.1-mediacodec-loop-probe-cancel-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-loop-probe-cancel-029"',
+        '__version__ = "0.48.2-mediacodec-probe-teardown-build1"',
+        '__build_marker__ = "20261215-engine-mediacodec-probe-teardown-030"',
         "MediaCodec loop probe (один декодер, без EOS/flush)",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
-        "source_timestamp_regressions", "MEDIACODEC_LOOP_PROBE PASS:",
+        "source_timestamp_regressions", "_persist_diagnostic_log_line",
+        "_restore_persisted_diagnostic_logs", "os.fsync", "MEDIACODEC_LOOP_PROBE PASS:",
         "MEDIACODEC_LOOP_PROBE FAIL:"
     )
     require(workflow,
