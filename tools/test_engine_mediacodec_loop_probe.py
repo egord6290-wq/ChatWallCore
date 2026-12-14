@@ -60,7 +60,7 @@ def main() -> None:
     )
     require(docs,
         "diagnostic-only", "MediaExtractor", "MediaCodec",
-        "without queueing EOS", "without calling MediaCodec.flush()",
+        "Do not queue decoder EOS", "do not call MediaCodec.flush()",
         "monotonic presentation timeline", "Audio is not decoded",
         "real-device validation"
     )
