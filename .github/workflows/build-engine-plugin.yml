@@ -121,12 +121,12 @@ jobs:
       - name: Package standalone ChatWallEngine plugin
         run: |
           set -euo pipefail
-          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
-          python3 -m py_compile build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
+          python3 tools/package_chatwall_engine.py --source plugin/chatwall_engine.py --dex build/dex/classes.dex --native-zip build/chatwall-native-libs.zip --output build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
+          python3 -m py_compile build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
           grep -q '0.30.7-video-chat-loop-diagnostics-build1' src/main/java/com/chatwallcore/ChatWallCore.java
-          PLUGIN='build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin'
-          grep -q '0.47.7-video-chat-loop-diagnostics-build2' "$PLUGIN"
-          grep -q '20261214-engine-video-chat-loop-diagnostics-025' "$PLUGIN"
+          PLUGIN='build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin'
+          grep -q '0.47.8-video-chat-loop-diagnostics-build3' "$PLUGIN"
+          grep -q '20261214-engine-video-chat-loop-diagnostics-026' "$PLUGIN"
           python3 tools/test_engine_resource_pool_soak.py --source plugin/chatwall_engine.py
           python3 tools/test_engine_video_texture_bridge.py
           python3 tools/test_engine_compact_logs.py
@@ -134,10 +134,10 @@ jobs:
           python3 tools/test_engine_scene_command_buffer.py
           grep -q 'Render Target Pool Soak · 120 циклов' "$PLUGIN"
           grep -q 'RENDER_TARGET_POOL_SOAK PASS:' "$PLUGIN"
-          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
-          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
-          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
-          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
+          grep -q 'ResourceManager snapshot after exact-size reuse' build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
+          grep -q 'ResourceManager snapshot at GPU budget limit' build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
+          grep -q 'ResourceManager snapshot after bounded-pool test' build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
+          grep -q 'Быстрая проверка EGL (автозакрытие)' build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
           grep -q 'Скопировать краткие диагностические логи' "$PLUGIN"
           grep -q '_build_compact_diagnostic_log' "$PLUGIN"
           grep -q 'Расширенная GPU-регрессия (долгая)' "$PLUGIN"
@@ -210,7 +210,7 @@ jobs:
           grep -q 'def video_source_stats(self, video_engine_id):' "$PLUGIN"
           grep -q 'lastTimestampRegressionGapNs' src/main/java/com/chatwallcore/NativeGraphics.java
           grep -q 'ASSET_CACHE_CONFIG: adaptive CPU budget' "$PLUGIN"
-          grep -q '20261214-engine-video-chat-loop-diagnostics-025' "$PLUGIN"
+          grep -q '20261214-engine-video-chat-loop-diagnostics-026' "$PLUGIN"
           grep -q '_run_runtime_lease_lifecycle_test' "$PLUGIN"
           grep -q 'RUNTIME_LEASE_LIFECYCLE PASS:' "$PLUGIN"
           grep -q 'SCENE_COMMAND_BUFFER PASS:' "$PLUGIN"
@@ -220,14 +220,14 @@ jobs:
           grep -q 'Показать PASS' "$PLUGIN"
           grep -q 'Показать FAIL' "$PLUGIN"
           grep -q 'Показать ОТМЕНА' "$PLUGIN"
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
-          test -s build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin.sha256
-          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin"); h=hashlib.sha256(p.read_bytes()).hexdigest(); sidecar=p.with_name(p.name+".sha256"); sidecar.write_text(f"{h}  {p.name}\n", encoding="ascii"); print(f"SHA256 {h}"); print("ENGINE_PLUGIN_PACKAGE_VALIDATION_COMPLETE")'
+          test -s build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin.sha256
+          python3 -c 'import hashlib,pathlib; p=pathlib.Path("build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin"); expected=f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}"; actual=p.with_name(p.name+".sha256").read_text(encoding="ascii").strip(); assert actual == expected, f"SHA256 sidecar mismatch: {actual!r} != {expected!r}"; print("ENGINE_PLUGIN_SHA256_VALIDATION_PASS")'
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025
+          name: ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026
           path: |
-            build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin
-            build/plugin/ChatWallEngine-0.47.7-video-chat-loop-diagnostics-build2-20261214-engine-video-chat-loop-diagnostics-025.plugin.sha256
+            build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin
+            build/plugin/ChatWallEngine-0.47.8-video-chat-loop-diagnostics-build3-20261214-engine-video-chat-loop-diagnostics-026.plugin.sha256
           if-no-files-found: error
           retention-days: 30
