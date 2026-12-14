@@ -55,7 +55,7 @@ The diagnostic requires a device-supported MP4 video codec. Its successful log r
 
 ## Continuous Engine frame pump
 
-The primary source-backed playback path no longer relies exclusively on `SurfaceTexture.OnFrameAvailableListener`. While MediaPlayer is playing, `NativeGraphics.Renderer` runs a single fixed-delay sampling task every 16 ms on its existing serialized render executor. The task calls the existing native SurfaceTexture update/conversion path, records the latched timestamp, and posts the Consumer frame callback only when a new timestamp is observed. Android frame callbacks remain enabled as low-latency hints and use the same renderer executor; duplicate timestamps do not trigger duplicate Consumer presentations.
+The primary source-backed playback path no longer relies exclusively on `SurfaceTexture.OnFrameAvailableListener`. While MediaPlayer is playing, `NativeGraphics.Renderer` runs a single fixed-delay sampling task every 16 ms on its existing serialized render executor. The task calls the existing native SurfaceTexture update/conversion path, records the latched timestamp, and posts the Consumer frame callback whenever the latched timestamp changes. Android frame callbacks remain enabled as low-latency hints and use the same renderer executor; duplicate timestamps do not trigger duplicate Consumer presentations.
 
 The pump starts after successful MediaPlayer start and is stopped on pause, error, release, source deletion, and renderer close. MediaPlayer remains configured with `setLooping(true)`, so the same decoder/session/source continues across clip boundaries; no player, SurfaceTexture, EGL session, or output texture is recreated at loop boundaries. This is continuous frame acquisition, not an automatic recovery/recreation mechanism.
 
@@ -72,7 +72,7 @@ The standalone diagnostic attaches MediaPlayer info and completion listeners aft
 ## Synchronization and backpressure
 
 - All EGL/GLES and SurfaceTexture.updateTexImage() operations are serialized on the owning NativeGraphics.Renderer executor.
-- A continuous Engine frame pump runs with a 16 ms fixed delay while the MediaPlayer is active. It samples the newest SurfaceTexture buffer and dispatches a Consumer frame notification only when the latched timestamp advances.
+- A continuous Engine frame pump runs with a 16 ms fixed delay while the MediaPlayer is active. It samples the newest SurfaceTexture buffer and dispatches a Consumer frame notification only when the latched timestamp changes.
 - The pump is started after MediaPlayer starts and is cancelled on pause, error, session release, source deletion, and renderer shutdown. It does not create another decoder, SurfaceTexture, EGL session, or GPU texture.
 - Frame-available callbacks are notifications, not a frame queue. Multiple pending notifications may be coalesced; the newest decoded frame is sampled.
 - Diagnostic presentation uses one renderer-executor transaction for frame begin, output-texture draw, and frame end; decoder updates cannot be interleaved inside those boundaries.
