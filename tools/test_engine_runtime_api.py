@@ -38,7 +38,7 @@ def main():
         'create_renderer_for_lease', 'destroy_renderer_for_lease',
         'def render_scene(', 'def _run_runtime_lease_lifecycle_test(', 'RUNTIME_LEASE_LIFECYCLE PASS:', 'cycles=8', 'def create_video_engine(', 'def update_video_source(', 'def delete_video_source(', 'def resource_stats(', 'def scene_layer_add(', 'def scene_group_add(', 'def register_custom_shader(', 'def execute_effects(', 'def draw_texture_channels(', 'def video_on_prepared(', 'def asset_remove_assignment(',
         'def video_source_stats(self, video_engine_id):', 'def video_frame_listener_stats(self, video_engine_id):',
-        'video.texture_bridge.diagnostics', 'nativeVideoSourceStats', 'videoFrameListenerStats',
+        'video.texture_bridge.diagnostics', 'video.texture_bridge.playback_position_diagnostics', 'nativeVideoSourceStats', 'videoFrameListenerStats',
         '"video_source_stats": core.getDeclaredMethod("nativeVideoSourceStats", Integer.TYPE, Long.TYPE)',
         'return self._method("_native_api", "video_source_stats",',
         '"videoFrameListenerStats": core.getDeclaredMethod("videoFrameListenerStats", Integer.TYPE)',
