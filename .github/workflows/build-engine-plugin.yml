@@ -14,6 +14,7 @@ on:
       - 'plugin/chatwall_engine.py'
       - 'tools/test_engine_resource_pool_soak.py'
       - 'tools/test_engine_video_texture_bridge.py'
+      - 'tools/test_engine_mediacodec_loop_probe.py'
       - 'tools/test_engine_compact_logs.py'
       - 'tools/package_chatwall_engine.py'
       - '.github/workflows/build-engine-plugin.yml'
