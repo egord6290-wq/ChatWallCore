@@ -31,7 +31,9 @@ public final class MediaCodecLoopProbe {
         Object extractor = null;
         Object codec = null;
         Object surface = null;
+        Object callbackThread = null;
         boolean pumpStarted = false;
+        final long[] callbackStats = new long[] { 0L, 0L, 0L };
 
         long trackDurationUs = 0L;
         long firstSampleTimeUs = -1L;
@@ -112,7 +114,29 @@ public final class MediaCodecLoopProbe {
                     new Object[] { format, surface, null, Integer.valueOf(0) });
             call(codec, "start", new Class<?>[0], new Object[0]);
 
-            if (!renderer.startVideoFramePump(sourceId, null, null)) {
+            Class<?> threadClass = Class.forName("android.os.HandlerThread");
+            Class<?> looperClass = Class.forName("android.os.Looper");
+            Class<?> handlerClass = Class.forName("android.os.Handler");
+            callbackThread = threadClass.getConstructor(String.class)
+                    .newInstance("ChatWallMediaCodecProbeFrames");
+            call(callbackThread, "start", new Class<?>[0], new Object[0]);
+            Object callbackLooper = call(callbackThread, "getLooper",
+                    new Class<?>[0], new Object[0]);
+            Object callbackHandler = handlerClass.getConstructor(looperClass)
+                    .newInstance(callbackLooper);
+            Runnable frameListener = new Runnable() {
+                @Override public void run() {
+                    long now = System.nanoTime();
+                    long previous = callbackStats[1];
+                    callbackStats[0]++;
+                    if (previous > 0L) {
+                        long gap = Math.max(0L, now - previous);
+                        callbackStats[2] = Math.max(callbackStats[2], gap);
+                    }
+                    callbackStats[1] = now;
+                }
+            };
+            if (!renderer.startVideoFramePump(sourceId, frameListener, callbackHandler)) {
                 throw new IllegalStateException("Engine continuous video frame pump could not start");
             }
             pumpStarted = true;
@@ -225,6 +249,15 @@ public final class MediaCodecLoopProbe {
             if (extractor != null) {
                 try { call(extractor, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
             }
+            if (callbackThread != null) {
+                try { call(callbackThread, "quitSafely", new Class<?>[0], new Object[0]); }
+                catch (Throwable ignored) {
+                    try { call(callbackThread, "quit", new Class<?>[0], new Object[0]); }
+                    catch (Throwable ignoredAgain) {}
+                }
+                try { call(callbackThread, "join", new Class<?>[] { long.class },
+                        new Object[] { Long.valueOf(1000L) }); } catch (Throwable ignored) {}
+            }
             if (surface != null) {
                 try { call(surface, "release", new Class<?>[0], new Object[0]); } catch (Throwable ignored) {}
             }
@@ -233,7 +266,7 @@ public final class MediaCodecLoopProbe {
         return new long[] {
             trackDurationUs, loops, inputSamples, outputFrames, outputPtsRegressions,
             maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs, firstSampleTimeUs,
-            0L, 0L
+            0L, 0L, callbackStats[0], callbackStats[2], callbackStats[1]
         };
     }
 
