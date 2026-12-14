@@ -96,6 +96,7 @@ def main():
     assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
         "texture teardown verification must run independently of detach result"
 
+    # Keep the standalone DEX artifact label aligned with ChatWallCore.VERSION.
     require(dex_build, 'ChatWallCore-dex-0.30.5-video-loop-boundary-telemetry-build1')
     require(build,
         'runtimeLeaseSmoke',
