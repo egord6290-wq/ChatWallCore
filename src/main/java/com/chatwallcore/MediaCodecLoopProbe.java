@@ -128,30 +128,33 @@ public final class MediaCodecLoopProbe {
             boolean loopBoundaryPending = false;
 
             while (System.nanoTime() < deadlineNs) {
-                int inputIndex = ((Number) call(codec, "dequeueInputBuffer",
-                        new Class<?>[] { long.class },
-                        new Object[] { Long.valueOf(DEQUEUE_TIMEOUT_US) })).intValue();
-                if (inputIndex >= 0) {
-                    long sampleTimeUs = ((Number) call(extractor, "getSampleTime",
-                            new Class<?>[0], new Object[0])).longValue();
-                    int sampleTrack = ((Number) call(extractor, "getSampleTrackIndex",
+                int inputIndex = -1;
+                long sampleTimeUs = ((Number) call(extractor, "getSampleTime",
+                        new Class<?>[0], new Object[0])).longValue();
+                int sampleTrack = ((Number) call(extractor, "getSampleTrackIndex",
+                        new Class<?>[0], new Object[0])).intValue();
+                if (sampleTrack < 0 || sampleTimeUs < 0L) {
+                    // Rewind before acquiring an input buffer: no codec buffer is
+                    // held across the extractor boundary and no EOS/flush is sent.
+                    call(extractor, "seekTo",
+                            new Class<?>[] { long.class, int.class },
+                            new Object[] { Long.valueOf(0L), Integer.valueOf(SEEK_TO_PREVIOUS_SYNC) });
+                    int syncFlags = ((Number) call(extractor, "getSampleFlags",
                             new Class<?>[0], new Object[0])).intValue();
-                    if (sampleTrack < 0 || sampleTimeUs < 0L) {
-                        call(extractor, "seekTo",
-                                new Class<?>[] { long.class, int.class },
-                                new Object[] { Long.valueOf(0L), Integer.valueOf(SEEK_TO_PREVIOUS_SYNC) });
-                        int syncFlags = ((Number) call(extractor, "getSampleFlags",
-                                new Class<?>[0], new Object[0])).intValue();
-                        long syncTrack = ((Number) call(extractor, "getSampleTrackIndex",
-                                new Class<?>[0], new Object[0])).longValue();
-                        if (syncTrack != videoTrack || (syncFlags & SAMPLE_FLAG_SYNC) == 0) {
-                            throw new IllegalStateException("Loop seek did not land on a video sync sample");
-                        }
-                        cycleBaseUs += trackDurationUs;
-                        loops++;
-                        boundaryPresentationUs = cycleBaseUs;
-                        loopBoundaryPending = true;
-                    } else {
+                    int syncTrack = ((Number) call(extractor, "getSampleTrackIndex",
+                            new Class<?>[0], new Object[0])).intValue();
+                    if (syncTrack != videoTrack || (syncFlags & SAMPLE_FLAG_SYNC) == 0) {
+                        throw new IllegalStateException("Loop seek did not land on a video sync sample");
+                    }
+                    cycleBaseUs += trackDurationUs;
+                    loops++;
+                    boundaryPresentationUs = cycleBaseUs;
+                    loopBoundaryPending = true;
+                } else {
+                    inputIndex = ((Number) call(codec, "dequeueInputBuffer",
+                            new Class<?>[] { long.class },
+                            new Object[] { Long.valueOf(DEQUEUE_TIMEOUT_US) })).intValue();
+                    if (inputIndex >= 0) {
                         ByteBuffer input = (ByteBuffer) call(codec, "getInputBuffer",
                                 new Class<?>[] { int.class }, new Object[] { Integer.valueOf(inputIndex) });
                         if (input == null) throw new IllegalStateException("MediaCodec returned a null input buffer");
