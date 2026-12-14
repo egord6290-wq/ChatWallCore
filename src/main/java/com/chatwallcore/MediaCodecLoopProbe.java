@@ -47,7 +47,6 @@ public final class MediaCodecLoopProbe {
         long lastOutputPtsUs = -1L;
         long lastOutputRealtimeNs = 0L;
         long boundaryPresentationUs = -1L;
-        final long probeStartNs = System.nanoTime();
         final long[] boundaryTimestampNs = new long[] { 0L };
 
         try {
@@ -115,6 +114,7 @@ public final class MediaCodecLoopProbe {
                     new Object[] { format, surface, null, Integer.valueOf(0) });
             call(codec, "start", new Class<?>[0], new Object[0]);
 
+            final long probeStartNs = System.nanoTime();
             Class<?> threadClass = Class.forName("android.os.HandlerThread");
             Class<?> looperClass = Class.forName("android.os.Looper");
             Class<?> handlerClass = Class.forName("android.os.Handler");
