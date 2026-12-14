@@ -1122,6 +1122,12 @@ public final class NativeGraphics {
             }
             if (state == null) return;
             state.frameNotifications.incrementAndGet();
+            ScheduledFuture<?> pump = state.framePumpFuture;
+            if (pump != null && !pump.isCancelled() && !pump.isDone()) {
+                // The continuous pump owns sampling while active; avoid duplicate OES blits.
+                state.coalescedNotifications.incrementAndGet();
+                return;
+            }
             if (closed || sessionId == 0L
                     || !state.framePending.compareAndSet(false, true)) {
                 state.coalescedNotifications.incrementAndGet();
