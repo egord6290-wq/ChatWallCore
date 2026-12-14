@@ -4510,9 +4510,10 @@ class ChatWallEngineDiagnostics(object):
             initial_duration_ms = int(player.getDuration())
             if initial_duration_ms <= 0:
                 raise RuntimeError("MediaPlayer returned an invalid duration: " + str(initial_duration_ms))
-            # Keep playback alive for at least one full clip when practical.
-            # Very long user-selected files are bounded to 30 seconds per diagnostic run.
-            playback_window_seconds = min(30.0, max(8.0, initial_duration_ms / 1000.0 + 1.0))
+            # Cover two complete loops when practical so the first and second
+            # loop transitions can be compared. Very long files remain bounded.
+            playback_window_seconds = min(30.0, max(8.0, 2.0 * initial_duration_ms / 1000.0 + 1.0))
+            two_loop_window = 2.0 * initial_duration_ms / 1000.0 + 1.0 <= 30.0
             playback_started = time.monotonic()
             playback_deadline = playback_started + playback_window_seconds
             playback_samples = []
@@ -4522,6 +4523,7 @@ class ChatWallEngineDiagnostics(object):
             last_distinct_count = -1
             last_position_advance = playback_started
             last_position_ms = None
+            position_wrap_count = [0]
             last_listener_stats = None
             last_player_metrics = "unavailable"
 
@@ -4647,6 +4649,8 @@ class ChatWallEngineDiagnostics(object):
                         elapsed = round(now - playback_started, 1)
                         sample = (elapsed, playing, position_ms, duration_ms)
                         playback_samples.append(sample)
+                        if last_position_ms is not None and position_ms + max(250, duration_ms // 4) < last_position_ms:
+                            position_wrap_count[0] += 1
                         if last_position_ms is None or position_ms != last_position_ms:
                             last_position_ms = position_ms
                             last_position_advance = now
@@ -4735,6 +4739,8 @@ class ChatWallEngineDiagnostics(object):
                 self.log("MediaPlayer playback summary: samples=" + str(len(playback_samples))
                          + "; continuous_window_seconds=" + ("%.1f" % playback_window_seconds)
                          + "; full_clip_window=" + str(initial_duration_ms / 1000.0 + 1.0 <= 30.0)
+                         + "; two_loop_window=" + str(two_loop_window)
+                         + "; position_wraps=" + str(position_wrap_count[0])
                          + "; position_advanced=" + str(position_advanced)
                          + "; first_position_ms=" + str(positions[0]) + "; last_position_ms=" + str(positions[-1])
                          + "; final_isPlaying=" + str(playback_samples[-1][1])
