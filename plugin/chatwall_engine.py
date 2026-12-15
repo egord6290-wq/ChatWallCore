@@ -1125,7 +1125,7 @@ class ChatWallEnginePlugin(BasePlugin):
             self.log("RUNTIME_LEASE_ACQUIRED: owner=" + owner + "; lease=" + str(lease_id)
                      + "; " + str(self._native_api["lease_stats"].invoke(None)))
         return {
-            "api_version": 1, "api_revision": 3,
+            "api_version": 1, "api_revision": 4,
             "version": self._native_core_version,
             "capabilities": facade.capabilities, "runtime": facade,
         }
