@@ -1793,19 +1793,42 @@ class ChatWallpaperSurfaceHost(object):
         source_path = self.plugin._absolute_source_path(source["relative_path"])
         if not os.path.isfile(source_path):
             raise RuntimeError("Imported MP4 file is missing: " + source_id)
-        callbacks = (
-            _ChatWallpaperVideoPreparedCallback(self, token),
-            _ChatWallpaperVideoSizeCallback(self, token),
-            _ChatWallpaperVideoErrorCallback(self, token),
-            _ChatWallpaperVideoFrameCallback(self, token),
-        )
-        session = EngineVideoSessionClient(
-            runtime.api, renderer.renderer_id, source_path,
-            int(source["output_width"]), int(source["output_height"]),
-            callbacks[0], callbacks[1], callbacks[2], callbacks[3],
-            logger=self.plugin.log,
-            diagnostics_enabled=runtime.video_diagnostics_available,
-        )
+
+        session = None
+        if runtime.media_codec_video_available:
+            codec_callbacks = (
+                _ChatWallpaperCodecPreparedCallback(self, token),
+                _ChatWallpaperCodecErrorCallback(self, token),
+                _ChatWallpaperVideoFrameCallback(self, token),
+            )
+            try:
+                session = EngineVideoSessionClient(
+                    runtime.api, renderer.renderer_id, source_path,
+                    int(source["output_width"]), int(source["output_height"]),
+                    codec_callbacks[0], None, codec_callbacks[1], codec_callbacks[2],
+                    logger=self.plugin.log,
+                    diagnostics_enabled=runtime.media_codec_video_diagnostics_available,
+                    backend="mediacodec",
+                )
+            except Exception as error:
+                self.plugin.log("MediaCodec backend setup failed; falling back to MediaPlayer: " + str(error))
+
+        if session is None:
+            callbacks = (
+                _ChatWallpaperVideoPreparedCallback(self, token),
+                _ChatWallpaperVideoSizeCallback(self, token),
+                _ChatWallpaperVideoErrorCallback(self, token),
+                _ChatWallpaperVideoFrameCallback(self, token),
+            )
+            session = EngineVideoSessionClient(
+                runtime.api, renderer.renderer_id, source_path,
+                int(source["output_width"]), int(source["output_height"]),
+                callbacks[0], callbacks[1], callbacks[2], callbacks[3],
+                logger=self.plugin.log,
+                diagnostics_enabled=runtime.video_diagnostics_available,
+                backend="mediaplayer",
+            )
+
         if not self._is_current(generation, asset_generation):
             session.close()
             return
@@ -1819,8 +1842,8 @@ class ChatWallpaperSurfaceHost(object):
             visible = self._visible
         if not visible:
             session.pause()
-        self.plugin.log("MP4 wallpaper preparation submitted: dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
-            self.dialog_id, source_id, int(source["duration_ms"]),
+        self.plugin.log("MP4 wallpaper preparation submitted: backend=%s dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
+            session.backend, self.dialog_id, source_id, int(source["duration_ms"]),
             int(source["output_width"]), int(source["output_height"]), generation,
         ))
 
