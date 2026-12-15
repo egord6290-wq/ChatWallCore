@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.9-chat-bubble-presets-build2"
-__build_marker__ = "20261216-consumer-chat-bubble-presets-022"
+__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"
+__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2462,6 +2462,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_errors = 0
         self._bubble_style_dialog_callback = None
         self._bubble_opacity_dialog_callback = None
+        self._settings_build_calls = 0
+        self._settings_last_row_count = 0
+        self._settings_last_bubble_row_count = 0
         self._unloading = False
 
     def log(self, message):
@@ -2513,6 +2516,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Bubble hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
                self._bubble_skipped, self._bubble_errors)
+            + "Settings: calls=%d rows=%d bubble_rows=%d\n"
+            % (self._settings_build_calls, self._settings_last_row_count,
+               self._settings_last_bubble_row_count)
             + "---- LOG ----\n"
         )
         self._clipboard_text(
@@ -4404,12 +4410,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return True
 
     def create_settings(self):
+        self._settings_build_calls += 1
+        self.log("create_settings entered: call=%d" % self._settings_build_calls)
         style_labels = {"classic": "Классика", "soft": "Мягкие", "round": "Круглые"}
         bubble_stats = (
             "вызовы %d · изменено %d · пропущено %d · ошибок %d"
             % (self._bubble_draw_calls, self._bubble_applied, self._bubble_skipped, self._bubble_errors)
         )
-        return [
+        rows = [
             Header(text="Chat Live Wallpapers"),
         ] + self._media_settings_rows() + [
             Divider(),
@@ -4456,6 +4464,23 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 subtext="MP4 декодируется Engine Video Texture Bridge; размер выходной текстуры ограничен 2048 px.",
             ),
         ]
+        self._settings_last_row_count = len(rows)
+        bubble_labels = (
+            "Форма: ",
+            "Прозрачность входящих: ",
+            "Прозрачность исходящих: ",
+            "Состояние отрисовки: ",
+        )
+        self._settings_last_bubble_row_count = sum(
+            1 for row in rows
+            if any(str(getattr(row, "text", "")).startswith(label) for label in bubble_labels)
+        )
+        self.log(
+            "create_settings returned: rows=%d bubble_rows=%d expected_bubble_rows=4"
+            % (self._settings_last_row_count, self._settings_last_bubble_row_count)
+        )
+        return rows
+
 
     def on_plugin_unload(self):
         self._unloading = True
