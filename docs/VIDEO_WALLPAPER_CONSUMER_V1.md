@@ -1,9 +1,9 @@
 # Consumer MP4 Wallpaper Integration v1
 
-Status: implementation contract for the next Consumer milestone.
+Status: implementation contract for the additive MediaCodec backend and Consumer fallback.
 Base: Consumer typed Runtime migration PR #151.
 Target Consumer line: 0.7.x.
-Engine baseline: ChatWallEngine 0.46.1 / Native Core 0.37.0.
+Engine baseline: ChatWallEngine Runtime API v1 revision 4 / Native Core 0.37.1.
 
 ## Goal
 
@@ -17,7 +17,8 @@ This stage does not add a second decoder, renderer, SurfaceTexture, EGL/GLES pat
 - Verify the file with Android media metadata APIs; do not trust the provider MIME alone.
 - Persist video metadata in the existing source catalog while preserving all existing PNG/JPEG entries and assignments.
 - Support global assignment, per-chat override, explicit per-chat OFF and reset-to-global inheritance for both image and video sources.
-- Play video muted and looping through the Engine-owned VideoEngine bridge.
+- Prefer the optional Engine-owned persistent MediaCodec loop backend when capability video.mediacodec_loop_backend is present; fall back to the existing MediaPlayer bridge when the capability is absent or codec setup fails.
+- Keep both playback paths muted and looping. The MediaCodec backend uses one persistent extractor/decoder and does not send EOS or flush at loop boundaries.
 - Cap the Engine RGBA output texture to a maximum dimension of 2048 px, preserving source aspect ratio and accounting for video rotation metadata.
 - Keep the existing static PNG/JPEG Asset Cache path unchanged.
 - Stop/release video sessions on replacement, chat pause/destroy, Surface loss and Consumer unload. Recreate a session for a newly attached renderer/Surface.
@@ -33,12 +34,13 @@ Initial video format support is MP4 only. GIF and animated WebP remain separate 
 - Source catalog and assignment persistence.
 - Per-chat/global playback policy.
 - Media metadata inspection and the 2048 px output-size calculation.
-- MediaPlayer callbacks only as notifications into the Engine typed API; volume is `0.0` for muted playback.
+- MediaPlayer and MediaCodec callbacks only as notifications into the Engine typed API; Consumer never owns decoder or Surface resources.
 - Generation checks, chat lifecycle and UI feedback.
 
 ### ChatWallEngine
-- VideoEngine instance and MediaPlayer ownership.
-- External OES texture, SurfaceTexture and MediaPlayer Surface.
+- Legacy VideoEngine and MediaPlayer ownership for compatibility.
+- Separate MediaCodecVideoEngine ownership for the persistent single-decoder loop backend.
+- External OES texture, SurfaceTexture and the backend-specific Surface.
 - OES-to-RGBA conversion and output texture.
 - Renderer executor, EGL/GLES and frame scheduling.
 - Video source/session resource cleanup.
@@ -50,7 +52,7 @@ The Consumer must not create Android SurfaceTexture or Surface objects for video
 
 ## Typed Runtime contract
 
-Require capability `video.texture_bridge` before enabling MP4 playback. Use the lease-scoped typed facade methods:
+Require capability `video.texture_bridge` before enabling MP4 playback. When `video.mediacodec_loop_backend` is also present and all corresponding facade methods are available, prefer the additive MediaCodec methods. Otherwise use the legacy MediaPlayer methods.
 
 - `create_video_engine(renderer_id)`
 - `create_video_source(renderer_id, width, height)`
@@ -58,6 +60,15 @@ Require capability `video.texture_bridge` before enabling MP4 playback. Use the 
 - `video_on_prepared(video_engine_id, width, height)`
 - `video_mark_error(video_engine_id)`
 - `video_control(action, video_engine_id)`
+
+MediaCodec capability methods:
+
+- `create_media_codec_video_engine(renderer_id)`
+- `create_media_codec_video_session_from_source(video_engine_id, path, source_id, prepared, error, frame_available)`
+- `video_media_codec_info(video_engine_id)`
+- `video_media_codec_stats(video_engine_id)`
+- `video_media_codec_error(video_engine_id)`
+- `video_media_codec_control(action, video_engine_id)`
 
 `create_video_source` returns an Engine Future resolving to a Java `long[]` pair `[source_id, output_texture_id]`; await it only on a Consumer worker thread. The source ID is retained only for typed bridge lifecycle calls, and the ordinary RGBA output texture ID is submitted to `render_scene`. No OES handle, SurfaceTexture, Surface, EGL object, native pointer or secondary-DEX implementation object may cross into Consumer state.
 
@@ -93,7 +104,8 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 
 ## Current implementation notes
 
-- Consumer now owns only a typed VideoEngine session adapter; the Engine retains MediaPlayer, SurfaceTexture, OES and RGBA target ownership.
+- Consumer owns one typed video-session adapter that selects MediaCodec when the additive capability is available and otherwise retains the legacy MediaPlayer path.
+- The MediaCodec backend keeps one MediaExtractor and one MediaCodec alive across loop boundaries; it does not queue EOS or flush at the boundary. Audio tracks remain unused because chat wallpapers are muted.
 - The video source creation Future is awaited on the Consumer worker thread. Frame callbacks are generation-checked and coalesced before an atomic one-layer COVER `render_scene` submission using the Engine-owned output texture.
 - Global and per-chat MP4 imports now assign through the existing assignment store. The existing PNG/JPEG path remains separate and unchanged.
 - Full-screen Telegram video visibility pauses/resumes the wallpaper session without detaching the chat Surface. Chat/Surface teardown destroys the video session before renderer teardown.
@@ -104,7 +116,9 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 - Schema-1 image catalog compatibility and schema extension for MP4.
 - MIME/content validation and separate image/video byte limits.
 - MP4 metadata validation, zero/invalid duration rejection and rotation-aware 2K sizing.
-- Typed Runtime capability and required-method guards.
+- Typed Runtime capability and required-method guards for both MediaPlayer and MediaCodec paths.
+- MediaCodec session creation, info/stats/error snapshots, pause/resume and destroy adapter behavior.
+- MediaPlayer fallback when the optional capability is absent or MediaCodec setup fails.
 - Video source/session creation, callback retention, callback coalescing and stale-generation rejection.
 - Global/per-chat MP4 assignment and rollback on failed catalog/assignment commits.
 - Atomic scene submission uses the ordinary output texture ID only.
@@ -118,7 +132,8 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 
 ### Real-device tests
 - Import MP4 from SAF and verify metadata.
-- Verify muted continuous playback inside the Engine-rendered wallpaper surface.
+- Verify muted continuous playback inside the Engine-rendered wallpaper surface on both backends.
+- Verify MediaCodec loop continuity over multiple full clip cycles, pause/resume clock continuity, and fallback on unsupported/failed decoder setup.
 - Switch between two chats with different static/video assignments.
 - Replace a playing video with another video and with a static image.
 - Exercise chat pause/resume, Surface recreation, fullscreen round-video coexistence and chat destruction.
@@ -130,5 +145,5 @@ The Engine's frame callback is a notification. The Consumer coalesces presentati
 
 - GIF and animated WebP decoding.
 - Glass panels, blur, dim/matte effects or UI redesign.
-- Changes to Engine, Native Core, Shader Lab or the legacy plugin.
-- Changes to public Runtime API/ABI unless a concrete missing capability is demonstrated and approved.
+- Native Core C ABI/JNI ABI changes, Shader Lab changes, or changes to the legacy plugin.
+- Audio playback and decoder fallback after a runtime failure (setup-time fallback is supported).

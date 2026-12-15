@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.6-video-transition-probe-build1"
-__build_marker__ = "20261215-consumer-video-transition-probe-019"
+__version__ = "0.7.7-mediacodec-production-loop-build1"
+__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -799,6 +799,12 @@ class EngineRuntime(object):
         "create_video_engine", "create_video_source", "create_video_session_from_source",
         "video_on_prepared", "video_mark_error", "video_control", "delete_video_source",
     )
+    MEDIA_CODEC_METHODS = (
+        "create_media_codec_video_engine", "create_video_source",
+        "create_media_codec_video_session_from_source", "video_media_codec_control",
+        "video_media_codec_info", "video_media_codec_stats", "video_media_codec_error",
+        "delete_video_source",
+    )
 
     def __init__(self, module, runtime_info):
         self.module = module
@@ -850,6 +856,18 @@ class EngineRuntime(object):
             callable(getattr(self.api, name, None))
             for name in ("video_source_stats", "video_frame_listener_stats")
         ))
+
+    @property
+    def media_codec_video_available(self):
+        return (bool(self.capabilities.get("video.mediacodec_loop_backend"))
+                and all(callable(getattr(self.api, name, None))
+                        for name in self.MEDIA_CODEC_METHODS))
+
+    @property
+    def media_codec_video_diagnostics_available(self):
+        return (self.media_codec_video_available
+                and bool(self.capabilities.get("video.texture_bridge.diagnostics"))
+                and callable(getattr(self.api, "video_source_stats", None)))
 
     def close(self):
         if self.api is None:
@@ -1040,13 +1058,13 @@ class EngineNativeRendererClient(object):
 
 
 class EngineVideoSessionClient(object):
-    """Owns one lease-scoped Engine VideoEngine session and its output texture reference."""
+    """Owns one lease-scoped Engine video session and its output texture reference."""
 
     MAX_OUTPUT_DIMENSION = MAX_VIDEO_OUTPUT_DIMENSION
 
     def __init__(self, runtime_api, renderer_id, path, width, height,
                  prepared, size_changed, error, frame_available, logger=None,
-                 diagnostics_enabled=False):
+                 diagnostics_enabled=False, backend="mediaplayer"):
         self._api = runtime_api
         self._renderer_id = int(renderer_id)
         self._log = logger or (lambda message: None)
@@ -1054,6 +1072,7 @@ class EngineVideoSessionClient(object):
         self._source_id = 0
         self.texture_id = 0
         self._closed = False
+        self._backend = str(backend)
         self._diagnostics_enabled = bool(diagnostics_enabled)
         self._callbacks = (prepared, size_changed, error, frame_available)
         width, height = int(width), int(height)
@@ -1062,19 +1081,33 @@ class EngineVideoSessionClient(object):
         if (width <= 0 or height <= 0 or width > self.MAX_OUTPUT_DIMENSION
                 or height > self.MAX_OUTPUT_DIMENSION):
             raise ValueError("Video output dimensions must be within the 2048 px limit")
-        if any(callback is None for callback in self._callbacks):
-            raise ValueError("All Engine VideoEngine callbacks must be retained")
-        required = (
-            "create_video_engine", "create_video_source", "create_video_session_from_source",
-            "video_control", "delete_video_source",
-        )
+        if self._backend == "mediacodec":
+            if prepared is None or error is None or frame_available is None:
+                raise ValueError("MediaCodec prepared, error and frame callbacks must be retained")
+            required = (
+                "create_media_codec_video_engine", "create_video_source",
+                "create_media_codec_video_session_from_source",
+                "video_media_codec_control", "delete_video_source",
+            )
+        elif self._backend == "mediaplayer":
+            if any(callback is None for callback in self._callbacks):
+                raise ValueError("All MediaPlayer VideoEngine callbacks must be retained")
+            required = (
+                "create_video_engine", "create_video_source", "create_video_session_from_source",
+                "video_control", "delete_video_source",
+            )
+        else:
+            raise ValueError("Unknown Engine video backend: " + self._backend)
         missing = [name for name in required if not callable(getattr(self._api, name, None))]
         if missing:
-            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+            raise RuntimeContractError("Typed Engine video facade is incomplete: " + ", ".join(missing))
         try:
-            self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
+            if self._backend == "mediacodec":
+                self._video_engine_id = int(self._api.create_media_codec_video_engine(self._renderer_id))
+            else:
+                self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
             if self._video_engine_id <= 0:
-                raise RuntimeError("Engine refused to create a VideoEngine for this renderer")
+                raise RuntimeError("Engine refused to create a video engine for this renderer")
             handles = self._await(
                 self._api.create_video_source(self._renderer_id, width, height),
                 "create_video_source",
@@ -1084,14 +1117,26 @@ class EngineVideoSessionClient(object):
             self._source_id, self.texture_id = int(handles[0]), int(handles[1])
             if self._source_id <= 0 or self.texture_id <= 0:
                 raise RuntimeError("Engine returned zero video source/output texture handles")
-            created = self._api.create_video_session_from_source(
-                self._video_engine_id, str(path), self._source_id,
-                prepared, size_changed, error, frame_available, 0.0,
-            )
+            if self._backend == "mediacodec":
+                created = self._api.create_media_codec_video_session_from_source(
+                    self._video_engine_id, str(path), self._source_id,
+                    prepared, error, frame_available,
+                )
+            else:
+                created = self._api.create_video_session_from_source(
+                    self._video_engine_id, str(path), self._source_id,
+                    prepared, size_changed, error, frame_available, 0.0,
+                )
             if not bool(created):
-                raise RuntimeError("Engine VideoEngine could not prepare the MP4 source")
-            self._log("Typed Runtime video session created: renderer=%d source=%d texture=%d size=%dx%d volume=0.0" % (
-                self._renderer_id, self._source_id, self.texture_id, width, height
+                detail = ""
+                if self._backend == "mediacodec":
+                    try:
+                        detail = ": " + str(self._api.video_media_codec_error(self._video_engine_id))
+                    except Exception:
+                        pass
+                raise RuntimeError("Engine could not prepare the MP4 source using " + self._backend + detail)
+            self._log("Typed Runtime video session created: backend=%s renderer=%d source=%d texture=%d size=%dx%d" % (
+                self._backend, self._renderer_id, self._source_id, self.texture_id, width, height
             ))
         except Exception:
             self.close()
@@ -1109,6 +1154,10 @@ class EngineVideoSessionClient(object):
         return self._source_id
 
     @property
+    def backend(self):
+        return self._backend
+
+    @property
     def diagnostics_enabled(self):
         return not self._closed and self._diagnostics_enabled
 
@@ -1119,32 +1168,59 @@ class EngineVideoSessionClient(object):
             self._api.video_source_stats(self._video_engine_id),
             "video_source_stats",
         )
+        if source_stats is None:
+            return None
+        if self._backend == "mediacodec":
+            codec_stats = self._api.video_media_codec_stats(self._video_engine_id)
+            if codec_stats is None:
+                return None
+            return ([int(value) for value in source_stats],
+                    [int(value) for value in codec_stats])
         listener_stats = self._api.video_frame_listener_stats(self._video_engine_id)
-        if source_stats is None or listener_stats is None:
+        if listener_stats is None:
             return None
         return ([int(value) for value in source_stats],
                 [int(value) for value in listener_stats])
 
+    def video_info(self):
+        if self._closed or self._video_engine_id <= 0 or self._backend != "mediacodec":
+            return None
+        values = self._api.video_media_codec_info(self._video_engine_id)
+        return [int(value) for value in values] if values is not None else None
+
+    def video_error(self):
+        if self._closed or self._video_engine_id <= 0 or self._backend != "mediacodec":
+            return "MediaCodec session is unavailable"
+        return str(self._api.video_media_codec_error(self._video_engine_id))
+
     def on_prepared(self, width, height):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return True
         return bool(self._api.video_on_prepared(self._video_engine_id, int(width), int(height)))
 
     def mark_error(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return True
         self._api.video_mark_error(self._video_engine_id)
         return True
 
     def pause(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return bool(self._api.video_media_codec_control("pause", self._video_engine_id))
         self._api.video_control("pause", self._video_engine_id)
         return True
 
     def resume(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return bool(self._api.video_media_codec_control("resume", self._video_engine_id))
         return bool(self._api.video_control("resume", self._video_engine_id))
 
     def close(self):
@@ -1158,9 +1234,12 @@ class EngineVideoSessionClient(object):
         self._callbacks = ()
         if video_id > 0:
             try:
-                self._api.video_control("destroy", video_id)
+                if self._backend == "mediacodec":
+                    self._api.video_media_codec_control("destroy", video_id)
+                else:
+                    self._api.video_control("destroy", video_id)
             except Exception as error:
-                self._log("VideoEngine destroy warning: " + str(error))
+                self._log("Video engine destroy warning: " + str(error))
         if source_id > 0:
             try:
                 deleted = self._await(
@@ -1220,6 +1299,24 @@ class _ChatWallpaperVideoFrameCallback(dynamic_proxy(_VideoFrameRunnableIface)):
 
     def run(self):
         self.host._on_video_frame(self.token)
+
+
+class _ChatWallpaperCodecPreparedCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_codec_prepared(self.token)
+
+
+class _ChatWallpaperCodecErrorCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_codec_error(self.token)
 
 
 _ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
@@ -1393,6 +1490,8 @@ class ChatWallpaperSurfaceHost(object):
         self.video_asset_id = None
         self.video_token = None
         self._video_frame_pending = False
+        self._video_codec_prepared_pending = None
+        self._video_codec_error_pending = None
         self._video_present_count = 0
         self._video_diag = _new_video_diagnostic_state()
 
@@ -1686,6 +1785,8 @@ class ChatWallpaperSurfaceHost(object):
             self.video_asset_id = None
             self.video_token = None
             self._video_frame_pending = False
+            self._video_codec_prepared_pending = None
+            self._video_codec_error_pending = None
         if session is not None:
             session.close()
 
@@ -1702,19 +1803,42 @@ class ChatWallpaperSurfaceHost(object):
         source_path = self.plugin._absolute_source_path(source["relative_path"])
         if not os.path.isfile(source_path):
             raise RuntimeError("Imported MP4 file is missing: " + source_id)
-        callbacks = (
-            _ChatWallpaperVideoPreparedCallback(self, token),
-            _ChatWallpaperVideoSizeCallback(self, token),
-            _ChatWallpaperVideoErrorCallback(self, token),
-            _ChatWallpaperVideoFrameCallback(self, token),
-        )
-        session = EngineVideoSessionClient(
-            runtime.api, renderer.renderer_id, source_path,
-            int(source["output_width"]), int(source["output_height"]),
-            callbacks[0], callbacks[1], callbacks[2], callbacks[3],
-            logger=self.plugin.log,
-            diagnostics_enabled=runtime.video_diagnostics_available,
-        )
+
+        session = None
+        if runtime.media_codec_video_available:
+            codec_callbacks = (
+                _ChatWallpaperCodecPreparedCallback(self, token),
+                _ChatWallpaperCodecErrorCallback(self, token),
+                _ChatWallpaperVideoFrameCallback(self, token),
+            )
+            try:
+                session = EngineVideoSessionClient(
+                    runtime.api, renderer.renderer_id, source_path,
+                    int(source["output_width"]), int(source["output_height"]),
+                    codec_callbacks[0], None, codec_callbacks[1], codec_callbacks[2],
+                    logger=self.plugin.log,
+                    diagnostics_enabled=runtime.media_codec_video_diagnostics_available,
+                    backend="mediacodec",
+                )
+            except Exception as error:
+                self.plugin.log("MediaCodec backend setup failed; falling back to MediaPlayer: " + str(error))
+
+        if session is None:
+            callbacks = (
+                _ChatWallpaperVideoPreparedCallback(self, token),
+                _ChatWallpaperVideoSizeCallback(self, token),
+                _ChatWallpaperVideoErrorCallback(self, token),
+                _ChatWallpaperVideoFrameCallback(self, token),
+            )
+            session = EngineVideoSessionClient(
+                runtime.api, renderer.renderer_id, source_path,
+                int(source["output_width"]), int(source["output_height"]),
+                callbacks[0], callbacks[1], callbacks[2], callbacks[3],
+                logger=self.plugin.log,
+                diagnostics_enabled=runtime.video_diagnostics_available,
+                backend="mediaplayer",
+            )
+
         if not self._is_current(generation, asset_generation):
             session.close()
             return
@@ -1726,10 +1850,18 @@ class ChatWallpaperSurfaceHost(object):
             self._video_diag = _new_video_diagnostic_state()
             self._video_diag["catalog_duration_ms"] = int(source.get("duration_ms", -1))
             visible = self._visible
+            prepared_pending = self._video_codec_prepared_pending == token
+            error_pending = self._video_codec_error_pending == token
+            self._video_codec_prepared_pending = None
+            self._video_codec_error_pending = None
+        if prepared_pending:
+            self._on_video_codec_prepared(token)
+        if error_pending:
+            self._on_video_codec_error(token)
         if not visible:
             session.pause()
-        self.plugin.log("MP4 wallpaper preparation submitted: dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
-            self.dialog_id, source_id, int(source["duration_ms"]),
+        self.plugin.log("MP4 wallpaper preparation submitted: backend=%s dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
+            session.backend, self.dialog_id, source_id, int(source["duration_ms"]),
             int(source["output_width"]), int(source["output_height"]), generation,
         ))
 
@@ -1753,6 +1885,39 @@ class ChatWallpaperSurfaceHost(object):
             ))
         except Exception as error:
             self.plugin.log_exception("MP4 prepared handoff failed", error)
+
+    def _on_video_codec_prepared(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+            if session is None:
+                self._video_codec_prepared_pending = token
+                return
+        if session.backend != "mediacodec":
+            return
+        try:
+            info = session.video_info()
+            if info is None or len(info) < 2 or info[0] <= 0 or info[1] <= 0:
+                raise RuntimeError("MediaCodec returned invalid decoded dimensions")
+            self.plugin.log("MP4 MediaCodec wallpaper prepared: dialog=%d decoded=%dx%d" % (
+                self.dialog_id, info[0], info[1]
+            ))
+        except Exception as error:
+            self.plugin.log_exception("MediaCodec prepared callback failed", error)
+
+    def _on_video_codec_error(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+            if session is None:
+                self._video_codec_error_pending = token
+                return
+        detail = session.video_error()
+        self.plugin.log("MP4 MediaCodec wallpaper playback error: dialog=%d error=%s" % (
+            self.dialog_id, detail
+        ))
 
     def _on_video_size_changed(self, token, width, height):
         if self._video_callback_is_current(token):
@@ -1911,6 +2076,33 @@ class ChatWallpaperSurfaceHost(object):
             if snapshot is None:
                 return
             source_stats, listener_stats = snapshot
+            if session.backend == "mediacodec":
+                if len(source_stats) < 18 or len(listener_stats) < 16:
+                    self.plugin.log(
+                        "MP4 MediaCodec diagnostics unavailable: dialog=%d source_stats=%d codec_stats=%d" % (
+                            self.dialog_id, len(source_stats), len(listener_stats)
+                        )
+                    )
+                    return
+                with self._lock:
+                    diag = self._video_diag
+                    diag["stats_samples"] += 1
+                    sample_number = diag["stats_samples"]
+                if sample_number == 1 or sample_number % 4 == 0:
+                    self.plugin.log(
+                        "MP4 MediaCodec decoder stats: dialog=%d source=%s state=%d active=%d "
+                        "decoded=%dx%d loops=%d input_samples=%d output_frames=%d pts_regressions=%d "
+                        "max_output_gap_ms=%.3f max_loop_gap_ms=%.3f engine_notifications=%d "
+                        "engine_updates=%d engine_conversions=%d frame_pump_failures=%d pauses=%d" % (
+                            self.dialog_id, token[2], listener_stats[0], listener_stats[1],
+                            listener_stats[3], listener_stats[4], listener_stats[6],
+                            listener_stats[7], listener_stats[8], listener_stats[9],
+                            listener_stats[10] / 1000000.0, listener_stats[11] / 1000000.0,
+                            source_stats[0], source_stats[1], source_stats[10],
+                            listener_stats[14], listener_stats[15],
+                        )
+                    )
+                return
             if len(source_stats) < 18 or len(listener_stats) < 29:
                 self.plugin.log(
                     "MP4 Engine diagnostics unavailable: dialog=%d source_stats=%d listener_stats=%d" % (

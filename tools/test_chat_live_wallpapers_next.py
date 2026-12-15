@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# MediaCodec backend is opt-in; MediaPlayer remains the compatibility fallback.
 """Host contract and state-machine checks for the clean live wallpapers Consumer."""
 import argparse
 import ast
@@ -7,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.6-video-transition-probe-build1"',
-    '__build_marker__ = "20261215-consumer-video-transition-probe-019"',
+    '__version__ = "0.7.7-mediacodec-production-loop-build1"',
+    '__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -19,10 +20,18 @@ REQUIRED_SOURCE = (
     "class _ChatWallpaperVideoSizeCallback",
     "class _ChatWallpaperVideoErrorCallback",
     "class _ChatWallpaperVideoFrameCallback",
+    "class _ChatWallpaperCodecPreparedCallback",
+    "class _ChatWallpaperCodecErrorCallback",
     "def _present_video_locked",
     "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def video_diagnostics_available(self):",
+    "def media_codec_video_available(self):",
+    "def media_codec_video_diagnostics_available(self):",
+    "MediaCodec backend setup failed; falling back to MediaPlayer",
+    "MP4 MediaCodec decoder stats:",
+    "video_media_codec_control",
+    "create_media_codec_video_session_from_source",
     "video.texture_bridge.playback_position_diagnostics",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
@@ -799,6 +808,12 @@ def test_engine_video_capability(runtime_class):
         def delete_video_source(self): pass
         def video_source_stats(self): pass
         def video_frame_listener_stats(self): pass
+        def create_media_codec_video_engine(self): pass
+        def create_media_codec_video_session_from_source(self): pass
+        def video_media_codec_control(self): pass
+        def video_media_codec_info(self): pass
+        def video_media_codec_stats(self): pass
+        def video_media_codec_error(self): pass
     runtime = runtime_class.__new__(runtime_class)
     runtime.capabilities = {
         "video.texture_bridge": True,
@@ -808,7 +823,11 @@ def test_engine_video_capability(runtime_class):
     runtime.api = Api()
     assert runtime.require_video_bridge() is True
     assert runtime.video_diagnostics_available is True
+    runtime.capabilities["video.mediacodec_loop_backend"] = True
+    assert runtime.media_codec_video_available is True
+    assert runtime.media_codec_video_diagnostics_available is True
     runtime.capabilities = {"video.texture_bridge": True, "video.texture_bridge.diagnostics": True}
+    assert runtime.media_codec_video_available is False
     assert runtime.video_diagnostics_available is False
     runtime.capabilities = {"video.texture_bridge": True}
     assert runtime.video_diagnostics_available is False
@@ -871,7 +890,7 @@ def test_video_session_client(client_class):
     assert ("delete_video_source", (17, 71)) in calls
     assert ("video_on_prepared", (7, 1920, 1080)) in calls
     assert ("video_mark_error", (7,)) in calls
-    assert any("volume=0.0" in event for event in events)
+    assert any("backend=mediaplayer" in event for event in events)
 
     class FailedApi(Api):
         def create_video_session_from_source(self, *args):
@@ -882,6 +901,54 @@ def test_video_session_client(client_class):
     except RuntimeError as error:
         assert "could not prepare" in str(error)
 
+
+def test_media_codec_video_session_client(client_class):
+    calls = []
+    class Future:
+        def __init__(self, value): self.value = value
+        def get(self): calls.append(("future_get", ())); return self.value
+    class Api:
+        def create_media_codec_video_engine(self, renderer):
+            calls.append(("create_media_codec_video_engine", (renderer,))); return 9
+        def create_video_source(self, renderer, width, height):
+            calls.append(("create_video_source", (renderer, width, height)))
+            return Future([91, 101])
+        def create_media_codec_video_session_from_source(self, *args):
+            calls.append(("create_media_codec_video_session_from_source", args)); return True
+        def video_media_codec_control(self, action, video_id):
+            calls.append(("video_media_codec_control", (action, video_id))); return True
+        def video_media_codec_info(self, video_id):
+            calls.append(("video_media_codec_info", (video_id,))); return [640, 360]
+        def video_media_codec_stats(self, video_id):
+            calls.append(("video_media_codec_stats", (video_id,))); return list(range(16))
+        def video_media_codec_error(self, video_id):
+            calls.append(("video_media_codec_error", (video_id,))); return "decoder failure"
+        def video_source_stats(self, video_id):
+            calls.append(("video_source_stats", (video_id,))); return Future(list(range(18)))
+        def delete_video_source(self, renderer, source_id):
+            calls.append(("delete_video_source", (renderer, source_id))); return Future(True)
+    api, events = Api(), []
+    prepared, error, frame = object(), object(), object()
+    client = client_class(
+        api, 17, "/private/loop.mp4", 1280, 720,
+        prepared, None, error, frame, logger=events.append,
+        diagnostics_enabled=True, backend="mediacodec",
+    )
+    assert client.backend == "mediacodec"
+    assert client.source_id == 91 and client.texture_id == 101
+    args = next(args for name, args in calls if name == "create_media_codec_video_session_from_source")
+    assert args == (9, "/private/loop.mp4", 91, prepared, error, frame)
+    assert client.video_info() == [640, 360]
+    assert client.video_error() == "decoder failure"
+    assert client.diagnostic_snapshot() == (list(range(18)), list(range(16)))
+    assert client.on_prepared(640, 360) and client.mark_error()
+    assert client.pause() and client.resume()
+    client.close()
+    assert [args[0] for name, args in calls if name == "video_media_codec_control"] == [
+        "pause", "resume", "destroy"
+    ]
+    assert ("delete_video_source", (17, 91)) in calls
+    assert any("backend=mediacodec" in event for event in events)
 
 def load_media_video_helpers(source):
     tree = ast.parse(source)
@@ -1247,7 +1314,9 @@ def main() -> None:
     test_round_video_hierarchy_diagnostics_contract(source)
     test_round_video_layer_order_contract(source)
     test_native_presentation_client(load_native_presentation_client(source))
-    test_video_session_client(load_video_session_client(source))
+    client_class = load_video_session_client(source)
+    test_video_session_client(client_class)
+    test_media_codec_video_session_client(client_class)
     test_engine_video_capability(load_engine_runtime(source))
     print("PASS: typed Engine Runtime attach/upload/atomic COVER scene/detach lifecycle.")
     print("PASS: Engine VideoEngine lease ownership, async source creation, muted session setup and cleanup adapter.")
