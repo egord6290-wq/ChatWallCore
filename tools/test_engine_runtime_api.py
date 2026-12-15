@@ -26,8 +26,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.48.2-mediacodec-probe-teardown-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-probe-teardown-030"',
+        '__version__ = "0.48.3-diagnostic-logging-isolated-build1"',
+        '__build_marker__ = "20261215-engine-diagnostic-logging-isolated-031"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 3',
         '"renderer.consumer_leases": True',
