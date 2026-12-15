@@ -740,6 +740,8 @@ class _MessageDrawableBubbleHook(MethodHook):
         self._states = {}
 
     def before_hooked_method(self, param):
+        if not self.plugin._bubble_hook_status:
+            return
         try:
             state = self.plugin._begin_message_bubble_draw(param.thisObject)
             if state is not None:
