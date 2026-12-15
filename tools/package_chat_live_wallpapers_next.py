@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"',
+    '__version__ = "0.7.11-chat-bubble-dialog-compat-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -64,7 +64,11 @@ REQUIRED = (
     "boolean_name = \"boolean\"",
     "class _BubbleOpacitySeekBarDelegate",
     "setSeparatorsCount(8)",
-    "setSingleChoiceItems",
+    "class _BubbleOpacityDialogButtonClick",
+    "android.view.View$OnClickListener",
+    "builder.setItems(",
+    "dialog.getButton(-1)",
+    "positive_button.setOnClickListener(callback)",
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "message_bubble_style_v1",
