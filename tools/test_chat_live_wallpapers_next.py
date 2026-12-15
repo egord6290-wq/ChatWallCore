@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.7-mediacodec-production-loop-build1"',
-    '__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"',
+    '__version__ = "0.7.8-chat-bubble-presets-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-presets-021"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -106,6 +106,15 @@ REQUIRED_SOURCE = (
     "def clear_logs",
     "Отладка и логи",
     "class _ChatLifecycleHook(MethodHook):",
+    "class _MessageDrawableBubbleHook(MethodHook):",
+    "def _load_bubble_preferences(self):",
+    "def _install_message_drawable_hooks(self):",
+    "def _begin_message_bubble_draw(self, drawable):",
+    "def _end_message_bubble_draw(drawable, state):",
+    'message_bubble_style_v1',
+    'message_bubble_in_opacity_v1',
+    'message_bubble_out_opacity_v1',
+    'MessageDrawable.drawCached hook',
     "class _PhotoViewerFullscreenHook(MethodHook):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "def _install_photo_viewer_hooks",
@@ -1284,6 +1293,8 @@ def main() -> None:
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
         "_show_action_menu", "create_settings", "on_plugin_unload",
+        "_load_bubble_preferences", "_install_message_drawable_hooks",
+        "_begin_message_bubble_draw", "_end_message_bubble_draw",
     }.issubset(plugin_methods):
         raise SystemExit("Plugin lifecycle integration is incomplete")
 
