@@ -33,6 +33,12 @@ DOUBLE_CLASS = Double.TYPE
 LONG_CLASS = Long.TYPE
 BYTEBUFFER_CLASS = Class.forName(String("java.nio.ByteBuffer"))
 
+def _s32(value):
+    """Convert an unsigned 32-bit value to Java's signed int range."""
+    value = int(value) & 0xFFFFFFFF
+    return value if value < 0x80000000 else value - 0x100000000
+
+
 def _build_compact_diagnostic_log(lines, engine_version, build_marker, max_chars=9000):
     """Build a bounded, shareable Engine diagnostic summary from the in-memory log ring."""
     raw = [str(line) for line in lines]
@@ -1257,7 +1263,7 @@ class ChatWallEnginePlugin(BasePlugin):
                     )
                     label = TextView(context)
                     label.setTextSize(13)
-                    label.setTextColor(0xFF888888)
+                    label.setTextColor(_s32(0xFF888888))
                     label.setSingleLine(False)
                     label.setMaxLines(8)
                     label.setHorizontallyScrolling(False)
@@ -1287,7 +1293,7 @@ class ChatWallEnginePlugin(BasePlugin):
                 note = TextView(context)
                 note.setText(message)
                 note.setTextSize(13)
-                note.setTextColor(0xFF888888)
+                note.setTextColor(_s32(0xFF888888))
                 note.setSingleLine(False)
                 note.setMaxLines(8)
                 note.setPadding(
