@@ -1295,6 +1295,24 @@ class _ChatWallpaperVideoFrameCallback(dynamic_proxy(_VideoFrameRunnableIface)):
         self.host._on_video_frame(self.token)
 
 
+class _ChatWallpaperCodecPreparedCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_codec_prepared(self.token)
+
+
+class _ChatWallpaperCodecErrorCallback(dynamic_proxy(_VideoFrameRunnableIface)):
+    def __init__(self, host, token):
+        super().__init__()
+        self.host, self.token = host, token
+
+    def run(self):
+        self.host._on_video_codec_error(self.token)
+
+
 _ViewLayoutChangeListenerIface = jclass("android.view.View$OnLayoutChangeListener")
 
 
@@ -1826,6 +1844,33 @@ class ChatWallpaperSurfaceHost(object):
             ))
         except Exception as error:
             self.plugin.log_exception("MP4 prepared handoff failed", error)
+
+    def _on_video_codec_prepared(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        if session is None or session.backend != "mediacodec":
+            return
+        try:
+            info = session.video_info()
+            if info is None or len(info) < 2 or info[0] <= 0 or info[1] <= 0:
+                raise RuntimeError("MediaCodec returned invalid decoded dimensions")
+            self.plugin.log("MP4 MediaCodec wallpaper prepared: dialog=%d decoded=%dx%d" % (
+                self.dialog_id, info[0], info[1]
+            ))
+        except Exception as error:
+            self.plugin.log_exception("MediaCodec prepared callback failed", error)
+
+    def _on_video_codec_error(self, token):
+        if not self._video_callback_is_current(token):
+            return
+        with self._lock:
+            session = self.video_session
+        detail = session.video_error() if session is not None else "session unavailable"
+        self.plugin.log("MP4 MediaCodec wallpaper playback error: dialog=%d error=%s" % (
+            self.dialog_id, detail
+        ))
 
     def _on_video_size_changed(self, token, width, height):
         if self._video_callback_is_current(token):
