@@ -34,7 +34,9 @@ def main() -> None:
         "cancelAndWait", "beginTeardown", "CLOSING.containsKey(key)",
         "finishBeforeStart", "session.cancelled.get()",
         "session.finished.countDown()",
-        "((Thread) callbackThread).join()"
+        "((Thread) callbackThread).join()",
+        "durationSeconds > 300", "renderer.presentVideoSource(sourceId).get()",
+        "previewFrames.get()", "previewFailures.get()", "previewMaxGapNs.get()"
     )
     run_body = probe.split("public static long[] run", 1)[1].split(
         "private static Object call", 1
@@ -48,7 +50,7 @@ def main() -> None:
     assert "MediaPlayer" not in probe, "prototype must use the single MediaCodec backend only"
 
     require(core,
-        'VERSION = "0.30.11-mediacodec-probe-teardown-build1"',
+        'VERSION = "0.30.12-mediacodec-visual-soak-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
         "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
         "MediaCodecLoopProbe.finishBeforeStart"
@@ -59,11 +61,13 @@ def main() -> None:
     assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
         "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
-        '__version__ = "0.48.3-diagnostic-logging-isolated-build1"',
-        '__build_marker__ = "20261215-engine-diagnostic-logging-isolated-031"',
+        '__version__ = "0.48.4-mediacodec-visual-soak-build1"',
+        '__build_marker__ = "20261215-engine-mediacodec-visual-soak-032"',
         "MediaCodec loop probe (один декодер, без EOS/flush)",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
-        "source_timestamp_regressions", "self._log_lines.append(text)",
+        "source_timestamp_regressions", "preview_frames", "preview_failures",
+        "max_preview_gap_ms", "Integer(300)", "MediaCodec visual soak",
+        "self._log_lines.append(text)",
         "self._refresh_log_view()", "MEDIACODEC_LOOP_PROBE PASS:",
         "MEDIACODEC_LOOP_PROBE FAIL:"
     )
