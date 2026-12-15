@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.48.2-mediacodec-probe-teardown-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-probe-teardown-030"',
+        '__version__ = "0.48.3-diagnostic-logging-isolated-build1"',
+        '__build_marker__ = "20261215-engine-diagnostic-logging-isolated-031"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
