@@ -41,7 +41,7 @@ public final class MediaCodecVideoEngine {
     private boolean threadStarted;
     private long loops, inputSamples, outputFrames, ptsRegressions;
     private long maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs = -1L;
-    private long lastOutputRealtimeNs, lastQueuedPtsUs = -1L;
+    private long lastOutputRealtimeNs, maxQueuedPtsUs = -1L;
     private long frameDurationUs = 33333L, framePumpFailures, pausedCount;
     private volatile long pausedAtNs, accumulatedPauseNs;
 
@@ -74,7 +74,7 @@ public final class MediaCodecVideoEngine {
             lastError = "";
             loops = inputSamples = outputFrames = ptsRegressions = 0L;
             maxOutputGapNs = maxLoopGapNs = lastOutputRealtimeNs = 0L;
-            lastOutputPtsUs = lastQueuedPtsUs = -1L;
+            lastOutputPtsUs = maxQueuedPtsUs = -1L;
             pausedCount = framePumpFailures = 0L;
             pausedAtNs = accumulatedPauseNs = 0L;
             try {
@@ -212,8 +212,8 @@ public final class MediaCodecVideoEngine {
                         throw new IllegalStateException("Loop seek did not land on a video sync sample");
                     }
                     cycleBaseUs = Math.max(cycleBaseUs + durationUs,
-                            lastQueuedPtsUs < 0L ? cycleBaseUs + durationUs
-                                    : lastQueuedPtsUs + frameDurationUs);
+                            maxQueuedPtsUs < 0L ? cycleBaseUs + durationUs
+                                    : maxQueuedPtsUs + frameDurationUs);
                     boundaryPtsUs = cycleBaseUs;
                     boundaryPending = true;
                     synchronized (lock) { loops++; }
@@ -230,10 +230,8 @@ public final class MediaCodecVideoEngine {
                                 new Class<?>[] { byteBufferClass, int.class },
                                 new Object[] { input, Integer.valueOf(0) })).intValue();
                         if (sampleSize < 0) throw new IllegalStateException("Extractor sample read failed");
+                        // Preserve extractor PTS within a pass (B-frame decode order may be non-monotonic).
                         long ptsUs = cycleBaseUs + sampleTimeUs - firstSampleUs;
-                        if (lastQueuedPtsUs >= 0L && ptsUs <= lastQueuedPtsUs) {
-                            ptsUs = lastQueuedPtsUs + Math.max(1L, frameDurationUs);
-                        }
                         int sampleFlags = ((Number) call(localExtractor, "getSampleFlags",
                                 new Class<?>[0], new Object[0])).intValue();
                         call(localCodec, "queueInputBuffer",
@@ -241,7 +239,7 @@ public final class MediaCodecVideoEngine {
                                 new Object[] { Integer.valueOf(inputIndex), Integer.valueOf(0),
                                         Integer.valueOf(sampleSize), Long.valueOf(ptsUs),
                                         Integer.valueOf(sampleFlags) });
-                        lastQueuedPtsUs = ptsUs;
+                        maxQueuedPtsUs = Math.max(maxQueuedPtsUs, ptsUs);
                         synchronized (lock) { inputSamples++; }
                         call(localExtractor, "advance", new Class<?>[0], new Object[0]);
                     }
