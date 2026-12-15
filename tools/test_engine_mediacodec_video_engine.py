@@ -26,6 +26,8 @@ def main():
         "selectTrack", "getSampleTime", "getSampleFlags", "SAMPLE_FLAG_SYNC",
         "seekTo", "cycleBaseUs + sampleTimeUs - firstSampleUs", "maxQueuedPtsUs = Math.max",
         "queueInputBuffer", "releaseOutputBuffer", "timelineOriginNs + accumulatedPauseNs",
+        "awaitPresentationTime", "LockSupport.parkNanos", "Math.min(remainingNs, 5000000L)",
+        "timelineOriginNs == Long.MIN_VALUE",
         "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
         "public boolean pause()", "public boolean resume()", "public void release()",
         "worker.join()", "oldCodec", "oldExtractor", "oldSurface",
