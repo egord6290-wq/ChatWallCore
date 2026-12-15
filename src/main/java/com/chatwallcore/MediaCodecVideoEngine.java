@@ -99,6 +99,7 @@ public final class MediaCodecVideoEngine {
                 if (track < 0 || format == null) {
                     throw new IllegalArgumentException("MP4 contains no video track");
                 }
+                final int selectedTrack = track;
                 if (!containsKey(format, "durationUs")) {
                     throw new IllegalArgumentException("Video track has no durationUs metadata");
                 }
