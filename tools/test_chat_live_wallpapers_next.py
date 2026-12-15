@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"',
+    '__version__ = "0.7.11-chat-bubble-dialog-compat-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -113,11 +113,17 @@ REQUIRED_SOURCE = (
     "boolean_name = \"boolean\"",
     "MessageDrawable.drawCached(Canvas, PathDrawParams, boolean)",
     "class _BubbleOpacitySeekBarDelegate",
+    "class _BubbleOpacityDialogButtonClick",
+    "android.view.View$OnClickListener",
     "setSeparatorsCount(8)",
     "needVisuallyDivideSteps",
     "def _show_bubble_style_dialog(self):",
-    "setSingleChoiceItems",
+    "builder.setItems(",
+    "display_labels",
     "def _show_bubble_opacity_dialog(self, direction):",
+    'builder.setPositiveButton("Готово", None)',
+    "dialog.getButton(-1)",
+    "positive_button.setOnClickListener(callback)",
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "def _end_message_bubble_draw(drawable, state):",
@@ -708,6 +714,19 @@ def test_settings_action_callbacks(plugin_node) -> None:
     ):
         if token not in full_settings:
             raise SystemExit("Settings construction diagnostics are incomplete: " + token)
+    style_dialog = methods.get("_show_bubble_style_dialog")
+    opacity_dialog = methods.get("_show_bubble_opacity_dialog")
+    if style_dialog is None or opacity_dialog is None:
+        raise SystemExit("Bubble settings dialogs are missing")
+    style_source = ast.unparse(style_dialog)
+    opacity_source = ast.unparse(opacity_dialog)
+    if "setItems" not in style_source or "builder.setSingleChoiceItems" in style_source:
+        raise SystemExit("Bubble style dialog must use the supported Telegram setItems API")
+    if "setPositiveButton" not in opacity_source or "getButton" not in opacity_source or "setOnClickListener" not in opacity_source:
+        raise SystemExit("Bubble opacity dialog must attach a compatible Android View listener after show()")
+    if 'setPositiveButton("Готово", callback)' in opacity_source:
+        raise SystemExit("Do not pass a Python proxy to Telegram's incompatible OnButtonClickListener overload")
+
     for label in (
         "Форма: ",
         "Прозрачность входящих: ",
