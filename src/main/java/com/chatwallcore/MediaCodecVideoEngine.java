@@ -3,6 +3,7 @@ package com.chatwallcore;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.concurrent.locks.LockSupport;
 
 /**
  * Engine-owned, video-only MediaExtractor/MediaCodec playback session.
@@ -189,7 +190,7 @@ public final class MediaCodecVideoEngine {
         Object localExtractor = extractor;
         Object localCodec = codec;
         long cycleBaseUs = 0L;
-        long timelineOriginNs = System.nanoTime();
+        long timelineOriginNs = Long.MIN_VALUE;
         long boundaryPtsUs = -1L;
         boolean boundaryPending = false;
         try {
@@ -266,8 +267,14 @@ public final class MediaCodecVideoEngine {
                     int flags = flagsField.getInt(info);
                     if (size > 0 && (flags & BUFFER_FLAG_CODEC_CONFIG) == 0 && active) {
                         long now = System.nanoTime();
+                        // Anchor the media clock to the first decoded output, not worker startup.
+                        // Then explicitly pace buffer release: SurfaceTexture consumers do not
+                        // consistently honor MediaCodec's requested render timestamp as a throttle.
+                        if (timelineOriginNs == Long.MIN_VALUE) {
+                            timelineOriginNs = now - accumulatedPauseNs - Math.max(0L, ptsUs) * 1000L;
+                        }
+                        if (!awaitPresentationTime(timelineOriginNs, ptsUs)) break;
                         long renderAt = timelineOriginNs + accumulatedPauseNs + Math.max(0L, ptsUs) * 1000L;
-                        if (renderAt < now) renderAt = now;
                         call(localCodec, "releaseOutputBuffer",
                                 new Class<?>[] { int.class, long.class },
                                 new Object[] { Integer.valueOf(outputIndex), Long.valueOf(renderAt) });
@@ -309,6 +316,24 @@ public final class MediaCodecVideoEngine {
             }
             cleanupResources();
         }
+    }
+
+    /** Waits for the source PTS deadline without blocking UI or renderer threads. */
+    private boolean awaitPresentationTime(long timelineOriginNs, long ptsUs)
+            throws InterruptedException {
+        while (!cancelled) {
+            if (!active) {
+                Thread.sleep(2L);
+                continue;
+            }
+            long renderAtNs = timelineOriginNs + accumulatedPauseNs
+                    + Math.max(0L, ptsUs) * 1000L;
+            long remainingNs = renderAtNs - System.nanoTime();
+            if (remainingNs <= 0L) return true;
+            LockSupport.parkNanos(Math.min(remainingNs, 5000000L));
+            if (Thread.interrupted()) throw new InterruptedException();
+        }
+        return false;
     }
 
     private void drainWhilePaused(Object currentCodec, Object info, Class<?> infoClass,
