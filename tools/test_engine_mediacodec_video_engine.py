@@ -24,7 +24,7 @@ def main():
     require(codec,
         "createDecoderByType", "android.media.MediaExtractor", "android.media.MediaCodec",
         "selectTrack", "getSampleTime", "getSampleFlags", "SAMPLE_FLAG_SYNC",
-        "seekTo", "cycleBaseUs + sampleTimeUs - firstSampleUs",
+        "seekTo", "cycleBaseUs + sampleTimeUs - firstSampleUs", "maxQueuedPtsUs = Math.max",
         "queueInputBuffer", "releaseOutputBuffer", "timelineOriginNs + accumulatedPauseNs",
         "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
         "public boolean pause()", "public boolean resume()", "public void release()",
@@ -32,6 +32,7 @@ def main():
         "videoWidth", "videoHeight", "getStats()", "getLastError()")
     assert codec.count('callStatic(codecClass, "createDecoderByType"') == 1
     assert codec.count('call(localExtractor, "seekTo"') == 1
+    assert "ptsUs <= maxQueuedPtsUs" not in codec
     assert ".flush(" not in codec
     assert "BUFFER_FLAG_END_OF_STREAM" not in codec
     assert "queueInputBuffer" in codec and "releaseOutputBuffer" in codec
