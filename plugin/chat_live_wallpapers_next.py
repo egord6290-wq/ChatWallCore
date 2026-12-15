@@ -2746,6 +2746,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         remaining = int(self._bubble_geometry_probe_remaining)
         if remaining <= 0 or self._unloading:
             return
+        # Count attempts, not only successful samples, so an unsupported Android
+        # reflection/API path cannot generate an unbounded stream of error logs.
+        self._bubble_geometry_probe_remaining = remaining - 1
         args = param.args
         if args is None or len(args) < 2:
             return
@@ -2800,7 +2803,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception:
             pass
 
-        self._bubble_geometry_probe_remaining = remaining - 1
         self._bubble_geometry_probe_samples += 1
         self.log(
             "Bubble geometry probe %d/8: direction=%s local=%.1f,%.1f,%.1f,%.1f "
