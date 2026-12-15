@@ -745,7 +745,8 @@ class _MessageDrawableBubbleHook(MethodHook):
             if state is not None:
                 self._states[id(param)] = state
         except Exception as error:
-            self.plugin.log_exception("message bubble pre-draw hook", error)
+            self.plugin._bubble_hook_status = False
+            self.plugin.log_exception("message bubble hook disabled after pre-draw failure", error)
 
     def after_hooked_method(self, param):
         state = self._states.pop(id(param), None)
@@ -754,7 +755,8 @@ class _MessageDrawableBubbleHook(MethodHook):
         try:
             self.plugin._end_message_bubble_draw(param.thisObject, state)
         except Exception as error:
-            self.plugin.log_exception("message bubble post-draw restore", error)
+            self.plugin._bubble_hook_status = False
+            self.plugin.log_exception("message bubble hook disabled after restore failure", error)
 
 
 class _PhotoViewerFullscreenHook(MethodHook):
