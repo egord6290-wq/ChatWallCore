@@ -43,6 +43,7 @@ public final class MediaCodecVideoEngine {
     private long maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs = -1L;
     private long lastOutputRealtimeNs, lastQueuedPtsUs = -1L;
     private long frameDurationUs = 33333L, framePumpFailures, pausedCount;
+    private volatile long pausedAtNs, accumulatedPauseNs;
 
     public MediaCodecVideoEngine(NativeGraphics.Renderer renderer) {
         if (renderer == null) throw new IllegalArgumentException("Renderer is required");
@@ -71,6 +72,11 @@ public final class MediaCodecVideoEngine {
             prepared = false;
             state = PREPARING;
             lastError = "";
+            loops = inputSamples = outputFrames = ptsRegressions = 0L;
+            maxOutputGapNs = maxLoopGapNs = lastOutputRealtimeNs = 0L;
+            lastOutputPtsUs = lastQueuedPtsUs = -1L;
+            pausedCount = framePumpFailures = 0L;
+            pausedAtNs = accumulatedPauseNs = 0L;
             try {
                 Class<?> surfaceTextureClass = Class.forName("android.graphics.SurfaceTexture");
                 Class<?> surfaceClass = Class.forName("android.view.Surface");
@@ -141,6 +147,7 @@ public final class MediaCodecVideoEngine {
                         new Class<?>[0], new Object[0]);
                 mainHandler = handlerClass.getConstructor(looperClass).newInstance(looper);
                 if (!renderer.startVideoFramePump(sourceId, frameListener, mainHandler)) {
+                    synchronized (lock) { framePumpFailures++; }
                     throw new IllegalStateException("Engine video frame pump could not start");
                 }
 
@@ -172,7 +179,6 @@ public final class MediaCodecVideoEngine {
         Object localCodec = codec;
         long cycleBaseUs = 0L;
         long timelineOriginNs = System.nanoTime();
-        long pauseStartedNs = 0L;
         long boundaryPtsUs = -1L;
         boolean boundaryPending = false;
         try {
@@ -185,14 +191,9 @@ public final class MediaCodecVideoEngine {
 
             while (!cancelled) {
                 if (!active) {
-                    if (pauseStartedNs == 0L) pauseStartedNs = System.nanoTime();
                     drainWhilePaused(localCodec, info, infoClass, sizeField, flagsField);
                     Thread.sleep(2L);
                     continue;
-                }
-                if (pauseStartedNs != 0L) {
-                    timelineOriginNs += Math.max(0L, System.nanoTime() - pauseStartedNs);
-                    pauseStartedNs = 0L;
                 }
 
                 int inputIndex = -1;
@@ -216,7 +217,7 @@ public final class MediaCodecVideoEngine {
                                     : lastQueuedPtsUs + frameDurationUs);
                     boundaryPtsUs = cycleBaseUs;
                     boundaryPending = true;
-                    loops++;
+                    synchronized (lock) { loops++; }
                 } else {
                     inputIndex = ((Number) call(localCodec, "dequeueInputBuffer",
                             new Class<?>[] { long.class },
@@ -242,7 +243,7 @@ public final class MediaCodecVideoEngine {
                                         Integer.valueOf(sampleSize), Long.valueOf(ptsUs),
                                         Integer.valueOf(sampleFlags) });
                         lastQueuedPtsUs = ptsUs;
-                        inputSamples++;
+                        synchronized (lock) { inputSamples++; }
                         call(localExtractor, "advance", new Class<?>[0], new Object[0]);
                     }
                 }
@@ -256,23 +257,25 @@ public final class MediaCodecVideoEngine {
                     int flags = flagsField.getInt(info);
                     if (size > 0 && (flags & BUFFER_FLAG_CODEC_CONFIG) == 0 && active) {
                         long now = System.nanoTime();
-                        long renderAt = timelineOriginNs + Math.max(0L, ptsUs) * 1000L;
+                        long renderAt = timelineOriginNs + accumulatedPauseNs + Math.max(0L, ptsUs) * 1000L;
                         if (renderAt < now) renderAt = now;
                         call(localCodec, "releaseOutputBuffer",
                                 new Class<?>[] { int.class, long.class },
                                 new Object[] { Integer.valueOf(outputIndex), Long.valueOf(renderAt) });
-                        outputFrames++;
-                        if (lastOutputPtsUs >= 0L && ptsUs < lastOutputPtsUs) ptsRegressions++;
-                        if (lastOutputRealtimeNs > 0L) {
-                            long gap = Math.max(0L, now - lastOutputRealtimeNs);
-                            maxOutputGapNs = Math.max(maxOutputGapNs, gap);
-                            if (boundaryPending && ptsUs >= boundaryPtsUs) {
-                                maxLoopGapNs = Math.max(maxLoopGapNs, gap);
-                                boundaryPending = false;
+                        synchronized (lock) {
+                            outputFrames++;
+                            if (lastOutputPtsUs >= 0L && ptsUs < lastOutputPtsUs) ptsRegressions++;
+                            if (lastOutputRealtimeNs > 0L) {
+                                long gap = Math.max(0L, now - lastOutputRealtimeNs);
+                                maxOutputGapNs = Math.max(maxOutputGapNs, gap);
+                                if (boundaryPending && ptsUs >= boundaryPtsUs) {
+                                    maxLoopGapNs = Math.max(maxLoopGapNs, gap);
+                                    boundaryPending = false;
+                                }
                             }
+                            lastOutputRealtimeNs = now;
+                            lastOutputPtsUs = ptsUs;
                         }
-                        lastOutputRealtimeNs = now;
-                        lastOutputPtsUs = ptsUs;
                     } else {
                         call(localCodec, "releaseOutputBuffer",
                                 new Class<?>[] { int.class, boolean.class },
@@ -336,6 +339,7 @@ public final class MediaCodecVideoEngine {
         synchronized (lock) {
             if (cancelled || !prepared || !active) return false;
             active = false;
+            pausedAtNs = System.nanoTime();
             pausedCount++;
             state = PAUSED;
         }
@@ -347,11 +351,16 @@ public final class MediaCodecVideoEngine {
         synchronized (lock) {
             if (cancelled || !prepared || active) return false;
             if (!renderer.startVideoFramePump(sourceId, frameListener, mainHandler)) {
+                framePumpFailures++;
                 lastError = "Engine video frame pump could not resume";
                 state = ERROR;
                 active = false;
                 post(mainHandler, errorListener);
                 return false;
+            }
+            if (pausedAtNs > 0L) {
+                accumulatedPauseNs += Math.max(0L, System.nanoTime() - pausedAtNs);
+                pausedAtNs = 0L;
             }
             active = true;
             state = PLAYING;
@@ -420,10 +429,12 @@ public final class MediaCodecVideoEngine {
     }
 
     public long[] getStats() {
-        return new long[] { state, active ? 1L : 0L, prepared ? 1L : 0L,
-                videoWidth, videoHeight, durationUs, loops, inputSamples, outputFrames,
-                ptsRegressions, maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs,
-                lastOutputRealtimeNs, framePumpFailures, pausedCount };
+        synchronized (lock) {
+            return new long[] { state, active ? 1L : 0L, prepared ? 1L : 0L,
+                    videoWidth, videoHeight, durationUs, loops, inputSamples, outputFrames,
+                    ptsRegressions, maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs,
+                    lastOutputRealtimeNs, framePumpFailures, pausedCount };
+        }
     }
 
     public String getLastError() { return lastError; }
