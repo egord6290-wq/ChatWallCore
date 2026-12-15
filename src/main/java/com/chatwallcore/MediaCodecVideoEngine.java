@@ -336,7 +336,8 @@ public final class MediaCodecVideoEngine {
 
     public boolean pause() {
         synchronized (lock) {
-            if (cancelled || !prepared || !active) return false;
+            if (cancelled || !prepared) return false;
+            if (!active) return true;
             active = false;
             pausedAtNs = System.nanoTime();
             pausedCount++;
@@ -348,7 +349,8 @@ public final class MediaCodecVideoEngine {
 
     public boolean resume() {
         synchronized (lock) {
-            if (cancelled || !prepared || active) return false;
+            if (cancelled || !prepared) return false;
+            if (active) return true;
             if (!renderer.startVideoFramePump(sourceId, frameListener, mainHandler)) {
                 framePumpFailures++;
                 lastError = "Engine video frame pump could not resume";
