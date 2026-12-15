@@ -33,3 +33,8 @@ Settings are stored under versioned Consumer keys:
 - Composer/input field, top bars, custom bubble artwork, cat/frog shapes, and per-chat style overrides are out of scope.
 - Real-device validation is still required for grouped messages, media bubbles, selection, pinned transitions, theme changes, and rapid chat switching.
 - If the expected host method or fields change in a future ExteraGram build, the hook must fail closed and report unavailable rather than replacing native rendering.
+
+
+## Settings-page diagnostics
+
+The Consumer logs entry into `create_settings()`, the total number of returned rows, and how many of the four message-bubble rows are present. The compact diagnostic report includes the latest counters. This distinguishes a settings-provider invocation/list-construction problem from a host settings-screen rendering problem without changing the existing settings UI or bubble draw hook.
