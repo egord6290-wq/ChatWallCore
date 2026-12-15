@@ -168,7 +168,6 @@ public final class MediaCodecVideoEngine {
                 active = false;
                 try { renderer.stopVideoFramePump(sourceId); } catch (Throwable ignored) {}
                 cleanupResources();
-                post(mainHandler, errorListener);
                 return false;
             }
         }
