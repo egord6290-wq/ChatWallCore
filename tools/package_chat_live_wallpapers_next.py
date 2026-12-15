@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.8-chat-bubble-presets-build1"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-presets-021"',
+    '__version__ = "0.7.9-chat-bubble-presets-build2"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-presets-022"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -57,6 +57,11 @@ REQUIRED = (
     "class _MessageDrawableBubbleHook(MethodHook):",
     'identityHashCode(param)',
     "def _install_message_drawable_hooks(self):",
+    "boolean_name = \"boolean\"",
+    "class _BubbleOpacitySeekBarDelegate",
+    "setSeparatorsCount(8)",
+    "setSingleChoiceItems",
+    "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "message_bubble_style_v1",
     "message_bubble_in_opacity_v1",
