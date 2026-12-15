@@ -180,3 +180,5 @@ The decoder worker queues input and schedules output against a monotonic clock. 
 Pause stops the frame pump and stops queuing new samples while pending decoder output is drained without rendering. Resume continues the same extractor and decoder and shifts the presentation clock by the paused duration. Destroy cancels and joins the decoder worker before releasing codec, extractor and Surface resources. Renderer teardown releases all renderer-bound MediaCodecVideoEngine instances before closing the renderer.
 
 This backend is opt-in. MediaPlayer remains the compatibility fallback when the capability is absent or MediaCodec setup fails. The new path must pass real-device loop-boundary, pause/resume, chat-switch, Surface-loss and unload validation before becoming the Consumer default. CI and host/static tests cannot prove device decoder continuity or visual quality.
+
+The MediaPlayer compatibility path remains available and is still used when the optional MediaCodec capability is unavailable or decoder setup is rejected.
