@@ -53,7 +53,7 @@ Runtime API v1 exposes three relevant surfaces:
 
 - `native_api`: renderer, Surface, texture upload/draw, frame and cleanup operations;
 - `asset_api`: shared CPU Asset Cache Manager operations;
-- `video_api`: Engine-owned VideoEngine bridge.
+- `video_api`: deprecated MediaPlayer compatibility bridge; new playback uses the lease-scoped typed Runtime facade.
 
 No private Engine class or implementation detail may cross the plugin boundary beyond the documented Runtime API values.
 
@@ -102,12 +102,12 @@ All asynchronous work must be generation-guarded so stale callbacks cannot uploa
 - Static PNG/JPEG decode uses a Java Callable submitted to the Engine Asset Cache Manager. Import is capped at 64 MiB encoded; decode is sampled to at most 4096 px per dimension and 16 MiB ARGB_8888 allocation.
 - The Engine Asset Cache stores the prepared Bitmap; the Consumer does not own or recycle it while cached. GPU upload and presentation remain a separate next stage.
 - Decoded animation frames will also use the Engine Asset Cache Manager for CPU-side preparation.
-- Video uses the Engine-provided VideoEngine bridge where its ownership and lifecycle contract supports the required host integration.
+- Video prefers the optional Engine-owned persistent MediaCodec loop backend when Runtime API capability video.mediacodec_loop_backend is present; it retains the MediaPlayer bridge as a compatibility fallback when the capability is absent or codec setup fails.
 - GIF/WebP playback strategy is an explicit compatibility decision; it must not be implemented by creating an unbounded frame cache.
 - Decoder work must stay off the UI and graphics/render thread.
 - Renderer and GPU handles remain Consumer-owned and are never placed in the shared CPU cache.
 
-The exact GIF/WebP decoder and video presentation strategy is deferred until the relevant Android/ExteraGram compatibility and Engine bridge contracts are audited.
+The MP4 video presentation strategy is implemented as an additive Engine-owned MediaCodec backend with a MediaPlayer fallback. GIF/WebP decoder strategy remains deferred until the relevant Android/ExteraGram compatibility and bounded-frame-cache contracts are audited.
 
 ## 6. Compositing and glass UI
 
