@@ -1058,13 +1058,13 @@ class EngineNativeRendererClient(object):
 
 
 class EngineVideoSessionClient(object):
-    """Owns one lease-scoped Engine VideoEngine session and its output texture reference."""
+    """Owns one lease-scoped Engine video session and its output texture reference."""
 
     MAX_OUTPUT_DIMENSION = MAX_VIDEO_OUTPUT_DIMENSION
 
     def __init__(self, runtime_api, renderer_id, path, width, height,
                  prepared, size_changed, error, frame_available, logger=None,
-                 diagnostics_enabled=False):
+                 diagnostics_enabled=False, backend="mediaplayer"):
         self._api = runtime_api
         self._renderer_id = int(renderer_id)
         self._log = logger or (lambda message: None)
@@ -1072,6 +1072,7 @@ class EngineVideoSessionClient(object):
         self._source_id = 0
         self.texture_id = 0
         self._closed = False
+        self._backend = str(backend)
         self._diagnostics_enabled = bool(diagnostics_enabled)
         self._callbacks = (prepared, size_changed, error, frame_available)
         width, height = int(width), int(height)
@@ -1080,19 +1081,33 @@ class EngineVideoSessionClient(object):
         if (width <= 0 or height <= 0 or width > self.MAX_OUTPUT_DIMENSION
                 or height > self.MAX_OUTPUT_DIMENSION):
             raise ValueError("Video output dimensions must be within the 2048 px limit")
-        if any(callback is None for callback in self._callbacks):
-            raise ValueError("All Engine VideoEngine callbacks must be retained")
-        required = (
-            "create_video_engine", "create_video_source", "create_video_session_from_source",
-            "video_control", "delete_video_source",
-        )
+        if self._backend == "mediacodec":
+            if prepared is None or error is None or frame_available is None:
+                raise ValueError("MediaCodec prepared, error and frame callbacks must be retained")
+            required = (
+                "create_media_codec_video_engine", "create_video_source",
+                "create_media_codec_video_session_from_source",
+                "video_media_codec_control", "delete_video_source",
+            )
+        elif self._backend == "mediaplayer":
+            if any(callback is None for callback in self._callbacks):
+                raise ValueError("All MediaPlayer VideoEngine callbacks must be retained")
+            required = (
+                "create_video_engine", "create_video_source", "create_video_session_from_source",
+                "video_control", "delete_video_source",
+            )
+        else:
+            raise ValueError("Unknown Engine video backend: " + self._backend)
         missing = [name for name in required if not callable(getattr(self._api, name, None))]
         if missing:
-            raise RuntimeContractError("Typed Engine Video Texture Bridge is incomplete: " + ", ".join(missing))
+            raise RuntimeContractError("Typed Engine video facade is incomplete: " + ", ".join(missing))
         try:
-            self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
+            if self._backend == "mediacodec":
+                self._video_engine_id = int(self._api.create_media_codec_video_engine(self._renderer_id))
+            else:
+                self._video_engine_id = int(self._api.create_video_engine(self._renderer_id))
             if self._video_engine_id <= 0:
-                raise RuntimeError("Engine refused to create a VideoEngine for this renderer")
+                raise RuntimeError("Engine refused to create a video engine for this renderer")
             handles = self._await(
                 self._api.create_video_source(self._renderer_id, width, height),
                 "create_video_source",
@@ -1102,14 +1117,20 @@ class EngineVideoSessionClient(object):
             self._source_id, self.texture_id = int(handles[0]), int(handles[1])
             if self._source_id <= 0 or self.texture_id <= 0:
                 raise RuntimeError("Engine returned zero video source/output texture handles")
-            created = self._api.create_video_session_from_source(
-                self._video_engine_id, str(path), self._source_id,
-                prepared, size_changed, error, frame_available, 0.0,
-            )
+            if self._backend == "mediacodec":
+                created = self._api.create_media_codec_video_session_from_source(
+                    self._video_engine_id, str(path), self._source_id,
+                    prepared, error, frame_available,
+                )
+            else:
+                created = self._api.create_video_session_from_source(
+                    self._video_engine_id, str(path), self._source_id,
+                    prepared, size_changed, error, frame_available, 0.0,
+                )
             if not bool(created):
-                raise RuntimeError("Engine VideoEngine could not prepare the MP4 source")
-            self._log("Typed Runtime video session created: renderer=%d source=%d texture=%d size=%dx%d volume=0.0" % (
-                self._renderer_id, self._source_id, self.texture_id, width, height
+                raise RuntimeError("Engine could not prepare the MP4 source using " + self._backend)
+            self._log("Typed Runtime video session created: backend=%s renderer=%d source=%d texture=%d size=%dx%d" % (
+                self._backend, self._renderer_id, self._source_id, self.texture_id, width, height
             ))
         except Exception:
             self.close()
@@ -1127,6 +1148,10 @@ class EngineVideoSessionClient(object):
         return self._source_id
 
     @property
+    def backend(self):
+        return self._backend
+
+    @property
     def diagnostics_enabled(self):
         return not self._closed and self._diagnostics_enabled
 
@@ -1137,32 +1162,59 @@ class EngineVideoSessionClient(object):
             self._api.video_source_stats(self._video_engine_id),
             "video_source_stats",
         )
+        if source_stats is None:
+            return None
+        if self._backend == "mediacodec":
+            codec_stats = self._api.video_media_codec_stats(self._video_engine_id)
+            if codec_stats is None:
+                return None
+            return ([int(value) for value in source_stats],
+                    [int(value) for value in codec_stats])
         listener_stats = self._api.video_frame_listener_stats(self._video_engine_id)
-        if source_stats is None or listener_stats is None:
+        if listener_stats is None:
             return None
         return ([int(value) for value in source_stats],
                 [int(value) for value in listener_stats])
 
+    def video_info(self):
+        if self._closed or self._video_engine_id <= 0 or self._backend != "mediacodec":
+            return None
+        values = self._api.video_media_codec_info(self._video_engine_id)
+        return [int(value) for value in values] if values is not None else None
+
+    def video_error(self):
+        if self._closed or self._video_engine_id <= 0 or self._backend != "mediacodec":
+            return "MediaCodec session is unavailable"
+        return str(self._api.video_media_codec_error(self._video_engine_id))
+
     def on_prepared(self, width, height):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return True
         return bool(self._api.video_on_prepared(self._video_engine_id, int(width), int(height)))
 
     def mark_error(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return True
         self._api.video_mark_error(self._video_engine_id)
         return True
 
     def pause(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return bool(self._api.video_media_codec_control("pause", self._video_engine_id))
         self._api.video_control("pause", self._video_engine_id)
         return True
 
     def resume(self):
         if self._closed or self._video_engine_id <= 0:
             return False
+        if self._backend == "mediacodec":
+            return bool(self._api.video_media_codec_control("resume", self._video_engine_id))
         return bool(self._api.video_control("resume", self._video_engine_id))
 
     def close(self):
@@ -1176,9 +1228,12 @@ class EngineVideoSessionClient(object):
         self._callbacks = ()
         if video_id > 0:
             try:
-                self._api.video_control("destroy", video_id)
+                if self._backend == "mediacodec":
+                    self._api.video_media_codec_control("destroy", video_id)
+                else:
+                    self._api.video_control("destroy", video_id)
             except Exception as error:
-                self._log("VideoEngine destroy warning: " + str(error))
+                self._log("Video engine destroy warning: " + str(error))
         if source_id > 0:
             try:
                 deleted = self._await(
