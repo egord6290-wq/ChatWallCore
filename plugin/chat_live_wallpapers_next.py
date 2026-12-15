@@ -1128,7 +1128,13 @@ class EngineVideoSessionClient(object):
                     prepared, size_changed, error, frame_available, 0.0,
                 )
             if not bool(created):
-                raise RuntimeError("Engine could not prepare the MP4 source using " + self._backend)
+                detail = ""
+                if self._backend == "mediacodec":
+                    try:
+                        detail = ": " + str(self._api.video_media_codec_error(self._video_engine_id))
+                    except Exception:
+                        pass
+                raise RuntimeError("Engine could not prepare the MP4 source using " + self._backend + detail)
             self._log("Typed Runtime video session created: backend=%s renderer=%d source=%d texture=%d size=%dx%d" % (
                 self._backend, self._renderer_id, self._source_id, self.texture_id, width, height
             ))
