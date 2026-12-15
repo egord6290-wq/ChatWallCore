@@ -107,6 +107,7 @@ REQUIRED_SOURCE = (
     "Отладка и логи",
     "class _ChatLifecycleHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
+    'identityHashCode(param)',
     "def _load_bubble_preferences(self):",
     "def _install_message_drawable_hooks(self):",
     "def _begin_message_bubble_draw(self, drawable):",
