@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"
-__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"
+__version__ = "0.7.11-chat-bubble-dialog-compat-build1"
+__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -815,17 +815,19 @@ class _BubbleOpacitySeekBarDelegate(dynamic_proxy(jclass("org.telegram.ui.Compon
         return True
 
 
-class _BubbleOpacityDialogClick(dynamic_proxy(_BubbleDialogClickIface)):
-    """Commits the staged stepped opacity after the user confirms the Telegram dialog."""
+class _BubbleOpacityDialogButtonClick(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
+    """Commits staged opacity through the Android View listener accepted by Telegram's dialog button."""
 
-    def __init__(self, plugin, delegate):
+    def __init__(self, plugin, delegate, dialog):
         super().__init__()
         self.plugin = plugin
         self.delegate = delegate
+        self.dialog = dialog
 
-    def onClick(self, dialog, which):
+    def onClick(self, view):
         try:
             self.plugin._set_bubble_opacity(self.delegate.direction, self.delegate.pending_value)
+            self.dialog.dismiss()
         except Exception as error:
             self.plugin.log_exception("message bubble opacity dialog callback", error)
 
@@ -2747,9 +2749,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 selected = styles.index(self._bubble_style) if self._bubble_style in styles else 0
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(self._bubble_activity())
                 builder.setTitle("Форма пузырьков")
+                # ExteraGram's Telegram AlertDialog.Builder exposes setItems(), not setSingleChoiceItems().
+                # Mark the active preset explicitly while retaining the native list-dialog interaction.
+                display_labels = tuple(
+                    ("✓ " if index == selected else "   ") + label
+                    for index, label in enumerate(labels)
+                )
                 callback = _BubbleStyleDialogClick(self, styles)
                 self._bubble_style_dialog_callback = callback
-                builder.setSingleChoiceItems(jarray(jclass("java.lang.String"))(labels), selected, callback)
+                builder.setItems(jarray(jclass("java.lang.String"))(display_labels), callback)
                 builder.setNegativeButton("Отмена", None)
                 builder.show()
             except Exception as error:
@@ -2801,11 +2809,18 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
                 builder.setTitle("Прозрачность пузырьков")
                 builder.setView(layout)
-                callback = _BubbleOpacityDialogClick(self, delegate)
-                self._bubble_opacity_dialog_callback = callback
-                builder.setPositiveButton("Готово", callback)
+                # Telegram's positive-button overload expects its own OnButtonClickListener,
+                # not DialogInterface.OnClickListener. Attach a normal Android View listener
+                # after the dialog creates its buttons to avoid the incompatible bridge.
+                builder.setPositiveButton("Готово", None)
                 builder.setNegativeButton("Отмена", None)
-                builder.show()
+                dialog = builder.show()
+                positive_button = dialog.getButton(-1)
+                if positive_button is None:
+                    raise RuntimeError("Telegram dialog did not create its positive button")
+                callback = _BubbleOpacityDialogButtonClick(self, delegate, dialog)
+                self._bubble_opacity_dialog_callback = callback
+                positive_button.setOnClickListener(callback)
             except Exception as error:
                 self.log_exception("show bubble opacity dialog failed", error)
         run_on_ui_thread(show)
