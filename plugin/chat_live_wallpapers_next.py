@@ -2703,7 +2703,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._hooks.append(callback)
                 installed += 1
             self._bubble_hook_status = installed == 1
-            self.log("MessageDrawable.drawCached(Canvas, PathDrawParams, boolean) hook %s (matching overloads=%d)." % (
+            self.log("MessageDrawable.drawCached hook target=(Canvas, PathDrawParams, boolean) %s (matching overloads=%d)." % (
                 "installed" if self._bubble_hook_status else "unavailable", installed
             ))
             return self._bubble_hook_status
