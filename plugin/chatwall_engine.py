@@ -182,8 +182,8 @@ __id__ = "chatwall_engine"
 __name__ = "ChatWallEngine"
 __description__ = "Нативный GLES-движок и GPU API для плагинов"
 __author__ = "@DeathSpank17"
-__version__ = "0.48.5-video-loop-first-frame-bridge-build1"
-__build_marker__ = "20261215-engine-video-loop-first-frame-bridge-033"
+__version__ = "0.48.6-mediacodec-production-loop-backend-build1"
+__build_marker__ = "20261215-engine-mediacodec-production-loop-backend-034"
 __min_version__ = "13.1.1"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/0"
@@ -240,7 +240,7 @@ class EngineRuntimeFacade(object):
     """Typed, lease-scoped API. Reflection objects remain private to ChatWallEngine."""
 
     API_VERSION = 1
-    API_REVISION = 3
+    API_REVISION = 4
     CAPABILITIES = {
         "api.typed_facade": True,
         "api.capability_flags": True,
@@ -255,6 +255,7 @@ class EngineRuntimeFacade(object):
         "shader.custom": True,
         "mask.channel_sampling": True,
         "video.texture_bridge": True,
+        "video.mediacodec_loop_backend": True,
         "video.texture_bridge.diagnostics": True,
         "video.texture_bridge.playback_position_diagnostics": True,
         "asset_cache.adaptive_cpu_budget": True,
@@ -640,6 +641,15 @@ class EngineRuntimeFacade(object):
         self._video_engine_renderers[video_id] = self._renderer(renderer_id)
         return video_id
 
+    def create_media_codec_video_engine(self, renderer_id):
+        video_id = int(self._method("_chatwall_video_class", "createMediaCodecForLease",
+                                    Integer(self._lease_id), Integer(self._renderer(renderer_id))))
+        if video_id <= 0:
+            raise RuntimeError("Unable to create a MediaCodec VideoEngine for this renderer lease")
+        self._video_engines.add(video_id)
+        self._video_engine_renderers[video_id] = self._renderer(renderer_id)
+        return video_id
+
     def create_video_source(self, renderer_id, width, height):
         width, height = self._id(width, "width"), self._id(height, "height")
         if width > 4096 or height > 4096 or width * height * 4 > 64 * 1024 * 1024:
@@ -680,6 +690,56 @@ class EngineRuntimeFacade(object):
         if bool(created):
             self._video_sources[video_engine_id] = source_id
         return created
+
+    def create_media_codec_video_session_from_source(self, video_engine_id, path, source_id,
+                                                       prepared=None, error=None, frame_available=None):
+        if not path:
+            raise ValueError("video path must not be empty")
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        source_id = self._id(source_id, "source_id")
+        if prepared is None or error is None or frame_available is None:
+            raise ValueError("MediaCodec prepared, error and frame callbacks are required")
+        created = self._method("_chatwall_video_class", "createMediaCodecSessionFromSource",
+                               Integer(video_engine_id), String(path), Long(source_id),
+                               prepared, error, frame_available)
+        if bool(created):
+            self._video_sources[video_engine_id] = source_id
+        return created
+
+    def video_media_codec_info(self, video_engine_id):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "videoCodecInfo", Integer(video_engine_id))
+
+    def video_media_codec_stats(self, video_engine_id):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return self._method("_chatwall_video_class", "videoCodecStats", Integer(video_engine_id))
+
+    def video_media_codec_error(self, video_engine_id):
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        return str(self._method("_chatwall_video_class", "videoCodecError", Integer(video_engine_id)))
+
+    def video_media_codec_control(self, action, video_engine_id):
+        methods = {"pause": "videoCodecPause", "resume": "videoCodecResume",
+                   "destroy": "videoCodecDestroy"}
+        if action not in methods:
+            raise ValueError("unsupported MediaCodec video action")
+        video_engine_id = self._id(video_engine_id, "video_engine_id")
+        if video_engine_id not in self._video_engines:
+            raise ValueError("video_engine_id is not owned by this Consumer lease")
+        result = self._method("_chatwall_video_class", methods[action], Integer(video_engine_id))
+        if action == "destroy":
+            self._video_engines.discard(video_engine_id)
+            self._video_engine_renderers.pop(video_engine_id, None)
+            self._video_sources.pop(video_engine_id, None)
+        return result
 
     def video_on_prepared(self, video_engine_id, width, height):
         video_engine_id = self._id(video_engine_id, "video_engine_id")
@@ -905,6 +965,14 @@ class ChatWallEnginePlugin(BasePlugin):
                 "createForRenderer": core.getDeclaredMethod("createVideoEngineForRenderer", Integer.TYPE),
                 "createForLease": core.getDeclaredMethod("createVideoEngineForLease", Integer.TYPE, Integer.TYPE),
                 "createSessionFromSource": core.getDeclaredMethod("videoCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, OBJECT_CLASS, OBJECT_CLASS, OBJECT_CLASS, RUNNABLE_CLASS, Double.TYPE),
+                "createMediaCodecForLease": core.getDeclaredMethod("createMediaCodecVideoEngineForLease", Integer.TYPE, Integer.TYPE),
+                "createMediaCodecSessionFromSource": core.getDeclaredMethod("videoCodecCreateSessionFromSource", Integer.TYPE, STRING_CLASS, Long.TYPE, RUNNABLE_CLASS, RUNNABLE_CLASS, RUNNABLE_CLASS),
+                "videoCodecPause": core.getDeclaredMethod("videoCodecPause", Integer.TYPE),
+                "videoCodecResume": core.getDeclaredMethod("videoCodecResume", Integer.TYPE),
+                "videoCodecInfo": core.getDeclaredMethod("videoCodecInfo", Integer.TYPE),
+                "videoCodecStats": core.getDeclaredMethod("videoCodecStats", Integer.TYPE),
+                "videoCodecError": core.getDeclaredMethod("videoCodecError", Integer.TYPE),
+                "videoCodecDestroy": core.getDeclaredMethod("videoCodecDestroy", Integer.TYPE),
                 "createSource": core.getDeclaredMethod("nativeVideoSourceCreate", Integer.TYPE, Integer.TYPE, Integer.TYPE),
                 "updateSource": core.getDeclaredMethod("nativeVideoSourceUpdate", Integer.TYPE, Long.TYPE),
                 "deleteSource": core.getDeclaredMethod("nativeVideoSourceDelete", Integer.TYPE, Long.TYPE),
@@ -1057,7 +1125,7 @@ class ChatWallEnginePlugin(BasePlugin):
             self.log("RUNTIME_LEASE_ACQUIRED: owner=" + owner + "; lease=" + str(lease_id)
                      + "; " + str(self._native_api["lease_stats"].invoke(None)))
         return {
-            "api_version": 1, "api_revision": 3,
+            "api_version": 1, "api_revision": 4,
             "version": self._native_core_version,
             "capabilities": facade.capabilities, "runtime": facade,
         }
