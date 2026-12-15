@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.9-chat-bubble-presets-build2"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-presets-022"',
+    '__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -698,6 +698,24 @@ def test_settings_action_callbacks(plugin_node) -> None:
         "Графическое ядро ChatWallEngine",
     )
     full_settings = ast.unparse(settings)
+    for token in (
+        "self._settings_build_calls += 1",
+        "create_settings entered",
+        "self._settings_last_row_count = len(rows)",
+        "self._settings_last_bubble_row_count = sum(",
+        "create_settings returned:",
+        "return rows",
+    ):
+        if token not in full_settings:
+            raise SystemExit("Settings construction diagnostics are incomplete: " + token)
+    for label in (
+        "Форма: ",
+        "Прозрачность входящих: ",
+        "Прозрачность исходящих: ",
+        "Состояние отрисовки: ",
+    ):
+        if label not in full_settings:
+            raise SystemExit("Message-bubble settings row is missing: " + label)
     for label in passive_status:
         if label in rendered or label in full_settings:
             raise SystemExit("Passive status-only settings entry must be removed: " + label)
