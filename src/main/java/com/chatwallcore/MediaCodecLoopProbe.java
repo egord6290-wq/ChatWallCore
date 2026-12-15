@@ -87,8 +87,8 @@ public final class MediaCodecLoopProbe {
         if (renderer == null || sourceId == 0L || path == null || path.length() == 0) {
             throw new IllegalArgumentException("Invalid MediaCodec loop probe arguments");
         }
-        if (durationSeconds < 3 || durationSeconds > 90) {
-            throw new IllegalArgumentException("Probe duration must be between 3 and 90 seconds");
+        if (durationSeconds < 3 || durationSeconds > 300) {
+            throw new IllegalArgumentException("Probe duration must be between 3 and 300 seconds");
         }
         Integer sessionKey = Integer.valueOf(rendererId);
         ProbeSession session = ACTIVE.get(sessionKey);
@@ -102,6 +102,10 @@ public final class MediaCodecLoopProbe {
         Object callbackThread = null;
         boolean pumpStarted = false;
         final long[] callbackStats = new long[] { 0L, 0L, 0L, 0L, 0L };
+        final AtomicLong previewFrames = new AtomicLong();
+        final AtomicLong previewFailures = new AtomicLong();
+        final AtomicLong previewLastRealtimeNs = new AtomicLong();
+        final AtomicLong previewMaxGapNs = new AtomicLong();
 
         long trackDurationUs = 0L;
         long firstSampleTimeUs = -1L;
@@ -214,6 +218,25 @@ public final class MediaCodecLoopProbe {
                         } catch (Throwable ignored) {}
                     }
                     callbackStats[1] = now;
+                    // Display the converted Engine RGBA texture on the diagnostic EGL Surface.
+                    // The preview uses the same renderer executor as OES latching/conversion.
+                    try {
+                        Boolean presented = renderer.presentVideoSource(sourceId).get();
+                        if (Boolean.TRUE.equals(presented)) {
+                            previewFrames.incrementAndGet();
+                            long presentedAtNs = System.nanoTime();
+                            long previousPresentedNs = previewLastRealtimeNs.getAndSet(presentedAtNs);
+                            if (previousPresentedNs > 0L) {
+                                long gap = Math.max(0L, presentedAtNs - previousPresentedNs);
+                                long previousMax = previewMaxGapNs.get();
+                                if (gap > previousMax) previewMaxGapNs.set(gap);
+                            }
+                        } else {
+                            previewFailures.incrementAndGet();
+                        }
+                    } catch (Throwable previewFailure) {
+                        previewFailures.incrementAndGet();
+                    }
                 }
             };
             if (!renderer.startVideoFramePump(sourceId, frameListener, callbackHandler)) {
@@ -363,7 +386,8 @@ public final class MediaCodecLoopProbe {
             trackDurationUs, loops, inputSamples, outputFrames, outputPtsRegressions,
             maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs, firstSampleTimeUs,
             0L, 0L, callbackStats[0], callbackStats[2], callbackStats[1],
-            callbackStats[3], callbackStats[4]
+            callbackStats[3], callbackStats[4], previewFrames.get(),
+            previewFailures.get(), previewMaxGapNs.get()
         };
     }
 
