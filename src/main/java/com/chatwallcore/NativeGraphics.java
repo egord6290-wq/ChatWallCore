@@ -1196,10 +1196,8 @@ public final class NativeGraphics {
                     state.frameUpdates.incrementAndGet();
                     if (updateStatus == 2) state.frameConversions.incrementAndGet();
                     boolean newFrame = state.recordFrameTimestamp();
-                    if (updateStatus == 2 && newFrame) {
-                        state.frameSequence.incrementAndGet();
-                        captureLoopCacheIfNeeded(state);
-                    }
+                    if (updateStatus == 2) state.frameSequence.incrementAndGet();
+                    if (updateStatus == 2 && newFrame) captureLoopCacheIfNeeded(state);
                     return Boolean.TRUE;
                 }
             });
@@ -1254,10 +1252,8 @@ public final class NativeGraphics {
                         boolean converted = updateStatus == 2;
                         if (converted) state.frameConversions.incrementAndGet();
                         boolean newFrame = state.recordFrameTimestamp();
-                        if (converted && newFrame) {
-                            state.frameSequence.incrementAndGet();
-                            captureLoopCacheIfNeeded(state);
-                        }
+                        if (converted) state.frameSequence.incrementAndGet();
+                        if (converted && newFrame) captureLoopCacheIfNeeded(state);
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
@@ -1317,10 +1313,8 @@ public final class NativeGraphics {
                             boolean converted = updateStatus == 2;
                             if (converted) state.frameConversions.incrementAndGet();
                             boolean newFrame = state.recordFrameTimestamp();
-                            if (converted && newFrame) {
-                                state.frameSequence.incrementAndGet();
-                                captureLoopCacheIfNeeded(state);
-                            }
+                            if (converted) state.frameSequence.incrementAndGet();
+                            if (converted && newFrame) captureLoopCacheIfNeeded(state);
                             if (!converted || !newFrame) return;
                             Runnable listener = state.framePumpListener;
                             Object handler = state.framePumpHandler;
