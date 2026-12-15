@@ -799,6 +799,12 @@ class EngineRuntime(object):
         "create_video_engine", "create_video_source", "create_video_session_from_source",
         "video_on_prepared", "video_mark_error", "video_control", "delete_video_source",
     )
+    MEDIA_CODEC_METHODS = (
+        "create_media_codec_video_engine", "create_video_source",
+        "create_media_codec_video_session_from_source", "video_media_codec_control",
+        "video_media_codec_info", "video_media_codec_stats", "video_media_codec_error",
+        "delete_video_source",
+    )
 
     def __init__(self, module, runtime_info):
         self.module = module
@@ -850,6 +856,18 @@ class EngineRuntime(object):
             callable(getattr(self.api, name, None))
             for name in ("video_source_stats", "video_frame_listener_stats")
         ))
+
+    @property
+    def media_codec_video_available(self):
+        return (bool(self.capabilities.get("video.mediacodec_loop_backend"))
+                and all(callable(getattr(self.api, name, None))
+                        for name in self.MEDIA_CODEC_METHODS))
+
+    @property
+    def media_codec_video_diagnostics_available(self):
+        return (self.media_codec_video_available
+                and bool(self.capabilities.get("video.texture_bridge.diagnostics"))
+                and callable(getattr(self.api, "video_source_stats", None)))
 
     def close(self):
         if self.api is None:
