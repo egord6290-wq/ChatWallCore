@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.7-mediacodec-production-loop-build1"',
-    '__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"',
+    '__version__ = "0.7.8-chat-bubble-presets-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-presets-021"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -54,6 +54,12 @@ REQUIRED = (
     "def present_texture(self, texture_id):",
     "class ChatWallpaperSurfaceHost(object):",
     "class _PhotoViewerFullscreenHook(MethodHook):",
+    "class _MessageDrawableBubbleHook(MethodHook):",
+    "def _install_message_drawable_hooks(self):",
+    "def _begin_message_bubble_draw(self, drawable):",
+    "message_bubble_style_v1",
+    "message_bubble_in_opacity_v1",
+    "message_bubble_out_opacity_v1",
     "class _RoundVideoDiagnosticRunnable",
     "def _install_photo_viewer_hooks",
     "def _set_fullscreen_video_active",
