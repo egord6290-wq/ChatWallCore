@@ -2685,6 +2685,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             drawable_class = loader.loadClass("org.telegram.ui.ActionBar.MessageDrawable")
             canvas_name = "android.graphics.Canvas"
             params_name = "org.telegram.ui.ActionBar.MessageDrawable$PathDrawParams"
+            # Target signature: MessageDrawable.drawCached(Canvas, PathDrawParams, boolean).
             boolean_name = "boolean"
             installed = 0
             for method in drawable_class.getDeclaredMethods():
