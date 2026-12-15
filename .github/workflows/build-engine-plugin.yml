@@ -188,7 +188,7 @@ jobs:
           grep -q 'setLooping' src/main/java/com/chatwallcore/VideoEngine.java
           grep -q 'MediaCodecLoopProbe' src/main/java/com/chatwallcore/MediaCodecLoopProbe.java
           grep -q 'nativeMediaCodecLoopProbe' src/main/java/com/chatwallcore/ChatWallCore.java
-          grep -q 'MediaCodec loop probe (один декодер, без EOS/flush)' "$PLUGIN"
+          grep -q 'MediaCodec visual soak · 5 минут' "$PLUGIN"
           grep -q 'MEDIACODEC_LOOP_PROBE PASS:' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread experiment:' "$PLUGIN"
           grep -q 'Video bridge dedicated HandlerThread result:' "$PLUGIN"
