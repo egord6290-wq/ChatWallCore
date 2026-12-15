@@ -2052,6 +2052,33 @@ class ChatWallpaperSurfaceHost(object):
             if snapshot is None:
                 return
             source_stats, listener_stats = snapshot
+            if session.backend == "mediacodec":
+                if len(source_stats) < 18 or len(listener_stats) < 16:
+                    self.plugin.log(
+                        "MP4 MediaCodec diagnostics unavailable: dialog=%d source_stats=%d codec_stats=%d" % (
+                            self.dialog_id, len(source_stats), len(listener_stats)
+                        )
+                    )
+                    return
+                with self._lock:
+                    diag = self._video_diag
+                    diag["stats_samples"] += 1
+                    sample_number = diag["stats_samples"]
+                if sample_number == 1 or sample_number % 4 == 0:
+                    self.plugin.log(
+                        "MP4 MediaCodec decoder stats: dialog=%d source=%s state=%d active=%d "
+                        "decoded=%dx%d loops=%d input_samples=%d output_frames=%d pts_regressions=%d "
+                        "max_output_gap_ms=%.3f max_loop_gap_ms=%.3f engine_notifications=%d "
+                        "engine_updates=%d engine_conversions=%d frame_pump_failures=%d pauses=%d" % (
+                            self.dialog_id, token[2], listener_stats[0], listener_stats[1],
+                            listener_stats[3], listener_stats[4], listener_stats[6],
+                            listener_stats[7], listener_stats[8], listener_stats[9],
+                            listener_stats[10] / 1000000.0, listener_stats[11] / 1000000.0,
+                            source_stats[0], source_stats[1], source_stats[10],
+                            listener_stats[14], listener_stats[15],
+                        )
+                    )
+                return
             if len(source_stats) < 18 or len(listener_stats) < 29:
                 self.plugin.log(
                     "MP4 Engine diagnostics unavailable: dialog=%d source_stats=%d listener_stats=%d" % (
