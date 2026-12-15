@@ -13,9 +13,11 @@ import java.util.concurrent.ExecutionException;
  * the Python/Java boundary.
  */
 public final class ChatWallCore {
-    public static final String VERSION = "0.30.13-video-loop-first-frame-bridge-build1";
+    public static final String VERSION = "0.30.14-mediacodec-production-loop-backend-build1";
     private static volatile boolean initialized;
     private static final Map<Integer, VideoEngine> VIDEO_ENGINES = new HashMap<Integer, VideoEngine>();
+    private static final Map<Integer, MediaCodecVideoEngine> MEDIA_CODEC_VIDEO_ENGINES =
+            new HashMap<Integer, MediaCodecVideoEngine>();
     private static int nextVideoId = 1;
     private static final Map<Integer, NativeGraphics.Renderer> NATIVE_RENDERERS =
             new HashMap<Integer, NativeGraphics.Renderer>();
@@ -252,6 +254,63 @@ public final class ChatWallCore {
 
     private static synchronized VideoEngine findVideoEngine(int id) {
         return VIDEO_ENGINES.get(Integer.valueOf(id));
+    }
+
+    private static synchronized MediaCodecVideoEngine findMediaCodecVideoEngine(int id) {
+        return MEDIA_CODEC_VIDEO_ENGINES.get(Integer.valueOf(id));
+    }
+
+    /** Creates the separate MediaCodec backend without changing the legacy MediaPlayer API. */
+    public static synchronized int createMediaCodecVideoEngineForLease(int leaseId, int rendererId) {
+        if (!nativeRendererBelongsToLease(leaseId, rendererId)) return 0;
+        return createMediaCodecVideoEngineForRenderer(rendererId);
+    }
+
+    public static synchronized int createMediaCodecVideoEngineForRenderer(int rendererId) {
+        if (!initialized) initialize();
+        NativeGraphics.Renderer renderer = findNativeRenderer(rendererId);
+        if (renderer == null) return 0;
+        int id = nextVideoId++;
+        if (nextVideoId <= 0) nextVideoId = 1;
+        MEDIA_CODEC_VIDEO_ENGINES.put(Integer.valueOf(id), new MediaCodecVideoEngine(renderer));
+        return id;
+    }
+
+    public static boolean videoCodecCreateSessionFromSource(int id, String path, long sourceId,
+            Runnable preparedListener, Runnable errorListener, Runnable frameListener) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine != null && engine.createSessionFromSource(
+                path, sourceId, preparedListener, errorListener, frameListener);
+    }
+
+    public static boolean videoCodecPause(int id) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine != null && engine.pause();
+    }
+
+    public static boolean videoCodecResume(int id) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine != null && engine.resume();
+    }
+
+    public static int[] videoCodecInfo(int id) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine == null ? new int[] { 0, 0 } : engine.getVideoInfo();
+    }
+
+    public static long[] videoCodecStats(int id) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine == null ? new long[16] : engine.getStats();
+    }
+
+    public static String videoCodecError(int id) {
+        MediaCodecVideoEngine engine = findMediaCodecVideoEngine(id);
+        return engine == null ? "MediaCodec video engine is unavailable" : engine.getLastError();
+    }
+
+    public static synchronized void videoCodecDestroy(int id) {
+        MediaCodecVideoEngine engine = MEDIA_CODEC_VIDEO_ENGINES.remove(Integer.valueOf(id));
+        if (engine != null) engine.release();
     }
 
     /** Creates a VideoEngine bound to one Engine renderer session. */
@@ -1064,6 +1123,14 @@ public final class ChatWallCore {
                 }
             }
             for (Integer videoId : boundVideoEngines) VIDEO_ENGINES.remove(videoId);
+            ArrayList<Integer> boundCodecVideoEngines = new ArrayList<Integer>();
+            for (Map.Entry<Integer, MediaCodecVideoEngine> entry : MEDIA_CODEC_VIDEO_ENGINES.entrySet()) {
+                if (entry.getValue().isBoundToRenderer(renderer)) {
+                    entry.getValue().release();
+                    boundCodecVideoEngines.add(entry.getKey());
+                }
+            }
+            for (Integer videoId : boundCodecVideoEngines) MEDIA_CODEC_VIDEO_ENGINES.remove(videoId);
             renderer.close();
         }
     }
@@ -1071,6 +1138,8 @@ public final class ChatWallCore {
     public static synchronized void shutdown() {
         for (VideoEngine engine : VIDEO_ENGINES.values()) engine.release();
         VIDEO_ENGINES.clear();
+        for (MediaCodecVideoEngine engine : MEDIA_CODEC_VIDEO_ENGINES.values()) engine.release();
+        MEDIA_CODEC_VIDEO_ENGINES.clear();
         for (NativeGraphics.Renderer renderer : NATIVE_RENDERERS.values()) {
             renderer.close();
         }
