@@ -31,7 +31,7 @@ def main():
         "worker.join()", "oldCodec", "oldExtractor", "oldSurface",
         "videoWidth", "videoHeight", "getStats()", "getLastError()")
     assert codec.count('callStatic(codecClass, "createDecoderByType"') == 1
-    assert codec.count('call(extractor, "seekTo"') == 1
+    assert codec.count('call(localExtractor, "seekTo"') == 1
     assert ".flush(" not in codec
     assert "BUFFER_FLAG_END_OF_STREAM" not in codec
     assert "queueInputBuffer" in codec and "releaseOutputBuffer" in codec
