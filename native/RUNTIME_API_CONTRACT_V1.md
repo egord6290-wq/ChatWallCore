@@ -2,7 +2,7 @@
 
 ## API identity and compatibility
 
-The Runtime API keeps `api_version = 1` as its major compatibility line. The additive typed facade is published as `api_revision = 3` and is discovered through capability flags rather than by guessing which DEX methods exist.
+The Runtime API keeps `api_version = 1` as its major compatibility line. The additive typed facade is published as `api_revision = 4` and is discovered through capability flags rather than by guessing which DEX methods exist.
 
 A Consumer should request the API with its stable plugin ID:
 
@@ -13,7 +13,7 @@ assert api["runtime"].supports("renderer.consumer_leases")
 runtime = api["runtime"]
 ```
 
-The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic and persistent scene composition, channel masks, GPU effects, custom shaders, video sources/sessions and prepared-asset cache operations. Revision 3 adds read-only `video_source_stats(video_engine_id)` and `video_frame_listener_stats(video_engine_id)` methods for diagnosing the leased video session; they do not change playback state or perform frame updates. Array-based scene/effect/shader calls accept Java primitive arrays matching their declared element types. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
+The typed facade exposes validated Python methods for renderer lifecycle, surfaces, textures, atomic and persistent scene composition, channel masks, GPU effects, custom shaders, video sources/sessions and prepared-asset cache operations. Revision 3 adds read-only `video_source_stats(video_engine_id)` and `video_frame_listener_stats(video_engine_id)` methods for diagnosing the legacy MediaPlayer session. Revision 4 adds a separate opt-in MediaCodec loop backend and read-only `video_media_codec_info`, `video_media_codec_stats`, and `video_media_codec_error` methods; the existing MediaPlayer methods and signatures remain unchanged. Array-based scene/effect/shader calls accept Java primitive arrays matching their declared element types. It does not expose Java `Method` instances, the implementation `Class`, or the secondary `ClassLoader`. Reflection lookup remains private to ChatWallEngine.
 
 The no-argument `get_runtime_api()` result is a deprecated v1 compatibility surface. It retains `native_api`, `asset_api`, `video_api`, `core_class` and `class_loader` for existing Consumers during migration. These implementation details are not part of the stable typed contract and must not be used by new Consumers. Existing v1 method names and signatures are not removed by this revision.
 
@@ -35,6 +35,7 @@ The typed facade currently advertises:
 - `mask.channel_sampling`
 - `video.texture_bridge`
 - `video.texture_bridge.diagnostics`
+- `video.mediacodec_loop_backend`
 - `asset_cache.adaptive_cpu_budget`
 
 Consumers must check a capability before depending on an optional feature. Unknown capabilities are false. API version identifies the major contract; API revision describes additive surface growth.
@@ -61,7 +62,7 @@ For a complete scene, use the facade's `render_scene(...)` operation. It submits
 
 The current `render_scene(...)` scene packet is limited to 1–16 ordered texture layers with per-layer geometry, rotation, opacity and fit mode. The Python facade submits the packet through one private Reflection invocation; the renderer executor performs one task, and the Android JNI bridge receives the complete primitive-array packet in one JNI entry. Native code validates the complete packet before beginning the frame, then executes the ordered native draws and presents once. This removes the per-layer Java-to-JNI crossing from the atomic scene path. Specialized tint, mask, blend, pivot and atlas operations remain available through their existing APIs; this first command-buffer revision does not silently replace or remove them.
 
-MediaPlayer and SurfaceTexture callbacks are notifications only. They never perform GLES work on the callback thread. The Engine coalesces notifications and schedules sampling/conversion on the renderer executor. A Consumer frame callback should submit its complete scene through the facade; it must not access EGL/GLES directly.
+MediaPlayer, MediaCodec and SurfaceTexture callbacks are notifications only. They never perform GLES work on the callback thread. The Engine coalesces notifications and schedules sampling/conversion on the renderer executor. A Consumer frame callback should submit its complete scene through the facade; it must not access EGL/GLES directly.
 
 ## CPU prepared-asset cache
 
@@ -84,3 +85,16 @@ When `video.texture_bridge.diagnostics` is true, a Consumer may read `video_sour
 
 
 The `video.texture_bridge.playback_position_diagnostics` capability identifies Engines that append MediaPlayer timing values to the listener snapshot. Consumers should check this flag before reading the appended fields. The revision-3 `video_frame_listener_stats(video_engine_id)` snapshot preserves its original 26 fields and appends three read-only MediaPlayer values: `duration_ms`, `current_position_ms`, and `is_playing` (1/0). Values are `-1` when the player is not prepared or the Android query is unavailable. The Java implementation copies callback counters while holding the VideoEngine monitor, then queries MediaPlayer outside that monitor so diagnostic sampling does not hold up SurfaceTexture callback delivery. These fields are observational only; they do not seek, pause, resume, or otherwise control playback.
+
+
+## Persistent MediaCodec loop backend (revision 4)
+
+The optional video.mediacodec_loop_backend capability exposes a separate Engine-owned MediaCodecVideoEngine. Consumers may select it when the capability is present; the existing MediaPlayer VideoEngine remains available as a compatibility fallback and its API, diagnostics and lifecycle are not replaced.
+
+The backend is intentionally video-only and muted. It selects one video track, owns one MediaExtractor, one MediaCodec, and one Surface bound to the existing Engine-owned SurfaceTexture. At end-of-track it seeks the same extractor to the previous sync sample, advances the next pass onto a monotonically increasing presentation-time timeline, and continues feeding the same decoder. It does not queue EOS and does not call MediaCodec.flush() at a loop boundary. Audio tracks are not decoded.
+
+The decoder worker only reads samples, queues codec input, and schedules codec output against a monotonic clock. SurfaceTexture sampling, OES-to-RGBA conversion and compositor work remain on the existing serialized NativeGraphics renderer executor and continuous frame pump. Consumer callbacks are posted as notifications; the Consumer still submits the complete scene through the typed Runtime facade.
+
+Pause stops the Engine frame pump and stops feeding new samples while draining pending codec output without rendering it. Resume preserves the same extractor/decoder session and shifts the presentation clock by the paused duration. Destroy cancels and joins the decoder worker before releasing MediaCodec, MediaExtractor and Surface. Renderer teardown also releases every bound MediaCodecVideoEngine before closing the renderer.
+
+The new backend is opt-in and must not become the Consumer default until real-device visual loop, pause/resume, chat-switch, Surface-loss and unload validation succeeds. CI verifies Java/DEX compilation and static lifecycle contracts only; it cannot establish gapless playback on a device decoder. The MediaPlayer fallback remains available if the capability is absent or MediaCodec session creation fails.
