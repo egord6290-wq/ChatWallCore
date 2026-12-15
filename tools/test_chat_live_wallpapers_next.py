@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# MediaCodec backend is opt-in; MediaPlayer remains the compatibility fallback.
 """Host contract and state-machine checks for the clean live wallpapers Consumer."""
 import argparse
 import ast
