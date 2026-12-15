@@ -1,0 +1,47 @@
+name: Package Bubble Geometry Probe Consumer
+
+on:
+  push:
+    branches:
+      - plugin/bubble-path-geometry-probe-v1
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate Consumer foundation
+        run: |
+          set -euo pipefail
+          grep -F '__version__ = "0.7.12-bubble-path-geometry-probe-build1"' plugin/chat_live_wallpapers_next.py
+          grep -F '__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-025"' plugin/chat_live_wallpapers_next.py
+          python3 tools/test_chat_live_wallpapers_next.py --source plugin/chat_live_wallpapers_next.py
+
+      - name: Package standalone Consumer
+        run: |
+          set -euo pipefail
+          mkdir -p build/plugin
+          OUTPUT="build/plugin/ChatLiveWallpapersNext-0.7.12-bubble-path-geometry-probe-build1-20261216-consumer-bubble-path-geometry-probe-025.plugin"
+          python3 tools/package_chat_live_wallpapers_next.py --source plugin/chat_live_wallpapers_next.py --output "$OUTPUT"
+          python3 -m py_compile "$OUTPUT"
+          sha256sum "$OUTPUT" > "$OUTPUT.sha256"
+
+      - name: Upload Consumer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatLiveWallpapersNext-0.7.12-bubble-path-geometry-probe-build1-20261216-consumer-bubble-path-geometry-probe-025
+          path: |
+            build/plugin/*.plugin
+            build/plugin/*.plugin.sha256
+          if-no-files-found: error
+          retention-days: 30
