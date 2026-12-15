@@ -160,7 +160,7 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.1-video-frame-conversion-dedupe-build1",
-        "0.48.2-mediacodec-probe-teardown-build1",
+        "0.48.3-diagnostic-logging-isolated-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
         "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",
