@@ -59,14 +59,18 @@ def main() -> None:
     assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
         "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
-        '__version__ = "0.48.2-mediacodec-probe-teardown-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-probe-teardown-030"',
+        '__version__ = "0.48.3-diagnostic-logging-isolated-build1"',
+        '__build_marker__ = "20261215-engine-diagnostic-logging-isolated-031"',
         "MediaCodec loop probe (один декодер, без EOS/flush)",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
-        "source_timestamp_regressions", "_persist_diagnostic_log_line",
-        "_restore_persisted_diagnostic_logs", "os.fsync", "MEDIACODEC_LOOP_PROBE PASS:",
+        "source_timestamp_regressions", "self._log_lines.append(text)",
+        "self._refresh_log_view()", "MEDIACODEC_LOOP_PROBE PASS:",
         "MEDIACODEC_LOOP_PROBE FAIL:"
     )
+    assert "_persist_diagnostic_log_line" not in plugin
+    assert "_restore_persisted_diagnostic_logs" not in plugin
+    assert "os.fsync" not in plugin
+
     require(workflow,
         "engine/mediacodec-extractor-loop-probe-v1",
         "python3 tools/test_engine_mediacodec_loop_probe.py",
