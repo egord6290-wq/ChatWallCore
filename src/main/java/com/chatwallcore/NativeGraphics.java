@@ -470,12 +470,21 @@ public final class NativeGraphics {
     private static final class VideoSourceState {
         final Object surfaceTexture;
         final long outputTextureId;
+        final long loopCacheTextureId;
         final Method timestampMethod;
         final AtomicBoolean framePending = new AtomicBoolean(false);
+        final AtomicBoolean loopCacheReady = new AtomicBoolean(false);
         final AtomicLong frameNotifications = new AtomicLong();
         final AtomicLong frameUpdates = new AtomicLong();
         final AtomicLong frameUpdateFailures = new AtomicLong();
         final AtomicLong frameConversions = new AtomicLong();
+        final AtomicLong frameSequence = new AtomicLong();
+        final AtomicLong framePumpGeneration = new AtomicLong();
+        final AtomicLong loopCacheCaptures = new AtomicLong();
+        final AtomicLong loopCacheRestores = new AtomicLong();
+        final AtomicLong loopCacheFailures = new AtomicLong();
+        final AtomicLong mediaPlayerLoopBoundaries = new AtomicLong();
+        final AtomicLong timestampLoopBoundaries = new AtomicLong();
         final AtomicLong coalescedNotifications = new AtomicLong();
         final AtomicLong distinctFrameTimestamps = new AtomicLong();
         final AtomicLong duplicateFrameTimestamps = new AtomicLong();
@@ -492,9 +501,11 @@ public final class NativeGraphics {
         volatile ScheduledFuture<?> framePumpFuture;
         volatile Runnable framePumpListener;
         volatile Object framePumpHandler;
-        VideoSourceState(Object texture, long output) {
+        volatile Runnable loopBoundaryMonitor;
+        VideoSourceState(Object texture, long output, long loopCache) {
             surfaceTexture = texture;
             outputTextureId = output;
+            loopCacheTextureId = loopCache;
             Method getter = null;
             try { getter = texture.getClass().getMethod("getTimestamp"); }
             catch (Throwable ignored) {}
@@ -538,6 +549,7 @@ public final class NativeGraphics {
                     lastTimestampAfterRegressionNs.set(timestamp);
                     lastFrameArrivalRealtimeNs.set(nowRealtimeNs);
                     nonMonotonicFrameTimestamps.incrementAndGet();
+                    timestampLoopBoundaries.incrementAndGet();
                     return true;
                 }
             } catch (Throwable ignored) {}
@@ -1056,7 +1068,8 @@ public final class NativeGraphics {
                     }
                     if (state == null) return new long[] {
                         0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L,
-                        0L, 0L, 0L, 0L, 0L, 0L, 0L
+                        0L, 0L, 0L, 0L, 0L, 0L, 0L,
+                        0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L
                     };
                     return new long[] {
                         state.frameNotifications.get(), state.frameUpdates.get(),
@@ -1069,7 +1082,11 @@ public final class NativeGraphics {
                         state.lastTimestampRegressionRealtimeNs.get(),
                         state.lastTimestampBeforeRegressionNs.get(),
                         state.lastTimestampAfterRegressionNs.get(),
-                        state.lastFrameArrivalRealtimeNs.get()
+                        state.lastFrameArrivalRealtimeNs.get(),
+                        state.frameSequence.get(), state.loopCacheReady.get() ? 1L : 0L,
+                        state.loopCacheCaptures.get(), state.loopCacheRestores.get(),
+                        state.loopCacheFailures.get(), state.mediaPlayerLoopBoundaries.get(),
+                        state.timestampLoopBoundaries.get(), state.framePumpGeneration.get()
                     };
                 }
             });
@@ -1092,6 +1109,7 @@ public final class NativeGraphics {
                     if (handles == null || handles.length != 3
                             || handles[0] == 0L || handles[1] == 0L || handles[2] == 0L) return null;
                     Object surfaceTexture = null;
+                    long loopCacheTextureId = NativeGraphics.renderTargetCreate(sessionId, width, height);
                     try {
                         Class<?> textureClass = Class.forName("android.graphics.SurfaceTexture");
                         Constructor<?> constructor = textureClass.getConstructor(int.class);
@@ -1100,7 +1118,7 @@ public final class NativeGraphics {
                                 int.class, int.class);
                         setSize.invoke(surfaceTexture, Integer.valueOf(width), Integer.valueOf(height));
                         synchronized (videoSurfaceTextures) {
-                            videoSurfaceTextures.put(Long.valueOf(handles[0]), new VideoSourceState(surfaceTexture, handles[2]));
+                            videoSurfaceTextures.put(Long.valueOf(handles[0]), new VideoSourceState(surfaceTexture, handles[2], loopCacheTextureId));
                         }
                         return new long[] { handles[0], handles[2] };
                     } catch (Throwable failure) {
@@ -1108,9 +1126,53 @@ public final class NativeGraphics {
                             try { surfaceTexture.getClass().getMethod("release").invoke(surfaceTexture); }
                             catch (Throwable ignored) {}
                         }
+                        if (loopCacheTextureId != 0L) NativeGraphics.nativeDeleteTexture(sessionId, loopCacheTextureId);
                         NativeGraphics.nativeDeleteVideoSource(sessionId, handles[0]);
                         return null;
                     }
+                }
+            });
+        }
+
+        /** Copies one RGBA texture into a same-size render target without swapping the display surface. */
+        private boolean copyVideoTextureToRenderTarget(long sourceTextureId, long outputTargetId) {
+            if (sessionId == 0L || sourceTextureId == 0L || outputTargetId == 0L
+                    || sourceTextureId == outputTargetId) return false;
+            return NativeGraphics.nativeExecuteEffects(sessionId, sourceTextureId, outputTargetId,
+                    new int[] {0}, new float[] {0.0f, 0.0f, 0.0f, 0.0f});
+        }
+
+        /** Captures the first converted video frame once; allocation/copy failure leaves playback untouched. */
+        private void captureLoopCacheIfNeeded(VideoSourceState state) {
+            if (state.loopCacheTextureId == 0L || state.loopCacheReady.get()) return;
+            if (copyVideoTextureToRenderTarget(state.outputTextureId, state.loopCacheTextureId)) {
+                state.loopCacheReady.set(true);
+                state.loopCacheCaptures.incrementAndGet();
+            } else {
+                state.loopCacheFailures.incrementAndGet();
+            }
+        }
+
+        /** Invalidates pending boundary work and resets the cached first frame for a new player binding. */
+        public synchronized void resetVideoLoopCache(final long sourceId) {
+            if (sourceId == 0L || closed) return;
+            executor.submit(new Runnable() {
+                @Override public void run() {
+                    VideoSourceState state;
+                    synchronized (videoSurfaceTextures) {
+                        state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+                    }
+                    if (state == null) return;
+                    state.framePumpGeneration.incrementAndGet();
+                    state.loopCacheReady.set(false);
+                    state.frameSequence.set(0L);
+                    state.firstFrameTimestampNs.set(0L);
+                    state.lastFrameTimestampNs.set(0L);
+                    state.mediaPlayerLoopBoundaries.set(0L);
+                    state.timestampLoopBoundaries.set(0L);
+                    state.loopCacheCaptures.set(0L);
+                    state.loopCacheRestores.set(0L);
+                    state.loopCacheFailures.set(0L);
                 }
             });
         }
@@ -1133,7 +1195,9 @@ public final class NativeGraphics {
                     if (updateStatus <= 0) return Boolean.FALSE;
                     state.frameUpdates.incrementAndGet();
                     if (updateStatus == 2) state.frameConversions.incrementAndGet();
-                    state.recordFrameTimestamp();
+                    boolean newFrame = state.recordFrameTimestamp();
+                    if (updateStatus == 2) state.frameSequence.incrementAndGet();
+                    if (updateStatus == 2 && newFrame) captureLoopCacheIfNeeded(state);
                     return Boolean.TRUE;
                 }
             });
@@ -1188,6 +1252,8 @@ public final class NativeGraphics {
                         boolean converted = updateStatus == 2;
                         if (converted) state.frameConversions.incrementAndGet();
                         boolean newFrame = state.recordFrameTimestamp();
+                        if (converted) state.frameSequence.incrementAndGet();
+                        if (converted && newFrame) captureLoopCacheIfNeeded(state);
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.
@@ -1209,8 +1275,15 @@ public final class NativeGraphics {
          * useful low-latency hints, but playback no longer depends on their delivery.
          * All updateTexImage/GLES work stays serialized on this renderer executor.
          */
+        /** Backward-compatible pump entry point for diagnostics that do not monitor MediaPlayer loops. */
         public synchronized boolean startVideoFramePump(final long sourceId,
                 final Runnable frameListener, final Object frameHandler) {
+            return startVideoFramePump(sourceId, frameListener, frameHandler, null);
+        }
+
+        public synchronized boolean startVideoFramePump(final long sourceId,
+                final Runnable frameListener, final Object frameHandler,
+                final Runnable loopBoundaryMonitor) {
             if (sourceId == 0L || closed || sessionId == 0L) return false;
             final VideoSourceState state;
             synchronized (videoSurfaceTextures) {
@@ -1219,13 +1292,17 @@ public final class NativeGraphics {
             if (state == null) return false;
             state.framePumpListener = frameListener;
             state.framePumpHandler = frameHandler;
+            state.loopBoundaryMonitor = loopBoundaryMonitor;
             ScheduledFuture<?> existing = state.framePumpFuture;
             if (existing != null && !existing.isCancelled() && !existing.isDone()) return true;
+            state.framePumpGeneration.incrementAndGet();
             try {
                 state.framePumpFuture = executor.scheduleWithFixedDelay(new Runnable() {
                     @Override public void run() {
                         try {
                             if (closed || sessionId == 0L) return;
+                            Runnable monitor = state.loopBoundaryMonitor;
+                            if (monitor != null) { try { monitor.run(); } catch (Throwable ignored) {} }
                             int updateStatus = NativeGraphics.nativeUpdateVideoSourceIfChanged(
                                     sessionId, sourceId, state.surfaceTexture);
                             if (updateStatus <= 0) {
@@ -1236,6 +1313,8 @@ public final class NativeGraphics {
                             boolean converted = updateStatus == 2;
                             if (converted) state.frameConversions.incrementAndGet();
                             boolean newFrame = state.recordFrameTimestamp();
+                            if (converted) state.frameSequence.incrementAndGet();
+                            if (converted && newFrame) captureLoopCacheIfNeeded(state);
                             if (!converted || !newFrame) return;
                             Runnable listener = state.framePumpListener;
                             Object handler = state.framePumpHandler;
@@ -1256,6 +1335,7 @@ public final class NativeGraphics {
                 state.framePumpFuture = null;
                 state.framePumpListener = null;
                 state.framePumpHandler = null;
+                state.loopBoundaryMonitor = null;
                 return false;
             }
         }
@@ -1267,11 +1347,49 @@ public final class NativeGraphics {
                 state = videoSurfaceTextures.get(Long.valueOf(sourceId));
             }
             if (state == null) return;
+            state.framePumpGeneration.incrementAndGet();
             ScheduledFuture<?> future = state.framePumpFuture;
             state.framePumpFuture = null;
             state.framePumpListener = null;
             state.framePumpHandler = null;
+            state.loopBoundaryMonitor = null;
             if (future != null) future.cancel(false);
+        }
+
+        /** Restores the cached first frame only when no newly decoded loop frame has arrived. */
+        public synchronized void notifyVideoLoopBoundary(final long sourceId) {
+            if (sourceId == 0L || closed || sessionId == 0L) return;
+            final VideoSourceState state;
+            synchronized (videoSurfaceTextures) {
+                state = videoSurfaceTextures.get(Long.valueOf(sourceId));
+            }
+            if (state == null) return;
+            final long frameSequenceAtBoundary = state.frameSequence.get();
+            final long pumpGenerationAtBoundary = state.framePumpGeneration.get();
+            executor.submit(new Runnable() {
+                @Override public void run() {
+                    if (closed || sessionId == 0L
+                            || state.framePumpGeneration.get() != pumpGenerationAtBoundary
+                            || state.framePumpFuture == null || state.framePumpFuture.isCancelled()) return;
+                    state.mediaPlayerLoopBoundaries.incrementAndGet();
+                    if (state.frameSequence.get() > frameSequenceAtBoundary) return;
+                    if (state.loopCacheTextureId == 0L || !state.loopCacheReady.get()) {
+                        state.loopCacheFailures.incrementAndGet();
+                        return;
+                    }
+                    if (!copyVideoTextureToRenderTarget(state.loopCacheTextureId, state.outputTextureId)) {
+                        state.loopCacheFailures.incrementAndGet();
+                        return;
+                    }
+                    state.loopCacheRestores.incrementAndGet();
+                    Runnable listener = state.framePumpListener;
+                    Object handler = state.framePumpHandler;
+                    if (listener != null && handler != null) {
+                        try { handler.getClass().getMethod("post", Runnable.class).invoke(handler, listener); }
+                        catch (Throwable ignored) {}
+                    }
+                }
+            });
         }
 
         /** Deletes the private OES source and its Engine-owned RGBA conversion target. */
@@ -1285,18 +1403,21 @@ public final class NativeGraphics {
                         state = videoSurfaceTextures.get(Long.valueOf(sourceId));
                     }
                     if (state == null) return Boolean.FALSE;
+                    state.framePumpGeneration.incrementAndGet();
                     ScheduledFuture<?> pump = state.framePumpFuture;
                     state.framePumpFuture = null;
                     state.framePumpListener = null;
                     state.framePumpHandler = null;
+                    state.loopBoundaryMonitor = null;
                     if (pump != null) pump.cancel(false);
                     try { state.surfaceTexture.getClass().getMethod("release").invoke(state.surfaceTexture); }
                     catch (Throwable ignored) {}
                     if (!NativeGraphics.nativeDeleteVideoSource(sessionId, sourceId)) return Boolean.FALSE;
+                    boolean cacheDeleted = state.loopCacheTextureId == 0L || NativeGraphics.nativeDeleteTexture(sessionId, state.loopCacheTextureId);
                     synchronized (videoSurfaceTextures) {
                         videoSurfaceTextures.remove(Long.valueOf(sourceId));
                     }
-                    return Boolean.TRUE;
+                    return Boolean.valueOf(cacheDeleted);
                 }
             });
         }

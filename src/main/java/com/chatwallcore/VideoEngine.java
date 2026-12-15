@@ -8,6 +8,8 @@ import java.lang.reflect.Proxy;
 /** Creates and owns Android MediaPlayer + Surface without compile-time Android dependencies. */
 public final class VideoEngine {
     public static final int IDLE=0, PREPARING=1, READY=2, PLAYING=3, PAUSED=4, ERROR=5, RELEASED=6;
+    private static final long LOOP_MONITOR_INTERVAL_NS = 32_000_000L;
+    private static final int LOOP_POSITION_WRAP_TOLERANCE_MS = 500;
     private Object player, surface;
     private Object surfaceTexture, frameListenerProxy;
     private volatile Object frameHandler;
@@ -21,6 +23,8 @@ public final class VideoEngine {
     private long sourceId;
     private boolean active=true, prepared, rendering;
     private int state=IDLE, videoWidth, videoHeight;
+    private int playbackDurationMs, lastPlaybackPositionMs = -1;
+    private long lastLoopPollNanos;
     private long generation;
     // Diagnostic-only counters for callbacks delivered by Android's SurfaceTexture.
     private long frameCallbacks, frameAccepted, frameDroppedNoPlayer, frameDroppedInactive;
@@ -200,6 +204,7 @@ public final class VideoEngine {
         resetFrameListenerStats();
         sourceId = videoSourceId;
         surfaceTexture = texture;
+        renderer.resetVideoLoopCache(sourceId);
         this.frameListener = frameListener;
         if (!createSessionInternal(path, texture, preparedListener,
                 sizeListener, errorListener, volume)) return false;
@@ -305,7 +310,8 @@ public final class VideoEngine {
             setListener(mp,"setOnVideoSizeChangedListener","android.media.MediaPlayer$OnVideoSizeChangedListener",sizeListener);
             setListener(mp,"setOnErrorListener","android.media.MediaPlayer$OnErrorListener",errorListener);
             player=mp; surface=newSurface; active=true; prepared=false; rendering=false;
-            videoWidth=videoHeight=0; state=PREPARING; generation++;
+            videoWidth=videoHeight=0; playbackDurationMs=0; lastPlaybackPositionMs=-1;
+            lastLoopPollNanos=0L; state=PREPARING; generation++;
             return true;
         } catch(Throwable failure) {
             state=ERROR; releaseObjects(false); return false;
@@ -332,6 +338,8 @@ public final class VideoEngine {
     public synchronized long getGeneration(){return generation;}
     public synchronized boolean onPrepared(int w,int h){
         if(player==null)return false; videoWidth=Math.max(0,w); videoHeight=Math.max(0,h);
+        try { playbackDurationMs=((Number)invoke(player,"getDuration",new Class<?>[0],new Object[0])).intValue(); }
+        catch(Throwable ignored) { playbackDurationMs=0; }
         prepared=true; state=READY; return !active || start();
     }
     public synchronized boolean start(){
@@ -339,16 +347,70 @@ public final class VideoEngine {
         try {
             Object p=invoke(player,"isPlaying",new Class<?>[0],new Object[0]);
             if(!Boolean.TRUE.equals(p))invoke(player,"start",new Class<?>[0],new Object[0]);
+            if(playbackDurationMs<=0) {
+                try { playbackDurationMs=((Number)invoke(player,"getDuration",new Class<?>[0],new Object[0])).intValue(); }
+                catch(Throwable ignored) {}
+            }
+            try { lastPlaybackPositionMs=((Number)invoke(player,"getCurrentPosition",new Class<?>[0],new Object[0])).intValue(); }
+            catch(Throwable ignored) { lastPlaybackPositionMs=-1; }
+            lastLoopPollNanos=0L;
+            rendering=true;state=PLAYING;
             if(renderer!=null && sourceId!=0L
-                    && !renderer.startVideoFramePump(sourceId, frameListener, frameHandler)) {
+                    && !renderer.startVideoFramePump(sourceId, frameListener, frameHandler,
+                            new Runnable() {
+                                @Override public void run() { checkForLoopBoundary(); }
+                            })) {
                 try { invoke(player,"pause",new Class<?>[0],new Object[0]); } catch(Throwable ignored) {}
                 rendering=false;state=ERROR;return false;
             }
-            rendering=true;state=PLAYING;return true;
+            return true;
         } catch(Throwable e){rendering=false;state=ERROR;return false;}
     }
+
+    /** Samples MediaPlayer position and reports only a real end-to-start wrap. */
+    private void checkForLoopBoundary() {
+        final Object currentPlayer;
+        final long currentSource;
+        final long currentGeneration;
+        final long pollTimeNs;
+        final int durationMs;
+        synchronized (this) {
+            if (player == null || !active || !rendering || sourceId == 0L || playbackDurationMs <= 0) return;
+            long now = System.nanoTime();
+            if (lastLoopPollNanos != 0L && now - lastLoopPollNanos < LOOP_MONITOR_INTERVAL_NS) return;
+            pollTimeNs = now;
+            lastLoopPollNanos = pollTimeNs;
+            currentPlayer = player;
+            currentSource = sourceId;
+            currentGeneration = generation;
+            durationMs = playbackDurationMs;
+        }
+
+        final int position;
+        try {
+            position = ((Number)invoke(currentPlayer,"getCurrentPosition",new Class<?>[0],new Object[0])).intValue();
+        } catch (Throwable unavailable) {
+            return;
+        }
+
+        boolean boundary = false;
+        synchronized (this) {
+            if (player != currentPlayer || generation != currentGeneration || sourceId != currentSource
+                    || !active || !rendering || lastLoopPollNanos != pollTimeNs) return;
+            int previous = lastPlaybackPositionMs;
+            int tolerance = Math.min(LOOP_POSITION_WRAP_TOLERANCE_MS,
+                    Math.max(40, durationMs / 10));
+            if (previous >= durationMs - tolerance && position <= tolerance && position < previous) {
+                boundary = true;
+            }
+            lastPlaybackPositionMs = position;
+        }
+        if (boundary && renderer != null) renderer.notifyVideoLoopBoundary(currentSource);
+    }
+
     public synchronized void pause(){
         active=false;
+        lastPlaybackPositionMs=-1; lastLoopPollNanos=0L;
         if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
         if(player!=null&&prepared)try{
             if(Boolean.TRUE.equals(invoke(player,"isPlaying",new Class<?>[0],new Object[0])))
@@ -358,6 +420,7 @@ public final class VideoEngine {
     }
     public synchronized boolean resume(){active=true;return start();}
     public synchronized void markError(){
+        lastPlaybackPositionMs=-1; lastLoopPollNanos=0L;
         if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
         rendering=false;prepared=false;state=ERROR;
     }
@@ -365,6 +428,7 @@ public final class VideoEngine {
         generation++;releaseObjects(false);prepared=false;rendering=false;active=false;state=RELEASED;
     }
     private void releaseObjects(boolean keepSource){
+        lastPlaybackPositionMs=-1; playbackDurationMs=0; lastLoopPollNanos=0L;
         if(renderer!=null && sourceId!=0L) renderer.stopVideoFramePump(sourceId);
         Object old=player, oldSurface=surface, oldTexture=surfaceTexture;
         player=null;surface=null;

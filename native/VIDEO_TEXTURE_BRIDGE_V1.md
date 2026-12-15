@@ -67,6 +67,16 @@ Timestamp comparison is equality-only, not monotonicity-based. A lower timestamp
 
 Diagnostics distinguish successful SurfaceTexture polls from actual RGBA conversions. Repeated polls remain expected at a 16 ms sampling cadence, while conversions should track distinct source frames much more closely.
 
+## Chat loop first-frame bridge
+
+The Engine keeps one optional same-size RGBA render target per video source as a cache of the first successfully converted frame. The cache is captured on the serialized renderer executor; it does not create another MediaPlayer, decoder, SurfaceTexture, or playback timeline.
+
+While the MediaPlayer is active, the existing 16 ms frame pump samples its playback position at a throttled interval. Only an observed transition from near the end of the clip to near the beginning is treated as a loop boundary. The Engine records the decoded-frame sequence at that point and queues a restore on the same renderer executor. If a newly converted frame from the next pass has already arrived, that frame wins and the cached copy is skipped. Otherwise, the cached first frame is copied into the ordinary RGBA output texture and the existing Consumer frame callback is posted, so the chat scene can present a valid frame while the decoder supplies the next one.
+
+The restore is invalidated when the source is paused, stopped, rebound, or deleted. Cache allocation failure leaves the bridge unavailable for that source; a failed copy is counted and retried on subsequent converted frames. Neither failure stops video playback, and both are exposed through source diagnostics. The additional render target is Engine-owned and charged to the same GPU resource budget. It is released with the video source.
+
+This is a one-frame visual bridge, not true gapless decoding or pre-decoding of the next cycle. It intentionally does not alter MediaPlayer looping, decoder state, timestamps, Consumer scene composition, or the public C/JNI ABI.
+
 ## Playback-stall telemetry
 
 The standalone diagnostic attaches MediaPlayer info and completion listeners after onPrepared but before playback starts. During the bounded playback window it samples isPlaying(), currentPosition, and duration once per second and reports info/completion callback counts. This separates MediaPlayer playback-state/position stalls from a SurfaceTexture frame-notification stall. These observations are diagnostic only and do not alter playback policy.

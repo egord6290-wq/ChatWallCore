@@ -50,7 +50,7 @@ def main() -> None:
     assert "MediaPlayer" not in probe, "prototype must use the single MediaCodec backend only"
 
     require(core,
-        'VERSION = "0.30.12-mediacodec-visual-soak-build1"',
+        'VERSION = "0.30.13-video-loop-first-frame-bridge-build1"',
         "nativeMediaCodecLoopProbe", "MediaCodecLoopProbe.run",
         "MediaCodecLoopProbe.prepare", "MediaCodecLoopProbe.beginTeardown",
         "MediaCodecLoopProbe.finishBeforeStart"
@@ -61,8 +61,8 @@ def main() -> None:
     assert detach_body.index("MediaCodecLoopProbe.beginTeardown") < detach_body.index("synchronized (ChatWallCore.class)"), \
         "Surface teardown must cancel the probe before taking the renderer registry lock"
     require(plugin,
-        '__version__ = "0.48.4-mediacodec-visual-soak-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-visual-soak-032"',
+        '__version__ = "0.48.5-video-loop-first-frame-bridge-build1"',
+        '__build_marker__ = "20261215-engine-video-loop-first-frame-bridge-033"',
         "MediaCodec visual soak · 5 минут",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
         "source_timestamp_regressions", "preview_frames", "preview_failures",

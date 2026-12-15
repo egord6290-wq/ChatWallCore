@@ -34,8 +34,8 @@ def main() -> None:
     assert "if frame_count[0] >= 12" not in playback_block, (
         "continuous playback diagnostic must not exit after the minimum frame count")
     require(engine,
-        '__version__ = "0.48.4-mediacodec-visual-soak-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-visual-soak-032"',
+        '__version__ = "0.48.5-video-loop-first-frame-bridge-build1"',
+        '__build_marker__ = "20261215-engine-video-loop-first-frame-bridge-033"',
         'VIDEO_PICKER_REQUEST = 62020', '_run_video_texture_bridge_test',
         'videoCreateSessionFromSource', 'nativeVideoSourceCreate',
         'nativeDrawTextureRegionFit', 'MediaMetadataRetriever',
@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.12-mediacodec-visual-soak-build1"',
+        'VERSION = "0.30.13-video-loop-first-frame-bridge-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
@@ -75,6 +75,74 @@ def main() -> None:
         "newInstance(Integer.valueOf((int) handles[1]))",
         "setDefaultBufferSize", "framePending.compareAndSet(false, true)", "Runnable frameListener", "frameHandler",
         "frameHandler.getClass().getMethod(\"post\", Runnable.class)", "videoSurfaceTextures.clear()", "ScheduledExecutorService", "scheduleWithFixedDelay", "startVideoFramePump", "stopVideoFramePump", "framePumpFuture", "VIDEO_FRAME_PUMP_INTERVAL_MS")
+    require(graphics,
+        "loopCacheTextureId", "loopCacheReady", "loopCacheCaptures", "loopCacheRestores",
+        "loopCacheFailures", "mediaPlayerLoopBoundaries", "timestampLoopBoundaries",
+        
+        "frameSequence", "framePumpGeneration", "captureLoopCacheIfNeeded",
+        "notifyVideoLoopBoundary", "copyVideoTextureToRenderTarget", "resetVideoLoopCache",
+        "nativeExecuteEffects")
+    assert "startVideoFramePump(final long sourceId,\n                final Runnable frameListener, final Object frameHandler) {" in graphics
+    assert "return startVideoFramePump(sourceId, frameListener, frameHandler, null);" in graphics, (
+        "the three-argument diagnostic pump API must remain source-compatible")
+    timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
+        "public static final class Renderer", 1)[0]
+    assert "timestampLoopBoundaries.incrementAndGet()" in timestamp_method, (
+        "timestamp regressions must remain separately observable as loop-boundary evidence")
+    source_create = graphics.split("public synchronized Future<long[]> createVideoSource", 1)[1].split(
+        "public synchronized Future<Boolean> updateVideoSource", 1)[0]
+    assert "renderTargetCreate(sessionId, width, height)" in source_create
+    assert "new VideoSourceState(surfaceTexture, handles[2], loopCacheTextureId)" in source_create
+    assert "nativeDeleteTexture(sessionId, loopCacheTextureId)" in source_create
+    loop_copy = graphics.split("private boolean copyVideoTextureToRenderTarget", 1)[1].split(
+        "private void captureLoopCacheIfNeeded", 1)[0]
+    assert "nativeExecuteEffects" in loop_copy and "new int[] {0}" in loop_copy
+    assert "frameBegin(" not in loop_copy and "frameEnd(" not in loop_copy
+    boundary = graphics.split("public synchronized void notifyVideoLoopBoundary", 1)[1].split(
+        "public synchronized Future<Boolean> deleteVideoSource", 1)[0]
+    assert boundary.index("frameSequence.get() > frameSequenceAtBoundary") < boundary.index(
+        "copyVideoTextureToRenderTarget"), "a newly decoded loop frame must win over the cached frame"
+    assert "framePumpGeneration.get() != pumpGenerationAtBoundary" in boundary
+    delete_video = graphics.split("public synchronized Future<Boolean> deleteVideoSource", 1)[1].split(
+        "public synchronized Future<Long> createTexture", 1)[0]
+    assert "nativeDeleteTexture(sessionId, state.loopCacheTextureId)" in delete_video
+    pump = graphics.split("public synchronized boolean startVideoFramePump", 1)[1].split(
+        "public synchronized void stopVideoFramePump", 1)[0]
+    assert pump.index("monitor.run()") < pump.index("nativeUpdateVideoSourceIfChanged")
+    assert "if (converted) state.frameSequence.incrementAndGet()" in pump and "if (converted && newFrame) captureLoopCacheIfNeeded(state)" in pump
+
+    callback_path = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized boolean startVideoFramePump", 1)[0]
+    assert "if (converted) state.frameSequence.incrementAndGet()" in callback_path and "if (converted && newFrame) captureLoopCacheIfNeeded(state)" in callback_path, (
+        "a callback-driven first conversion must also seed the cache")
+    manual_path = graphics.split("public synchronized Future<Boolean> updateVideoSource", 1)[1].split(
+        "// Engine-internal access only;", 1)[0]
+    assert "if (updateStatus == 2) state.frameSequence.incrementAndGet()" in manual_path and "if (updateStatus == 2 && newFrame) captureLoopCacheIfNeeded(state)" in manual_path, (
+        "a manually sampled first conversion must also seed the cache")
+
+    require(video, "LOOP_MONITOR_INTERVAL_NS", "LOOP_POSITION_WRAP_TOLERANCE_MS",
+        "playbackDurationMs", "lastPlaybackPositionMs", "checkForLoopBoundary",
+        "notifyVideoLoopBoundary", "resetVideoLoopCache", "getCurrentPosition",
+        "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
+        "renderer.deleteVideoSource(oldSource)", "MediaPlayer", "setLooping", "Boolean.TRUE")
+    loop_start = video.split("public synchronized boolean start()", 1)[1].split(
+        "private void checkForLoopBoundary", 1)[0]
+    assert "checkForLoopBoundary()" in loop_start and "renderer.startVideoFramePump" in loop_start
+    loop_check = video.split("private void checkForLoopBoundary()", 1)[1].split(
+        "public synchronized void pause()", 1)[0]
+    assert "previous >= durationMs - tolerance" in loop_check and "position <= tolerance" in loop_check
+    first_lock = loop_check.index("synchronized (this)")
+    position_query = loop_check.index("invoke(currentPlayer")
+    second_lock = loop_check.index("synchronized (this)", first_lock + 1)
+    assert first_lock < position_query < second_lock, (
+        "MediaPlayer position reflection must happen outside the VideoEngine monitor")
+    pause_block = video.split("public synchronized void pause()", 1)[1].split(
+        "public synchronized boolean resume()", 1)[0]
+    assert "lastPlaybackPositionMs=-1" in pause_block
+    release_block = video.split("private void releaseObjects(boolean keepSource)", 1)[1].split(
+        "public synchronized boolean isPrepared()", 1)[0]
+    assert "playbackDurationMs=0" in release_block
+
     require(video,
         "createSessionFromSource", "getVideoSourceSurfaceTexture", "releaseObjects(true)", "Runnable frameListener",
         "setOnFrameAvailableListener", "surfaceTextureHandler = handler", "renderer.scheduleVideoFrame(source, frameListener, frameHandler)", "renderer.startVideoFramePump", "renderer.stopVideoFramePump",
@@ -106,7 +174,7 @@ def main() -> None:
     assert "renderer.stopVideoFramePump" in release_method, "release must stop periodic frame sampling"
     timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
         "public static final class Renderer", 1)[0]
-    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    return true;" in timestamp_method, (
+    assert "nonMonotonicFrameTimestamps.incrementAndGet();\n                    timestampLoopBoundaries.incrementAndGet();\n                    return true;" in timestamp_method, (
         "a loop-boundary timestamp reset must still notify the Consumer of a new frame")
     callback_method = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
         "public synchronized boolean startVideoFramePump", 1)[0]
@@ -160,7 +228,7 @@ def main() -> None:
 
     require(engine_workflow,
         "0.37.1-video-frame-conversion-dedupe-build1",
-        "0.48.4-mediacodec-visual-soak-build1",
+        "0.48.5-video-loop-first-frame-bridge-build1",
         "engine/video-single-poll-wakeup-diagnostic-v1",
         "engine/video-frame-conversion-dedupe-v1",
         "Проверить Engine Video Texture Bridge",
