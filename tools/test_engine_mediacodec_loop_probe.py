@@ -63,7 +63,7 @@ def main() -> None:
     require(plugin,
         '__version__ = "0.48.4-mediacodec-visual-soak-build1"',
         '__build_marker__ = "20261215-engine-mediacodec-visual-soak-032"',
-        "MediaCodec loop probe (один декодер, без EOS/flush)",
+        "MediaCodec visual soak · 5 минут",
         "nativeMediaCodecLoopProbe", "max_loop_surface_callback_gap_ms",
         "source_timestamp_regressions", "preview_frames", "preview_failures",
         "max_preview_gap_ms", "Integer(300)", "MediaCodec visual soak",
