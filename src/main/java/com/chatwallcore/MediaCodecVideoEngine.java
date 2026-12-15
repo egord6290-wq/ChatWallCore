@@ -3,7 +3,6 @@ package com.chatwallcore;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.util.concurrent.CountDownLatch;
 
 /**
  * Engine-owned, video-only MediaExtractor/MediaCodec playback session.
@@ -39,7 +38,6 @@ public final class MediaCodecVideoEngine {
     private Runnable preparedListener;
     private Runnable errorListener;
     private Runnable frameListener;
-    private final CountDownLatch finished = new CountDownLatch(1);
     private boolean threadStarted;
     private long loops, inputSamples, outputFrames, ptsRegressions;
     private long maxOutputGapNs, maxLoopGapNs, lastOutputPtsUs = -1L;
@@ -73,7 +71,6 @@ public final class MediaCodecVideoEngine {
             prepared = false;
             state = PREPARING;
             lastError = "";
-            finished.countDown(); // replaced below with a per-session latch is not required after release
             try {
                 Class<?> surfaceTextureClass = Class.forName("android.graphics.SurfaceTexture");
                 Class<?> surfaceClass = Class.forName("android.view.Surface");
@@ -117,7 +114,7 @@ public final class MediaCodecVideoEngine {
                 videoHeight = integer(format, "height", 0);
                 call(extractor, "selectTrack", new Class<?>[] { int.class },
                         new Object[] { Integer.valueOf(track) });
-                long firstSampleUs = ((Number) call(extractor, "getSampleTime",
+                final long firstSampleUs = ((Number) call(extractor, "getSampleTime",
                         new Class<?>[0], new Object[0])).longValue();
                 int firstFlags = ((Number) call(extractor, "getSampleFlags",
                         new Class<?>[0], new Object[0])).intValue();
@@ -149,7 +146,7 @@ public final class MediaCodecVideoEngine {
                 prepared = true;
                 state = PLAYING;
                 decoderThread = new Thread(new Runnable() {
-                    @Override public void run() { decodeLoop(firstSampleUs, track); }
+                    @Override public void run() { decodeLoop(firstSampleUs, selectedTrack); }
                 }, "ChatWallMediaCodecVideo");
                 decoderThread.setDaemon(true);
                 decoderThread.start();
@@ -161,6 +158,7 @@ public final class MediaCodecVideoEngine {
                 state = ERROR;
                 cancelled = true;
                 active = false;
+                try { renderer.stopVideoFramePump(sourceId); } catch (Throwable ignored) {}
                 cleanupResources();
                 post(mainHandler, errorListener);
                 return false;
@@ -297,7 +295,6 @@ public final class MediaCodecVideoEngine {
                 if (state != ERROR) state = RELEASED;
             }
             cleanupResources();
-            finished.countDown();
         }
     }
 
