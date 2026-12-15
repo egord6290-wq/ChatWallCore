@@ -739,19 +739,23 @@ class _MessageDrawableBubbleHook(MethodHook):
         self.plugin = plugin
         self._states = {}
 
+    @staticmethod
+    def _param_key(param):
+        return int(jclass("java.lang.System").identityHashCode(param))
+
     def before_hooked_method(self, param):
         if not self.plugin._bubble_hook_status:
             return
         try:
             state = self.plugin._begin_message_bubble_draw(param.thisObject)
             if state is not None:
-                self._states[id(param)] = state
+                self._states[self._param_key(param)] = state
         except Exception as error:
             self.plugin._bubble_hook_status = False
             self.plugin.log_exception("message bubble hook disabled after pre-draw failure", error)
 
     def after_hooked_method(self, param):
-        state = self._states.pop(id(param), None)
+        state = self._states.pop(self._param_key(param), None)
         if state is None:
             return
         try:
@@ -2556,6 +2560,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         style = self._bubble_style
         if style not in ("classic", "soft", "round"):
             style = "classic"
+        if (style == "classic" and self._bubble_in_opacity >= 100
+                and self._bubble_out_opacity >= 100):
+            return None
         fields = self._bubble_reflection_fields_for(drawable)
         if int(fields["currentType"].getInt(drawable)) not in (0, 1):
             return None
