@@ -26,8 +26,8 @@ def main():
     lease_test = read("src/test/java/com/chatwallcore/RuntimeLeaseSmoke.java")
 
     require(engine,
-        '__version__ = "0.48.6-mediacodec-production-loop-backend-build1"',
-        '__build_marker__ = "20261215-engine-mediacodec-production-loop-backend-034"',
+        '__version__ = "0.48.7-mediacodec-normal-speed-build1"',
+        '__build_marker__ = "20261215-engine-mediacodec-normal-speed-035"',
         'class EngineRuntimeFacade(object):',
         'API_VERSION = 1', 'API_REVISION = 4',
         '"renderer.consumer_leases": True',
@@ -68,7 +68,7 @@ def main():
         'Math.min(maxBudgetBytes / 2L, DEFAULT_BUDGET)')
 
     require(core,
-        'VERSION = "0.30.14-mediacodec-production-loop-backend-build1"',
+        'VERSION = "0.30.15-mediacodec-normal-speed-build1"',
         'NATIVE_RENDERER_OWNERS',
         'RUNTIME_LEASE_RENDERERS',
         'acquireRuntimeLease(String ownerId)',
@@ -115,7 +115,7 @@ def main():
     assert cleanup.index('except Exception as exception:') < cleanup.index('expected_live = getattr('), \
         "texture teardown verification must run independently of detach result"
 
-    require(dex_build, 'ChatWallCore-dex-0.30.14-mediacodec-production-loop-backend-build1')
+    require(dex_build, 'ChatWallCore-dex-0.30.15-mediacodec-normal-speed-build1')
     require(build,
         'runtimeLeaseSmoke',
         'tools/test_engine_runtime_api.py',
