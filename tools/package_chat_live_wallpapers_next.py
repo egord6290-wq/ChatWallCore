@@ -55,6 +55,7 @@ REQUIRED = (
     "class ChatWallpaperSurfaceHost(object):",
     "class _PhotoViewerFullscreenHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
+    'identityHashCode(param)',
     "def _install_message_drawable_hooks(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "message_bubble_style_v1",
