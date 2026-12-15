@@ -60,7 +60,7 @@ def main() -> None:
     assert '"nativeVideoSourceUpdate"' not in passive_block, "passive observation must not manually update SurfaceTexture"
 
     require(core,
-        'VERSION = "0.30.13-video-loop-first-frame-bridge-build1"',
+        'VERSION = "0.30.14-mediacodec-production-loop-backend-build1"',
         "createVideoEngineForRenderer", "videoCreateSessionFromSource",
         "videoFrameListenerStats", "videoDiagnosticReinstallFrameListener", "videoDiagnosticReinstallFrameListenerOnDedicatedThread", "videoFrameCallbackThreadName", "nativeVideoSourceCreate", "nativeVideoSourceUpdate", "nativeVideoSourceDelete",
         "nativeVideoSourcePresent", "nativeVideoSourceStats",
