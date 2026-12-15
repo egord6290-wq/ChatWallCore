@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.6-video-transition-probe-build1"',
-    '__build_marker__ = "20261215-consumer-video-transition-probe-019"',
+    '__version__ = "0.7.7-mediacodec-production-loop-build1"',
+    '__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -19,10 +19,18 @@ REQUIRED_SOURCE = (
     "class _ChatWallpaperVideoSizeCallback",
     "class _ChatWallpaperVideoErrorCallback",
     "class _ChatWallpaperVideoFrameCallback",
+    "class _ChatWallpaperCodecPreparedCallback",
+    "class _ChatWallpaperCodecErrorCallback",
     "def _present_video_locked",
     "def _present_video_frame_worker",
     "def require_video_bridge(self):",
     "def video_diagnostics_available(self):",
+    "def media_codec_video_available(self):",
+    "def media_codec_video_diagnostics_available(self):",
+    "MediaCodec backend setup failed; falling back to MediaPlayer",
+    "MP4 MediaCodec decoder stats:",
+    "video_media_codec_control",
+    "create_media_codec_video_session_from_source",
     "video.texture_bridge.playback_position_diagnostics",
     "def diagnostic_snapshot(self):",
     "def _new_video_diagnostic_state():",
@@ -799,6 +807,12 @@ def test_engine_video_capability(runtime_class):
         def delete_video_source(self): pass
         def video_source_stats(self): pass
         def video_frame_listener_stats(self): pass
+        def create_media_codec_video_engine(self): pass
+        def create_media_codec_video_session_from_source(self): pass
+        def video_media_codec_control(self): pass
+        def video_media_codec_info(self): pass
+        def video_media_codec_stats(self): pass
+        def video_media_codec_error(self): pass
     runtime = runtime_class.__new__(runtime_class)
     runtime.capabilities = {
         "video.texture_bridge": True,
@@ -808,7 +822,11 @@ def test_engine_video_capability(runtime_class):
     runtime.api = Api()
     assert runtime.require_video_bridge() is True
     assert runtime.video_diagnostics_available is True
+    runtime.capabilities["video.mediacodec_loop_backend"] = True
+    assert runtime.media_codec_video_available is True
+    assert runtime.media_codec_video_diagnostics_available is True
     runtime.capabilities = {"video.texture_bridge": True, "video.texture_bridge.diagnostics": True}
+    assert runtime.media_codec_video_available is False
     assert runtime.video_diagnostics_available is False
     runtime.capabilities = {"video.texture_bridge": True}
     assert runtime.video_diagnostics_available is False
@@ -871,7 +889,7 @@ def test_video_session_client(client_class):
     assert ("delete_video_source", (17, 71)) in calls
     assert ("video_on_prepared", (7, 1920, 1080)) in calls
     assert ("video_mark_error", (7,)) in calls
-    assert any("volume=0.0" in event for event in events)
+    assert any("backend=mediaplayer" in event for event in events)
 
     class FailedApi(Api):
         def create_video_session_from_source(self, *args):
