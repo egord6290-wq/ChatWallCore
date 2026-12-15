@@ -47,7 +47,7 @@ def main():
         'RUNTIME_LEASE_RELEASE')
     assert "test_budget_bytes" not in engine
     assert "ASSET_CACHE_TEST: temporary_cpu_budget_bytes" not in engine
-    typed = engine.split('"api_revision": 3', 1)[1].split('def on_plugin_load', 1)[0]
+    typed = engine.split('"api_revision": 4', 1)[1].split('def on_plugin_load', 1)[0]
     assert '"core_class"' not in typed and '"class_loader"' not in typed
     assert '"native_api": self._native_api' in engine, "legacy v1 bridge must remain during migration"
 
