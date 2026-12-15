@@ -2522,8 +2522,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         style = str(self.get_setting("message_bubble_style_v1", "classic") or "classic")
         self._bubble_style = style if style in ("classic", "soft", "round") else "classic"
         for direction in ("in", "out"):
+            setting_key = (
+                "message_bubble_in_opacity_v1" if direction == "in"
+                else "message_bubble_out_opacity_v1"
+            )
             try:
-                opacity = int(self.get_setting("message_bubble_%s_opacity_v1" % direction, 100))
+                opacity = int(self.get_setting(setting_key, 100))
             except Exception:
                 opacity = 100
             opacity = max(20, min(100, opacity))
@@ -2615,7 +2619,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._bubble_hooks.append(callback)
                 installed += 1
             self._bubble_hook_status = installed == 1
-            self.log("MessageDrawable drawCached hook %s (matching overloads=%d)." % (
+            self.log("MessageDrawable.drawCached hook %s (matching overloads=%d)." % (
                 "installed" if self._bubble_hook_status else "unavailable", installed
             ))
             return self._bubble_hook_status
@@ -2645,7 +2649,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         current = int(getattr(self, attr))
         next_value = values[(values.index(current) + 1) % len(values)] if current in values else 90
         setattr(self, attr, next_value)
-        self.set_setting("message_bubble_%s_opacity_v1" % direction, next_value)
+        setting_key = (
+            "message_bubble_in_opacity_v1" if direction == "in"
+            else "message_bubble_out_opacity_v1"
+        )
+        self.set_setting(setting_key, next_value)
         label = "входящих" if direction == "in" else "исходящих"
         self.log("Message bubble %s opacity changed: %d%%" % (direction, next_value))
         self._show_bubble_setting_toast("Прозрачность %s: %d%%" % (label, next_value))
