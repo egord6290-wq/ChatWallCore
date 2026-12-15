@@ -106,6 +106,15 @@ def main() -> None:
     assert pump.index("monitor.run()") < pump.index("nativeUpdateVideoSourceIfChanged")
     assert "state.frameSequence.incrementAndGet()" in pump and "captureLoopCacheIfNeeded(state)" in pump
 
+    callback_path = graphics.split("public synchronized void scheduleVideoFrame", 1)[1].split(
+        "public synchronized boolean startVideoFramePump", 1)[0]
+    assert "state.frameSequence.incrementAndGet()" in callback_path and "captureLoopCacheIfNeeded(state)" in callback_path, (
+        "a callback-driven first conversion must also seed the cache")
+    manual_path = graphics.split("public synchronized Future<Boolean> updateVideoSource", 1)[1].split(
+        "// Engine-internal access only;", 1)[0]
+    assert "state.frameSequence.incrementAndGet()" in manual_path and "captureLoopCacheIfNeeded(state)" in manual_path, (
+        "a manually sampled first conversion must also seed the cache")
+
     require(video, "LOOP_MONITOR_INTERVAL_NS", "LOOP_POSITION_WRAP_TOLERANCE_MS",
         "playbackDurationMs", "lastPlaybackPositionMs", "checkForLoopBoundary",
         "notifyVideoLoopBoundary", "resetVideoLoopCache", "getCurrentPosition",

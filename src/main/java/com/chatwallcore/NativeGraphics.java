@@ -1194,7 +1194,11 @@ public final class NativeGraphics {
                     if (updateStatus <= 0) return Boolean.FALSE;
                     state.frameUpdates.incrementAndGet();
                     if (updateStatus == 2) state.frameConversions.incrementAndGet();
-                    state.recordFrameTimestamp();
+                    boolean newFrame = state.recordFrameTimestamp();
+                    if (updateStatus == 2 && newFrame) {
+                        state.frameSequence.incrementAndGet();
+                        captureLoopCacheIfNeeded(state);
+                    }
                     return Boolean.TRUE;
                 }
             });
@@ -1249,6 +1253,10 @@ public final class NativeGraphics {
                         boolean converted = updateStatus == 2;
                         if (converted) state.frameConversions.incrementAndGet();
                         boolean newFrame = state.recordFrameTimestamp();
+                        if (converted && newFrame) {
+                            state.frameSequence.incrementAndGet();
+                            captureLoopCacheIfNeeded(state);
+                        }
                         // Conversion updates the ordinary RGBA texture only. The
                         // Consumer is notified on the main looper to submit its full
                         // scene, preserving all other compositor layers and effects.

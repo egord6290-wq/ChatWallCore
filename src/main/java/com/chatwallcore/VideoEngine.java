@@ -369,26 +369,45 @@ public final class VideoEngine {
 
     /** Samples MediaPlayer position and reports only a real end-to-start wrap. */
     private void checkForLoopBoundary() {
-        long boundarySource = 0L;
+        final Object currentPlayer;
+        final long currentSource;
+        final long currentGeneration;
+        final long pollTimeNs;
+        final int durationMs;
         synchronized (this) {
             if (player == null || !active || !rendering || sourceId == 0L || playbackDurationMs <= 0) return;
             long now = System.nanoTime();
             if (lastLoopPollNanos != 0L && now - lastLoopPollNanos < LOOP_MONITOR_INTERVAL_NS) return;
-            lastLoopPollNanos = now;
-            int position;
-            try {
-                position = ((Number)invoke(player,"getCurrentPosition",new Class<?>[0],new Object[0])).intValue();
-            } catch (Throwable unavailable) { return; }
+            pollTimeNs = now;
+            lastLoopPollNanos = pollTimeNs;
+            currentPlayer = player;
+            currentSource = sourceId;
+            currentGeneration = generation;
+            durationMs = playbackDurationMs;
+        }
+
+        final int position;
+        try {
+            position = ((Number)invoke(currentPlayer,"getCurrentPosition",new Class<?>[0],new Object[0])).intValue();
+        } catch (Throwable unavailable) {
+            return;
+        }
+
+        boolean boundary = false;
+        synchronized (this) {
+            if (player != currentPlayer || generation != currentGeneration || sourceId != currentSource
+                    || !active || !rendering || lastLoopPollNanos != pollTimeNs) return;
             int previous = lastPlaybackPositionMs;
             int tolerance = Math.min(LOOP_POSITION_WRAP_TOLERANCE_MS,
-                    Math.max(40, playbackDurationMs / 10));
-            if (previous >= playbackDurationMs - tolerance && position <= tolerance && position < previous) {
-                boundarySource = sourceId;
+                    Math.max(40, durationMs / 10));
+            if (previous >= durationMs - tolerance && position <= tolerance && position < previous) {
+                boundary = true;
             }
             lastPlaybackPositionMs = position;
         }
-        if (boundarySource != 0L && renderer != null) renderer.notifyVideoLoopBoundary(boundarySource);
+        if (boundary && renderer != null) renderer.notifyVideoLoopBoundary(currentSource);
     }
+
     public synchronized void pause(){
         active=false;
         lastPlaybackPositionMs=-1; lastLoopPollNanos=0L;
