@@ -46,7 +46,7 @@ jobs:
       - name: Upload DEX artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChatWallCore-dex-0.30.12-mediacodec-visual-soak-build1
+          name: ChatWallCore-dex-0.30.13-video-loop-first-frame-bridge-build1
           path: build/dex/classes.dex
           if-no-files-found: error
           retention-days: 30
