@@ -125,7 +125,12 @@ def main() -> None:
     assert "checkForLoopBoundary()" in loop_start and "renderer.startVideoFramePump" in loop_start
     loop_check = video.split("private void checkForLoopBoundary()", 1)[1].split(
         "public synchronized void pause()", 1)[0]
-    assert "previous >= playbackDurationMs - tolerance" in loop_check and "position <= tolerance" in loop_check
+    assert "previous >= durationMs - tolerance" in loop_check and "position <= tolerance" in loop_check
+    first_lock = loop_check.index("synchronized (this)")
+    position_query = loop_check.index("invoke(currentPlayer")
+    second_lock = loop_check.index("synchronized (this)", first_lock + 1)
+    assert first_lock < position_query < second_lock, (
+        "MediaPlayer position reflection must happen outside the VideoEngine monitor")
     pause_block = video.split("public synchronized void pause()", 1)[1].split(
         "public synchronized boolean resume()", 1)[0]
     assert "lastPlaybackPositionMs=-1" in pause_block
