@@ -8,9 +8,9 @@ The Consumer does not replace the drawable, draw message contents, or create a s
 
 ## Settings
 
-- Shape preset: `classic`, `soft`, or `round`, selected through a standard Telegram single-choice dialog.
+- Shape preset: `classic`, `soft`, or `round`, selected through Telegram's native list dialog, with the active preset marked.
 - Incoming bubble opacity: independently configurable from 20% to 100% using Telegram's `SeekBarView` with eight visible divisions.
-- Outgoing bubble opacity: independently configurable from 20% to 100% using the same stepped control.
+- Outgoing bubble opacity: independently configurable from 20% to 100% using the same stepped control. The confirmation button is wired through Android's View listener after Telegram creates it, avoiding the host's incompatible custom button-listener overload.
 
 Settings are stored under versioned Consumer keys:
 - `message_bubble_style_v1`
@@ -34,6 +34,11 @@ Settings are stored under versioned Consumer keys:
 - Real-device validation is still required for grouped messages, media bubbles, selection, pinned transitions, theme changes, and rapid chat switching.
 - If the expected host method or fields change in a future ExteraGram build, the hook must fail closed and report unavailable rather than replacing native rendering.
 
+
+## Dialog compatibility follow-up
+
+- ExteraGram's `AlertDialog.Builder` does not expose `setSingleChoiceItems`; the preset selector uses its supported `setItems` method and marks the active choice.
+- The positive-button overload expects Telegram's custom `OnButtonClickListener`, which is not interchangeable with `DialogInterface.OnClickListener`. The opacity dialog creates the button with no callback, then attaches an Android `View.OnClickListener` after `show()`.
 
 ## Settings-page diagnostics
 
