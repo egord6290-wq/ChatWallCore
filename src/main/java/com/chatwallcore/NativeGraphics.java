@@ -1270,6 +1270,12 @@ public final class NativeGraphics {
          * useful low-latency hints, but playback no longer depends on their delivery.
          * All updateTexImage/GLES work stays serialized on this renderer executor.
          */
+        /** Backward-compatible pump entry point for diagnostics that do not monitor MediaPlayer loops. */
+        public synchronized boolean startVideoFramePump(final long sourceId,
+                final Runnable frameListener, final Object frameHandler) {
+            return startVideoFramePump(sourceId, frameListener, frameHandler, null);
+        }
+
         public synchronized boolean startVideoFramePump(final long sourceId,
                 final Runnable frameListener, final Object frameHandler,
                 final Runnable loopBoundaryMonitor) {

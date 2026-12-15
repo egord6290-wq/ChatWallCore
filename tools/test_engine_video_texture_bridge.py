@@ -81,6 +81,9 @@ def main() -> None:
         "frameSequence", "framePumpGeneration", "captureLoopCacheIfNeeded",
         "notifyVideoLoopBoundary", "copyVideoTextureToRenderTarget", "resetVideoLoopCache",
         "nativeExecuteEffects")
+    assert "startVideoFramePump(final long sourceId,\n                final Runnable frameListener, final Object frameHandler) {" in graphics
+    assert "return startVideoFramePump(sourceId, frameListener, frameHandler, null);" in graphics, (
+        "the three-argument diagnostic pump API must remain source-compatible")
     source_create = graphics.split("public synchronized Future<long[]> createVideoSource", 1)[1].split(
         "public synchronized Future<Boolean> updateVideoSource", 1)[0]
     assert "renderTargetCreate(sessionId, width, height)" in source_create
