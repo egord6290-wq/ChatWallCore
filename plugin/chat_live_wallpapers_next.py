@@ -1490,6 +1490,8 @@ class ChatWallpaperSurfaceHost(object):
         self.video_asset_id = None
         self.video_token = None
         self._video_frame_pending = False
+        self._video_codec_prepared_pending = None
+        self._video_codec_error_pending = None
         self._video_present_count = 0
         self._video_diag = _new_video_diagnostic_state()
 
@@ -1783,6 +1785,8 @@ class ChatWallpaperSurfaceHost(object):
             self.video_asset_id = None
             self.video_token = None
             self._video_frame_pending = False
+            self._video_codec_prepared_pending = None
+            self._video_codec_error_pending = None
         if session is not None:
             session.close()
 
@@ -1846,6 +1850,14 @@ class ChatWallpaperSurfaceHost(object):
             self._video_diag = _new_video_diagnostic_state()
             self._video_diag["catalog_duration_ms"] = int(source.get("duration_ms", -1))
             visible = self._visible
+            prepared_pending = self._video_codec_prepared_pending == token
+            error_pending = self._video_codec_error_pending == token
+            self._video_codec_prepared_pending = None
+            self._video_codec_error_pending = None
+        if prepared_pending:
+            self._on_video_codec_prepared(token)
+        if error_pending:
+            self._on_video_codec_error(token)
         if not visible:
             session.pause()
         self.plugin.log("MP4 wallpaper preparation submitted: backend=%s dialog=%d source=%s duration_ms=%d output=%dx%d generation=%d" % (
@@ -1879,7 +1891,10 @@ class ChatWallpaperSurfaceHost(object):
             return
         with self._lock:
             session = self.video_session
-        if session is None or session.backend != "mediacodec":
+            if session is None:
+                self._video_codec_prepared_pending = token
+                return
+        if session.backend != "mediacodec":
             return
         try:
             info = session.video_info()
@@ -1896,7 +1911,10 @@ class ChatWallpaperSurfaceHost(object):
             return
         with self._lock:
             session = self.video_session
-        detail = session.video_error() if session is not None else "session unavailable"
+            if session is None:
+                self._video_codec_error_pending = token
+                return
+        detail = session.video_error()
         self.plugin.log("MP4 MediaCodec wallpaper playback error: dialog=%d error=%s" % (
             self.dialog_id, detail
         ))
