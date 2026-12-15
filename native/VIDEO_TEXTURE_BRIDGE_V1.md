@@ -167,3 +167,16 @@ No additional manual update is issued during the observation window. The probe r
 ## Compact Engine diagnostic log export
 
 The Engine settings expose a separate **Скопировать краткие диагностические логи** action. It copies a bounded text summary (maximum 9,000 characters) from the Engine diagnostic log buffer to the Android clipboard. The summary keeps build identity, diagnostic stages, PASS/FAIL and exception information, key video playback/resume/poll results, and EGL cleanup status. Repetitive per-second samples, frame counters, large decoder bundles, listener snapshots, and verbose sample arrays are omitted or collapsed. The existing full-log viewer and full-log copy action remain unchanged; use them when a deeper trace is required.
+
+
+## Persistent MediaCodec loop backend
+
+The optional revision-4 capability video.mediacodec_loop_backend adds a separate Engine-owned MediaCodecVideoEngine for video-only, muted chat wallpapers. It does not replace the existing MediaPlayer VideoEngine, its compatibility methods, or the MediaPlayer diagnostic suite.
+
+The production backend owns one persistent MediaExtractor and one MediaCodec for the entire session. At end-of-track it seeks the same extractor to the previous sync sample, offsets the next pass onto a monotonically increasing presentation timeline, and continues the same decoder. It sends no EOS and performs no MediaCodec.flush() at the loop boundary. Audio tracks are intentionally not decoded.
+
+The decoder worker queues input and schedules output against a monotonic clock. It does not perform SurfaceTexture or GLES work. The existing Engine frame pump continues to sample SurfaceTexture and convert OES to the ordinary RGBA output texture on the serialized renderer executor. Consumer callbacks remain notifications, and complete scene composition remains Consumer-owned through the typed Runtime API.
+
+Pause stops the frame pump and stops queuing new samples while pending decoder output is drained without rendering. Resume continues the same extractor and decoder and shifts the presentation clock by the paused duration. Destroy cancels and joins the decoder worker before releasing codec, extractor and Surface resources. Renderer teardown releases all renderer-bound MediaCodecVideoEngine instances before closing the renderer.
+
+This backend is opt-in. MediaPlayer remains the compatibility fallback when the capability is absent or MediaCodec setup fails. The new path must pass real-device loop-boundary, pause/resume, chat-switch, Surface-loss and unload validation before becoming the Consumer default. CI and host/static tests cannot prove device decoder continuity or visual quality.
