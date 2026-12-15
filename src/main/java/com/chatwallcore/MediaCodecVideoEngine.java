@@ -59,10 +59,22 @@ public final class MediaCodecVideoEngine {
             Runnable onPrepared, Runnable onError, Runnable onFrame) {
         synchronized (lock) {
             if (path == null || path.length() == 0 || videoSourceId == 0L
-                    || onPrepared == null || onError == null || onFrame == null) return false;
-            releaseLocked();
+                    || onPrepared == null || onError == null || onFrame == null) {
+                lastError = "Invalid MediaCodec session arguments";
+                state = ERROR;
+                return false;
+            }
+            if (decoderThread != null || extractor != null || codec != null || surface != null) {
+                lastError = "Existing MediaCodec session must be destroyed before rebinding";
+                state = ERROR;
+                return false;
+            }
             Object texture = renderer.getVideoSourceSurfaceTexture(videoSourceId);
-            if (texture == null) return false;
+            if (texture == null) {
+                lastError = "Engine video source SurfaceTexture is unavailable";
+                state = ERROR;
+                return false;
+            }
             sourceId = videoSourceId;
             preparedListener = onPrepared;
             errorListener = onError;
@@ -396,12 +408,6 @@ public final class MediaCodecVideoEngine {
         }
     }
 
-    private void releaseLocked() {
-        if (decoderThread != null || extractor != null || codec != null || surface != null) {
-            // The public release path performs the join outside the session monitor.
-            throw new IllegalStateException("Previous MediaCodec session must be released before rebinding");
-        }
-    }
 
     private void cleanupResources() {
         Object oldCodec, oldExtractor, oldSurface;
