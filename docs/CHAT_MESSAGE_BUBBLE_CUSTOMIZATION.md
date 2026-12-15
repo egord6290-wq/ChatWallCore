@@ -27,7 +27,7 @@ The settings screen cycles values on tap. A settings page refresh (reopen) displ
 - Shape is adjusted through the existing `setRoundingRadius(float)` API. The native path generation, grouping, tails, media geometry, and message content remain owned by ExteraGram.
 - Opacity multiplies the alpha already assigned by the host, preserving selection and transition alpha.
 - Original radius overrides and paint alpha are restored after each draw. No drawable state is intended to persist between render calls.
-- Reflection is limited to reading the private direction/type and previous radius fields needed to filter and restore the host drawable. No host fields are retained or mutated persistently.
+- Reflection is limited to reading the private direction/type and previous radius values needed to filter and restore the host drawable. Only class-level reflection metadata is cached; per-draw values are restored immediately.
 
 ## Boundaries and limitations
 
