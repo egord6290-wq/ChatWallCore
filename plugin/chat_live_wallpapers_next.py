@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.7-mediacodec-production-loop-build1"
-__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"
+__version__ = "0.7.8-chat-bubble-presets-build1"
+__build_marker__ = "20261216-consumer-chat-bubble-presets-021"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -729,6 +729,32 @@ class _ChatLifecycleHook(MethodHook):
             self.plugin._on_chat_lifecycle(self.event, param)
         except Exception as error:
             self.plugin.log_exception("chat lifecycle " + self.event, error)
+
+
+class _MessageDrawableBubbleHook(MethodHook):
+    """Temporarily applies Consumer bubble preferences around native drawable rendering."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+        self._states = {}
+
+    def before_hooked_method(self, param):
+        try:
+            state = self.plugin._begin_message_bubble_draw(param.thisObject)
+            if state is not None:
+                self._states[id(param)] = state
+        except Exception as error:
+            self.plugin.log_exception("message bubble pre-draw hook", error)
+
+    def after_hooked_method(self, param):
+        state = self._states.pop(id(param), None)
+        if state is None:
+            return
+        try:
+            self.plugin._end_message_bubble_draw(param.thisObject, state)
+        except Exception as error:
+            self.plugin.log_exception("message bubble post-draw restore", error)
 
 
 class _PhotoViewerFullscreenHook(MethodHook):
@@ -2351,6 +2377,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._import_lock = threading.RLock()
         self._hooks = []
         self._hook_status = {}
+        self._bubble_hooks = []
+        self._bubble_hook_status = False
+        self._bubble_reflection_fields = {}
+        self._bubble_style = "classic"
+        self._bubble_in_opacity = 100
+        self._bubble_out_opacity = 100
         self._unloading = False
 
     def log(self, message):
@@ -2473,12 +2505,146 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             )
         )
         self.refresh_engine_runtime()
+        self._load_bubble_preferences()
         self._install_chat_hooks()
+        self._install_message_drawable_hooks()
         self._install_photo_viewer_hooks()
         self._register_chat_menu_item()
         self._seed_current_chat()
         self._start_round_video_diagnostics()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
+
+    def _load_bubble_preferences(self):
+        style = str(self.get_setting("message_bubble_style_v1", "classic") or "classic")
+        self._bubble_style = style if style in ("classic", "soft", "round") else "classic"
+        for direction in ("in", "out"):
+            try:
+                opacity = int(self.get_setting("message_bubble_%s_opacity_v1" % direction, 100))
+            except Exception:
+                opacity = 100
+            opacity = max(20, min(100, opacity))
+            if direction == "in":
+                self._bubble_in_opacity = opacity
+            else:
+                self._bubble_out_opacity = opacity
+
+    def _bubble_reflection_fields_for(self, drawable):
+        class_name = str(drawable.getClass().getName())
+        cached = self._bubble_reflection_fields.get(class_name)
+        if cached is not None:
+            return cached
+        cls = drawable.getClass()
+        fields = {}
+        for name in ("currentType", "isOut", "overrideRoundRadius", "overrideRounding"):
+            field = cls.getDeclaredField(name)
+            field.setAccessible(True)
+            fields[name] = field
+        self._bubble_reflection_fields[class_name] = fields
+        return fields
+
+    def _begin_message_bubble_draw(self, drawable):
+        if self._unloading or drawable is None:
+            return None
+        style = self._bubble_style
+        if style not in ("classic", "soft", "round"):
+            style = "classic"
+        fields = self._bubble_reflection_fields_for(drawable)
+        if int(fields["currentType"].getInt(drawable)) not in (0, 1):
+            return None
+        is_out = bool(fields["isOut"].getBoolean(drawable))
+        opacity = self._bubble_out_opacity if is_out else self._bubble_in_opacity
+        if style == "classic" and opacity >= 100:
+            return None
+
+        old_radius = int(fields["overrideRoundRadius"].getInt(drawable))
+        old_rounding = float(fields["overrideRounding"].getFloat(drawable))
+        old_alpha = int(drawable.paint.getAlpha())
+        state = {
+            "fields": fields,
+            "radius": old_radius,
+            "rounding": old_rounding,
+            "alpha": old_alpha,
+        }
+        try:
+            if style != "classic":
+                drawable.setRoundRadius(0)
+                drawable.setRoundingRadius(0.35 if style == "soft" else 1.0)
+            if opacity < 100:
+                drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
+            return state
+        except Exception:
+            try:
+                drawable.setRoundRadius(old_radius)
+                drawable.setRoundingRadius(old_rounding)
+                drawable.setAlpha(old_alpha)
+            except Exception:
+                pass
+            raise
+
+    @staticmethod
+    def _end_message_bubble_draw(drawable, state):
+        try:
+            drawable.setRoundRadius(state["radius"])
+            drawable.setRoundingRadius(state["rounding"])
+        finally:
+            drawable.setAlpha(state["alpha"])
+
+    def _install_message_drawable_hooks(self):
+        try:
+            loader = self.ctx.getClassLoader()
+            drawable_class = loader.loadClass("org.telegram.ui.ActionBar.MessageDrawable")
+            canvas_name = "android.graphics.Canvas"
+            params_name = "org.telegram.ui.ActionBar.MessageDrawable$PathDrawParams"
+            paint_name = "android.graphics.Paint"
+            installed = 0
+            for method in drawable_class.getDeclaredMethods():
+                if str(method.getName()) != "drawCached":
+                    continue
+                parameters = method.getParameterTypes()
+                if len(parameters) != 3:
+                    continue
+                names = tuple(str(parameters[index].getName()) for index in range(3))
+                if names != (canvas_name, params_name, paint_name):
+                    continue
+                callback = _MessageDrawableBubbleHook(self)
+                self.hook_method(method, callback)
+                self._bubble_hooks.append(callback)
+                installed += 1
+            self._bubble_hook_status = installed == 1
+            self.log("MessageDrawable drawCached hook %s (matching overloads=%d)." % (
+                "installed" if self._bubble_hook_status else "unavailable", installed
+            ))
+            return self._bubble_hook_status
+        except Exception as error:
+            self._bubble_hook_status = False
+            self.log_exception("message bubble hook installation failed", error)
+            return False
+
+    def _show_bubble_setting_toast(self, message):
+        try:
+            jclass("android.widget.Toast").makeText(self.ctx, message, 0).show()
+        except Exception as error:
+            self.log_exception("message bubble setting toast", error)
+
+    def _cycle_bubble_style(self):
+        styles = ("classic", "soft", "round")
+        labels = {"classic": "Классика", "soft": "Мягкие", "round": "Круглые"}
+        current = self._bubble_style if self._bubble_style in styles else "classic"
+        self._bubble_style = styles[(styles.index(current) + 1) % len(styles)]
+        self.set_setting("message_bubble_style_v1", self._bubble_style)
+        self.log("Message bubble style changed: " + self._bubble_style)
+        self._show_bubble_setting_toast("Форма пузырей: " + labels[self._bubble_style])
+
+    def _cycle_bubble_opacity(self, direction):
+        values = (100, 90, 80, 70, 60, 50, 40, 30, 20)
+        attr = "_bubble_in_opacity" if direction == "in" else "_bubble_out_opacity"
+        current = int(getattr(self, attr))
+        next_value = values[(values.index(current) + 1) % len(values)] if current in values else 90
+        setattr(self, attr, next_value)
+        self.set_setting("message_bubble_%s_opacity_v1" % direction, next_value)
+        label = "входящих" if direction == "in" else "исходящих"
+        self.log("Message bubble %s opacity changed: %d%%" % (direction, next_value))
+        self._show_bubble_setting_toast("Прозрачность %s: %d%%" % (label, next_value))
 
     def refresh_engine_runtime(self):
         try:
@@ -4067,9 +4233,31 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return True
 
     def create_settings(self):
+        style_labels = {"classic": "Классика", "soft": "Мягкие", "round": "Круглые"}
         return [
             Header(text="Chat Live Wallpapers"),
         ] + self._media_settings_rows() + [
+            Divider(),
+            Header(text="Панели сообщений"),
+            Text(
+                text="Форма: " + style_labels.get(self._bubble_style, "Классика"),
+                subtext="Нажми, чтобы переключить: классика → мягкие → круглые.",
+                on_click=lambda *args: self._cycle_bubble_style(),
+            ),
+            Text(
+                text="Прозрачность входящих: %d%%" % self._bubble_in_opacity,
+                subtext="Нажми, чтобы уменьшить на 10%%; после 20%% вернётся 100%%.",
+                on_click=lambda *args: self._cycle_bubble_opacity("in"),
+            ),
+            Text(
+                text="Прозрачность исходящих: %d%%" % self._bubble_out_opacity,
+                subtext="Нажми, чтобы уменьшить на 10%%; после 20%% вернётся 100%%.",
+                on_click=lambda *args: self._cycle_bubble_opacity("out"),
+            ),
+            Text(
+                text="Состояние перехвата: " + ("активен" if self._bubble_hook_status else "недоступен"),
+                subtext="Меняются только штатные MessageDrawable; геометрия группировки сохраняется.",
+            ),
             Divider(),
             Header(text="Отладка и логи"),
             Text(
@@ -4122,6 +4310,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._chat_menu_registered = False
         self._picker_hooked_classes.clear()
         self._picker_hooks[:] = []
+        self._bubble_hooks[:] = []
+        self._bubble_reflection_fields.clear()
+        self._bubble_hook_status = False
         self.ctx = None
         self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 
