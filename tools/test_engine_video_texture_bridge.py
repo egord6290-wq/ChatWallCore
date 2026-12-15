@@ -78,12 +78,17 @@ def main() -> None:
     require(graphics,
         "loopCacheTextureId", "loopCacheReady", "loopCacheCaptures", "loopCacheRestores",
         "loopCacheFailures", "mediaPlayerLoopBoundaries", "timestampLoopBoundaries",
+        
         "frameSequence", "framePumpGeneration", "captureLoopCacheIfNeeded",
         "notifyVideoLoopBoundary", "copyVideoTextureToRenderTarget", "resetVideoLoopCache",
         "nativeExecuteEffects")
     assert "startVideoFramePump(final long sourceId,\n                final Runnable frameListener, final Object frameHandler) {" in graphics
     assert "return startVideoFramePump(sourceId, frameListener, frameHandler, null);" in graphics, (
         "the three-argument diagnostic pump API must remain source-compatible")
+    timestamp_method = graphics.split("boolean recordFrameTimestamp()", 1)[1].split(
+        "public static final class Renderer", 1)[0]
+    assert "timestampLoopBoundaries.incrementAndGet()" in timestamp_method, (
+        "timestamp regressions must remain separately observable as loop-boundary evidence")
     source_create = graphics.split("public synchronized Future<long[]> createVideoSource", 1)[1].split(
         "public synchronized Future<Boolean> updateVideoSource", 1)[0]
     assert "renderTargetCreate(sessionId, width, height)" in source_create

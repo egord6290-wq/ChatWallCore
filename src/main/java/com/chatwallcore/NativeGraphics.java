@@ -549,6 +549,7 @@ public final class NativeGraphics {
                     lastTimestampAfterRegressionNs.set(timestamp);
                     lastFrameArrivalRealtimeNs.set(nowRealtimeNs);
                     nonMonotonicFrameTimestamps.incrementAndGet();
+                    timestampLoopBoundaries.incrementAndGet();
                     return true;
                 }
             } catch (Throwable ignored) {}
