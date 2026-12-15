@@ -387,7 +387,6 @@ public final class MediaCodecVideoEngine {
             if (interrupted) Thread.currentThread().interrupt();
         } else if (!threadStarted) {
             cleanupResources();
-            finished.countDown();
         }
         synchronized (lock) {
             prepared = false;
