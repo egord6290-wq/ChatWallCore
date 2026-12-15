@@ -7,11 +7,15 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.9-chat-bubble-presets-build2"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-presets-022"',
+    '__version__ = "0.7.10-chat-bubble-settings-diagnostics-build1"',
+    '__build_marker__ = "20261216-consumer-chat-bubble-settings-diagnostics-023"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
+    "Settings: calls=%d rows=%d bubble_rows=%d",
+    "self._settings_build_calls += 1",
+    "create_settings returned:",
+    "create_settings entered",
     "class ChatAssignmentStore(object):",
     "class EngineAssetCacheClient(object):",
     "class EngineNativeRendererClient(object):",
