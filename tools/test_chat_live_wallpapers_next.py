@@ -1398,6 +1398,7 @@ def test_bubble_drawable_factory_contract(source):
     methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
     install = ast.get_source_segment(source, methods.get("_install_message_bubble_factory_hook")) or ""
     factory = ast.get_source_segment(source, methods.get("_factory_message_bubble_drawable")) or ""
+    init = ast.get_source_segment(source, methods.get("__init__")) or ""
     load = ast.get_source_segment(source, methods.get("on_plugin_load")) or ""
     unload = ast.get_source_segment(source, methods.get("on_plugin_unload")) or ""
     if ("org.telegram.ui.Cells.ChatMessageCell" not in install
@@ -1406,9 +1407,11 @@ def test_bubble_drawable_factory_contract(source):
             or "android.graphics.drawable.Drawable" not in install):
         raise AssertionError("Factory hook must target ChatMessageCell.getThemedDrawable(String):Drawable")
     for token in ("Theme.getThemeDrawable(key)", "identityHashCode(original)",
-                  "WeakHashMap", "java.util.HashMap", "MessageDrawable"):
+                  "java.util.HashMap", "MessageDrawable"):
         if token not in factory:
             raise AssertionError("Factory isolation/cache contract is missing: " + token)
+    if "WeakHashMap" not in init:
+        raise AssertionError("Per-cell drawable cache must use weak ChatMessageCell keys")
     if "ResourcesProvider supplied this drawable" not in factory:
         raise AssertionError("Custom ResourcesProvider drawables must remain untouched")
     if ("_install_message_bubble_factory_hook()" not in load
