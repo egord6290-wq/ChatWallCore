@@ -2689,8 +2689,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self._bubble_factory_skipped += 1
             return None
 
-        system_class = jclass("java.lang.System")
-        if int(system_class.identityHashCode(original)) != int(system_class.identityHashCode(default_drawable)):
+        if not bool(original.equals(default_drawable)):
             # A ResourcesProvider supplied this drawable. Preserve its custom implementation.
             self._bubble_factory_skipped += 1
             return None
@@ -2703,10 +2702,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             cell_cache = jclass("java.util.HashMap")()
             self._bubble_drawable_cache.put(cell, cell_cache)
 
-        # Theme may replace its shared drawable objects on theme reload. Include source identity
-        # so a cell naturally receives a fresh instance after such a replacement.
-        cache_key = key + ":" + str(system_class.identityHashCode(default_drawable))
-        cached = cell_cache.get(cache_key)
+        # Keep source instances as IdentityHashMap keys: identity hashes can collide, while
+        # theme reloads naturally produce a distinct source drawable object.
+        source_cache = cell_cache.get(key)
+        if source_cache is None:
+            source_cache = jclass("java.util.IdentityHashMap")()
+            cell_cache.put(key, source_cache)
+        cached = source_cache.get(default_drawable)
         if cached is not None:
             self._bubble_factory_cache_hits += 1
             self._bubble_factory_replacements += 1
@@ -2714,7 +2716,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
         drawable_class = jclass("org.telegram.ui.ActionBar.MessageDrawable")
         drawable = drawable_class(int(spec[0]), bool(spec[1]), bool(spec[2]))
-        cell_cache.put(cache_key, drawable)
+        source_cache.put(default_drawable, drawable)
         self._bubble_factory_created += 1
         self._bubble_factory_replacements += 1
         return drawable
