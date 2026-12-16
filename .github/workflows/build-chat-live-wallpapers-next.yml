@@ -1,16 +1,16 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261215-consumer-mediacodec-production-loop-020
+# Artifact source marker: 20261216-consumer-native-bubble-geometry-029
 
 on:
   push:
-    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1 ]
+    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1, plugin/bubble-path-geometry-probe-v1 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'
       - 'tools/package_chat_live_wallpapers_next.py'
       - '.github/workflows/build-chat-live-wallpapers-next.yml'
   pull_request:
-    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1 ]
+    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'
@@ -34,21 +34,39 @@ jobs:
         run: |
           set -euo pipefail
           python3 tools/test_chat_live_wallpapers_next.py --source plugin/chat_live_wallpapers_next.py
+      - name: Read Consumer identity
+        id: identity
+        run: |
+          set -euo pipefail
+          CONSUMER_VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' plugin/chat_live_wallpapers_next.py | head -n1)"
+          CONSUMER_BUILD_MARKER="$(sed -n 's/^__build_marker__ = "\(.*\)"/\1/p' plugin/chat_live_wallpapers_next.py | head -n1)"
+          if [ -z "$CONSUMER_VERSION" ] || [ -z "$CONSUMER_BUILD_MARKER" ]; then
+            echo "Consumer version/build marker missing" >&2
+            exit 1
+          fi
+          case "$CONSUMER_VERSION$CONSUMER_BUILD_MARKER" in
+            *[!A-Za-z0-9._-]*)
+              echo "Consumer identity contains unsafe filename characters" >&2
+              exit 1
+              ;;
+          esac
+          echo "version=$CONSUMER_VERSION" >> "$GITHUB_OUTPUT"
+          echo "marker=$CONSUMER_BUILD_MARKER" >> "$GITHUB_OUTPUT"
       - name: Package standalone Consumer
         run: |
           set -euo pipefail
           mkdir -p build/plugin
+          OUTPUT="build/plugin/ChatLiveWallpapersNext-${{ steps.identity.outputs.version }}-${{ steps.identity.outputs.marker }}.plugin"
           python3 tools/package_chat_live_wallpapers_next.py \
             --source plugin/chat_live_wallpapers_next.py \
-            --output build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin
-          python3 -m py_compile build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin
-          sha256sum build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin \
-            > build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin.sha256
+            --output "$OUTPUT"
+          python3 -m py_compile "$OUTPUT"
+          sha256sum "$OUTPUT" > "$OUTPUT.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020
+          name: ChatLiveWallpapersNext-${{ steps.identity.outputs.version }}-${{ steps.identity.outputs.marker }}
           path: |
-            build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin
-            build/plugin/ChatLiveWallpapersNext-0.7.7-mediacodec-production-loop-build1-20261215-consumer-mediacodec-production-loop-020.plugin.sha256
+            build/plugin/*.plugin
+            build/plugin/*.plugin.sha256
           if-no-files-found: error
           retention-days: 30

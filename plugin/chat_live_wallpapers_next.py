@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.7-mediacodec-production-loop-build1"
-__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"
+__version__ = "0.7.16-native-bubble-geometry-build1"
+__build_marker__ = "20261216-consumer-native-bubble-geometry-031"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -729,6 +729,86 @@ class _ChatLifecycleHook(MethodHook):
             self.plugin._on_chat_lifecycle(self.event, param)
         except Exception as error:
             self.plugin.log_exception("chat lifecycle " + self.event, error)
+
+
+class _MessageDrawableBubbleHook(MethodHook):
+    """Applies bubble preferences around the exact drawCached overload called by ChatMessageCell."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+        self._states = {}
+
+    @staticmethod
+    def _param_key(param):
+        return int(jclass("java.lang.System").identityHashCode(param))
+
+    def before_hooked_method(self, param):
+        if not self.plugin._bubble_hook_status:
+            return
+        self.plugin._bubble_draw_calls += 1
+        try:
+            state = self.plugin._begin_message_bubble_draw(param.thisObject)
+            if state is not None:
+                self._states[self._param_key(param)] = state
+                self.plugin._bubble_applied += 1
+            else:
+                self.plugin._bubble_skipped += 1
+            self.plugin._log_bubble_hook_stats_if_needed()
+        except Exception as error:
+            self.plugin._bubble_errors += 1
+            self.plugin._bubble_hook_status = False
+            self.plugin.log_exception("message bubble hook disabled after pre-draw failure", error)
+
+    def after_hooked_method(self, param):
+        state = self._states.pop(self._param_key(param), None)
+        if state is None:
+            return
+        try:
+            self.plugin._end_message_bubble_draw(param.thisObject, state)
+        except Exception as error:
+            self.plugin._bubble_errors += 1
+            self.plugin._bubble_hook_status = False
+            self.plugin.log_exception("message bubble hook disabled after restore failure", error)
+
+
+class _BubbleOpacitySeekBarDelegate(dynamic_proxy(jclass("org.telegram.ui.Components.SeekBarView$SeekBarViewDelegate"))):
+    """Telegram-native stepped seek bar delegate for one bubble direction."""
+
+    def __init__(self, plugin, direction, value_view, initial_value):
+        super().__init__()
+        self.plugin = plugin
+        self.direction = direction
+        self.value_view = value_view
+        self.pending_value = int(initial_value)
+
+    def onSeekBarDrag(self, stop, progress):
+        value = max(20, min(100, 20 + int(round(float(progress) * 8.0)) * 10))
+        self.pending_value = value
+        self.value_view.setText("%d%%" % value)
+
+    def getStepsCount(self):
+        return 8
+
+    def needVisuallyDivideSteps(self):
+        return True
+
+
+class _BubbleOpacityDialogButtonClick(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
+    """Commits staged opacity through the Android View listener accepted by Telegram's dialog button."""
+
+    def __init__(self, plugin, delegate, dialog):
+        super().__init__()
+        self.plugin = plugin
+        self.delegate = delegate
+        self.dialog = dialog
+
+    def onClick(self, view):
+        try:
+            self.plugin._set_bubble_opacity(self.delegate.direction, self.delegate.pending_value)
+            self.dialog.dismiss()
+        except Exception as error:
+            self.plugin.log_exception("message bubble opacity dialog callback", error)
 
 
 class _PhotoViewerFullscreenHook(MethodHook):
@@ -2351,6 +2431,19 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._import_lock = threading.RLock()
         self._hooks = []
         self._hook_status = {}
+        self._bubble_hooks = []
+        self._bubble_hook_status = False
+        self._bubble_reflection_fields = {}
+        self._bubble_in_opacity = 100
+        self._bubble_out_opacity = 100
+        self._bubble_draw_calls = 0
+        self._bubble_applied = 0
+        self._bubble_skipped = 0
+        self._bubble_errors = 0
+        self._bubble_opacity_dialog_callback = None
+        self._settings_build_calls = 0
+        self._settings_last_row_count = 0
+        self._settings_last_bubble_row_count = 0
         self._unloading = False
 
     def log(self, message):
@@ -2398,7 +2491,14 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Active dialog: " + str(state["active_dialog"]) + "\n"
             "Generation: " + str(state["generation"]) + "\n"
             "Tracked fragments: " + str(state["known_fragments"]) + "\n"
-            "Hooks: " + hooks + "\n---- LOG ----\n"
+            "Hooks: " + hooks + "\n"
+            "Bubble hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
+            % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
+               self._bubble_skipped, self._bubble_errors)
+            + "Settings: calls=%d rows=%d bubble_rows=%d\n"
+            % (self._settings_build_calls, self._settings_last_row_count,
+               self._settings_last_bubble_row_count)
+            + "---- LOG ----\n"
         )
         self._clipboard_text(
             header + self.log_buffer.compact(12000),
@@ -2473,12 +2573,192 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             )
         )
         self.refresh_engine_runtime()
+        self._load_bubble_preferences()
         self._install_chat_hooks()
+        self._install_message_drawable_hooks()
         self._install_photo_viewer_hooks()
         self._register_chat_menu_item()
         self._seed_current_chat()
         self._start_round_video_diagnostics()
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
+
+    def _load_bubble_preferences(self):
+        for direction in ("in", "out"):
+            setting_key = (
+                "message_bubble_in_opacity_v1" if direction == "in"
+                else "message_bubble_out_opacity_v1"
+            )
+            try:
+                opacity = int(self.get_setting(setting_key, 100))
+            except Exception:
+                opacity = 100
+            opacity = max(20, min(100, opacity))
+            if direction == "in":
+                self._bubble_in_opacity = opacity
+            else:
+                self._bubble_out_opacity = opacity
+
+    def _bubble_reflection_fields_for(self, drawable):
+        class_name = str(drawable.getClass().getName())
+        cached = self._bubble_reflection_fields.get(class_name)
+        if cached is not None:
+            return cached
+        cls = drawable.getClass()
+        fields = {}
+        for name in ("currentType", "isOut"):
+            field = cls.getDeclaredField(name)
+            field.setAccessible(True)
+            fields[name] = field
+        self._bubble_reflection_fields[class_name] = fields
+        return fields
+
+    def _begin_message_bubble_draw(self, drawable):
+        if self._unloading or drawable is None:
+            return None
+        fields = self._bubble_reflection_fields_for(drawable)
+        if int(fields["currentType"].getInt(drawable)) not in (0, 1):
+            return None
+        is_out = bool(fields["isOut"].getBoolean(drawable))
+        opacity = self._bubble_out_opacity if is_out else self._bubble_in_opacity
+        if opacity >= 100:
+            return None
+
+        old_alpha = int(drawable.paint.getAlpha())
+        state = {"alpha": old_alpha}
+        try:
+            drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
+            return state
+        except Exception:
+            try:
+                drawable.setAlpha(old_alpha)
+            except Exception:
+                pass
+            raise
+
+    @staticmethod
+    def _end_message_bubble_draw(drawable, state):
+        drawable.setAlpha(state["alpha"])
+
+    def _install_message_drawable_hooks(self):
+        try:
+            loader = self.ctx.getClassLoader()
+            drawable_class = loader.loadClass("org.telegram.ui.ActionBar.MessageDrawable")
+            canvas_name = "android.graphics.Canvas"
+            params_name = "org.telegram.ui.ActionBar.MessageDrawable$PathDrawParams"
+            # Target signature: MessageDrawable.drawCached(Canvas, PathDrawParams, boolean).
+            boolean_name = "boolean"
+            installed = 0
+            for method in drawable_class.getDeclaredMethods():
+                if str(method.getName()) != "drawCached":
+                    continue
+                parameters = method.getParameterTypes()
+                if len(parameters) != 3:
+                    continue
+                names = tuple(str(parameters[index].getName()) for index in range(3))
+                # ChatMessageCell calls this overload directly; Paint overload is only an internal delegate.
+                if names != (canvas_name, params_name, boolean_name):
+                    continue
+                callback = _MessageDrawableBubbleHook(self)
+                self.hook_method(method, callback)
+                self._bubble_hooks.append(callback)
+                self._hooks.append(callback)
+                installed += 1
+            self._bubble_hook_status = installed == 1
+            self.log("MessageDrawable.drawCached hook target=(Canvas, PathDrawParams, boolean) %s (matching overloads=%d)." % (
+                "installed" if self._bubble_hook_status else "unavailable", installed
+            ))
+            return self._bubble_hook_status
+        except Exception as error:
+            self._bubble_hook_status = False
+            self.log_exception("message bubble hook installation failed", error)
+            return False
+
+    def _log_bubble_hook_stats_if_needed(self):
+        calls = self._bubble_draw_calls
+        if calls == 1 or calls % 100 == 0:
+            self.log(
+                "Message bubble draw hook stats: calls=%d applied=%d skipped=%d errors=%d incoming=%d%% outgoing=%d%%"
+                % (calls, self._bubble_applied, self._bubble_skipped, self._bubble_errors,
+                   self._bubble_in_opacity, self._bubble_out_opacity)
+            )
+
+    def _bubble_activity(self):
+        try:
+            fragment = get_last_fragment()
+            if fragment is not None:
+                activity = fragment.getParentActivity()
+                if activity is not None:
+                    return activity
+        except Exception:
+            pass
+        return self.ctx
+
+    def _show_bubble_opacity_dialog(self, direction):
+        if direction not in ("in", "out"):
+            raise ValueError("Unknown bubble direction: " + str(direction))
+
+        def show():
+            try:
+                activity = self._bubble_activity()
+                value = self._bubble_in_opacity if direction == "in" else self._bubble_out_opacity
+                LinearLayout = jclass("android.widget.LinearLayout")
+                TextView = jclass("android.widget.TextView")
+                SeekBarView = jclass("org.telegram.ui.Components.SeekBarView")
+                AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+
+                layout = LinearLayout(activity)
+                layout.setOrientation(LinearLayout.VERTICAL)
+                padding = AndroidUtilities.dp(20)
+                layout.setPadding(padding, padding, padding, AndroidUtilities.dp(8))
+
+                title = TextView(activity)
+                title.setText("Прозрачность входящих" if direction == "in" else "Прозрачность исходящих")
+                title.setTextSize(16)
+                layout.addView(title, LinearLayout.LayoutParams(-1, -2))
+
+                value_view = TextView(activity)
+                value_view.setText("%d%%" % value)
+                value_view.setTextSize(14)
+                layout.addView(value_view, LinearLayout.LayoutParams(-1, -2))
+
+                slider = SeekBarView(activity, False, None)
+                slider.setSeparatorsCount(8)
+                delegate = _BubbleOpacitySeekBarDelegate(self, direction, value_view, value)
+                slider.setDelegate(delegate)
+                slider.setProgress(float(value - 20) / 80.0)
+                layout.addView(slider, LinearLayout.LayoutParams(-1, AndroidUtilities.dp(48)))
+
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setTitle("Прозрачность пузырьков")
+                builder.setView(layout)
+                # Telegram's positive-button overload expects its own OnButtonClickListener,
+                # not DialogInterface.OnClickListener. Attach a normal Android View listener
+                # after the dialog creates its buttons to avoid the incompatible bridge.
+                builder.setPositiveButton("Готово", None)
+                builder.setNegativeButton("Отмена", None)
+                dialog = builder.show()
+                positive_button = dialog.getButton(-1)
+                if positive_button is None:
+                    raise RuntimeError("Telegram dialog did not create its positive button")
+                callback = _BubbleOpacityDialogButtonClick(self, delegate, dialog)
+                self._bubble_opacity_dialog_callback = callback
+                positive_button.setOnClickListener(callback)
+            except Exception as error:
+                self.log_exception("show bubble opacity dialog failed", error)
+        run_on_ui_thread(show)
+
+    def _set_bubble_opacity(self, direction, value):
+        value = max(20, min(100, int(value)))
+        if direction == "in":
+            self._bubble_in_opacity = value
+            setting_key = "message_bubble_in_opacity_v1"
+        elif direction == "out":
+            self._bubble_out_opacity = value
+            setting_key = "message_bubble_out_opacity_v1"
+        else:
+            raise ValueError("Unknown bubble direction: " + str(direction))
+        self.set_setting(setting_key, value)
+        self.log("Message bubble %s opacity changed: %d%%" % (direction, value))
 
     def refresh_engine_runtime(self):
         try:
@@ -4067,9 +4347,31 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         return True
 
     def create_settings(self):
-        return [
+        self._settings_build_calls += 1
+        self.log("create_settings entered: call=%d" % self._settings_build_calls)
+        bubble_stats = (
+            "вызовы %d · изменено %d · пропущено %d · ошибок %d"
+            % (self._bubble_draw_calls, self._bubble_applied, self._bubble_skipped, self._bubble_errors)
+        )
+        rows = [
             Header(text="Chat Live Wallpapers"),
         ] + self._media_settings_rows() + [
+            Divider(),
+            Header(text="Панели сообщений"),
+            Text(
+                text="Прозрачность входящих: %d%%" % self._bubble_in_opacity,
+                subtext="Ползунок с делениями от 20 до 100%.",
+                on_click=lambda *args: self._show_bubble_opacity_dialog("in"),
+            ),
+            Text(
+                text="Прозрачность исходящих: %d%%" % self._bubble_out_opacity,
+                subtext="Ползунок с делениями от 20 до 100%.",
+                on_click=lambda *args: self._show_bubble_opacity_dialog("out"),
+            ),
+            Text(
+                text="Состояние отрисовки: " + ("перехват установлен" if self._bubble_hook_status else "перехват недоступен"),
+                subtext=bubble_stats,
+            ),
             Divider(),
             Header(text="Отладка и логи"),
             Text(
@@ -4093,6 +4395,22 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 subtext="MP4 декодируется Engine Video Texture Bridge; размер выходной текстуры ограничен 2048 px.",
             ),
         ]
+        self._settings_last_row_count = len(rows)
+        bubble_labels = (
+            "Прозрачность входящих: ",
+            "Прозрачность исходящих: ",
+            "Состояние отрисовки: ",
+        )
+        self._settings_last_bubble_row_count = sum(
+            1 for row in rows
+            if any(str(getattr(row, "text", "")).startswith(label) for label in bubble_labels)
+        )
+        self.log(
+            "create_settings returned: rows=%d bubble_rows=%d expected_bubble_rows=3"
+            % (self._settings_last_row_count, self._settings_last_bubble_row_count)
+        )
+        return rows
+
 
     def on_plugin_unload(self):
         self._unloading = True
@@ -4122,6 +4440,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._chat_menu_registered = False
         self._picker_hooked_classes.clear()
         self._picker_hooks[:] = []
+        self._bubble_hooks[:] = []
+        self._bubble_reflection_fields.clear()
+        self._bubble_hook_status = False
         self.ctx = None
         self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 

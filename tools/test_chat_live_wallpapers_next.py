@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.7-mediacodec-production-loop-build1"',
-    '__build_marker__ = "20261215-consumer-mediacodec-production-loop-020"',
+    '__version__ = "0.7.16-native-bubble-geometry-build1"',
+    '__build_marker__ = "20261216-consumer-native-bubble-geometry-031"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -106,6 +106,27 @@ REQUIRED_SOURCE = (
     "def clear_logs",
     "Отладка и логи",
     "class _ChatLifecycleHook(MethodHook):",
+    "class _MessageDrawableBubbleHook(MethodHook):",
+    'identityHashCode(param)',
+    "def _load_bubble_preferences(self):",
+    "def _install_message_drawable_hooks(self):",
+    "boolean_name = \"boolean\"",
+    "MessageDrawable.drawCached(Canvas, PathDrawParams, boolean)",
+    "class _BubbleOpacitySeekBarDelegate",
+    "class _BubbleOpacityDialogButtonClick",
+    "android.view.View$OnClickListener",
+    "setSeparatorsCount(8)",
+    "needVisuallyDivideSteps",
+    "def _show_bubble_opacity_dialog(self, direction):",
+    'builder.setPositiveButton("Готово", None)',
+    "dialog.getButton(-1)",
+    "positive_button.setOnClickListener(callback)",
+    "def _log_bubble_hook_stats_if_needed(self):",
+    "def _begin_message_bubble_draw(self, drawable):",
+    "def _end_message_bubble_draw(drawable, state):",
+    'message_bubble_in_opacity_v1',
+    'message_bubble_out_opacity_v1',
+    'MessageDrawable.drawCached hook',
     "class _PhotoViewerFullscreenHook(MethodHook):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "def _install_photo_viewer_hooks",
@@ -679,6 +700,34 @@ def test_settings_action_callbacks(plugin_node) -> None:
         "Графическое ядро ChatWallEngine",
     )
     full_settings = ast.unparse(settings)
+    for token in (
+        "self._settings_build_calls += 1",
+        "create_settings entered",
+        "self._settings_last_row_count = len(rows)",
+        "self._settings_last_bubble_row_count = sum(",
+        "create_settings returned:",
+        "return rows",
+    ):
+        if token not in full_settings:
+            raise SystemExit("Settings construction diagnostics are incomplete: " + token)
+    if methods.get("_show_bubble_style_dialog") is not None or methods.get("_set_bubble_style") is not None:
+        raise SystemExit("Selectable bubble shape presets must be removed")
+    opacity_dialog = methods.get("_show_bubble_opacity_dialog")
+    if opacity_dialog is None:
+        raise SystemExit("Bubble opacity dialog is missing")
+    opacity_source = ast.unparse(opacity_dialog)
+    if "setPositiveButton" not in opacity_source or "getButton" not in opacity_source or "setOnClickListener" not in opacity_source:
+        raise SystemExit("Bubble opacity dialog must attach a compatible Android View listener after show()")
+    if 'setPositiveButton("Готово", callback)' in opacity_source:
+        raise SystemExit("Do not pass a Python proxy to Telegram's incompatible OnButtonClickListener overload")
+
+    for label in (
+        "Прозрачность входящих: ",
+        "Прозрачность исходящих: ",
+        "Состояние отрисовки: ",
+    ):
+        if label not in full_settings:
+            raise SystemExit("Message-bubble settings row is missing: " + label)
     for label in passive_status:
         if label in rendered or label in full_settings:
             raise SystemExit("Passive status-only settings entry must be removed: " + label)
@@ -1242,6 +1291,42 @@ def test_round_video_layer_order_contract(source):
     print("PASS: round-video layer ordering is gated, bounded, and preserves the existing TextureView Surface.")
 
 
+def test_bubble_native_geometry_contract(source):
+    tree = ast.parse(source)
+    plugin = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {"_bubble_reflection_fields_for", "_begin_message_bubble_draw",
+                "_end_message_bubble_draw", "create_settings"}
+    if not required.issubset(methods):
+        raise AssertionError("Native-geometry bubble methods are missing")
+    reflection = ast.get_source_segment(source, methods["_bubble_reflection_fields_for"]) or ""
+    begin = ast.get_source_segment(source, methods["_begin_message_bubble_draw"]) or ""
+    end = ast.get_source_segment(source, methods["_end_message_bubble_draw"]) or ""
+    settings = ast.get_source_segment(source, methods["create_settings"]) or ""
+    if any(token in reflection for token in ("overrideRoundRadius", "overrideRounding")):
+        raise AssertionError("Consumer must not reflect or mutate native bubble geometry")
+    if any(token in begin + end for token in ("setRoundRadius", "setRoundingRadius",
+                                                "overrideRoundRadius", "overrideRounding")):
+        raise AssertionError("Bubble draw hook must preserve ExteraGram's native shape")
+    if "_show_bubble_style_dialog" in source or "_set_bubble_style" in source:
+        raise AssertionError("Selectable bubble shape presets must not remain")
+    if "message_bubble_style_v1" in source:
+        raise AssertionError("Obsolete bubble style setting must not be read or written")
+    if "expected_bubble_rows=3" not in settings or "Форма:" in settings:
+        raise AssertionError("Settings must expose opacity controls and hook status only")
+    if "message_bubble_in_opacity_v1" not in source or "message_bubble_out_opacity_v1" not in source:
+        raise AssertionError("Independent incoming/outgoing opacity settings must remain")
+    stats = ast.get_source_segment(source, methods.get("_log_bubble_hook_stats_if_needed")) or ""
+    if "_bubble_style" in stats or "style=%s" in stats:
+        raise AssertionError("Bubble diagnostics must not reference the removed style preference")
+    if "incoming=%d%% outgoing=%d%%" not in stats:
+        raise AssertionError("Bubble diagnostics must retain both opacity values")
+    print("PASS: native ExteraGram bubble geometry is untouched; only independent opacity is customizable.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -1280,10 +1365,13 @@ def main() -> None:
         raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
     test_settings_action_callbacks(plugin)
+    test_bubble_native_geometry_contract(source)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
         "_show_action_menu", "create_settings", "on_plugin_unload",
+        "_load_bubble_preferences", "_install_message_drawable_hooks",
+        "_begin_message_bubble_draw", "_end_message_bubble_draw",
     }.issubset(plugin_methods):
         raise SystemExit("Plugin lifecycle integration is incomplete")
 
