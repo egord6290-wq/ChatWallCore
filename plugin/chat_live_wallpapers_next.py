@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.15-native-bubble-geometry-build1"
-__build_marker__ = "20261216-consumer-native-bubble-geometry-029"
+__version__ = "0.7.16-native-bubble-geometry-build1"
+__build_marker__ = "20261216-consumer-native-bubble-geometry-031"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2677,9 +2677,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         calls = self._bubble_draw_calls
         if calls == 1 or calls % 100 == 0:
             self.log(
-                "Message bubble draw hook stats: calls=%d applied=%d skipped=%d errors=%d style=%s incoming=%d%% outgoing=%d%%"
+                "Message bubble draw hook stats: calls=%d applied=%d skipped=%d errors=%d incoming=%d%% outgoing=%d%%"
                 % (calls, self._bubble_applied, self._bubble_skipped, self._bubble_errors,
-                   self._bubble_style, self._bubble_in_opacity, self._bubble_out_opacity)
+                   self._bubble_in_opacity, self._bubble_out_opacity)
             )
 
     def _bubble_activity(self):

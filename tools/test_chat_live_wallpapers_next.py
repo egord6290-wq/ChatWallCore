@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.15-native-bubble-geometry-build1"',
-    '__build_marker__ = "20261216-consumer-native-bubble-geometry-029"',
+    '__version__ = "0.7.16-native-bubble-geometry-build1"',
+    '__build_marker__ = "20261216-consumer-native-bubble-geometry-031"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -1319,6 +1319,11 @@ def test_bubble_native_geometry_contract(source):
         raise AssertionError("Settings must expose opacity controls and hook status only")
     if "message_bubble_in_opacity_v1" not in source or "message_bubble_out_opacity_v1" not in source:
         raise AssertionError("Independent incoming/outgoing opacity settings must remain")
+    stats = ast.get_source_segment(source, methods.get("_log_bubble_hook_stats_if_needed")) or ""
+    if "_bubble_style" in stats or "style=%s" in stats:
+        raise AssertionError("Bubble diagnostics must not reference the removed style preference")
+    if "incoming=%d%% outgoing=%d%%" not in stats:
+        raise AssertionError("Bubble diagnostics must retain both opacity values")
     print("PASS: native ExteraGram bubble geometry is untouched; only independent opacity is customizable.")
 
 

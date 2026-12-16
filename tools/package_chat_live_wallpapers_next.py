@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.15-native-bubble-geometry-build1"',
-    '__build_marker__ = "20261216-consumer-native-bubble-geometry-029"',
+    '__version__ = "0.7.16-native-bubble-geometry-build1"',
+    '__build_marker__ = "20261216-consumer-native-bubble-geometry-031"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -69,6 +69,7 @@ REQUIRED = (
     "dialog.getButton(-1)",
     "positive_button.setOnClickListener(callback)",
     "def _log_bubble_hook_stats_if_needed(self):",
+    "incoming=%d%% outgoing=%d%%",
     "def _begin_message_bubble_draw(self, drawable):",
     "message_bubble_in_opacity_v1",
     "message_bubble_out_opacity_v1",
