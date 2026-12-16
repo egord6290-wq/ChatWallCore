@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.12-bubble-path-geometry-probe-build1"',
-    '__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-025"',
+    '__version__ = "0.7.13-bubble-path-geometry-probe-fix-build1"',
+    '__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-fix-026"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -125,6 +125,10 @@ REQUIRED_SOURCE = (
     "dialog.getButton(-1)",
     "positive_button.setOnClickListener(callback)",
     "def _capture_message_bubble_geometry(self, param):",
+    "if dialog_id is None:",
+    "if host is None or getattr(host, \"view\", None) is None:",
+    "# Count only eligible host-backed attempts.",
+    "self._bubble_geometry_probe_remaining = remaining - 1",
     "self._bubble_geometry_probe_remaining = 8",
     "self._bubble_geometry_probe_remaining = remaining - 1",
     "path.computeBounds(bounds, True)",
