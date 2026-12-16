@@ -64,6 +64,7 @@ REQUIRED = (
     "def _install_message_bubble_factory_hook(self):",
     "def _factory_message_bubble_drawable(self, cell, key, original):",
     "WeakHashMap",
+    "java.util.IdentityHashMap",
     "Theme.getThemeDrawable(key)",
     "param.setResult(replacement)",
     'identityHashCode(param)',
