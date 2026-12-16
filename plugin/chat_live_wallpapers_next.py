@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.12-bubble-path-geometry-probe-build1"
-__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-025"
+__version__ = "0.7.13-bubble-path-geometry-probe-fix-build1"
+__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-fix-026"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2746,17 +2746,30 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         remaining = int(self._bubble_geometry_probe_remaining)
         if remaining <= 0 or self._unloading:
             return
-        # Count attempts, not only successful samples, so an unsupported Android
-        # reflection/API path cannot generate an unbounded stream of error logs.
-        self._bubble_geometry_probe_remaining = remaining - 1
+
+        # Ignore draw calls made before a chat wallpaper host is active. The
+        # probe budget belongs to real, host-backed samples, not plugin startup.
         args = param.args
         if args is None or len(args) < 2:
             return
         canvas, path_params = args[0], args[1]
         if canvas is None or path_params is None:
             return
+
+        dialog_id = self.chat_registry.snapshot().get("active_dialog")
+        if dialog_id is None:
+            return
+        host = self._surface_hosts.get(int(dialog_id))
+        if host is None or getattr(host, "view", None) is None:
+            return
+
+        # Count only eligible host-backed attempts. Decrement before Path
+        # access so exceptions remain bounded, but never spend attempts on
+        # unrelated/startup draw calls without an active wallpaper Surface.
+        self._bubble_geometry_probe_remaining = remaining - 1
         path = path_params.getPath()
         if path is None:
+            self.log("Bubble geometry probe skipped: Path unavailable dialog=%s" % str(dialog_id))
             return
 
         RectF = jclass("android.graphics.RectF")
@@ -2791,11 +2804,9 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             clip_text = "error:" + str(error)
 
-        dialog_id = self.chat_registry.snapshot().get("active_dialog")
-        host = self._surface_hosts.get(int(dialog_id)) if dialog_id is not None else None
-        view = getattr(host, "view", None) if host is not None else None
-        anchor = getattr(host, "anchor", None) if host is not None else None
-        root = getattr(host, "root", None) if host is not None else None
+        view = getattr(host, "view", None)
+        anchor = getattr(host, "anchor", None)
+        root = getattr(host, "root", None)
         direction = "unknown"
         try:
             fields = self._bubble_reflection_fields_for(param.thisObject)
