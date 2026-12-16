@@ -2803,7 +2803,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         # access so exceptions remain bounded, but never spend attempts on
         # unrelated/startup draw calls without an active wallpaper Surface.
         self._bubble_geometry_probe_remaining = remaining - 1
-        path = path_params.getPath()
+        try:
+            path = path_params.getPath()
+        except Exception as error:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
+            self.log_exception("bubble geometry Path access failed", error)
+            return
         if path is None:
             self._record_bubble_geometry_probe_rejection("path_unavailable")
             self.log("Bubble geometry probe skipped: Path unavailable dialog=%s" % str(dialog_id))
