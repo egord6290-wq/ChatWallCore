@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.15-native-bubble-geometry-build1"
-__build_marker__ = "20261216-consumer-native-bubble-geometry-029"
+__version__ = "0.7.15-bubble-path-geometry-probe-build1"
+__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-030"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -762,6 +762,11 @@ class _MessageDrawableBubbleHook(MethodHook):
 
     def after_hooked_method(self, param):
         state = self._states.pop(self._param_key(param), None)
+        try:
+            self.plugin._capture_message_bubble_geometry(param)
+        except Exception as error:
+            # Geometry is diagnostic-only; it must never disable the working bubble hook.
+            self.plugin.log_exception("message bubble geometry probe sample failed", error)
         if state is None:
             return
         try:
@@ -2440,6 +2445,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_applied = 0
         self._bubble_skipped = 0
         self._bubble_errors = 0
+        self._bubble_geometry_probe_remaining = 8
+        self._bubble_geometry_probe_samples = 0
+        self._bubble_geometry_probe_rejections = {
+            "no_active_dialog": 0,
+            "no_wallpaper_host": 0,
+            "texture_not_found": 0,
+            "texture_unmeasured": 0,
+            "path_unavailable": 0,
+        }
         self._bubble_opacity_dialog_callback = None
         self._settings_build_calls = 0
         self._settings_last_row_count = 0
@@ -2495,6 +2509,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Bubble hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
                self._bubble_skipped, self._bubble_errors)
+            + "Bubble geometry probe: samples=%d remaining=%d rejections=%s\n"
+            % (
+                self._bubble_geometry_probe_samples,
+                self._bubble_geometry_probe_remaining,
+                ",".join("%s:%d" % (key, self._bubble_geometry_probe_rejections[key])
+                         for key in sorted(self._bubble_geometry_probe_rejections)),
+            )
             + "Settings: calls=%d rows=%d bubble_rows=%d\n"
             % (self._settings_build_calls, self._settings_last_row_count,
                self._settings_last_bubble_row_count)
@@ -2622,7 +2643,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         opacity = self._bubble_out_opacity if is_out else self._bubble_in_opacity
         if opacity >= 100:
             return None
-
         old_alpha = int(drawable.paint.getAlpha())
         state = {"alpha": old_alpha}
         try:
@@ -2672,6 +2692,135 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self._bubble_hook_status = False
             self.log_exception("message bubble hook installation failed", error)
             return False
+
+    @staticmethod
+    def _geometry_view_location(view):
+        if view is None:
+            return "none"
+        try:
+            location = jarray(jint)([0, 0])
+            view.getLocationInWindow(location)
+            return "%d,%d %dx%d" % (
+                int(location[0]), int(location[1]),
+                int(view.getWidth()), int(view.getHeight())
+            )
+        except Exception as error:
+            return "unavailable:" + str(error)
+
+    def _record_bubble_geometry_probe_rejection(self, reason):
+        counts = self._bubble_geometry_probe_rejections
+        if reason in counts:
+            counts[reason] += 1
+
+    def _capture_message_bubble_geometry(self, param):
+        remaining = int(self._bubble_geometry_probe_remaining)
+        if remaining <= 0 or self._unloading:
+            return
+
+        # Ignore draw calls made before a chat wallpaper host is active. The
+        # probe budget belongs to real, host-backed samples, not plugin startup.
+        args = param.args
+        if args is None or len(args) < 2:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
+            return
+        canvas, path_params = args[0], args[1]
+        if canvas is None:
+            return
+        if path_params is None:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
+            return
+
+        dialog_id = self.chat_registry.snapshot().get("active_dialog")
+        if dialog_id is None:
+            self._record_bubble_geometry_probe_rejection("no_active_dialog")
+            return
+        host = self._surface_hosts.get(int(dialog_id))
+        if host is None:
+            self._record_bubble_geometry_probe_rejection("no_wallpaper_host")
+            return
+        view = getattr(host, "view", None)
+        if view is None:
+            self._record_bubble_geometry_probe_rejection("texture_not_found")
+            return
+        try:
+            if int(view.getWidth()) <= 0 or int(view.getHeight()) <= 0:
+                self._record_bubble_geometry_probe_rejection("texture_unmeasured")
+                return
+        except Exception:
+            self._record_bubble_geometry_probe_rejection("texture_unmeasured")
+            return
+
+        # Count only eligible host-backed attempts. Decrement before Path
+        # access so exceptions remain bounded, but never spend attempts on
+        # unrelated/startup draw calls without an active wallpaper Surface.
+        self._bubble_geometry_probe_remaining = remaining - 1
+        try:
+            path = path_params.getPath()
+        except Exception as error:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
+            self.log_exception("bubble geometry Path access failed", error)
+            return
+        if path is None:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
+            self.log("Bubble geometry probe skipped: Path unavailable dialog=%s" % str(dialog_id))
+            return
+
+        RectF = jclass("android.graphics.RectF")
+        bounds = RectF()
+        path.computeBounds(bounds, True)
+        local_bounds = (float(bounds.left), float(bounds.top),
+                        float(bounds.right), float(bounds.bottom))
+
+        matrix_text = "unavailable"
+        mapped_text = "unavailable"
+        try:
+            matrix = canvas.getMatrix()
+            matrix_text = str(matrix.toShortString())
+            mapped = RectF(bounds)
+            matrix.mapRect(mapped)
+            mapped_text = "%.1f,%.1f,%.1f,%.1f" % (
+                float(mapped.left), float(mapped.top),
+                float(mapped.right), float(mapped.bottom)
+            )
+        except Exception as error:
+            matrix_text = "error:" + str(error)
+
+        clip_text = "unavailable"
+        try:
+            clip = jclass("android.graphics.Rect")()
+            if bool(canvas.getClipBounds(clip)):
+                clip_text = "%d,%d,%d,%d" % (
+                    int(clip.left), int(clip.top), int(clip.right), int(clip.bottom)
+                )
+            else:
+                clip_text = "empty"
+        except Exception as error:
+            clip_text = "error:" + str(error)
+
+        anchor = getattr(host, "anchor", None)
+        root = getattr(host, "root", None)
+        direction = "unknown"
+        try:
+            fields = self._bubble_reflection_fields_for(param.thisObject)
+            direction = "out" if bool(fields["isOut"].getBoolean(param.thisObject)) else "in"
+        except Exception:
+            pass
+
+        self._bubble_geometry_probe_samples += 1
+        self.log(
+            "Bubble geometry probe %d/8: direction=%s local=%.1f,%.1f,%.1f,%.1f "
+            "canvasMapped=%s matrix=%s clip=%s hostView(window)=%s "
+            "anchor(window)=%s root(window)=%s dialog=%s"
+            % (
+                self._bubble_geometry_probe_samples, direction,
+                local_bounds[0], local_bounds[1], local_bounds[2], local_bounds[3],
+                mapped_text, matrix_text, clip_text,
+                self._geometry_view_location(view),
+                self._geometry_view_location(anchor),
+                self._geometry_view_location(root),
+                str(dialog_id),
+            )
+        )
 
     def _log_bubble_hook_stats_if_needed(self):
         calls = self._bubble_draw_calls

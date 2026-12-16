@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.15-native-bubble-geometry-build1"',
-    '__build_marker__ = "20261216-consumer-native-bubble-geometry-029"',
+    '__version__ = "0.7.15-bubble-path-geometry-probe-build1"',
+    '__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-030"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -121,6 +121,32 @@ REQUIRED_SOURCE = (
     'builder.setPositiveButton("Готово", None)',
     "dialog.getButton(-1)",
     "positive_button.setOnClickListener(callback)",
+    "def _record_bubble_geometry_probe_rejection(self, reason):",
+    '"no_active_dialog": 0',
+    '"no_wallpaper_host": 0',
+    '"texture_not_found": 0',
+    '"texture_unmeasured": 0',
+    '"path_unavailable": 0',
+    "Bubble geometry probe: samples=%d remaining=%d rejections=%s",
+    "def _capture_message_bubble_geometry(self, param):",
+    'self._record_bubble_geometry_probe_rejection("no_active_dialog")',
+    'self._record_bubble_geometry_probe_rejection("no_wallpaper_host")',
+    'self._record_bubble_geometry_probe_rejection("texture_not_found")',
+    'self._record_bubble_geometry_probe_rejection("texture_unmeasured")',
+    'self._record_bubble_geometry_probe_rejection("path_unavailable")',
+    "if dialog_id is None:",
+    "if host is None:",
+    "if view is None:",
+    "if int(view.getWidth()) <= 0 or int(view.getHeight()) <= 0:",
+    "# Count only eligible host-backed attempts.",
+    "self._bubble_geometry_probe_remaining = remaining - 1",
+    "self._bubble_geometry_probe_remaining = 8",
+    "self._bubble_geometry_probe_remaining = remaining - 1",
+    "path.computeBounds(bounds, True)",
+    "canvas.getMatrix()",
+    "canvas.getClipBounds(clip)",
+    "Bubble geometry probe %d/8:",
+    "self._bubble_geometry_probe_samples += 1",
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "def _end_message_bubble_draw(drawable, state):",
@@ -1447,6 +1473,7 @@ def main() -> None:
     print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
     print("PASS: stale pause/destroy events cannot clear a different active chat.")
     print("PASS: unload clears Consumer state; no Engine, EGL/GLES or Surface rendering is embedded.")
+    print("PASS: exact bubble Path geometry probe is bounded to eight attempts.")
 
 
 if __name__ == "__main__":
