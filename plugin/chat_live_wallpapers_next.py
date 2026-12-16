@@ -2560,7 +2560,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             + "Bubble draw hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
                self._bubble_skipped, self._bubble_errors)
-            + "Bubble geometry probe: samples=%d remaining=%d rejections=%s\n"            % (
+            + "Bubble geometry probe: samples=%d remaining=%d rejections=%s\n"
+            % (
                 self._bubble_geometry_probe_samples,
                 self._bubble_geometry_probe_remaining,
                 ",".join("%s:%d" % (key, self._bubble_geometry_probe_rejections[key])
