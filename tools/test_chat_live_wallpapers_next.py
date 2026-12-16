@@ -710,21 +710,18 @@ def test_settings_action_callbacks(plugin_node) -> None:
     ):
         if token not in full_settings:
             raise SystemExit("Settings construction diagnostics are incomplete: " + token)
-    style_dialog = methods.get("_show_bubble_style_dialog")
+    if methods.get("_show_bubble_style_dialog") is not None or methods.get("_set_bubble_style") is not None:
+        raise SystemExit("Selectable bubble shape presets must be removed")
     opacity_dialog = methods.get("_show_bubble_opacity_dialog")
-    if style_dialog is None or opacity_dialog is None:
-        raise SystemExit("Bubble settings dialogs are missing")
-    style_source = ast.unparse(style_dialog)
+    if opacity_dialog is None:
+        raise SystemExit("Bubble opacity dialog is missing")
     opacity_source = ast.unparse(opacity_dialog)
-    if "setItems" not in style_source or "builder.setSingleChoiceItems" in style_source:
-        raise SystemExit("Bubble style dialog must use the supported Telegram setItems API")
     if "setPositiveButton" not in opacity_source or "getButton" not in opacity_source or "setOnClickListener" not in opacity_source:
         raise SystemExit("Bubble opacity dialog must attach a compatible Android View listener after show()")
     if 'setPositiveButton("Готово", callback)' in opacity_source:
         raise SystemExit("Do not pass a Python proxy to Telegram's incompatible OnButtonClickListener overload")
 
     for label in (
-        "Форма: ",
         "Прозрачность входящих: ",
         "Прозрачность исходящих: ",
         "Состояние отрисовки: ",
