@@ -1406,8 +1406,8 @@ def test_bubble_drawable_factory_contract(source):
             or "java.lang.String" not in install
             or "android.graphics.drawable.Drawable" not in install):
         raise AssertionError("Factory hook must target ChatMessageCell.getThemedDrawable(String):Drawable")
-    for token in ("Theme.getThemeDrawable(key)", "identityHashCode(original)",
-                  "java.util.HashMap", "MessageDrawable"):
+    for token in ("Theme.getThemeDrawable(key)", "original.equals(default_drawable)",
+                  "java.util.HashMap", "java.util.IdentityHashMap", "MessageDrawable"):
         if token not in factory:
             raise AssertionError("Factory isolation/cache contract is missing: " + token)
     if "WeakHashMap" not in init:
