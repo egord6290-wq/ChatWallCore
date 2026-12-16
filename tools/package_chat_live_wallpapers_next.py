@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.17-bubble-drawable-factory-probe-build1"',
-    '__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-033"',
+    '__version__ = "0.7.17-bubble-drawable-factory-probe-build2"',
+    '__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
