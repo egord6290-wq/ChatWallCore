@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.13-bubble-path-geometry-probe-fix-build1"
-__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-fix-026"
+__version__ = "0.7.13-bubble-path-geometry-probe-fix-build2"
+__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-fix-027"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2760,7 +2760,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         if dialog_id is None:
             return
         host = self._surface_hosts.get(int(dialog_id))
-        if host is None or getattr(host, "view", None) is None:
+        if host is None:
+            return
+        view = getattr(host, "view", None)
+        if view is None:
+            return
+        try:
+            if int(view.getWidth()) <= 0 or int(view.getHeight()) <= 0:
+                return
+        except Exception:
             return
 
         # Count only eligible host-backed attempts. Decrement before Path
@@ -2804,7 +2812,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             clip_text = "error:" + str(error)
 
-        view = getattr(host, "view", None)
         anchor = getattr(host, "anchor", None)
         root = getattr(host, "root", None)
         direction = "unknown"
