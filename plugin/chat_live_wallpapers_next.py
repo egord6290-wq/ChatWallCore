@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.13-bubble-path-geometry-probe-fix-build2"
-__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-fix-027"
+__version__ = "0.7.14-bubble-path-geometry-probe-counters-build3"
+__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-counters-028"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2469,6 +2469,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_errors = 0
         self._bubble_geometry_probe_remaining = 8
         self._bubble_geometry_probe_samples = 0
+        self._bubble_geometry_probe_rejections = {
+            "no_active_dialog": 0,
+            "no_wallpaper_host": 0,
+            "texture_not_found": 0,
+            "texture_unmeasured": 0,
+            "path_unavailable": 0,
+        }
         self._bubble_style_dialog_callback = None
         self._bubble_opacity_dialog_callback = None
         self._settings_build_calls = 0
@@ -2525,6 +2532,13 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Bubble hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
                self._bubble_skipped, self._bubble_errors)
+            + "Bubble geometry probe: samples=%d remaining=%d rejections=%s\n"
+            % (
+                self._bubble_geometry_probe_samples,
+                self._bubble_geometry_probe_remaining,
+                ",".join("%s:%d" % (key, self._bubble_geometry_probe_rejections[key])
+                         for key in sorted(self._bubble_geometry_probe_rejections)),
+            )
             + "Settings: calls=%d rows=%d bubble_rows=%d\n"
             % (self._settings_build_calls, self._settings_last_row_count,
                self._settings_last_bubble_row_count)
@@ -2742,6 +2756,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception as error:
             return "unavailable:" + str(error)
 
+    def _record_bubble_geometry_probe_rejection(self, reason):
+        counts = self._bubble_geometry_probe_rejections
+        if reason in counts:
+            counts[reason] += 1
+
     def _capture_message_bubble_geometry(self, param):
         remaining = int(self._bubble_geometry_probe_remaining)
         if remaining <= 0 or self._unloading:
@@ -2751,24 +2770,33 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         # probe budget belongs to real, host-backed samples, not plugin startup.
         args = param.args
         if args is None or len(args) < 2:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
             return
         canvas, path_params = args[0], args[1]
-        if canvas is None or path_params is None:
+        if canvas is None:
+            return
+        if path_params is None:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
             return
 
         dialog_id = self.chat_registry.snapshot().get("active_dialog")
         if dialog_id is None:
+            self._record_bubble_geometry_probe_rejection("no_active_dialog")
             return
         host = self._surface_hosts.get(int(dialog_id))
         if host is None:
+            self._record_bubble_geometry_probe_rejection("no_wallpaper_host")
             return
         view = getattr(host, "view", None)
         if view is None:
+            self._record_bubble_geometry_probe_rejection("texture_not_found")
             return
         try:
             if int(view.getWidth()) <= 0 or int(view.getHeight()) <= 0:
+                self._record_bubble_geometry_probe_rejection("texture_unmeasured")
                 return
         except Exception:
+            self._record_bubble_geometry_probe_rejection("texture_unmeasured")
             return
 
         # Count only eligible host-backed attempts. Decrement before Path
@@ -2777,6 +2805,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_geometry_probe_remaining = remaining - 1
         path = path_params.getPath()
         if path is None:
+            self._record_bubble_geometry_probe_rejection("path_unavailable")
             self.log("Bubble geometry probe skipped: Path unavailable dialog=%s" % str(dialog_id))
             return
 
