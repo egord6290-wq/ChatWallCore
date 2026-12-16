@@ -1,5 +1,6 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261216-consumer-native-bubble-geometry-029
+# Artifact source marker: 20261216-consumer-bubble-path-geometry-probe-030
+# Stacked-PR packaging: this head branch is enabled in both push and base-branch PR filters.
 
 on:
   push:
