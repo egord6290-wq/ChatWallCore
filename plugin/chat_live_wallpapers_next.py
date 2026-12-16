@@ -127,8 +127,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.11-chat-bubble-dialog-compat-build1"
-__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"
+__version__ = "0.7.15-native-bubble-geometry-build1"
+__build_marker__ = "20261216-consumer-native-bubble-geometry-029"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -770,27 +770,6 @@ class _MessageDrawableBubbleHook(MethodHook):
             self.plugin._bubble_errors += 1
             self.plugin._bubble_hook_status = False
             self.plugin.log_exception("message bubble hook disabled after restore failure", error)
-
-
-_BubbleDialogClickIface = jclass("android.content.DialogInterface$OnClickListener")
-
-
-class _BubbleStyleDialogClick(dynamic_proxy(_BubbleDialogClickIface)):
-    """Applies the selected bubble preset from a standard Telegram single-choice dialog."""
-
-    def __init__(self, plugin, styles):
-        super().__init__()
-        self.plugin = plugin
-        self.styles = list(styles)
-
-    def onClick(self, dialog, which):
-        try:
-            index = int(which)
-            if 0 <= index < len(self.styles):
-                self.plugin._set_bubble_style(self.styles[index])
-                dialog.dismiss()
-        except Exception as error:
-            self.plugin.log_exception("message bubble style dialog callback", error)
 
 
 class _BubbleOpacitySeekBarDelegate(dynamic_proxy(jclass("org.telegram.ui.Components.SeekBarView$SeekBarViewDelegate"))):
@@ -2455,14 +2434,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_hooks = []
         self._bubble_hook_status = False
         self._bubble_reflection_fields = {}
-        self._bubble_style = "classic"
         self._bubble_in_opacity = 100
         self._bubble_out_opacity = 100
         self._bubble_draw_calls = 0
         self._bubble_applied = 0
         self._bubble_skipped = 0
         self._bubble_errors = 0
-        self._bubble_style_dialog_callback = None
         self._bubble_opacity_dialog_callback = None
         self._settings_build_calls = 0
         self._settings_last_row_count = 0
@@ -2606,8 +2583,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.log("Loaded; legacy ChatLiveWallpapers and Engine source are not modified.")
 
     def _load_bubble_preferences(self):
-        style = str(self.get_setting("message_bubble_style_v1", "classic") or "classic")
-        self._bubble_style = style if style in ("classic", "soft", "round") else "classic"
         for direction in ("in", "out"):
             setting_key = (
                 "message_bubble_in_opacity_v1" if direction == "in"
@@ -2630,7 +2605,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             return cached
         cls = drawable.getClass()
         fields = {}
-        for name in ("currentType", "isOut", "overrideRoundRadius", "overrideRounding"):
+        for name in ("currentType", "isOut"):
             field = cls.getDeclaredField(name)
             field.setAccessible(True)
             fields[name] = field
@@ -2640,40 +2615,21 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def _begin_message_bubble_draw(self, drawable):
         if self._unloading or drawable is None:
             return None
-        style = self._bubble_style
-        if style not in ("classic", "soft", "round"):
-            style = "classic"
-        if (style == "classic" and self._bubble_in_opacity >= 100
-                and self._bubble_out_opacity >= 100):
-            return None
         fields = self._bubble_reflection_fields_for(drawable)
         if int(fields["currentType"].getInt(drawable)) not in (0, 1):
             return None
         is_out = bool(fields["isOut"].getBoolean(drawable))
         opacity = self._bubble_out_opacity if is_out else self._bubble_in_opacity
-        if style == "classic" and opacity >= 100:
+        if opacity >= 100:
             return None
 
-        old_radius = int(fields["overrideRoundRadius"].getInt(drawable))
-        old_rounding = float(fields["overrideRounding"].getFloat(drawable))
         old_alpha = int(drawable.paint.getAlpha())
-        state = {
-            "fields": fields,
-            "radius": old_radius,
-            "rounding": old_rounding,
-            "alpha": old_alpha,
-        }
+        state = {"alpha": old_alpha}
         try:
-            if style != "classic":
-                drawable.setRoundRadius(0)
-                drawable.setRoundingRadius(0.35 if style == "soft" else 1.0)
-            if opacity < 100:
-                drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
+            drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
             return state
         except Exception:
             try:
-                drawable.setRoundRadius(old_radius)
-                drawable.setRoundingRadius(old_rounding)
                 drawable.setAlpha(old_alpha)
             except Exception:
                 pass
@@ -2681,11 +2637,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
     @staticmethod
     def _end_message_bubble_draw(drawable, state):
-        try:
-            drawable.setRoundRadius(state["radius"])
-            drawable.setRoundingRadius(state["rounding"])
-        finally:
-            drawable.setAlpha(state["alpha"])
+        drawable.setAlpha(state["alpha"])
 
     def _install_message_drawable_hooks(self):
         try:
@@ -2740,36 +2692,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         except Exception:
             pass
         return self.ctx
-
-    def _show_bubble_style_dialog(self):
-        def show():
-            try:
-                styles = ("classic", "soft", "round")
-                labels = ("Классика", "Мягкие", "Круглые")
-                selected = styles.index(self._bubble_style) if self._bubble_style in styles else 0
-                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(self._bubble_activity())
-                builder.setTitle("Форма пузырьков")
-                # ExteraGram's Telegram AlertDialog.Builder exposes setItems(), not setSingleChoiceItems().
-                # Mark the active preset explicitly while retaining the native list-dialog interaction.
-                display_labels = tuple(
-                    ("✓ " if index == selected else "   ") + label
-                    for index, label in enumerate(labels)
-                )
-                callback = _BubbleStyleDialogClick(self, styles)
-                self._bubble_style_dialog_callback = callback
-                builder.setItems(jarray(jclass("java.lang.String"))(display_labels), callback)
-                builder.setNegativeButton("Отмена", None)
-                builder.show()
-            except Exception as error:
-                self.log_exception("show bubble style dialog failed", error)
-        run_on_ui_thread(show)
-
-    def _set_bubble_style(self, style):
-        if style not in ("classic", "soft", "round"):
-            raise ValueError("Unknown bubble preset: " + str(style))
-        self._bubble_style = style
-        self.set_setting("message_bubble_style_v1", style)
-        self.log("Message bubble style changed: " + style)
 
     def _show_bubble_opacity_dialog(self, direction):
         if direction not in ("in", "out"):
@@ -4427,7 +4349,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
     def create_settings(self):
         self._settings_build_calls += 1
         self.log("create_settings entered: call=%d" % self._settings_build_calls)
-        style_labels = {"classic": "Классика", "soft": "Мягкие", "round": "Круглые"}
         bubble_stats = (
             "вызовы %d · изменено %d · пропущено %d · ошибок %d"
             % (self._bubble_draw_calls, self._bubble_applied, self._bubble_skipped, self._bubble_errors)
@@ -4437,11 +4358,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         ] + self._media_settings_rows() + [
             Divider(),
             Header(text="Панели сообщений"),
-            Text(
-                text="Форма: " + style_labels.get(self._bubble_style, "Классика"),
-                subtext="Откроет стандартный список вариантов Telegram.",
-                on_click=lambda *args: self._show_bubble_style_dialog(),
-            ),
             Text(
                 text="Прозрачность входящих: %d%%" % self._bubble_in_opacity,
                 subtext="Ползунок с делениями от 20 до 100%.",
@@ -4481,7 +4397,6 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         ]
         self._settings_last_row_count = len(rows)
         bubble_labels = (
-            "Форма: ",
             "Прозрачность входящих: ",
             "Прозрачность исходящих: ",
             "Состояние отрисовки: ",
@@ -4491,7 +4406,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             if any(str(getattr(row, "text", "")).startswith(label) for label in bubble_labels)
         )
         self.log(
-            "create_settings returned: rows=%d bubble_rows=%d expected_bubble_rows=4"
+            "create_settings returned: rows=%d bubble_rows=%d expected_bubble_rows=3"
             % (self._settings_last_row_count, self._settings_last_bubble_row_count)
         )
         return rows

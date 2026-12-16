@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.11-chat-bubble-dialog-compat-build1"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"',
+    '__version__ = "0.7.15-native-bubble-geometry-build1"',
+    '__build_marker__ = "20261216-consumer-native-bubble-geometry-029"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -117,9 +117,6 @@ REQUIRED_SOURCE = (
     "android.view.View$OnClickListener",
     "setSeparatorsCount(8)",
     "needVisuallyDivideSteps",
-    "def _show_bubble_style_dialog(self):",
-    "builder.setItems(",
-    "display_labels",
     "def _show_bubble_opacity_dialog(self, direction):",
     'builder.setPositiveButton("Готово", None)',
     "dialog.getButton(-1)",
@@ -127,7 +124,6 @@ REQUIRED_SOURCE = (
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "def _end_message_bubble_draw(drawable, state):",
-    'message_bubble_style_v1',
     'message_bubble_in_opacity_v1',
     'message_bubble_out_opacity_v1',
     'MessageDrawable.drawCached hook',
@@ -1298,6 +1294,37 @@ def test_round_video_layer_order_contract(source):
     print("PASS: round-video layer ordering is gated, bounded, and preserves the existing TextureView Surface.")
 
 
+def test_bubble_native_geometry_contract(source):
+    tree = ast.parse(source)
+    plugin = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    required = {"_bubble_reflection_fields_for", "_begin_message_bubble_draw",
+                "_end_message_bubble_draw", "create_settings"}
+    if not required.issubset(methods):
+        raise AssertionError("Native-geometry bubble methods are missing")
+    reflection = ast.get_source_segment(source, methods["_bubble_reflection_fields_for"]) or ""
+    begin = ast.get_source_segment(source, methods["_begin_message_bubble_draw"]) or ""
+    end = ast.get_source_segment(source, methods["_end_message_bubble_draw"]) or ""
+    settings = ast.get_source_segment(source, methods["create_settings"]) or ""
+    if any(token in reflection for token in ("overrideRoundRadius", "overrideRounding")):
+        raise AssertionError("Consumer must not reflect or mutate native bubble geometry")
+    if any(token in begin + end for token in ("setRoundRadius", "setRoundingRadius",
+                                                "overrideRoundRadius", "overrideRounding")):
+        raise AssertionError("Bubble draw hook must preserve ExteraGram's native shape")
+    if "_show_bubble_style_dialog" in source or "_set_bubble_style" in source:
+        raise AssertionError("Selectable bubble shape presets must not remain")
+    if "message_bubble_style_v1" in source:
+        raise AssertionError("Obsolete bubble style setting must not be read or written")
+    if "expected_bubble_rows=3" not in settings or "Форма:" in settings:
+        raise AssertionError("Settings must expose opacity controls and hook status only")
+    if "message_bubble_in_opacity_v1" not in source or "message_bubble_out_opacity_v1" not in source:
+        raise AssertionError("Independent incoming/outgoing opacity settings must remain")
+    print("PASS: native ExteraGram bubble geometry is untouched; only independent opacity is customizable.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -1336,6 +1363,7 @@ def main() -> None:
         raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
     test_settings_action_callbacks(plugin)
+    test_bubble_native_geometry_contract(source)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",

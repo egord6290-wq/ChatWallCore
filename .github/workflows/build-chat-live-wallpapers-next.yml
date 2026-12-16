@@ -1,5 +1,5 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261216-consumer-chat-bubble-dialog-compat-024
+# Artifact source marker: 20261216-consumer-native-bubble-geometry-029
 
 on:
   push:

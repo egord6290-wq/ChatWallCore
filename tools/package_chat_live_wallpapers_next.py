@@ -7,8 +7,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.11-chat-bubble-dialog-compat-build1"',
-    '__build_marker__ = "20261216-consumer-chat-bubble-dialog-compat-024"',
+    '__version__ = "0.7.15-native-bubble-geometry-build1"',
+    '__build_marker__ = "20261216-consumer-native-bubble-geometry-029"',
     "class EngineRuntime(object):",
     "class ChatLiveWallpapersNextPlugin(BasePlugin):",
     "class DiagnosticLogBuffer(object):",
@@ -66,14 +66,14 @@ REQUIRED = (
     "setSeparatorsCount(8)",
     "class _BubbleOpacityDialogButtonClick",
     "android.view.View$OnClickListener",
-    "builder.setItems(",
     "dialog.getButton(-1)",
     "positive_button.setOnClickListener(callback)",
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
-    "message_bubble_style_v1",
     "message_bubble_in_opacity_v1",
     "message_bubble_out_opacity_v1",
+    "expected_bubble_rows=3",
+    'for name in ("currentType", "isOut"):',
     "class _RoundVideoDiagnosticRunnable",
     "def _install_photo_viewer_hooks",
     "def _set_fullscreen_video_active",
@@ -151,6 +151,11 @@ FORBIDDEN = (
     "GLES20",
     "System.load",
     "nativeGraphicsLoadFromPath",
+    "_show_bubble_style_dialog",
+    "_set_bubble_style",
+    "message_bubble_style_v1",
+    "setRoundRadius(",
+    "setRoundingRadius(",
 )
 
 
