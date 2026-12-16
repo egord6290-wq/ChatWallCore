@@ -132,7 +132,6 @@ REQUIRED_SOURCE = (
     "canvas.getClipBounds(clip)",
     "Bubble geometry probe %d/8:",
     "self._bubble_geometry_probe_samples += 1",
-        
     "def _log_bubble_hook_stats_if_needed(self):",
     "def _begin_message_bubble_draw(self, drawable):",
     "def _end_message_bubble_draw(drawable, state):",
@@ -1428,6 +1427,7 @@ def main() -> None:
     print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
     print("PASS: stale pause/destroy events cannot clear a different active chat.")
     print("PASS: unload clears Consumer state; no Engine, EGL/GLES or Surface rendering is embedded.")
+    print("PASS: exact bubble Path geometry probe is bounded to eight attempts.")
 
 
 if __name__ == "__main__":
