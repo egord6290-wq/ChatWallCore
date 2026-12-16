@@ -2683,8 +2683,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             self._bubble_factory_skipped += 1
             return None
 
-        theme_class = jclass("org.telegram.ui.ActionBar.Theme")
-        default_drawable = theme_class.getThemeDrawable(key)
+        Theme = jclass("org.telegram.ui.ActionBar.Theme")
+        default_drawable = Theme.getThemeDrawable(key)
         if default_drawable is None:
             self._bubble_factory_skipped += 1
             return None
