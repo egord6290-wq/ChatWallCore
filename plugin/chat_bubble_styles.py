@@ -599,6 +599,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
 
     def _cancel_editor(self, dialog):
         dialog.dismiss()
+        self._editor_dialog = None
         self._editor_state = None
         self._editor_views = None
         self._editor_callbacks[:] = []
@@ -620,6 +621,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
             self._opacity["out"], self._styles["out"]))
         self._toast("Настройки пузырьков сохранены")
         dialog.dismiss()
+        self._editor_dialog = None
         self._editor_state = None
         self._editor_views = None
         self._editor_callbacks[:] = []
@@ -760,6 +762,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
 
     def on_plugin_unload(self):
         self._unloading = True
+        try:
+            if self._editor_dialog is not None:
+                self._editor_dialog.dismiss()
+        except Exception:
+            pass
         self._factory_hook_status = False
         self._draw_hook_status = False
         self._drawable_cache.clear()
