@@ -20,7 +20,7 @@ REQUIRED = (
     "positive_button.setOnClickListener(callback)",
     "class _BubbleStyleDialogClick", "builder.setItems(",
     "def _show_editor(self):", "def _render_editor(self):",
-    "def _commit_editor(self, dialog):", "def _apply_style(self, drawable, direction):",
+    "def _commit_editor(self, dialog):", "def _apply_style(self, drawable, direction, path_params=None):",
     "setRoundRadius", "lastRect", "param.args[1]", "Сохранить", "Отмена",
     "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "native radius adapter active",
