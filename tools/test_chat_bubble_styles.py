@@ -6,6 +6,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_bubble_styles"',
+    '__version__ = "0.2.0-editor-presets-build1"',
+    '__build_marker__ = "20261217-bubble-styles-editor-002"',
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "MESSAGE_BUBBLE_FACTORY_SPECS",
     "drawableMsgIn", "drawableMsgOut", "drawableMsgInMedia", "drawableMsgOutMedia",
@@ -17,6 +19,11 @@ REQUIRED = (
     'builder.setPositiveButton("Готово", None)',
     "positive_button.setOnClickListener(callback)",
     "class _BubbleStyleDialogClick", "builder.setItems(",
+    "def _show_editor(self):", "def _render_editor(self):",
+    "def _commit_editor(self, dialog):", "def _apply_style(self, drawable, direction):",
+    "setRoundRadius", "pathDrawCacheParams", "Сохранить", "Отмена",
+    "tab:background", "tab:shape", "tab:text", "tab:effects", "tab:stickers", "tab:presets",
+    "native radius adapter active",
     "Стиль входящих сообщений", "Стиль исходящих сообщений",
     "Прозрачность входящих:", "Прозрачность исходящих:",
     "def copy_full_logs(self):", "def copy_diagnostics(self):",
