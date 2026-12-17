@@ -1,5 +1,5 @@
 name: Build Chat Bubble Styles
-# Artifact source marker: 20261217-bubble-styles-menu-001
+# Artifact source marker: 20261217-bubble-styles-editor-002
 
 on:
   push:
@@ -38,13 +38,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/plugin
-          OUTPUT="build/plugin/ChatBubbleStyles-0.1.0-menu-foundation-build1-20261217-bubble-styles-menu-001.plugin"
+          OUTPUT="build/plugin/ChatBubbleStyles-0.2.0-editor-presets-build1-20261217-bubble-styles-editor-002.plugin"
           python3 tools/package_chat_bubble_styles.py --source plugin/chat_bubble_styles.py --output "$OUTPUT"
           python3 -m py_compile "$OUTPUT"
           sha256sum "$OUTPUT" > "$OUTPUT.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: ChatBubbleStyles-0.1.0-menu-foundation-build1-20261217-bubble-styles-menu-001
+          name: ChatBubbleStyles-0.2.0-editor-presets-build1-20261217-bubble-styles-editor-002
           path: |
             build/plugin/*.plugin
             build/plugin/*.plugin.sha256
