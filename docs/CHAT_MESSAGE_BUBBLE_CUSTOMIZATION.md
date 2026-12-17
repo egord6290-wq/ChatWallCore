@@ -25,6 +25,8 @@ Incoming and outgoing settings remain independent.
   - `round`: 20 dp.
   - `pill`: 30 dp.
 
+Legacy stored selections are migrated: `preset_1` → `soft`, `preset_2` → `round`, and `preset_3` → `pill`.
+
 The renderer tracks only factory-created per-cell MessageDrawable clones. It does not apply shape presets to custom `ResourcesProvider` drawables. When a preset returns to the native radius, the reused `PathDrawParams.lastRect` is invalidated so the host rebuilds the cached path.
 
 ### Planned sections
