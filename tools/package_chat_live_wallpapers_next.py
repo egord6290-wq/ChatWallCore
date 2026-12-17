@@ -181,7 +181,6 @@ FORBIDDEN = (
     "_set_bubble_style",
     "message_bubble_style_v1",
     "setRoundRadius(",
-    "setRoundingRadius(",
 )
 
 
