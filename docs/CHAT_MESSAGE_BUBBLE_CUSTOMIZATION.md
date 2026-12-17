@@ -1,30 +1,45 @@
 # Chat message bubble appearance
 
-## Scope
+## Ownership and boundaries
 
-The Consumer customizes only incoming and outgoing message bubbles rendered by ExteraGram's existing `org.telegram.ui.ActionBar.MessageDrawable`.
+Message-bubble appearance is owned by the standalone **Chat Bubble Styles** plugin. Chat Live Wallpapers Consumer does not install bubble hooks, keep bubble preferences, or expose bubble settings. Its wallpaper assignment, PhotoViewer, video, Engine Runtime and lifecycle functions remain independent.
 
-The original ExteraGram bubble geometry remains authoritative: native contour, corner radii, grouped-message joins, tails, media geometry and message layout stay inside MessageDrawable. The experimental factory probe returns a fresh instance of that same native class for each ChatMessageCell and standard theme key; it does not replace the renderer, rewrite Path geometry, or touch custom ResourcesProvider drawables.
+Chat Bubble Styles has no dependency on ChatWallEngine or the Live Wallpapers Consumer. It integrates with ExteraGram's existing `org.telegram.ui.ActionBar.MessageDrawable` and does not replace the host renderer.
 
-## Settings
+## Editor
 
-- Incoming bubble opacity: independently configurable from 20% to 100% using Telegram's `SeekBarView` with eight visible divisions.
-- Outgoing bubble opacity: independently configurable from 20% to 100% using the same stepped control.
-- The opacity dialog commits through an Android `View.OnClickListener` attached after Telegram creates its positive button, avoiding the host's incompatible custom button-listener overload.
+The plugin exposes one editor for both directions:
+- Preview and an incoming/outgoing switch.
+- Six sections: background, shape, text, effects, stickers and presets.
+- Undo/redo for staged changes.
+- Cancel discards staged changes; Save persists both directions together.
 
-Settings are stored under versioned Consumer keys:
-- `message_bubble_in_opacity_v1`
-- `message_bubble_out_opacity_v1`
+Incoming and outgoing settings remain independent.
 
-A previously stored `message_bubble_style_v1` value is ignored. The native bubble shape is no longer a selectable Consumer preference.
+### Implemented controls
 
-## Experimental drawable-factory probe
+- **Opacity:** 20–100% in 10% increments, with eight visible divisions. The editor stages changes until Save.
+- **Shape presets:** native radius presets are applied with `MessageDrawable.setRoundRadius(int)`:
+  - `default`: return to ExteraGram's configured native bubble radius.
+  - `soft`: 12 dp.
+  - `round`: 20 dp.
+  - `pill`: 30 dp.
 
-- Hook ChatMessageCell.getThemedDrawable(String) after ExteraGram resolves the requested drawable.
-- Replace only the exact shared fallback object returned by Theme.getThemeDrawable(key) for the eight standard incoming/outgoing text/media keys. A custom drawable returned by ResourcesProvider is passed through unchanged.
-- Construct a native MessageDrawable with the original key's type, direction and selection state. Cache it per ChatMessageCell in a WeakHashMap; the cache key includes the identity of the source theme drawable so theme reloads receive fresh instances.
-- This is an isolation/factory experiment, not yet a replacement for the draw hook. The existing draw hook remains active for opacity and the geometry probe remains diagnostic-only.
-- Real-device validation is required for grouped messages, media, selection, pinned transitions, theme changes, cell recycling and memory/performance before considering removal of the draw hook.
+Legacy stored selections are migrated: `preset_1` → `soft`, `preset_2` → `round`, and `preset_3` → `pill`.
+
+The renderer tracks only factory-created per-cell MessageDrawable clones. It does not apply shape presets to custom `ResourcesProvider` drawables. When a preset returns to the native radius, the reused `PathDrawParams.lastRect` is invalidated so the host rebuilds the cached path.
+
+### Planned sections
+
+Background color/type, text customization, effects and stickers are visible in the editor but are not yet connected to rendering. They must not be presented as implemented until their renderer adapters and device checks are complete.
+
+## Drawable factory
+
+- Hook `ChatMessageCell.getThemedDrawable(String)` after ExteraGram resolves the requested drawable.
+- Replace only the exact shared fallback object returned by `Theme.getThemeDrawable(key)` for the eight standard incoming/outgoing text/media keys.
+- Pass custom drawables returned by `ResourcesProvider` through unchanged.
+- Construct a native `MessageDrawable` with the original key's type, direction and selection state.
+- Cache per `ChatMessageCell` using weak cell keys and source drawable identity, so recycled cells and theme reloads do not share customized instances.
 
 ## Rendering contract
 
@@ -33,15 +48,16 @@ A previously stored `message_bubble_style_v1` value is ignored. The native bubbl
 - Direction is read from the drawable's existing `isOut` flag.
 - Opacity multiplies the alpha already assigned by the host, preserving selection and transition alpha.
 - The original Paint alpha is restored after each draw, including when a draw-time update fails.
-- The Consumer never changes native radius/rounding values or bubble Path geometry.
+- Shape presets use the host's public radius setters and the host's cached path parameters; they do not replace `MessageDrawable` or change message layout.
 
-## Boundaries and limitations
+## Diagnostics and lifecycle
 
-- This stage does not implement glass/refraction. Correct background sampling and Engine-to-Canvas composition still require a separately verified bridge.
-- Future visual styles should be layered over the native bubble geometry rather than introducing alternate bubble shapes.
-- Composer/input field, top bars, custom bubble artwork and per-chat style overrides are out of scope.
-- If the expected host method or fields change in a future ExteraGram build, the hook must fail closed and report unavailable rather than replacing native rendering.
+The standalone plugin records factory calls, clones, cache hits, skipped replacements, hook state, draw calls, applied/skipped operations, errors, per-direction opacity/style, editor construction and recent logs. Full logs and a compact diagnostic report can be copied from plugin settings.
 
-## Settings-page diagnostics
+On unload it disables its callbacks, clears weak drawable/style caches, dismisses the editor if open and releases callback references. It does not own Engine or wallpaper resources.
 
-The Consumer logs entry into `create_settings()`, the total number of returned rows, and how many of the three message-bubble rows are present (incoming opacity, outgoing opacity and draw-hook status). The compact diagnostic report includes these counters.
+## Validation requirements
+
+Host-side contract tests verify the exact factory keys, hook signatures, independent settings, native preset adapter, editor tabs and standalone dependency boundary. Packaging CI compiles the plugin source. Device validation is still required for grouped messages, media, selection, pinned transitions, theme changes, cell recycling, all radius presets, alpha restoration and memory/performance.
+
+Glass/refraction, custom background colors, text styling, effects, stickers and per-chat style overrides are not part of the implemented stage.
