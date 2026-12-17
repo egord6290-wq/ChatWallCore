@@ -1,0 +1,52 @@
+name: Build Chat Bubble Styles
+# Artifact source marker: 20261217-bubble-styles-menu-001
+
+on:
+  push:
+    branches: [ plugin/chat-bubble-styles-v1 ]
+    paths:
+      - 'plugin/chat_bubble_styles.py'
+      - 'tools/test_chat_bubble_styles.py'
+      - 'tools/package_chat_bubble_styles.py'
+      - '.github/workflows/build-chat-bubble-styles.yml'
+  pull_request:
+    branches: [ plugin/chat-bubble-styles-v1 ]
+    paths:
+      - 'plugin/chat_bubble_styles.py'
+      - 'tools/test_chat_bubble_styles.py'
+      - 'tools/package_chat_bubble_styles.py'
+      - '.github/workflows/build-chat-bubble-styles.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate standalone plugin
+        run: |
+          set -euo pipefail
+          python3 tools/test_chat_bubble_styles.py --source plugin/chat_bubble_styles.py
+      - name: Package plugin
+        run: |
+          set -euo pipefail
+          mkdir -p build/plugin
+          OUTPUT="build/plugin/ChatBubbleStyles-0.1.0-menu-foundation-build1-20261217-bubble-styles-menu-001.plugin"
+          python3 tools/package_chat_bubble_styles.py --source plugin/chat_bubble_styles.py --output "$OUTPUT"
+          python3 -m py_compile "$OUTPUT"
+          sha256sum "$OUTPUT" > "$OUTPUT.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatBubbleStyles-0.1.0-menu-foundation-build1-20261217-bubble-styles-menu-001
+          path: |
+            build/plugin/*.plugin
+            build/plugin/*.plugin.sha256
+          if-no-files-found: error
+          retention-days: 30
