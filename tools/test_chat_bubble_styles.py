@@ -22,7 +22,7 @@ REQUIRED = (
     "def _show_editor(self):", "def _render_editor(self):",
     "def _commit_editor(self, dialog):", "def _apply_style(self, drawable, direction):",
     "setRoundRadius", "lastRect", "param.args[1]", "Сохранить", "Отмена",
-    "tab:background", "tab:shape", "tab:text", "tab:effects", "tab:stickers", "tab:presets",
+    "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "native radius adapter active",
     "Стиль входящих сообщений", "Стиль исходящих сообщений",
     "def copy_full_logs(self):", "def copy_diagnostics(self):",
