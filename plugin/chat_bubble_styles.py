@@ -103,7 +103,8 @@ class _MessageDrawableBubbleHook(MethodHook):
             return
         self.plugin._draw_calls += 1
         try:
-            state = self.plugin._begin_bubble_draw(param.thisObject)
+            state = self.plugin._begin_bubble_draw(
+                param.thisObject, param.args[1] if len(param.args) > 1 else None)
             if state is not None:
                 self.states[self._key(param)] = state
                 self.plugin._draw_applied += 1
@@ -308,7 +309,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
             direction, key, label))
         self._toast("Выбран стиль: " + label)
 
-    def _apply_style(self, drawable, direction):
+    def _apply_style(self, drawable, direction, path_params=None):
         if self._managed_drawables.get(drawable) is None:
             return
         key = self._styles.get(direction, "default")
@@ -323,13 +324,15 @@ class ChatBubbleStylesPlugin(BasePlugin):
             AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
             drawable.setRoundRadius(int(AndroidUtilities.dp(radius)))
             drawable.setRoundingRadius(0.0)
-            # Drop the cached PathDrawParams so a changed radius is used on the next draw.
-            try:
-                field = drawable.getClass().getDeclaredField("pathDrawCacheParams")
-                field.setAccessible(True)
-                field.set(drawable, None)
-            except Exception:
-                pass
+            # ChatMessageCell reuses PathDrawParams across frames. Invalidate its cached bounds
+            # when returning to the native radius; non-zero overrides rebuild the path each draw.
+            if path_params is not None and radius == 0:
+                try:
+                    field = path_params.getClass().getDeclaredField("lastRect")
+                    field.setAccessible(True)
+                    field.get(path_params).setEmpty()
+                except Exception:
+                    pass
             self._style_applied.put(drawable, key)
         except Exception as error:
             self.log_exception("native bubble style application failed", error)
@@ -455,14 +458,14 @@ class ChatBubbleStylesPlugin(BasePlugin):
             self._reflection_fields[name] = fields
         return fields
 
-    def _begin_bubble_draw(self, drawable):
+    def _begin_bubble_draw(self, drawable, path_params=None):
         if drawable is None:
             return None
         fields = self._reflection_fields_for(drawable)
         if int(fields["currentType"].getInt(drawable)) not in (0, 1):
             return None
         direction = "out" if bool(fields["isOut"].getBoolean(drawable)) else "in"
-        self._apply_style(drawable, direction)
+        self._apply_style(drawable, direction, path_params)
         opacity = self._opacity[direction]
         if opacity >= 100:
             return None
