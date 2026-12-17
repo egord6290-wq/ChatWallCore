@@ -242,6 +242,35 @@ class ChatBubbleStylesPlugin(BasePlugin):
             self._opacity["in"], self._styles["in"],
             self._opacity["out"], self._styles["out"]))
 
+    def _apply_style(self, drawable, direction, path_params=None):
+        if self._managed_drawables.get(drawable) is None:
+            return
+        key = self._styles.get(direction, "default")
+        try:
+            if str(self._style_applied.get(drawable)) == key:
+                return
+            radius = 0
+            for preset_key, _label, preset_radius in STYLE_PRESETS:
+                if preset_key == key:
+                    radius = preset_radius
+                    break
+            AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+            drawable.setRoundRadius(int(AndroidUtilities.dp(radius)))
+            drawable.setRoundingRadius(0.0)
+            # ChatMessageCell reuses PathDrawParams across frames. Invalidate its cached bounds
+            # when returning to the native radius; non-zero overrides rebuild the path each draw.
+            if path_params is not None and radius == 0:
+                try:
+                    field = path_params.getClass().getDeclaredField("lastRect")
+                    field.setAccessible(True)
+                    field.get(path_params).setEmpty()
+                except Exception:
+                    pass
+            self._style_applied.put(drawable, key)
+            self.log("Native style applied: %s=%s radius=%ddp" % (direction, key, radius))
+        except Exception as error:
+            self.log_exception("native bubble style application failed", error)
+
     def _toast(self, message):
         try:
             jclass("android.widget.Toast").makeText(self.ctx, message, 0).show()
