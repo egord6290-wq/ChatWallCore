@@ -1,17 +1,17 @@
 name: Build Chat Live Wallpapers Consumer
-# Artifact source marker: 20261216-consumer-bubble-drawable-factory-probe-034
+# Artifact source marker: 20261217-consumer-bubble-native-rounding-probe-035
 # Stacked-PR packaging: this head branch is enabled in both push and base-branch PR filters.
 
 on:
   push:
-    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1, plugin/bubble-path-geometry-probe-v1, plugin/bubble-drawable-factory-probe-v1 ]
+    branches: [ plugin/chat-live-wallpapers-next-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1, plugin/bubble-path-geometry-probe-v1, plugin/bubble-drawable-factory-probe-v1, plugin/bubble-native-rounding-probe-v1 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'
       - 'tools/package_chat_live_wallpapers_next.py'
       - '.github/workflows/build-chat-live-wallpapers-next.yml'
   pull_request:
-    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1, plugin/bubble-path-geometry-probe-v1 ]
+    branches: [ engine/forced-gles2-diagnostic-v1, engine/egl-detach-idempotency-v1, plugin/typed-runtime-scene-v1, plugin/video-wallpaper-consumer-v1, plugin/video-chat-loop-diagnostics-v2, plugin/video-transition-probe-v1, plugin/mediacodec-production-loop-consumer-v1, plugin/chat-bubble-presets-v1, plugin/bubble-path-geometry-probe-v1, plugin/bubble-drawable-factory-probe-v1, plugin/bubble-native-rounding-probe-v1 ]
     paths:
       - 'plugin/chat_live_wallpapers_next.py'
       - 'tools/test_chat_live_wallpapers_next.py'

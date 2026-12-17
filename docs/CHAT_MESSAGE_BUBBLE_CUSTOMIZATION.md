@@ -1,5 +1,7 @@
 # Chat message bubble appearance
 
+This document describes the Consumer-side native drawable probe. The host `MessageDrawable` remains responsible for layout, Path generation, grouped joins, tails, media geometry and painting.
+
 ## Scope
 
 The Consumer customizes only incoming and outgoing message bubbles rendered by ExteraGram's existing `org.telegram.ui.ActionBar.MessageDrawable`.
@@ -23,8 +25,10 @@ A previously stored `message_bubble_style_v1` value is ignored. The native bubbl
 - Hook ChatMessageCell.getThemedDrawable(String) after ExteraGram resolves the requested drawable.
 - Replace only the exact shared fallback object returned by Theme.getThemeDrawable(key) for the eight standard incoming/outgoing text/media keys. A custom drawable returned by ResourcesProvider is passed through unchanged.
 - Construct a native MessageDrawable with the original key's type, direction and selection state. Cache it per ChatMessageCell in a WeakHashMap; the cache key includes the identity of the source theme drawable so theme reloads receive fresh instances.
-- This is an isolation/factory experiment, not yet a replacement for the draw hook. The existing draw hook remains active for opacity and the geometry probe remains diagnostic-only.
-- Real-device validation is required for grouped messages, media, selection, pinned transitions, theme changes, cell recycling and memory/performance before considering removal of the draw hook.
+- Apply the native public `setRoundingRadius(1.0f)` setter to each newly created instance. This is a maximum native corner-rounding probe, not a custom silhouette or a replacement renderer; Telegram still calculates and draws the Path, including message tails and grouped-message joins.
+- The factory validates that the exact public setter exists before installing. The compact report includes the number of styled instances and the rounding value.
+- This is still an isolation/factory experiment, not a replacement for the draw hook. The existing draw hook remains active for opacity and the geometry probe remains diagnostic-only.
+- Real-device validation is required for grouped messages, media, selection, pinned transitions, theme changes, cell recycling and memory/performance. This rounding probe must not be treated as proof that the draw hook can be removed.
 
 ## Rendering contract
 

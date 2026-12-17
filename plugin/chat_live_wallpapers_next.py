@@ -37,6 +37,10 @@ MESSAGE_BUBBLE_FACTORY_SPECS = {
     "drawableMsgOutMediaSelected": (1, True, True),
 }
 
+# Use ExteraGram's native maximum corner rounding for this isolated visual probe.
+# This changes only MessageDrawable's own radius calculation; it does not replace Path rendering.
+MESSAGE_BUBBLE_FACTORY_ROUNDING = 1.0
+
 
 def _coerce_java_int(value, name):
     """Normalize Python integers and Java boxed integral values at the Consumer boundary."""
@@ -140,8 +144,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.17-bubble-drawable-factory-probe-build2"
-__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"
+__version__ = "0.7.18-bubble-native-rounding-probe-build1"
+__build_marker__ = "20261217-consumer-bubble-native-rounding-probe-035"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -2480,6 +2484,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_factory_calls = 0
         self._bubble_factory_replacements = 0
         self._bubble_factory_created = 0
+        self._bubble_factory_style_applied = 0
+        self._bubble_factory_rounding_supported = False
         self._bubble_factory_cache_hits = 0
         self._bubble_factory_skipped = 0
         self._bubble_factory_errors = 0
@@ -2552,10 +2558,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Generation: " + str(state["generation"]) + "\n"
             "Tracked fragments: " + str(state["known_fragments"]) + "\n"
             "Hooks: " + hooks + "\n"
-            "Bubble factory: installed=%s calls=%d returned=%d created=%d cache_hits=%d skipped=%d errors=%d\n"
+            "Bubble factory: installed=%s calls=%d returned=%d created=%d cache_hits=%d styled=%d rounding=%.2f skipped=%d errors=%d\n"
             % (str(self._bubble_factory_hook_status), self._bubble_factory_calls,
                self._bubble_factory_replacements, self._bubble_factory_created,
-               self._bubble_factory_cache_hits, self._bubble_factory_skipped,
+               self._bubble_factory_cache_hits, self._bubble_factory_style_applied,
+               MESSAGE_BUBBLE_FACTORY_ROUNDING, self._bubble_factory_skipped,
                self._bubble_factory_errors)
             + "Bubble draw hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
@@ -2716,6 +2723,8 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
 
         drawable_class = jclass("org.telegram.ui.ActionBar.MessageDrawable")
         drawable = drawable_class(int(spec[0]), bool(spec[1]), bool(spec[2]))
+        drawable.setRoundingRadius(float(MESSAGE_BUBBLE_FACTORY_ROUNDING))
+        self._bubble_factory_style_applied += 1
         source_cache.put(default_drawable, drawable)
         self._bubble_factory_created += 1
         self._bubble_factory_replacements += 1
@@ -2725,6 +2734,19 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         try:
             loader = self.ctx.getClassLoader()
             cell_class = loader.loadClass("org.telegram.ui.Cells.ChatMessageCell")
+            drawable_class = loader.loadClass("org.telegram.ui.ActionBar.MessageDrawable")
+            rounding_supported = any(
+                str(method.getName()) == "setRoundingRadius"
+                and len(method.getParameterTypes()) == 1
+                and str(method.getParameterTypes()[0].getName()) == "float"
+                and str(method.getReturnType().getName()) == "void"
+                for method in drawable_class.getDeclaredMethods()
+            )
+            if not rounding_supported:
+                self._bubble_factory_rounding_supported = False
+                self.log("MessageDrawable.setRoundingRadius(float) unavailable; factory probe not installed.")
+                return False
+            self._bubble_factory_rounding_supported = True
             string_name = "java.lang.String"
             drawable_name = "android.graphics.drawable.Drawable"
             installed = 0
@@ -4727,6 +4749,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._bubble_factory_hooks[:] = []
         self._bubble_drawable_cache.clear()
         self._bubble_factory_hook_status = False
+        self._bubble_factory_rounding_supported = False
         self._bubble_hook_status = False
         self._bubble_reflection_fields.clear()
         self.ctx = None
