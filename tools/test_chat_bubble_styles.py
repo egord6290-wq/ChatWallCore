@@ -46,7 +46,7 @@ def main():
     assert 'self._setting_key(direction, "style")' in source
     assert '("android.graphics.Canvas",' in source
     assert '"org.telegram.ui.ActionBar.MessageDrawable$PathDrawParams", "boolean")' in source
-    assert len([line for line in source.splitlines() if '("drawableMsg' in line]) == 8
+    assert len([line for line in source.splitlines() if '"drawableMsg' in line]) == 8
     print("PASS: Chat Bubble Styles host contract and Python syntax")
 
 if __name__ == "__main__":
