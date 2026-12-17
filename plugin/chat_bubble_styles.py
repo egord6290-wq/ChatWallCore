@@ -396,8 +396,15 @@ class ChatBubbleStylesPlugin(BasePlugin):
         if opacity >= 100:
             return None
         old_alpha = int(drawable.paint.getAlpha())
-        drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
-        return {"alpha": old_alpha}
+        try:
+            drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
+            return {"alpha": old_alpha}
+        except Exception:
+            try:
+                drawable.setAlpha(old_alpha)
+            except Exception:
+                pass
+            raise
 
     @staticmethod
     def _end_bubble_draw(drawable, state):
@@ -555,7 +562,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._load_preferences()
         factory = self._install_factory_hook()
         draw = self._install_draw_hook()
-        self.log("Loaded standalone; no ChatWallEngine or Live Wallpapers dependency. factory=%s draw=%s" % (
+        self.log("Loaded standalone; no graphics runtime or wallpaper consumer dependency. factory=%s draw=%s" % (
             factory, draw))
 
     def on_plugin_unload(self):
