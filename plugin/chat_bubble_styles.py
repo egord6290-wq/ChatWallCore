@@ -34,8 +34,8 @@ __id__ = "chat_bubble_styles"
 __name__ = "Chat Bubble Styles"
 __description__ = "Настройка оформления и прозрачности пузырьков сообщений"
 __author__ = "@DeathSpank17"
-__version__ = "0.2.2-editor-presets-build3"
-__build_marker__ = "20261217-bubble-styles-editor-004"
+__version__ = "0.2.3-editor-presets-build4"
+__build_marker__ = "20261217-bubble-styles-editor-005"
 __min_version__ = "13.2.2"
 __category__ = "appearance"
 __icon__ = "ChatWallCorePlugins/1"
@@ -238,6 +238,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
                 value = 100
             self._opacity[direction] = max(20, min(100, value))
             style = str(self.get_setting(self._setting_key(direction, "style"), "default"))
+            legacy_styles = {"preset_1": "soft", "preset_2": "round", "preset_3": "pill"}
+            if style in legacy_styles:
+                style = legacy_styles[style]
+                self.set_setting(self._setting_key(direction, "style"), style)
+                self.log("Migrated legacy style preference: %s=%s" % (direction, style))
             valid = [item[0] for item in STYLE_PRESETS]
             self._styles[direction] = style if style in valid else "default"
         self.log("Preferences loaded: incoming=%d%%/%s outgoing=%d%%/%s" % (
