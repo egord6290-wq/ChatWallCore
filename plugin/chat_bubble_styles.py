@@ -246,11 +246,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
 
     def _apply_style(self, drawable, direction, path_params=None):
         if self._managed_drawables.get(drawable) is None:
-            return
+            return False
         key = self._styles.get(direction, "default")
         try:
             if str(self._style_applied.get(drawable)) == key:
-                return
+                return False
             radius = 0
             for preset_key, _label, preset_radius in STYLE_PRESETS:
                 if preset_key == key:
@@ -270,8 +270,10 @@ class ChatBubbleStylesPlugin(BasePlugin):
                     pass
             self._style_applied.put(drawable, key)
             self.log("Native style applied: %s=%s radius=%ddp" % (direction, key, radius))
+            return True
         except Exception as error:
             self.log_exception("native bubble style application failed", error)
+            return False
 
     def _toast(self, message):
         try:
@@ -334,10 +336,10 @@ class ChatBubbleStylesPlugin(BasePlugin):
         if int(fields["currentType"].getInt(drawable)) not in (0, 1):
             return None
         direction = "out" if bool(fields["isOut"].getBoolean(drawable)) else "in"
-        self._apply_style(drawable, direction, path_params)
+        style_applied = self._apply_style(drawable, direction, path_params)
         opacity = self._opacity[direction]
         if opacity >= 100:
-            return None
+            return {"alpha": None} if style_applied else None
         old_alpha = int(drawable.paint.getAlpha())
         try:
             drawable.setAlpha(max(0, min(255, int(old_alpha * opacity / 100.0))))
@@ -351,7 +353,8 @@ class ChatBubbleStylesPlugin(BasePlugin):
 
     @staticmethod
     def _end_bubble_draw(drawable, state):
-        drawable.setAlpha(state["alpha"])
+        if state.get("alpha") is not None:
+            drawable.setAlpha(state["alpha"])
 
     def _log_draw_stats(self):
         if self._draw_calls == 1 or self._draw_calls % 100 == 0:
