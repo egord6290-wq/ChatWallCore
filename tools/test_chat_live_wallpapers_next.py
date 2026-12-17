@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.16-bubble-path-geometry-probe-build1"',
-    '__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-032"',
+    '__version__ = "0.7.17-bubble-drawable-factory-probe-build2"',
+    '__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -107,6 +107,13 @@ REQUIRED_SOURCE = (
     "Отладка и логи",
     "class _ChatLifecycleHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
+    "class _MessageBubbleFactoryHook(MethodHook):",
+    "MESSAGE_BUBBLE_FACTORY_SPECS",
+    "def _install_message_bubble_factory_hook(self):",
+    "def _factory_message_bubble_drawable(self, cell, key, original):",
+    "WeakHashMap",
+    "Theme.getThemeDrawable(key)",
+    "param.setResult(replacement)",
     'identityHashCode(param)',
     "def _load_bubble_preferences(self):",
     "def _install_message_drawable_hooks(self):",
@@ -1353,6 +1360,68 @@ def test_bubble_native_geometry_contract(source):
     print("PASS: native ExteraGram bubble geometry is untouched; only independent opacity is customizable.")
 
 
+def test_bubble_drawable_factory_contract(source):
+    tree = ast.parse(source)
+    specs_node = next(
+        node for node in tree.body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "MESSAGE_BUBBLE_FACTORY_SPECS"
+                for target in node.targets)
+    )
+    specs = ast.literal_eval(specs_node.value)
+    expected = {
+        "drawableMsgIn": (0, False, False),
+        "drawableMsgInSelected": (0, False, True),
+        "drawableMsgInMedia": (1, False, False),
+        "drawableMsgInMediaSelected": (1, False, True),
+        "drawableMsgOut": (0, True, False),
+        "drawableMsgOutSelected": (0, True, True),
+        "drawableMsgOutMedia": (1, True, False),
+        "drawableMsgOutMediaSelected": (1, True, True),
+    }
+    if specs != expected:
+        raise AssertionError("Factory must cover exactly the eight native text/media bubble variants")
+
+    classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+    hook = classes.get("_MessageBubbleFactoryHook")
+    if hook is None:
+        raise AssertionError("Message bubble factory hook is missing")
+    hook_methods = {node.name: node for node in hook.body if isinstance(node, ast.FunctionDef)}
+    after = ast.get_source_segment(source, hook_methods.get("after_hooked_method")) or ""
+    if "param.getResult()" not in after or "param.setResult(replacement)" not in after:
+        raise AssertionError("Factory hook must replace the lookup result after the host resolves it")
+
+    plugin = next(
+        node for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "ChatLiveWallpapersNextPlugin"
+    )
+    methods = {node.name: node for node in plugin.body if isinstance(node, ast.FunctionDef)}
+    install = ast.get_source_segment(source, methods.get("_install_message_bubble_factory_hook")) or ""
+    factory = ast.get_source_segment(source, methods.get("_factory_message_bubble_drawable")) or ""
+    init = ast.get_source_segment(source, methods.get("__init__")) or ""
+    load = ast.get_source_segment(source, methods.get("on_plugin_load")) or ""
+    unload = ast.get_source_segment(source, methods.get("on_plugin_unload")) or ""
+    if ("org.telegram.ui.Cells.ChatMessageCell" not in install
+            or "getThemedDrawable" not in install
+            or "java.lang.String" not in install
+            or "android.graphics.drawable.Drawable" not in install):
+        raise AssertionError("Factory hook must target ChatMessageCell.getThemedDrawable(String):Drawable")
+    for token in ("Theme.getThemeDrawable(key)", "original.equals(default_drawable)",
+                  "java.util.HashMap", "java.util.IdentityHashMap", "MessageDrawable"):
+        if token not in factory:
+            raise AssertionError("Factory isolation/cache contract is missing: " + token)
+    if "WeakHashMap" not in init:
+        raise AssertionError("Per-cell drawable cache must use weak ChatMessageCell keys")
+    if "ResourcesProvider supplied this drawable" not in factory:
+        raise AssertionError("Custom ResourcesProvider drawables must remain untouched")
+    if ("_install_message_bubble_factory_hook()" not in load
+            or "_install_message_drawable_hooks()" not in load):
+        raise AssertionError("Factory probe must coexist with the current draw-hook fallback")
+    if "_bubble_drawable_cache.clear()" not in unload:
+        raise AssertionError("Per-cell drawable cache must be cleared on Consumer unload")
+    print("PASS: native bubble factory is isolated per ChatMessageCell; custom provider drawables remain untouched.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True, type=Path)
@@ -1392,11 +1461,13 @@ def main() -> None:
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
     test_settings_action_callbacks(plugin)
     test_bubble_native_geometry_contract(source)
+    test_bubble_drawable_factory_contract(source)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
         "_show_action_menu", "create_settings", "on_plugin_unload",
         "_load_bubble_preferences", "_install_message_drawable_hooks",
+        "_install_message_bubble_factory_hook", "_factory_message_bubble_drawable",
         "_begin_message_bubble_draw", "_end_message_bubble_draw",
     }.issubset(plugin_methods):
         raise SystemExit("Plugin lifecycle integration is incomplete")

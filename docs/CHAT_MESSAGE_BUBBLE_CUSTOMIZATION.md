@@ -4,7 +4,7 @@
 
 The Consumer customizes only incoming and outgoing message bubbles rendered by ExteraGram's existing `org.telegram.ui.ActionBar.MessageDrawable`.
 
-The original ExteraGram bubble geometry is authoritative and remains unchanged: native contour, corner radii, grouped-message joins, tails, media geometry and message layout are all generated and rendered by ExteraGram. The Consumer does not replace the drawable, rewrite its Path, alter rounding fields, draw message contents, or create a second rendering pipeline.
+The original ExteraGram bubble geometry remains authoritative: native contour, corner radii, grouped-message joins, tails, media geometry and message layout stay inside MessageDrawable. The experimental factory probe returns a fresh instance of that same native class for each ChatMessageCell and standard theme key; it does not replace the renderer, rewrite Path geometry, or touch custom ResourcesProvider drawables.
 
 ## Settings
 
@@ -17,6 +17,14 @@ Settings are stored under versioned Consumer keys:
 - `message_bubble_out_opacity_v1`
 
 A previously stored `message_bubble_style_v1` value is ignored. The native bubble shape is no longer a selectable Consumer preference.
+
+## Experimental drawable-factory probe
+
+- Hook ChatMessageCell.getThemedDrawable(String) after ExteraGram resolves the requested drawable.
+- Replace only the exact shared fallback object returned by Theme.getThemeDrawable(key) for the eight standard incoming/outgoing text/media keys. A custom drawable returned by ResourcesProvider is passed through unchanged.
+- Construct a native MessageDrawable with the original key's type, direction and selection state. Cache it per ChatMessageCell in a WeakHashMap; the cache key includes the identity of the source theme drawable so theme reloads receive fresh instances.
+- This is an isolation/factory experiment, not yet a replacement for the draw hook. The existing draw hook remains active for opacity and the geometry probe remains diagnostic-only.
+- Real-device validation is required for grouped messages, media, selection, pinned transitions, theme changes, cell recycling and memory/performance before considering removal of the draw hook.
 
 ## Rendering contract
 

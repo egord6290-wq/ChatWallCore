@@ -24,6 +24,19 @@ MAX_DECODED_BITMAP_BYTES = 16 * 1024 * 1024
 MAX_DECODE_DIMENSION = 4096
 SOURCE_PICKER_REQUEST = 0xC7A1
 
+# Native MessageDrawable constructor arguments for ExteraGram's eight chat-bubble theme keys.
+# Custom ResourcesProvider drawables are deliberately not replaced by the factory probe.
+MESSAGE_BUBBLE_FACTORY_SPECS = {
+    "drawableMsgIn": (0, False, False),
+    "drawableMsgInSelected": (0, False, True),
+    "drawableMsgInMedia": (1, False, False),
+    "drawableMsgInMediaSelected": (1, False, True),
+    "drawableMsgOut": (0, True, False),
+    "drawableMsgOutSelected": (0, True, True),
+    "drawableMsgOutMedia": (1, True, False),
+    "drawableMsgOutMediaSelected": (1, True, True),
+}
+
 
 def _coerce_java_int(value, name):
     """Normalize Python integers and Java boxed integral values at the Consumer boundary."""
@@ -127,8 +140,8 @@ __id__ = "chat_live_wallpapers_next"
 __name__ = "Chat Live Wallpapers"
 __description__ = "Новый потребитель ChatWallEngine для глобальных и персональных живых обоев"
 __author__ = "@DeathSpank17"
-__version__ = "0.7.16-bubble-path-geometry-probe-build1"
-__build_marker__ = "20261216-consumer-bubble-path-geometry-probe-032"
+__version__ = "0.7.17-bubble-drawable-factory-probe-build2"
+__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"
 __min_version__ = "13.2.2"
 __category__ = "libraries"
 __icon__ = "ChatWallCorePlugins/1"
@@ -775,6 +788,30 @@ class _MessageDrawableBubbleHook(MethodHook):
             self.plugin._bubble_errors += 1
             self.plugin._bubble_hook_status = False
             self.plugin.log_exception("message bubble hook disabled after restore failure", error)
+
+
+class _MessageBubbleFactoryHook(MethodHook):
+    """Returns a per-ChatMessageCell native MessageDrawable at the host drawable lookup point."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self.plugin = plugin
+
+    def after_hooked_method(self, param):
+        if not self.plugin._bubble_factory_hook_status or self.plugin._unloading:
+            return
+        try:
+            if param.hasThrowable():
+                return
+            replacement = self.plugin._factory_message_bubble_drawable(
+                param.thisObject, param.args[0], param.getResult()
+            )
+            if replacement is not None:
+                param.setResult(replacement)
+        except Exception as error:
+            self.plugin._bubble_factory_errors += 1
+            self.plugin._bubble_factory_hook_status = False
+            self.plugin.log_exception("message bubble factory disabled after lookup failure", error)
 
 
 class _BubbleOpacitySeekBarDelegate(dynamic_proxy(jclass("org.telegram.ui.Components.SeekBarView$SeekBarViewDelegate"))):
@@ -2438,6 +2475,15 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._hook_status = {}
         self._bubble_hooks = []
         self._bubble_hook_status = False
+        self._bubble_factory_hooks = []
+        self._bubble_factory_hook_status = False
+        self._bubble_factory_calls = 0
+        self._bubble_factory_replacements = 0
+        self._bubble_factory_created = 0
+        self._bubble_factory_cache_hits = 0
+        self._bubble_factory_skipped = 0
+        self._bubble_factory_errors = 0
+        self._bubble_drawable_cache = jclass("java.util.WeakHashMap")()
         self._bubble_reflection_fields = {}
         self._bubble_in_opacity = 100
         self._bubble_out_opacity = 100
@@ -2506,7 +2552,12 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
             "Generation: " + str(state["generation"]) + "\n"
             "Tracked fragments: " + str(state["known_fragments"]) + "\n"
             "Hooks: " + hooks + "\n"
-            "Bubble hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
+            "Bubble factory: installed=%s calls=%d returned=%d created=%d cache_hits=%d skipped=%d errors=%d\n"
+            % (str(self._bubble_factory_hook_status), self._bubble_factory_calls,
+               self._bubble_factory_replacements, self._bubble_factory_created,
+               self._bubble_factory_cache_hits, self._bubble_factory_skipped,
+               self._bubble_factory_errors)
+            + "Bubble draw hook: installed=%s calls=%d applied=%d skipped=%d errors=%d\n"
             % (str(self._bubble_hook_status), self._bubble_draw_calls, self._bubble_applied,
                self._bubble_skipped, self._bubble_errors)
             + "Bubble geometry probe: samples=%d remaining=%d rejections=%s\n"
@@ -2596,6 +2647,7 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self.refresh_engine_runtime()
         self._load_bubble_preferences()
         self._install_chat_hooks()
+        self._install_message_bubble_factory_hook()
         self._install_message_drawable_hooks()
         self._install_photo_viewer_hooks()
         self._register_chat_menu_item()
@@ -2618,6 +2670,88 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
                 self._bubble_in_opacity = opacity
             else:
                 self._bubble_out_opacity = opacity
+
+    def _factory_message_bubble_drawable(self, cell, key, original):
+        """Clone only ExteraGram's shared default bubble drawable, once per cell and theme generation."""
+        key = str(key)
+        spec = MESSAGE_BUBBLE_FACTORY_SPECS.get(key)
+        if spec is None or self._unloading:
+            return None
+
+        self._bubble_factory_calls += 1
+        if original is None:
+            self._bubble_factory_skipped += 1
+            return None
+
+        Theme = jclass("org.telegram.ui.ActionBar.Theme")
+        default_drawable = Theme.getThemeDrawable(key)
+        if default_drawable is None:
+            self._bubble_factory_skipped += 1
+            return None
+
+        if not bool(original.equals(default_drawable)):
+            # A ResourcesProvider supplied this drawable. Preserve its custom implementation.
+            self._bubble_factory_skipped += 1
+            return None
+        if str(original.getClass().getName()) != "org.telegram.ui.ActionBar.MessageDrawable":
+            self._bubble_factory_skipped += 1
+            return None
+
+        cell_cache = self._bubble_drawable_cache.get(cell)
+        if cell_cache is None:
+            cell_cache = jclass("java.util.HashMap")()
+            self._bubble_drawable_cache.put(cell, cell_cache)
+
+        # Keep source instances as IdentityHashMap keys: identity hashes can collide, while
+        # theme reloads naturally produce a distinct source drawable object.
+        source_cache = cell_cache.get(key)
+        if source_cache is None:
+            source_cache = jclass("java.util.IdentityHashMap")()
+            cell_cache.put(key, source_cache)
+        cached = source_cache.get(default_drawable)
+        if cached is not None:
+            self._bubble_factory_cache_hits += 1
+            self._bubble_factory_replacements += 1
+            return cached
+
+        drawable_class = jclass("org.telegram.ui.ActionBar.MessageDrawable")
+        drawable = drawable_class(int(spec[0]), bool(spec[1]), bool(spec[2]))
+        source_cache.put(default_drawable, drawable)
+        self._bubble_factory_created += 1
+        self._bubble_factory_replacements += 1
+        return drawable
+
+    def _install_message_bubble_factory_hook(self):
+        try:
+            loader = self.ctx.getClassLoader()
+            cell_class = loader.loadClass("org.telegram.ui.Cells.ChatMessageCell")
+            string_name = "java.lang.String"
+            drawable_name = "android.graphics.drawable.Drawable"
+            installed = 0
+            for method in cell_class.getDeclaredMethods():
+                if str(method.getName()) != "getThemedDrawable":
+                    continue
+                parameters = method.getParameterTypes()
+                if len(parameters) != 1:
+                    continue
+                if str(parameters[0].getName()) != string_name:
+                    continue
+                if str(method.getReturnType().getName()) != drawable_name:
+                    continue
+                callback = _MessageBubbleFactoryHook(self)
+                self.hook_method(method, callback)
+                self._bubble_factory_hooks.append(callback)
+                self._hooks.append(callback)
+                installed += 1
+            self._bubble_factory_hook_status = installed == 1
+            self.log("ChatMessageCell.getThemedDrawable(String) factory hook %s (matching overloads=%d)." % (
+                "installed" if self._bubble_factory_hook_status else "unavailable", installed
+            ))
+            return self._bubble_factory_hook_status
+        except Exception as error:
+            self._bubble_factory_hook_status = False
+            self.log_exception("message bubble factory hook installation failed", error)
+            return False
 
     def _bubble_reflection_fields_for(self, drawable):
         class_name = str(drawable.getClass().getName())
@@ -4590,8 +4724,11 @@ class ChatLiveWallpapersNextPlugin(BasePlugin):
         self._picker_hooked_classes.clear()
         self._picker_hooks[:] = []
         self._bubble_hooks[:] = []
-        self._bubble_reflection_fields.clear()
+        self._bubble_factory_hooks[:] = []
+        self._bubble_drawable_cache.clear()
+        self._bubble_factory_hook_status = False
         self._bubble_hook_status = False
+        self._bubble_reflection_fields.clear()
         self.ctx = None
         self.log("Unloaded; Consumer Asset Cache assignments were released; Engine remains loaded and shared resources stay Engine-owned.")
 
