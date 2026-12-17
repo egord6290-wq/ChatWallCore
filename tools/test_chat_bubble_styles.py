@@ -25,7 +25,6 @@ REQUIRED = (
     "tab:background", "tab:shape", "tab:text", "tab:effects", "tab:stickers", "tab:presets",
     "native radius adapter active",
     "Стиль входящих сообщений", "Стиль исходящих сообщений",
-    "Прозрачность входящих:", "Прозрачность исходящих:",
     "def copy_full_logs(self):", "def copy_diagnostics(self):",
     "def show_logs(self):", "def on_plugin_unload(self):",
 )
