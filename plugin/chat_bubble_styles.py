@@ -173,7 +173,7 @@ class _BubbleStyleDialogClick(dynamic_proxy(jclass("android.content.DialogInterf
             index = int(which)
             if index < 0 or index >= len(STYLE_PRESETS):
                 return
-            key, label = STYLE_PRESETS[index]
+            key, label, _radius = STYLE_PRESETS[index]
             self.plugin._set_style(self.direction, key, label)
             dialog.dismiss()
         except Exception as error:
@@ -344,7 +344,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         def show():
             try:
                 labels = []
-                for key, label in STYLE_PRESETS:
+                for key, label, _radius in STYLE_PRESETS:
                     active = "✓ " if self._styles[direction] == key else ""
                     labels.append(active + label)
                 callback = _BubbleStyleDialogClick(self, direction)
@@ -572,6 +572,245 @@ class ChatBubbleStylesPlugin(BasePlugin):
                 builder.show()
             except Exception as error:
                 self.log_exception("show logs failed", error)
+        run_on_ui_thread(show)
+
+
+    def _editor_dp(self, value):
+        return int(jclass("org.telegram.messenger.AndroidUtilities").dp(value))
+
+    def _editor_text(self, activity, value, size=15, color=0xFFEAF0E6, bold=False):
+        view = jclass("android.widget.TextView")(activity)
+        view.setText(str(value))
+        view.setTextSize(float(size))
+        view.setTextColor(int(color))
+        if bold:
+            view.setTypeface(None, 1)
+        view.setPadding(self._editor_dp(12), self._editor_dp(8),
+                        self._editor_dp(12), self._editor_dp(8))
+        return view
+
+    def _editor_add_button(self, parent, activity, label, action, weight=1.0, height=48):
+        view = self._editor_text(activity, label, 14, 0xFFEAF0E6, False)
+        view.setGravity(17)
+        shape = jclass("android.graphics.drawable.GradientDrawable")()
+        shape.setColor(0xFF303A2B)
+        shape.setCornerRadius(float(self._editor_dp(12)))
+        view.setBackground(shape)
+        view.setClickable(True)
+        callback = _BubbleEditorClick(lambda _view: self._editor_action(action))
+        self._editor_callbacks.append(callback)
+        view.setOnClickListener(callback)
+        params = jclass("android.widget.LinearLayout$LayoutParams")(
+            0, self._editor_dp(height), float(weight))
+        params.setMargins(self._editor_dp(3), self._editor_dp(3),
+                          self._editor_dp(3), self._editor_dp(3))
+        parent.addView(view, params)
+        return view
+
+    def _editor_snapshot(self):
+        state = self._editor_state
+        return {
+            "direction": state["direction"],
+            "tab": state["tab"],
+            "opacity": dict(state["opacity"]),
+            "styles": dict(state["styles"]),
+        }
+
+    def _editor_action(self, action):
+        if self._editor_state is None:
+            return
+        if action.startswith("tab:"):
+            self._editor_state["tab"] = action.split(":", 1)[1]
+        elif action == "direction":
+            self._editor_state["direction"] = (
+                "out" if self._editor_state["direction"] == "in" else "in")
+        elif action.startswith("style:"):
+            self._editor_history.append(self._editor_snapshot())
+            self._editor_future[:] = []
+            self._editor_state["styles"][self._editor_state["direction"]] = action.split(":", 1)[1]
+        elif action == "reset":
+            self._editor_history.append(self._editor_snapshot())
+            self._editor_future[:] = []
+            self._editor_state["styles"][self._editor_state["direction"]] = "default"
+            self._editor_state["opacity"][self._editor_state["direction"]] = 100
+        elif action == "undo" and self._editor_history:
+            self._editor_future.append(self._editor_snapshot())
+            self._editor_state = self._editor_history.pop()
+        elif action == "redo" and self._editor_future:
+            self._editor_history.append(self._editor_snapshot())
+            self._editor_state = self._editor_future.pop()
+        self._render_editor()
+
+    def _render_editor(self):
+        if self._editor_state is None or self._editor_views is None:
+            return
+        state = self._editor_state
+        views = self._editor_views
+        direction = state["direction"]
+        is_in = direction == "in"
+        views["direction"].setText("Входящие пузырьки" if is_in else "Исходящие пузырьки")
+        views["preview_direction"].setText("Входящее" if is_in else "Исходящее")
+        views["preview"].setText(
+            "Ого какой красивый пузырёк    18:07" if is_in
+            else "И правда красивый    18:08")
+        views["content"].removeAllViews()
+        tab = state["tab"]
+        title_map = {
+            "background": "Фон пузырька",
+            "shape": "Форма пузырька",
+            "text": "Текст сообщения",
+            "effects": "Эффекты",
+            "stickers": "Наклейки",
+            "presets": "Пресеты оформления",
+        }
+        heading = self._editor_text(views["activity"], title_map.get(tab, "Настройки"), 19,
+                                    0xFFF1F4ED, True)
+        views["content"].addView(heading)
+        if tab == "background":
+            type_row = self._editor_text(views["activity"], "Тип фона\nОдин цвет", 15)
+            views["content"].addView(type_row)
+            color_row = self._editor_text(views["activity"], "Цвет фона\nПока используется цвет темы", 14, 0xFFB7C5AC)
+            views["content"].addView(color_row)
+            value = state["opacity"][direction]
+            opacity_title = self._editor_text(views["activity"], "Прозрачность фона · %d%%" % value, 15, 0xFFEAF0E6, True)
+            views["content"].addView(opacity_title)
+            slider = jclass("org.telegram.ui.Components.SeekBarView")(views["activity"], False, None)
+            slider.setSeparatorsCount(8)
+            delegate = _BubbleEditorOpacityDelegate(
+                state, direction, opacity_title,
+                lambda: self.log("Editor opacity staged: %s=%d%%" % (direction, state["opacity"][direction])))
+            self._editor_callbacks.append(delegate)
+            slider.setDelegate(delegate)
+            slider.setProgress(float(value - 20) / 80.0)
+            views["content"].addView(slider, jclass("android.widget.LinearLayout$LayoutParams")(
+                -1, self._editor_dp(48)))
+        elif tab in ("shape", "presets"):
+            for key, label, radius in STYLE_PRESETS:
+                current = state["styles"][direction] == key
+                marker = "✓  " if current else ""
+                self._editor_add_button(
+                    views["content"], views["activity"],
+                    marker + label + ("  ·  %d dp" % radius if radius else "  ·  системная форма"),
+                    "style:" + key, 1.0, 46)
+            self._editor_add_button(views["content"], views["activity"],
+                                    "Вернуть к обычному", "reset", 1.0, 44)
+        else:
+            messages = {
+                "text": "Настройки цвета, размера и начертания текста будут добавлены отдельно.",
+                "effects": "Эффекты фона и стеклянные эффекты пока не подключены.",
+                "stickers": "Набор наклеек и их размещение пока не подключены.",
+            }
+            note = self._editor_text(views["activity"], messages.get(tab, "Раздел пока не подключён."),
+                                      14, 0xFFB7C5AC)
+            views["content"].addView(note)
+
+    def _commit_editor(self, dialog):
+        if self._editor_state is None:
+            dialog.dismiss()
+            return
+        state = self._editor_state
+        for direction in ("in", "out"):
+            opacity = max(20, min(100, int(state["opacity"][direction])))
+            style = state["styles"][direction]
+            self._opacity[direction] = opacity
+            self._styles[direction] = style
+            self.set_setting(self._setting_key(direction, "opacity"), opacity)
+            self.set_setting(self._setting_key(direction, "style"), style)
+        self.log("Editor saved: incoming=%d%%/%s outgoing=%d%%/%s" % (
+            self._opacity["in"], self._styles["in"],
+            self._opacity["out"], self._styles["out"]))
+        self._toast("Настройки пузырьков сохранены")
+        dialog.dismiss()
+        self._editor_state = None
+        self._editor_views = None
+        self._editor_callbacks[:] = []
+
+    def _show_editor(self):
+        def show():
+            try:
+                activity = self._activity()
+                self._editor_state = {
+                    "direction": "in",
+                    "tab": "background",
+                    "opacity": dict(self._opacity),
+                    "styles": dict(self._styles),
+                }
+                self._editor_history = []
+                self._editor_future = []
+                self._editor_callbacks = []
+                LinearLayout = jclass("android.widget.LinearLayout")
+                ScrollView = jclass("android.widget.ScrollView")
+                root = LinearLayout(activity)
+                root.setOrientation(LinearLayout.VERTICAL)
+                root.setPadding(self._editor_dp(12), self._editor_dp(8),
+                                self._editor_dp(12), self._editor_dp(8))
+                scroll = ScrollView(activity)
+                scroll.addView(root)
+                preview_title = self._editor_text(activity, "Предпросмотр · изменить текст", 16,
+                                                  0xFFEAF0E6, True)
+                root.addView(preview_title)
+                preview_direction = self._editor_text(activity, "Входящее", 12, 0xFFB7D59A)
+                root.addView(preview_direction)
+                preview = self._editor_text(activity, "Ого какой красивый пузырёк    18:07",
+                                            16, 0xFFFFFFFF)
+                preview.setGravity(17)
+                preview_bg = jclass("android.graphics.drawable.GradientDrawable")()
+                preview_bg.setColor(0xFF365D32)
+                preview_bg.setCornerRadius(float(self._editor_dp(18)))
+                preview.setBackground(preview_bg)
+                root.addView(preview, LinearLayout.LayoutParams(-1, self._editor_dp(76)))
+                direction = self._editor_text(activity, "Входящие пузырьки", 20,
+                                              0xFFF1F4ED, True)
+                root.addView(direction)
+                direction_row = LinearLayout(activity)
+                direction_row.setOrientation(LinearLayout.HORIZONTAL)
+                self._editor_add_button(direction_row, activity, "Переключить: входящие / исходящие",
+                                        "direction", 1.0, 42)
+                root.addView(direction_row)
+                tab_rows = (
+                    (("◐  Фон", "background"), ("□  Форма", "shape"), ("Aa  Текст", "text")),
+                    (("✦  Эффекты", "effects"), ("✿  Наклейки", "stickers"), ("▤  Пресеты", "presets")),
+                )
+                for entries in tab_rows:
+                    row = LinearLayout(activity)
+                    row.setOrientation(LinearLayout.HORIZONTAL)
+                    for label, key in entries:
+                        self._editor_add_button(row, activity, label, "tab:" + key, 1.0, 58)
+                    root.addView(row)
+                history_row = LinearLayout(activity)
+                history_row.setOrientation(LinearLayout.HORIZONTAL)
+                self._editor_add_button(history_row, activity, "Отменить действие", "undo", 1.0, 44)
+                self._editor_add_button(history_row, activity, "Повторить действие", "redo", 1.0, 44)
+                root.addView(history_row)
+                panel = LinearLayout(activity)
+                panel.setOrientation(LinearLayout.VERTICAL)
+                panel.setPadding(self._editor_dp(8), self._editor_dp(8),
+                                 self._editor_dp(8), self._editor_dp(8))
+                panel_bg = jclass("android.graphics.drawable.GradientDrawable")()
+                panel_bg.setColor(0xFF263021)
+                panel_bg.setCornerRadius(float(self._editor_dp(18)))
+                panel.setBackground(panel_bg)
+                root.addView(panel)
+                self._editor_views = {
+                    "activity": activity, "direction": direction,
+                    "preview_direction": preview_direction, "preview": preview,
+                    "content": panel,
+                }
+                self._render_editor()
+                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
+                builder.setView(scroll)
+                builder.setPositiveButton("Сохранить", None)
+                builder.setNegativeButton("Отмена", None)
+                dialog = builder.show()
+                self._editor_dialog = dialog
+                positive = dialog.getButton(-1)
+                if positive is None:
+                    raise RuntimeError("Editor save button is unavailable")
+                callback = _BubbleEditorClick(lambda _view: self._commit_editor(dialog))
+                self._editor_callbacks.append(callback)
+                positive.setOnClickListener(callback)
+            except Exception as error:
+                self.log_exception("open bubble editor failed", error)
         run_on_ui_thread(show)
 
     def create_settings(self):
