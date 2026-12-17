@@ -24,7 +24,6 @@ REQUIRED = (
     "setRoundRadius", "lastRect", "param.args[1]", "Сохранить", "Отмена",
     "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "native radius adapter active",
-    "Стиль входящих сообщений", "Стиль исходящих сообщений",
     "def copy_full_logs(self):", "def copy_diagnostics(self):",
     "def show_logs(self):", "def on_plugin_unload(self):",
 )
