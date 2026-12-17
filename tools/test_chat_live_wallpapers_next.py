@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.17-bubble-drawable-factory-probe-build2"',
-    '__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"',
+    '__version__ = "0.7.19-bubble-feature-extracted-build1"',
+    '__build_marker__ = "20261217-consumer-bubble-feature-extracted-036"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -1343,8 +1343,6 @@ def main() -> None:
         raise SystemExit("ChatLiveWallpapersNextPlugin is missing")
     plugin_methods = {node.name for node in plugin.body if isinstance(node, ast.FunctionDef)}
     test_settings_action_callbacks(plugin)
-    test_bubble_native_geometry_contract(source)
-    test_bubble_drawable_factory_contract(source)
     if not {
         "on_plugin_load", "_install_chat_hooks", "_on_chat_lifecycle",
         "_seed_current_chat", "_register_chat_menu_item", "open_chat_menu",
@@ -1426,6 +1424,8 @@ def main() -> None:
     print("PASS: ChatActivity create/resume/pause/destroy hooks are present.")
     print("PASS: stale pause/destroy events cannot clear a different active chat.")
     if "MessageDrawable" in source or "drawableMsgIn" in source or "bubble_opacity" in source:
+        raise SystemExit("Old Consumer still contains message-bubble hooks or preferences")
+    if any(token in source for token in ("MessageDrawable", "drawableMsgIn", "bubble_opacity", "_bubble_")):
         raise SystemExit("Old Consumer still contains message-bubble hooks or preferences")
     print("PASS: unload clears Consumer state; no Engine, EGL/GLES, Surface rendering or bubble hooks are embedded.")
 
