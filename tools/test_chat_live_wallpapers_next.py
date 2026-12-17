@@ -1342,12 +1342,18 @@ def test_bubble_native_geometry_contract(source):
     reflection = ast.get_source_segment(source, methods["_bubble_reflection_fields_for"]) or ""
     begin = ast.get_source_segment(source, methods["_begin_message_bubble_draw"]) or ""
     end = ast.get_source_segment(source, methods["_end_message_bubble_draw"]) or ""
+    factory = ast.get_source_segment(source, methods["_factory_message_bubble_drawable"]) or ""
+    install_factory = ast.get_source_segment(source, methods["_install_message_bubble_factory_hook"]) or ""
     settings = ast.get_source_segment(source, methods["create_settings"]) or ""
     if any(token in reflection for token in ("overrideRoundRadius", "overrideRounding")):
         raise AssertionError("Consumer must not reflect or mutate native bubble geometry")
     if any(token in begin + end for token in ("setRoundRadius", "setRoundingRadius",
                                                 "overrideRoundRadius", "overrideRounding")):
         raise AssertionError("Bubble draw hook must preserve ExteraGram's native shape")
+    if "drawable.setRoundingRadius(float(MESSAGE_BUBBLE_FACTORY_ROUNDING))" not in factory:
+        raise AssertionError("Native rounding must be applied only when the factory creates a cell-owned drawable")
+    if "setRoundingRadius" not in install_factory or '"float"' not in install_factory:
+        raise AssertionError("Factory must verify the exact native rounding setter signature before hooking")
     if "_show_bubble_style_dialog" in source or "_set_bubble_style" in source:
         raise AssertionError("Selectable bubble shape presets must not remain")
     if "message_bubble_style_v1" in source:
@@ -1361,7 +1367,7 @@ def test_bubble_native_geometry_contract(source):
         raise AssertionError("Bubble diagnostics must not reference the removed style preference")
     if "incoming=%d%% outgoing=%d%%" not in stats:
         raise AssertionError("Bubble diagnostics must retain both opacity values")
-    print("PASS: native ExteraGram bubble geometry is untouched; only independent opacity is customizable.")
+    print("PASS: native bubble Path remains host-rendered; rounding is applied only to factory-created drawables; opacity draw hook remains isolated.")
 
 
 def test_bubble_drawable_factory_contract(source):
