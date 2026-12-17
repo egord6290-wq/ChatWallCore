@@ -6,10 +6,11 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_bubble_styles"',
-    '__version__ = "0.2.2-editor-presets-build3"',
-    '__build_marker__ = "20261217-bubble-styles-editor-004"',
+    '__version__ = "0.2.3-editor-presets-build4"',
+    '__build_marker__ = "20261217-bubble-styles-editor-005"',
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "MESSAGE_BUBBLE_FACTORY_SPECS",
+    '"preset_2": "round"', '"preset_3": "pill"',
     "drawableMsgIn", "drawableMsgOut", "drawableMsgInMedia", "drawableMsgOutMedia",
     "WeakHashMap", "IdentityHashMap",
     "class _MessageBubbleFactoryHook(MethodHook):",
