@@ -8,8 +8,8 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.17-bubble-drawable-factory-probe-build2"',
-    '__build_marker__ = "20261216-consumer-bubble-drawable-factory-probe-034"',
+    '__version__ = "0.7.18-bubble-native-rounding-probe-build1"',
+    '__build_marker__ = "20261217-consumer-bubble-native-rounding-probe-035"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
@@ -109,6 +109,10 @@ REQUIRED_SOURCE = (
     "class _MessageDrawableBubbleHook(MethodHook):",
     "class _MessageBubbleFactoryHook(MethodHook):",
     "MESSAGE_BUBBLE_FACTORY_SPECS",
+    "MESSAGE_BUBBLE_FACTORY_ROUNDING = 1.0",
+    "drawable.setRoundingRadius(float(MESSAGE_BUBBLE_FACTORY_ROUNDING))",
+    "MessageDrawable.setRoundingRadius(float) unavailable",
+    "styled=%d rounding=%.2f",
     "def _install_message_bubble_factory_hook(self):",
     "def _factory_message_bubble_drawable(self, cell, key, original):",
     "WeakHashMap",
