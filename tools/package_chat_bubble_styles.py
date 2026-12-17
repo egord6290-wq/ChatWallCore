@@ -6,8 +6,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_bubble_styles"',
-    '__version__ = "0.2.2-editor-presets-build3"',
-    '__build_marker__ = "20261217-bubble-styles-editor-004"',
+    '__version__ = "0.2.3-editor-presets-build4"',
+    '__build_marker__ = "20261217-bubble-styles-editor-005"',
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "class _MessageBubbleFactoryHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
@@ -15,7 +15,7 @@ REQUIRED = (
     "def _render_editor(self):",
     "def _commit_editor(self, dialog):", "def _editor_record_opacity(self, direction, previous, current):",
     "def _apply_style(self, drawable, direction, path_params=None):",
-    "setRoundRadius",
+    "setRoundRadius", '"preset_2": "round"',
     "lastRect",
     "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "def _install_factory_hook(self):",
