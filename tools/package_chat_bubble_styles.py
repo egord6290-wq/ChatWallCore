@@ -6,8 +6,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_bubble_styles"',
-    '__version__ = "0.2.1-editor-presets-build2"',
-    '__build_marker__ = "20261217-bubble-styles-editor-003"',
+    '__version__ = "0.2.2-editor-presets-build3"',
+    '__build_marker__ = "20261217-bubble-styles-editor-004"',
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "class _MessageBubbleFactoryHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
