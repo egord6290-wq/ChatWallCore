@@ -6,8 +6,8 @@ from pathlib import Path
 
 REQUIRED = (
     '__id__ = "chat_bubble_styles"',
-    '__version__ = "0.2.1-editor-presets-build2"',
-    '__build_marker__ = "20261217-bubble-styles-editor-003"',
+    '__version__ = "0.2.2-editor-presets-build3"',
+    '__build_marker__ = "20261217-bubble-styles-editor-004"',
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "MESSAGE_BUBBLE_FACTORY_SPECS",
     "drawableMsgIn", "drawableMsgOut", "drawableMsgInMedia", "drawableMsgOutMedia",
@@ -17,7 +17,7 @@ REQUIRED = (
     "MessageDrawable.drawCached", "getThemedDrawable",
     'self._setting_key(direction, "opacity")', 'self._setting_key(direction, "style")', "setSeparatorsCount(8)",
     "def _show_editor(self):", "def _render_editor(self):",
-    "def _commit_editor(self, dialog):", "def _editor_record_opacity(self, direction, previous, current):", "def _apply_style(self, drawable, direction, path_params=None):",
+    "def _commit_editor(self, dialog):", "def _editor_record_opacity(self, direction, previous, current):", "def _apply_style(self, drawable, direction, path_params=None):", "if state.get(\"alpha\") is not None:",
     "setRoundRadius", "lastRect", "param.args[1]", "setAlpha(float(state[\"opacity\"][direction]) / 100.0)", "Сохранить", "Отмена",
     "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "def copy_full_logs(self):", "def copy_diagnostics(self):",
