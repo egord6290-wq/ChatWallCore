@@ -21,11 +21,12 @@ MESSAGE_BUBBLE_FACTORY_SPECS = {
     "drawableMsgOutMediaSelected": (1, True, True),
 }
 
+# Radius is in dp; zero delegates to ExteraGram's native bubble-radius setting.
 STYLE_PRESETS = (
-    ("default", "Стандартный"),
-    ("preset_1", "Пресет 1"),
-    ("preset_2", "Пресет 2"),
-    ("preset_3", "Пресет 3"),
+    ("default", "Обычный", 0),
+    ("soft", "Мягкий", 12),
+    ("round", "Округлый", 20),
+    ("pill", "Капсула", 30),
 )
 
 
@@ -33,8 +34,8 @@ __id__ = "chat_bubble_styles"
 __name__ = "Chat Bubble Styles"
 __description__ = "Настройка оформления и прозрачности пузырьков сообщений"
 __author__ = "@DeathSpank17"
-__version__ = "0.1.0-menu-foundation-build1"
-__build_marker__ = "20261217-bubble-styles-menu-001"
+__version__ = "0.2.0-editor-presets-build1"
+__build_marker__ = "20261217-bubble-styles-editor-002"
 __min_version__ = "13.2.2"
 __category__ = "appearance"
 __icon__ = "ChatWallCorePlugins/1"
@@ -179,6 +180,40 @@ class _BubbleStyleDialogClick(dynamic_proxy(jclass("android.content.DialogInterf
             self.plugin.log_exception("style dialog selection failed", error)
 
 
+class _BubbleEditorClick(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+
+    def onClick(self, view):
+        try:
+            self.callback(view)
+        except Exception:
+            pass
+
+
+class _BubbleEditorOpacityDelegate(dynamic_proxy(jclass("org.telegram.ui.Components.SeekBarView$SeekBarViewDelegate"))):
+    def __init__(self, state, direction, value_view, on_change):
+        super().__init__()
+        self.state = state
+        self.direction = direction
+        self.value_view = value_view
+        self.on_change = on_change
+
+    def onSeekBarDrag(self, stop, progress):
+        value = max(20, min(100, 20 + int(round(float(progress) * 8.0)) * 10))
+        self.state["opacity"][self.direction] = value
+        self.value_view.setText("%d%%" % value)
+        if stop:
+            self.on_change()
+
+    def getStepsCount(self):
+        return 8
+
+    def needVisuallyDivideSteps(self):
+        return True
+
+
 class ChatBubbleStylesPlugin(BasePlugin):
     def __init__(self):
         super().__init__()
@@ -205,6 +240,13 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._styles = {"in": "default", "out": "default"}
         self._opacity_dialog_callback = None
         self._style_dialog_callback = None
+        self._style_applied = jclass("java.util.WeakHashMap")()
+        self._editor_dialog = None
+        self._editor_state = None
+        self._editor_views = None
+        self._editor_callbacks = []
+        self._editor_history = []
+        self._editor_future = []
         self._settings_calls = 0
         self._settings_rows = 0
         self._settings_bubble_rows = 0
@@ -261,9 +303,33 @@ class ChatBubbleStylesPlugin(BasePlugin):
     def _set_style(self, direction, key, label):
         self._styles[direction] = key
         self.set_setting(self._setting_key(direction, "style"), key)
-        self.log("Style preset selected: %s=%s (%s); renderer adapter pending" % (
+        self.log("Style preset selected: %s=%s (%s); native radius adapter active" % (
             direction, key, label))
         self._toast("Выбран стиль: " + label)
+
+    def _apply_style(self, drawable, direction):
+        key = self._styles.get(direction, "default")
+        try:
+            if str(self._style_applied.get(drawable)) == key:
+                return
+            radius = 0
+            for preset_key, _label, preset_radius in STYLE_PRESETS:
+                if preset_key == key:
+                    radius = preset_radius
+                    break
+            AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
+            drawable.setRoundRadius(int(AndroidUtilities.dp(radius)))
+            drawable.setRoundingRadius(0.0)
+            # Drop the cached PathDrawParams so a changed radius is used on the next draw.
+            try:
+                field = drawable.getClass().getDeclaredField("pathDrawCacheParams")
+                field.setAccessible(True)
+                field.set(drawable, None)
+            except Exception:
+                pass
+            self._style_applied.put(drawable, key)
+        except Exception as error:
+            self.log_exception("native bubble style application failed", error)
 
     def _toast(self, message):
         try:
@@ -392,6 +458,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         if int(fields["currentType"].getInt(drawable)) not in (0, 1):
             return None
         direction = "out" if bool(fields["isOut"].getBoolean(drawable)) else "in"
+        self._apply_style(drawable, direction)
         opacity = self._opacity[direction]
         if opacity >= 100:
             return None
@@ -512,18 +579,9 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self.log("create_settings entered: call=%d" % self._settings_calls)
         rows = [
             Header(text="Панели сообщений"),
-            Text(text="Стиль входящих сообщений",
-                 subtext=self._style_label(self._styles["in"]),
-                 on_click=lambda *args: self._show_style_dialog("in")),
-            Text(text="Стиль исходящих сообщений",
-                 subtext=self._style_label(self._styles["out"]),
-                 on_click=lambda *args: self._show_style_dialog("out")),
-            Text(text="Прозрачность входящих: %d%%" % self._opacity["in"],
-                 subtext="Ползунок с 8 делениями, изменение сохраняется после «Готово».",
-                 on_click=lambda *args: self._show_opacity_dialog("in")),
-            Text(text="Прозрачность исходящих: %d%%" % self._opacity["out"],
-                 subtext="Ползунок с 8 делениями, изменение сохраняется после «Готово».",
-                 on_click=lambda *args: self._show_opacity_dialog("out")),
+            Text(text="Оформление пузырьков",
+                 subtext="Входящие и исходящие · фон, форма, прозрачность и пресеты",
+                 on_click=lambda *args: self._show_editor()),
             Divider(),
             Header(text="Диагностика и логи"),
             Text(text="Состояние перехватов",
@@ -543,17 +601,16 @@ class ChatBubbleStylesPlugin(BasePlugin):
             Text(text="Chat Bubble Styles " + __version__ + " · " + __build_marker__),
         ]
         self._settings_rows = len(rows)
-        self._settings_bubble_rows = 4
-        self.log("create_settings returned: rows=%d bubble_rows=%d expected_bubble_rows=4" % (
-            self._settings_rows, self._settings_bubble_rows))
+        self._settings_bubble_rows = 1
+        self.log("create_settings returned: rows=%d editor_rows=1" % self._settings_rows)
         return rows
 
     @staticmethod
     def _style_label(key):
-        for item_key, label in STYLE_PRESETS:
+        for item_key, label, _radius in STYLE_PRESETS:
             if item_key == key:
                 return label
-        return "Стандартный"
+        return "Обычный"
 
     def on_plugin_load(self):
         self._unloading = False
@@ -571,6 +628,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._draw_hook_status = False
         self._drawable_cache.clear()
         self._reflection_fields.clear()
+        self._style_applied.clear()
+        self._editor_dialog = None
+        self._editor_state = None
+        self._editor_views = None
+        self._editor_callbacks[:] = []
         self._factory_hooks[:] = []
         self._draw_hooks[:] = []
         self._opacity_dialog_callback = None
