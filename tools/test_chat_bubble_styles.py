@@ -13,7 +13,7 @@ REQUIRED = (
     "class _MessageBubbleFactoryHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
     "MessageDrawable.drawCached", "getThemedDrawable",
-    "message_bubble", "setSeparatorsCount(8)",
+    'self._setting_key(direction, "opacity")', 'self._setting_key(direction, "style")', "setSeparatorsCount(8)",
     "builder.setPositiveButton(\\"Готово\\", None)",
     "positive_button.setOnClickListener(callback)",
     "class _BubbleStyleDialogClick", "builder.setItems(",
