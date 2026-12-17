@@ -19,7 +19,7 @@ REQUIRED = (
     "def _apply_style(self, drawable, direction):",
     "setRoundRadius",
     "lastRect",
-    "tab:background", "tab:shape", "tab:text", "tab:effects", "tab:stickers", "tab:presets",
+    "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
     "def _install_factory_hook(self):",
     "def _install_draw_hook(self):",
     "def create_settings(self):",
