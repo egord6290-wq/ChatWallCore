@@ -16,7 +16,7 @@ REQUIRED = (
     "def _show_editor(self):",
     "def _render_editor(self):",
     "def _commit_editor(self, dialog):",
-    "def _apply_style(self, drawable, direction):",
+    "def _apply_style(self, drawable, direction, path_params=None):",
     "setRoundRadius",
     "lastRect",
     "tab_rows = (", '"background"', '"shape"', '"text"', '"effects"', '"stickers"', '"presets"',
