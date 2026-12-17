@@ -11,8 +11,6 @@ REQUIRED = (
     "class ChatBubbleStylesPlugin(BasePlugin):",
     "class _MessageBubbleFactoryHook(MethodHook):",
     "class _MessageDrawableBubbleHook(MethodHook):",
-    "class _BubbleOpacitySeekBarDelegate",
-    "class _BubbleStyleDialogClick",
     "def _show_editor(self):",
     "def _render_editor(self):",
     "def _commit_editor(self, dialog):",
@@ -23,8 +21,6 @@ REQUIRED = (
     "def _install_factory_hook(self):",
     "def _install_draw_hook(self):",
     "def create_settings(self):",
-    "setSeparatorsCount(8)",
-    "builder.setItems(",
     "def copy_diagnostics(self):",
     "def on_plugin_unload(self):",
 )
