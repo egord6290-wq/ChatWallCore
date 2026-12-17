@@ -241,6 +241,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._opacity_dialog_callback = None
         self._style_dialog_callback = None
         self._style_applied = jclass("java.util.WeakHashMap")()
+        self._managed_drawables = jclass("java.util.WeakHashMap")()
         self._editor_dialog = None
         self._editor_state = None
         self._editor_views = None
@@ -308,6 +309,8 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._toast("Выбран стиль: " + label)
 
     def _apply_style(self, drawable, direction):
+        if self._managed_drawables.get(drawable) is None:
+            return
         key = self._styles.get(direction, "default")
         try:
             if str(self._style_applied.get(drawable)) == key:
@@ -435,6 +438,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         drawable = jclass("org.telegram.ui.ActionBar.MessageDrawable")(
             int(spec[0]), bool(spec[1]), bool(spec[2]))
         source_cache.put(default_drawable, drawable)
+        self._managed_drawables.put(drawable, True)
         self._factory_created += 1
         return drawable
 
@@ -600,8 +604,9 @@ class ChatBubbleStylesPlugin(BasePlugin):
         callback = _BubbleEditorClick(lambda _view: self._editor_action(action))
         self._editor_callbacks.append(callback)
         view.setOnClickListener(callback)
+        vertical = int(parent.getOrientation()) == 1
         params = jclass("android.widget.LinearLayout$LayoutParams")(
-            0, self._editor_dp(height), float(weight))
+            -1 if vertical else 0, self._editor_dp(height), 0.0 if vertical else float(weight))
         params.setMargins(self._editor_dp(3), self._editor_dp(3),
                           self._editor_dp(3), self._editor_dp(3))
         parent.addView(view, params)
@@ -703,6 +708,12 @@ class ChatBubbleStylesPlugin(BasePlugin):
             note = self._editor_text(views["activity"], messages.get(tab, "Раздел пока не подключён."),
                                       14, 0xFFB7C5AC)
             views["content"].addView(note)
+
+    def _cancel_editor(self, dialog):
+        dialog.dismiss()
+        self._editor_state = None
+        self._editor_views = None
+        self._editor_callbacks[:] = []
 
     def _commit_editor(self, dialog):
         if self._editor_state is None:
@@ -809,6 +820,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
                 callback = _BubbleEditorClick(lambda _view: self._commit_editor(dialog))
                 self._editor_callbacks.append(callback)
                 positive.setOnClickListener(callback)
+                negative = dialog.getButton(-2)
+                if negative is not None:
+                    cancel_callback = _BubbleEditorClick(lambda _view: self._cancel_editor(dialog))
+                    self._editor_callbacks.append(cancel_callback)
+                    negative.setOnClickListener(cancel_callback)
             except Exception as error:
                 self.log_exception("open bubble editor failed", error)
         run_on_ui_thread(show)
@@ -868,6 +884,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._drawable_cache.clear()
         self._reflection_fields.clear()
         self._style_applied.clear()
+        self._managed_drawables.clear()
         self._editor_dialog = None
         self._editor_state = None
         self._editor_views = None
