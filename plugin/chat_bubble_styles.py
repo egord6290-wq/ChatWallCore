@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Standalone ExteraGram message-bubble appearance plugin; no ChatWallEngine dependency."""
+"""Standalone ExteraGram message-bubble appearance plugin."""
 import datetime
 import traceback
 
