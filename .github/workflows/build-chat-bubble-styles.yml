@@ -10,7 +10,7 @@ on:
       - 'tools/package_chat_bubble_styles.py'
       - '.github/workflows/build-chat-bubble-styles.yml'
   pull_request:
-    branches: [ plugin/chat-bubble-styles-v1 ]
+    branches: [ plugin/bubble-drawable-factory-probe-v1 ]
     paths:
       - 'plugin/chat_bubble_styles.py'
       - 'tools/test_chat_bubble_styles.py'
