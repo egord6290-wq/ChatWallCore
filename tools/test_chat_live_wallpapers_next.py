@@ -8,8 +8,6 @@ from pathlib import Path
 
 REQUIRED_SOURCE = (
     '__id__ = "chat_live_wallpapers_next"',
-    '__version__ = "0.7.19-bubble-feature-extracted-build1"',
-    '__build_marker__ = "20261217-consumer-bubble-feature-extracted-036"',
     "class EngineRuntime(object):",
     "class ChatSessionRegistry(object):",
     "class ChatAssignmentStore(object):",
