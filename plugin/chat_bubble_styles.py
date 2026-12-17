@@ -3,7 +3,7 @@
 import datetime
 import traceback
 
-from java import jclass, jarray, dynamic_proxy
+from java import jclass, dynamic_proxy
 from base_plugin import BasePlugin, MethodHook
 from client_utils import get_last_fragment
 from ui.settings import Divider, Header, Text
@@ -128,59 +128,6 @@ class _MessageDrawableBubbleHook(MethodHook):
             self.plugin.log_exception("bubble draw hook disabled after restore", error)
 
 
-class _BubbleOpacitySeekBarDelegate(dynamic_proxy(jclass("org.telegram.ui.Components.SeekBarView$SeekBarViewDelegate"))):
-    def __init__(self, plugin, direction, value_view, initial_value):
-        super().__init__()
-        self.plugin = plugin
-        self.direction = direction
-        self.value_view = value_view
-        self.pending_value = int(initial_value)
-
-    def onSeekBarDrag(self, stop, progress):
-        value = max(20, min(100, 20 + int(round(float(progress) * 8.0)) * 10))
-        self.pending_value = value
-        self.value_view.setText("%d%%" % value)
-
-    def getStepsCount(self):
-        return 8
-
-    def needVisuallyDivideSteps(self):
-        return True
-
-
-class _BubbleOpacityDialogButtonClick(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
-    def __init__(self, plugin, delegate, dialog):
-        super().__init__()
-        self.plugin = plugin
-        self.delegate = delegate
-        self.dialog = dialog
-
-    def onClick(self, view):
-        try:
-            self.plugin._set_opacity(self.delegate.direction, self.delegate.pending_value)
-            self.dialog.dismiss()
-        except Exception as error:
-            self.plugin.log_exception("opacity dialog commit failed", error)
-
-
-class _BubbleStyleDialogClick(dynamic_proxy(jclass("android.content.DialogInterface$OnClickListener"))):
-    def __init__(self, plugin, direction):
-        super().__init__()
-        self.plugin = plugin
-        self.direction = direction
-
-    def onClick(self, dialog, which):
-        try:
-            index = int(which)
-            if index < 0 or index >= len(STYLE_PRESETS):
-                return
-            key, label, _radius = STYLE_PRESETS[index]
-            self.plugin._set_style(self.direction, key, label)
-            dialog.dismiss()
-        except Exception as error:
-            self.plugin.log_exception("style dialog selection failed", error)
-
-
 class _BubbleEditorClick(dynamic_proxy(jclass("android.view.View$OnClickListener"))):
     def __init__(self, callback):
         super().__init__()
@@ -295,120 +242,11 @@ class ChatBubbleStylesPlugin(BasePlugin):
             self._opacity["in"], self._styles["in"],
             self._opacity["out"], self._styles["out"]))
 
-    def _set_opacity(self, direction, value):
-        value = max(20, min(100, int(value)))
-        self._opacity[direction] = value
-        self.set_setting(self._setting_key(direction, "opacity"), value)
-        self.log("Opacity changed: %s=%d%%" % (direction, value))
-        self._toast("Прозрачность сохранена: %d%%" % value)
-
-    def _set_style(self, direction, key, label):
-        self._styles[direction] = key
-        self.set_setting(self._setting_key(direction, "style"), key)
-        self.log("Style preset selected: %s=%s (%s); native radius adapter active" % (
-            direction, key, label))
-        self._toast("Выбран стиль: " + label)
-
-    def _apply_style(self, drawable, direction, path_params=None):
-        if self._managed_drawables.get(drawable) is None:
-            return
-        key = self._styles.get(direction, "default")
-        try:
-            if str(self._style_applied.get(drawable)) == key:
-                return
-            radius = 0
-            for preset_key, _label, preset_radius in STYLE_PRESETS:
-                if preset_key == key:
-                    radius = preset_radius
-                    break
-            AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
-            drawable.setRoundRadius(int(AndroidUtilities.dp(radius)))
-            drawable.setRoundingRadius(0.0)
-            # ChatMessageCell reuses PathDrawParams across frames. Invalidate its cached bounds
-            # when returning to the native radius; non-zero overrides rebuild the path each draw.
-            if path_params is not None and radius == 0:
-                try:
-                    field = path_params.getClass().getDeclaredField("lastRect")
-                    field.setAccessible(True)
-                    field.get(path_params).setEmpty()
-                except Exception:
-                    pass
-            self._style_applied.put(drawable, key)
-        except Exception as error:
-            self.log_exception("native bubble style application failed", error)
-
     def _toast(self, message):
         try:
             jclass("android.widget.Toast").makeText(self.ctx, message, 0).show()
         except Exception:
             pass
-
-    def _show_style_dialog(self, direction):
-        if direction not in ("in", "out"):
-            raise ValueError("Unknown bubble direction: " + str(direction))
-
-        def show():
-            try:
-                labels = []
-                for key, label, _radius in STYLE_PRESETS:
-                    active = "✓ " if self._styles[direction] == key else ""
-                    labels.append(active + label)
-                callback = _BubbleStyleDialogClick(self, direction)
-                self._style_dialog_callback = callback
-                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(self._activity())
-                builder.setTitle("Стиль входящих сообщений" if direction == "in" else "Стиль исходящих сообщений")
-                builder.setItems(jarray(jclass("java.lang.CharSequence"))(labels), callback)
-                builder.setNegativeButton("Закрыть", None)
-                builder.show()
-            except Exception as error:
-                self.log_exception("show style selector failed", error)
-        run_on_ui_thread(show)
-
-    def _show_opacity_dialog(self, direction):
-        if direction not in ("in", "out"):
-            raise ValueError("Unknown bubble direction: " + str(direction))
-
-        def show():
-            try:
-                activity = self._activity()
-                value = self._opacity[direction]
-                LinearLayout = jclass("android.widget.LinearLayout")
-                TextView = jclass("android.widget.TextView")
-                SeekBarView = jclass("org.telegram.ui.Components.SeekBarView")
-                AndroidUtilities = jclass("org.telegram.messenger.AndroidUtilities")
-                layout = LinearLayout(activity)
-                layout.setOrientation(LinearLayout.VERTICAL)
-                padding = AndroidUtilities.dp(20)
-                layout.setPadding(padding, padding, padding, AndroidUtilities.dp(8))
-                title = TextView(activity)
-                title.setText("Прозрачность входящих" if direction == "in" else "Прозрачность исходящих")
-                title.setTextSize(16)
-                layout.addView(title, LinearLayout.LayoutParams(-1, -2))
-                value_view = TextView(activity)
-                value_view.setText("%d%%" % value)
-                value_view.setTextSize(14)
-                layout.addView(value_view, LinearLayout.LayoutParams(-1, -2))
-                slider = SeekBarView(activity, False, None)
-                slider.setSeparatorsCount(8)
-                delegate = _BubbleOpacitySeekBarDelegate(self, direction, value_view, value)
-                slider.setDelegate(delegate)
-                slider.setProgress(float(value - 20) / 80.0)
-                layout.addView(slider, LinearLayout.LayoutParams(-1, AndroidUtilities.dp(48)))
-                builder = jclass("org.telegram.ui.ActionBar.AlertDialog$Builder")(activity)
-                builder.setTitle("Прозрачность пузырьков")
-                builder.setView(layout)
-                builder.setPositiveButton("Готово", None)
-                builder.setNegativeButton("Отмена", None)
-                dialog = builder.show()
-                positive_button = dialog.getButton(-1)
-                if positive_button is None:
-                    raise RuntimeError("Dialog positive button is unavailable")
-                callback = _BubbleOpacityDialogButtonClick(self, delegate, dialog)
-                self._opacity_dialog_callback = callback
-                positive_button.setOnClickListener(callback)
-            except Exception as error:
-                self.log_exception("show opacity dialog failed", error)
-        run_on_ui_thread(show)
 
     def _factory_message_bubble_drawable(self, cell, key, original):
         key = str(key)
@@ -862,13 +700,6 @@ class ChatBubbleStylesPlugin(BasePlugin):
         self._settings_bubble_rows = 1
         self.log("create_settings returned: rows=%d editor_rows=1" % self._settings_rows)
         return rows
-
-    @staticmethod
-    def _style_label(key):
-        for item_key, label, _radius in STYLE_PRESETS:
-            if item_key == key:
-                return label
-        return "Обычный"
 
     def on_plugin_load(self):
         self._unloading = False
