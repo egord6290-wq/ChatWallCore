@@ -147,13 +147,15 @@ class _BubbleEditorOpacityDelegate(dynamic_proxy(jclass("org.telegram.ui.Compone
         self.direction = direction
         self.value_view = value_view
         self.on_change = on_change
+        self.initial_value = int(state["opacity"][direction])
 
     def onSeekBarDrag(self, stop, progress):
         value = max(20, min(100, 20 + int(round(float(progress) * 8.0)) * 10))
         self.state["opacity"][self.direction] = value
         self.value_view.setText("%d%%" % value)
-        if stop:
-            self.on_change()
+        if stop and value != self.initial_value:
+            self.on_change(self.initial_value, value)
+            self.initial_value = value
 
     def getStepsCount(self):
         return 8
@@ -491,6 +493,12 @@ class ChatBubbleStylesPlugin(BasePlugin):
             "styles": dict(state["styles"]),
         }
 
+    def _editor_record_opacity(self, direction, previous, current):
+        snapshot = self._editor_snapshot()
+        snapshot["opacity"][direction] = int(previous)
+        self._editor_history.append(snapshot)
+        self._editor_future[:] = []
+
     def _editor_action(self, action):
         if self._editor_state is None:
             return
@@ -528,6 +536,16 @@ class ChatBubbleStylesPlugin(BasePlugin):
         views["preview"].setText(
             "Ого какой красивый пузырёк    18:07" if is_in
             else "И правда красивый    18:08")
+        views["preview"].setAlpha(float(state["opacity"][direction]) / 100.0)
+        preview_radius = 18
+        for preset_key, _preset_label, preset_radius in STYLE_PRESETS:
+            if preset_key == state["styles"][direction] and preset_radius:
+                preview_radius = preset_radius
+                break
+        try:
+            views["preview"].getBackground().setCornerRadius(float(self._editor_dp(preview_radius)))
+        except Exception:
+            pass
         views["content"].removeAllViews()
         tab = state["tab"]
         title_map = {
@@ -553,7 +571,7 @@ class ChatBubbleStylesPlugin(BasePlugin):
             slider.setSeparatorsCount(8)
             delegate = _BubbleEditorOpacityDelegate(
                 state, direction, opacity_title,
-                lambda: self.log("Editor opacity staged: %s=%d%%" % (direction, state["opacity"][direction])))
+                lambda previous, current: self._editor_record_opacity(direction, previous, current))
             self._editor_callbacks.append(delegate)
             slider.setDelegate(delegate)
             slider.setProgress(float(value - 20) / 80.0)
